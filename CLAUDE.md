@@ -1756,7 +1756,8 @@ follow, add one line here in the same PR.
   into the rack (`gap_in`, `Pick::Insert(i, Some(rack))`, `Edit::set_fx_rack`).
 - A card's head is Bitwig's side strip (Leo 2026-12-07): `card::side_strip` down the card's left: switch, fold arrow,
   Show/Hide Plug-In Window, the MIDI dot, the name bottom to top (`fit_line`: whole while the strip's height holds it,
-  "…" past that), "approx." as a second line, then Look, Search and ···; Swap and A|B are in ··· always. The body has
+  "…" past that), then Look, Search and ···; Swap and A|B are in ··· always. Every strip
+  one width, no "approx." mark (Leo 2026-12-07, "same width pls, what is approx. idk delete it"). The body has
   the card's full height. A rack keeps its one-row head (macros, devices, preset need its width).
 - A card's head gives the name its room first (Leo 2026-12-04, "Ech…" and "No pre…" on 3-unit cards): the name and the
   preset line under it are measured, "Off" always shows, and Swap, then Search, then A|B, then "approx." go to the ···

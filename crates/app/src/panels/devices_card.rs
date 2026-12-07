@@ -69,9 +69,6 @@ pub fn tiny_said(id: impl Into<SharedString>, label: &str, lit: bool, disabled: 
         .when(disabled, |d| d.opacity(theme::O_DISABLED))
         .child(label.to_string())
 }
-/// A card's side strip width: one line of name, two with "approx." beside it.
-pub fn side_w(approx: bool) -> f32 { (STRIP_LEAD * if approx { 2.0 } else { 1.0 } + 6.0).max(STRIP_W) } // ds-ok: the name's lines and their pad, as the folded strip
-
 /// A line of words cut to `room` (a side strip's height), ending in "…" when it is longer (design-system rule 7).
 pub fn fit_line(s: &str, room: f32, mut w: impl FnMut(&str) -> f32) -> String {
     if w(s) <= room { return s.to_string(); }
@@ -115,7 +112,7 @@ pub fn key_strip(held: std::collections::BTreeSet<i64>, tcol: gpui::Hsla) -> imp
 /// A key's place on a piano strip: black keys are C#, D#, F#, G#, A# (the roll's own rule).
 pub use editor_core::roll::layout::is_black;
 
-/// "Off", "approx." beside a name.
+/// "Off" beside a rack's name.
 pub fn chip(s: &str) -> impl IntoElement {
     div().flex_none().px(theme::sp(1.)).border_1().border_color(crate::kit::line::clear()).bg(theme::c(theme::FILL_3)).text_size(px(theme::T_MICRO))
         .line_height(px(theme::TS_LABEL.lead)).font_weight(FontWeight::NORMAL).text_color(theme::c(theme::FG_2)).child(s.to_string())
@@ -411,7 +408,6 @@ impl DevicePanel {
                 .flex_none().flex().items_center().justify_center().size(theme::sp(4.))
                 .child(div().size(theme::sp(1.)).rounded(px(theme::R1)).bg(if lit { tcol } else { theme::c(theme::FG_3) })).into_any_element()
         });
-        let approx = !inst && look.pic.as_ref().is_some_and(|p| p.approx()); // an instrument draws no effect picture
         // A|B and Swap live in the ··· menu now that the head is a side strip (Bitwig's, Leo 2026-12-07).
         let wants_ab = !device && !gear && !s.kit && !all.is_empty();
         if wants_ab { self.ab_menu.insert(s.key.clone()); } else { self.ab_menu.remove(&s.key); }
@@ -436,9 +432,9 @@ impl DevicePanel {
                 .on_click(cx.listener(move |p, _, w, cx| { cx.stop_propagation(); p.open_search(&tid, &key, w, cx) })).into_any_element());
         }
         let _ = (swapping, sub, thin);
-        let side = self.side_strip(&t.id, &card, picked, running, approx, midi_mark, win, extras, cx);
-        let width = width + side_w(approx);
-        self.row_w += side_w(approx);
+        let side = self.side_strip(&t.id, &card, picked, running, midi_mark, win, extras, cx);
+        let width = width + STRIP_W;
+        self.row_w += STRIP_W;
         // A status (Loading, Stopped working, Not on this Mac) takes the sound line's place, so no card grows (pick 1).
         let sound = if !text.is_empty() || in_title { None } else if device { Some(self.device_line(t, s, cx)) } else { (!gear && !s.kit).then(|| self.sound_line(t, s, cx)) };
         let (t2, k2) = (t.id.clone(), s.key.clone());
@@ -706,21 +702,18 @@ impl DevicePanel {
     }
 
     /// A card's side strip (Bitwig's device strip, Leo 2026-12-07 "maybe plugins like this?"): the switch, the fold
-    /// arrow and Show/Hide Plug-In Window at its top, the name written bottom to top down its middle (with "approx."
-    /// beside it), the Look menu, Search and ··· at its foot. Swap and A|B are in the ··· menu.
+    /// arrow and Show/Hide Plug-In Window at its top, the name written bottom to top down its middle, the Look menu, Search and ··· at its foot. Swap and A|B are in the ··· menu.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn side_strip(&self, track: &str, card: &Card, picked: bool, running: bool, approx: bool, mark: Option<gpui::AnyElement>, window: Option<(bool, bool)>, extras: Vec<gpui::AnyElement>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    pub(super) fn side_strip(&self, track: &str, card: &Card, picked: bool, running: bool, mark: Option<gpui::AnyElement>, window: Option<(bool, bool)>, extras: Vec<gpui::AnyElement>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let unit = card.unit();
         let on = card.on();
         let name = card.name().to_string();
         let drag = FxDrag { track: track.to_string(), unit: unit.clone(), name: name.clone() };
         let (c1, c2, c3, c4) = (card.clone(), card.clone(), unit.clone(), card.clone());
         let words = format!("{name}: drag to move it (Option: copy) · double-click to fold it · ··· for more");
-        let lines = if approx { 2.0 } else { 1.0 };
-        let w = side_w(approx);
         let n2 = name.clone();
         crate::info::tip(div().id(SharedString::from(format!("fx-title-{unit}"))), words).role(gpui::Role::Group).aria_label(SharedString::from(name.clone()))
-            .flex().flex_col().flex_none().items_center().gap(theme::sp(0.5)).w(px(w)).h_full().py(theme::sp(0.5))
+            .flex().flex_col().flex_none().items_center().gap(theme::sp(0.5)).w(px(STRIP_W)).h_full().py(theme::sp(0.5))
             .bg(if picked { theme::c(theme::ACCENT_PICK) } else { theme::c(theme::FILL_2) })
             .on_drag(drag, |d: &FxDrag, _, _, cx| cx.new(|_| DragGhost(d.name.clone())))
             .on_click(cx.listener(move |p, ev: &gpui::ClickEvent, _, cx| if ev.click_count() == 2 { p.fold(&c4, cx) }))
@@ -742,12 +735,7 @@ impl DevicePanel {
                 let first = vec![fit_line(&n2, room, |s| text_w(window, s, theme::T_XS))];
                 let col = gpui::Bounds::new(b.origin, gpui::size(px(STRIP_LEAD), b.size.height));
                 glyph::paint_vertical(window, cx, col, &first, theme::T_XS, STRIP_LEAD, theme::c(if on { theme::FG } else { theme::FG_2 }));
-                if approx {
-                    let second = vec![fit_line("approx.", room, |s| text_w(window, s, theme::T_XS))];
-                    let col = gpui::Bounds::new(gpui::point(b.origin.x + px(STRIP_LEAD), b.origin.y), gpui::size(px(STRIP_LEAD), b.size.height));
-                    glyph::paint_vertical(window, cx, col, &second, theme::T_XS, STRIP_LEAD, theme::c(theme::FG_2));
-                }
-            }).w(px(STRIP_LEAD * lines)).flex_1().min_h_0())
+            }).w(px(STRIP_LEAD)).flex_1().min_h_0())
             .children(extras)
             .child(arrow(format!("fx-more-{unit}"), Icon::Dots, 0.0, &format!("More for {name}"), false).on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
@@ -880,7 +868,7 @@ mod tests {
     use super::*;
 
     /// Bitwig's side strip (Leo 2026-12-07): the name runs down the strip's whole height, whole while it fits and
-    /// ending in "…" only past that; "approx." takes a second line, so the strip widens for it.
+    /// ending in "…" only past that. Every strip is one width (Leo 2026-12-07, "same width pls").
     #[test]
     fn a_side_strip_keeps_the_whole_name_and_cuts_only_past_its_height() {
         let w = |s: &str| s.chars().count() as f32 * 6.0; // a 6 pt glyph in a test
@@ -888,8 +876,6 @@ mod tests {
         let cut = fit_line("CLA-2A Compressor / Limiter Stereo", 120.0, w);
         assert!(cut.ends_with('…') && w(&cut) <= 120.0 && cut.starts_with("CLA-2A Compr"), "{cut}");
         assert_eq!(fit_line("Pro-L 2", 0.0, w), "");
-        assert!(side_w(true) > side_w(false));
-        assert_eq!(side_w(false), STRIP_W);
     }
 
     /// Leo 2026-12-07 ("where is open plugin window icon"): Live's Show/Hide Plug-In Window is always in the head; the
