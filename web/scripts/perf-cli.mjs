@@ -1,4 +1,4 @@
-// How fast `togeda` answers agents (bench recs 4 and 9 of the bench options, Leo 2026-12-06): local-tests'
+// How fast `togeda` answers agents (bench recs 4 and 9 of the bench options, Leo 2026-12-06; gaps 3 and 5, 2026-12-07): local-tests'
 // performance stage (perf-stage.sh) and the nightly record it in perf.json beside the engine's and the editor's numbers.
 //
 // - A command's round trip: `togeda info` on the benches' big project (100 x 50), run on its own (a new process opens
@@ -6,6 +6,10 @@
 // - User devices: the CPU a `.togeda-device` takes, an effect and an instrument with every voice sounding, as
 //   `togeda device test` measures it through togeda-render (the format runs in the app's own audio thread, so a slow one
 //   makes dropouts), turned into microseconds a 128-sample block at 48 kHz.
+// - Listening (bench gaps 5, Leo 2026-12-07): `togeda loop` on a minute-long drum take, `togeda similar` over 40 files
+//   cold and cached, and one file's fingerprint from the two.
+// - Files in and out (bench gaps 3): `togeda export --dawproject` of mkproject's demo, then opening it, and the AAF
+//   round trip of the big project (sequence, write, open) through io_bench (crates/editor_core/src/bin/io_bench.rs).
 //
 // Its server and notes live in a home folder of its own, so a person's `togeda serve` is never touched.
 //
@@ -54,6 +58,27 @@ out = { kind = "gain", input = "flt * amp * 0.3" }
 `;
 const BLOCK_US = (128 / 48000) * 1e6; // one 128-sample block at 48 kHz
 
+/** A 16-bit mono 48 kHz WAV of `bars` bars of drums at `bpm`: kick on 1 and 3, snare on 2 and 4, eighth hats; `seed`
+ * changes the tones, so library files differ. */
+function drums(bpm, bars, seed) {
+  const rate = 48000, beat = (60 / bpm) * rate, n = Math.round(bars * 4 * beat);
+  const pcm = new Int16Array(n);
+  let r = 1 + seed * 7919;
+  const noise = () => ((r = (r * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff) * 2 - 1;
+  const hit = (at, len, f) => { for (let i = 0; i < len && at + i < n; i++) pcm[at + i] = Math.max(-32767, Math.min(32767, pcm[at + i] + f(i) * 12000)); };
+  for (let b = 0; b < bars * 4; b++) {
+    const at = Math.round(b * beat);
+    if (b % 2 === 0) hit(at, 9000, (i) => Math.sin(2 * Math.PI * (50 + seed) * i / rate * (1 + 2 * Math.exp(-i / 800))) * Math.exp(-i / 3000));
+    else hit(at, 7000, (i) => (noise() * 0.7 + Math.sin(2 * Math.PI * (190 + seed * 3) * i / rate) * 0.3) * Math.exp(-i / 1800));
+    for (const h of [0, 0.5]) hit(Math.round(at + h * beat), 2000, (i) => noise() * 0.3 * Math.exp(-i / 300));
+  }
+  const head = Buffer.alloc(44);
+  head.write("RIFF", 0); head.writeUInt32LE(36 + n * 2, 4); head.write("WAVEfmt ", 8); head.writeUInt32LE(16, 16);
+  head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22); head.writeUInt32LE(rate, 24); head.writeUInt32LE(rate * 2, 28);
+  head.writeUInt16LE(2, 32); head.writeUInt16LE(16, 34); head.write("data", 36); head.writeUInt32LE(n * 2, 40);
+  return Buffer.concat([head, Buffer.from(pcm.buffer)]);
+}
+
 let server;
 try {
   console.log("building togeda and the big project (release)…");
@@ -99,6 +124,30 @@ try {
   };
   const effect = cpu(EFFECT, "effect"), synth = cpu(SYNTH, "synth");
 
+  // Listening on made-up audio: a minute-long drum take for `loop` (its bars and seams), and a library of 40 short
+  // files for `similar` (fingerprints made the first time, read from the cache after: the difference over 40 is one
+  // file's fingerprint).
+  const take = join(tmp, "take.wav");
+  writeFileSync(take, drums(120, 32, 0));
+  const lib = join(tmp, "library");
+  mkdirSync(lib);
+  for (let i = 0; i < 40; i++) writeFileSync(join(lib, `sound ${i + 1}.wav`), drums(90 + i * 2, 4, i));
+  const withRender = { TOGEDA_RENDER: render };
+  const best = (n, f) => Math.min(...Array.from({ length: n }, f));
+  const loopMs = best(3, () => timed(["loop", take], withRender));
+  const similarCold = timed(["similar", take, "--in", lib], withRender);
+  const similarWarm = best(3, () => timed(["similar", take, "--in", lib], withRender));
+
+  // DAWproject: the export of a project with real audio (mkproject's demo: 3 tracks of WAVs), then opening it
+  // (io_bench, with the AAF round trip of the big project beside it).
+  const demoDir = join(tmp, "demo");
+  mkdirSync(demoDir);
+  const demo = run(join(BIN, "mkproject"), [demoDir]).trim().split("\n").pop();
+  const daw = join(tmp, "bench.dawproject");
+  const dawMs = best(3, () => timed(["export", demo, "--dawproject", daw], withRender));
+  run("cargo", ["build", "--release", "-q", "-p", "togeda-editor-core", "--bin", "io_bench"]);
+  const io = Object.fromEntries([...run(join(BIN, "io_bench"), [file, daw]).matchAll(/(\w+)=([\d.]+)/g)].map(([, k, v]) => [k, Number(v)]));
+
   // Noise floors: a process start moves a few ms on the busy Mac Studio; a device's CPU a few hundredths of a percent.
   const metrics = {
     "togeda info alone (first)": metric(alone[0], "ms", "lower", 20),
@@ -107,6 +156,15 @@ try {
     "togeda info through serve (median)": metric(q(served, 0.5), "ms", "lower", 5),
     "device effect per block": metric((effect / 100) * BLOCK_US, "us", "lower", 2),
     "device synth per block (4 voices)": metric((synth / 100) * BLOCK_US, "us", "lower", 5),
+    "togeda loop (1 min take)": metric(loopMs, "ms", "lower", 50),
+    "togeda similar (40 files, cold)": metric(similarCold, "ms", "lower", 100),
+    "togeda similar (40 files, cached)": metric(similarWarm, "ms", "lower", 20),
+    "fingerprint per file": metric((similarCold - similarWarm) / 40, "ms", "lower", 3),
+    "DAWproject export (demo)": metric(dawMs, "ms", "lower", 30),
+    "DAWproject open (demo)": metric(io.dawproject_open_ms, "ms", "lower", 5),
+    "AAF sequence (5,000 clips)": metric(io.aaf_sequence_ms, "ms", "lower", 2),
+    "AAF write (5,000 clips)": metric(io.aaf_write_ms, "ms", "lower", 20),
+    "AAF open (5,000 clips)": metric(io.aaf_open_ms, "ms", "lower", 30),
   };
   for (const [k, m] of Object.entries(metrics)) console.log(`${k}: ${m.v} ${m.unit}`);
   if (Object.values(metrics).some((m) => m.v === null)) { console.error("FAIL: a togeda bench gave no number"); process.exitCode = 1; }

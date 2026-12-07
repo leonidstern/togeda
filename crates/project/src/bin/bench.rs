@@ -2,7 +2,8 @@
 //! cargo run --release --bin bench -- --tempo [file.togeda] [edits=30]: what one tempo change costs.
 //! cargo run --release --bin bench -- --edit [file.togeda] [edits=30]: what one edit costs (write, re-read, timeline, save).
 //! cargo run --release --bin bench -- --dup [file.togeda] [runs=5]: what Duplicate Track costs (copy, re-read).
-//! cargo run --release --bin bench -- --history [file.togeda] [edits=2000]: save and open once the history is long.
+//! cargo run --release --bin bench -- --history [file.togeda] [edits=2000]: save and open once the history is long, then
+//!   100 agent runs on top and the walk an agent feature makes over it (`agents:` line).
 //! Cold open = read zip + import Loro snapshot + build Project. Peak RSS = VmHWM (Linux) / ru_maxrss (mac).
 use std::{path::PathBuf, time::Instant};
 fn peak_rss_mb() -> f64 {
@@ -131,6 +132,45 @@ fn history_bench(path: PathBuf, edits: usize) {
     }
     let _ = std::fs::remove_file(&out);
     println!("history: edits={edits} made_ms={made:.0} save_ms={:.2} open_ms={:.2} editor_open_ms={:.2} file_mb={file_mb:.2} peak_rss_mb={:.1}", med(&mut save), med(&mut open), med(&mut editor), peak_rss_mb());
+    agents_walk(&mut ed, &ids, &out);
+}
+
+/// What turning on an agent feature costs on that long history (Leo 2026-12-05, agents read on demand): 100 agent
+/// runs of 5 commits each ("Claude: …", as `togeda` names them) on top, the file opened by another peer (this person's
+/// window), then the walk over the history for agents' runs (`agent_edits`) and what of them still shows
+/// (`what_is_left`, the Chat's check). Medians of 5.
+fn agents_walk(ed: &mut togeda_project::edit::Editor, ids: &[String], out: &std::path::Path) {
+    use togeda_project::edit::{agent_edits, clips::Move, Editor, Env};
+    const RUNS: usize = 100;
+    for r in 0..RUNS {
+        // Named as `togeda` names its commits (cli project.rs: every commit of the run gets the message).
+        let name = format!("Claude: Move Clips {}", r + 1);
+        let msg = name.clone();
+        let sub = ed.doc.subscribe_pre_commit(Box::new(move |p| { p.modifier.set_message(&msg); true }));
+        for k in 0..5 {
+            let song = ed.song();
+            let Some(c) = song.clips.iter().find(|c| c.id == ids[(r * 5 + k) * 31 % ids.len()]) else { continue };
+            let mv = Move { id: c.id.clone(), span: togeda_project::types::Span { s: c.span.s + 960.0, ..c.span.clone() }, lane: None };
+            drop(song);
+            ed.tx(&name, |e| e.place_clips(vec![mv], false));
+        }
+        drop(sub);
+    }
+    ed.save(out, None, "bench", 0.0, Default::default(), vec![]).expect("save");
+    let mine = Editor::open(out, "window", Env::real()).expect("open");
+    let (mut read, mut left, mut found) = (vec![], vec![], 0);
+    for _ in 0..5 {
+        let t = Instant::now();
+        let es = agent_edits::agent_edits(&mine.doc);
+        read.push(ms(t));
+        let t = Instant::now();
+        std::hint::black_box(agent_edits::what_is_left(&mine.doc, &es));
+        left.push(ms(t));
+        found = es.len();
+    }
+    let _ = std::fs::remove_file(out);
+    if found != RUNS { eprintln!("bench --history: found {found} agent runs, made {RUNS}"); std::process::exit(1); }
+    println!("agents: runs={RUNS} read_ms={:.2} left_ms={:.2}", med(&mut read), med(&mut left));
 }
 
 fn main() {

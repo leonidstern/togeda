@@ -100,16 +100,23 @@ Numbers go into `perf.json` through `web/scripts/perf-lib.mjs`: `metric(value, u
 - `web/scripts/perf-engine.mjs`: the C++ engine (`player_bench` best of 7, `round2_bench` best of 3, and
   `engine_bench`'s JSON lines once it is in the tree: each `{"bench", "mean_us", "p99_us", "budget_us", "ok"}` becomes
   two numbers, and a missed budget is a warning). `round2_bench longpeaks` is a 2-hour stereo file's peaks, what a film
-  mix costs before its waveform shows. A new engine bench prints one row per measure and gets parsed here.
+  mix costs before its waveform shows. In a full native build (the nightly's `build-nightly`) `native-edit-bench` adds the
+  engine while editing: a snapshot every 30 ms on 5,000 clips played from disk (setSong, the output's cycles, CPU);
+  `native-load-bench` stays by hand, it takes every core. A new engine bench prints one row per measure and gets parsed here.
 - `web/scripts/perf-native.mjs`: the editor (opening a 100 x 50 project, one edit, a tempo change, the window
   offscreen: open, a frame's work, a frame to pixels). `bench --history` makes 2,000 edits, then times save and open
   and gives the file's size (a long history is what Loro's memory grows with). `mkproject --views` (32 MIDI tracks x 16
-  full scenes, a clip of 20,000 notes) gives Session View's and the piano roll's frames. A new editor measure is a
+  full scenes, a clip of 20,000 notes) gives Session View's and the piano roll's frames, `shots … plugins:2000` the
+  browser with a big studio's plug-ins and `mkproject --chat 1000` the Chat's. `bench --history` then adds 100 agent runs
+  and times what turning on an agent feature costs (the walk for agents' runs and `what_is_left`). A new editor measure is a
   `key=value` line from `bench` or `shots`, added to its `metrics`.
 - `web/scripts/perf-cli.mjs`: `togeda` for agents. `togeda info` on the big project alone (a new process opens the
   file) and through `togeda serve` (it stays open), first and median of 10. And two user devices' CPU (an effect, a
   four-voice synth with every voice sounding) from `togeda device test`, as microseconds a 128-sample block at 48 kHz:
-  devices run in the app's audio thread, so a slow one makes dropouts. Its server runs in a home folder of its own.
+  devices run in the app's audio thread, so a slow one makes dropouts. `togeda loop` on a minute of made-up drums,
+  `togeda similar` over 40 files cold and cached (one file's fingerprint from the two), `togeda export --dawproject` of
+  mkproject's demo, and `io_bench` (crates/editor_core/src/bin): opening that DAWproject and the big project's AAF round
+  trip (sequence, write, open). Its server runs in a home folder of its own.
 
 A new script goes beside them as `perf-<part>.mjs` and gets a line in `tooling/nightly/run.sh`'s `perf` step and in
 `perf-stage.sh` (local-tests' own nightly). Give every metric a noise floor: a change smaller than that is never

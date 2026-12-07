@@ -9,6 +9,8 @@
 //!                                    a tempo ramp from 20 to 999, 7/8, nested groups; agentic UI testing option 11)
 //!        mkproject <dir> --big 100x50   (the benches' big project: tracks x clips of 2 s each, one made-up file; no
 //!                                        audio, for edit, read and drawing costs; web/scripts/perf-native.mjs)
+//!        mkproject <dir> --chat 1000    (the Demo Song with that many Chat messages: threads on the project, on
+//!                                        tracks' bars and on clips, two of five a reply; the Chat's frame bench)
 //!        mkproject <dir> --views        (the view benches' project: 32 MIDI tracks x 16 scenes, every slot a clip, and
 //!                                        "Roll", one MIDI clip of 20,000 notes; web/scripts/perf-native.mjs)
 fn main() -> anyhow::Result<()> {
@@ -25,6 +27,9 @@ fn main() -> anyhow::Result<()> {
         big(std::path::Path::new(&dir), t, c)?
     } else if name == "--views" {
         views(std::path::Path::new(&dir))?
+    } else if name == "--chat" {
+        let n = a.next().and_then(|n| n.parse().ok()).unwrap_or(1000);
+        chat(std::path::Path::new(&dir), n)?
     } else if name == "--stress" {
         stress(std::path::Path::new(&dir))?
     } else if name == "--hostile" {
@@ -34,6 +39,45 @@ fn main() -> anyhow::Result<()> {
     };
     println!("{}", file.display());
     Ok(())
+}
+
+/// `--chat N`: the Demo Song with `n` Chat messages, as a long-running project collects: three of five start a thread
+/// (on the project, a track's bars or a clip), the rest answer the thread before; every twentieth thread resolved.
+fn chat(root: &std::path::Path, n: usize) -> anyhow::Result<std::path::PathBuf> {
+    use project::edit::{Editor, Env};
+    let file = editor_core::demo::create(root)?;
+    let mut ed = Editor::open(&file, "bench", Env::real())?;
+    let song = ed.song();
+    let tracks: Vec<String> = song.tracks.iter().map(|t| t.id.clone()).collect();
+    let clips: Vec<String> = song.clips.iter().map(|c| c.id.clone()).collect();
+    drop(song);
+    let bar = 4.0 * project::PPQ;
+    let (mut threads, mut made) = (Vec::<String>::new(), 0);
+    while made < n {
+        let k = made % 5;
+        if k < 3 || threads.is_empty() {
+            let i = threads.len();
+            let anchor = match i % 3 {
+                0 => serde_json::json!({ "k": "song" }),
+                1 if !tracks.is_empty() => serde_json::json!({ "k": "time", "track": tracks[i % tracks.len()], "s": (i % 64) as f64 * bar, "e": ((i % 64) + 2) as f64 * bar }),
+                _ if !clips.is_empty() => serde_json::json!({ "k": "clip", "clip": clips[i % clips.len()], "dt": 0, "dl": null }),
+                _ => serde_json::json!({ "k": "song" }),
+            };
+            let body = format!("Note {}: the chorus lift feels late here, try the snare a little earlier and bring the pad down under the vocal.", i + 1);
+            if let Some(id) = ed.add_comment(&anchor, &body, &[], None) {
+                if i % 20 == 19 { ed.resolve_comment(&id); }
+                threads.push(id);
+            }
+        } else {
+            let t = threads[threads.len() - 1].clone();
+            ed.reply(&t, &format!("Answer {}: agreed, moved it and it sits better now.", made + 1), &[]);
+        }
+        made += 1;
+    }
+    let parts = project::file::read_parts(&file)?;
+    let at = ed.now();
+    ed.save(&file, parts.project.as_deref(), parts.name.as_deref().unwrap_or("Demo Song"), at, Default::default(), vec![])?;
+    Ok(file)
 }
 
 /// `--demo --tempo`: a ramp, a step and a 7/8 bar in the Demo Song.
