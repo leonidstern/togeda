@@ -651,11 +651,10 @@ impl DevicePanel {
     /// The five collections as toggled colors: a square of the color and its name, lit grey while on.
     fn collections(&self, cx: &mut Context<Self>) -> AnyElement {
         let this = cx.entity().downgrade();
-        let colors = [theme::DANGER.rgb, theme::TRACK[0], theme::WARNING.rgb, theme::LEVEL.rgb, theme::ACCENT.rgb];
         div().flex().flex_wrap().gap(theme::sp(1.)).children(COLLECTIONS.iter().enumerate().map(|(i, name)| {
             let on = self.presets.colors & (1 << i) != 0;
             div().flex().items_center().gap(theme::sp(0.5))
-                .child(div().size(theme::sp(2.)).rounded(px(theme::R1)).bg(theme::c(colors[i])))
+                .child(div().size(theme::sp(2.)).rounded(px(theme::R1)).bg(theme::c(super::browser::COLLECTION_COLORS[i])))
                 .child(Push::new(format!("preset-color-{i}"), *name).small().tone(if on { Tone::Lit } else { Tone::Plain })
                     .on_click(on_toggle(&this, i)))
         })).into_any_element()
