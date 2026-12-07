@@ -429,6 +429,7 @@ mod fold_tests {
         let f = d.join("x.wav");
         fs::write(&f, b"x").unwrap();
         let bin = shm.join(format!("togeda-bin-{}", std::process::id()));
+        if fs::create_dir_all(&bin).is_err() { let _ = fs::remove_dir_all(&d); return; } // read-only
         let to = trash_in(&f, Some(bin.clone())).unwrap();
         assert_eq!(to, d.join(".Trash/x.wav"));
         assert!(!f.exists() && to.is_file());

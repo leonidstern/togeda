@@ -169,7 +169,7 @@ pub fn check_run(g: &Guard, argv: &[String], read_roots: &[PathBuf], linked: &[(
             Some(f) => OUT_FLAGS.contains(&f),
             None => match cmd.as_str() {
                 "export" | "bounce" | "midi-export" => k > 0, // <project> <out>
-                "device" => k >= 2 && pos[k - 2] == "export",  // device <p> <track> export <n> <file>
+                "device" => k == 4 && pos[2] == "export",  // device <p> <track> export <n> <file>
                 _ => false,
             },
         };
@@ -180,8 +180,8 @@ pub fn check_run(g: &Guard, argv: &[String], read_roots: &[PathBuf], linked: &[(
                     "find-audio" => k == 0, // copies into the project's Audio Files
                     _ => false,
                 };
-        if !pathish(v) && !file_out { continue; } // a name, a number, a bar
-        if v.starts_with('[') || v.starts_with('{') { continue; } // JSON (notes, a batch's args)
+        if !pathish(v) && !out { continue; } // a name, a number, a bar
+        if !out && (v.starts_with('[') || v.starts_with('{')) { continue; } // JSON (notes, a batch's args)
         let p = real(&crate::util::resolve(&cwd.join(expand(v)).to_string_lossy()));
         let ok = if out { writable.iter().any(|d| inside(&p, d)) } else { readable.iter().any(|d| inside(&p, d)) };
         if !ok {
@@ -252,5 +252,11 @@ mod tests {
         assert!(run(&["comments", "/proj/Song", "--csv", "notes.csv"]).is_err());
         assert!(run(&["device", "/proj/Song", "Bass", "export", "1", "x.togeda-device"]).is_err());
         assert!(run(&["bounce", "/proj/Song", "--bars", "1-8", "/proj/Song/mix.wav"]).is_ok());
+        // Written names that look like JSON, bare project names, a track named export.
+        assert!(run(&["bounce", "/proj/Song", "[out]/mix.wav"]).is_err());
+        assert!(run(&["device", "/proj/Song", "Bass", "export", "1", "{x.togeda-device"]).is_err());
+        assert!(run(&["fold", "/proj/Song", "Other"]).is_err());
+        assert!(run(&["device", "/proj/Song", "export", "export", "1", "/proj/Song/x.togeda-device"]).is_ok());
+        assert!(run(&["device", "/proj/Song", "export", "add", "/music/x.togeda-device"]).is_ok());
     }
 }

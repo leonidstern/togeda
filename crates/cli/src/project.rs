@@ -323,6 +323,11 @@ pub fn save(o: &mut Open) -> Result<()> {
         for (k, v) in disk.plugins { o.plugins.entry(k).or_insert(v); }
         if !disk.versions.is_empty() { o.versions = merge_versions(&disk.versions, &o.versions); }
     }
+    let in_backups = in_backups(&o.file);
+    // Checked before the backup too, so a refused save writes and prunes no agent backups.
+    if o.from_copy && !in_backups && !window_has(&o.own) {
+        bail!("Togeda closed this project while the run went on, so its unsaved edits are in this run but not saved: nothing was saved. Run it again");
+    }
     if o.file.exists() {
         // Milliseconds and a counter: two saves in one second keep two backups (the name sorts by time).
         let seq = BACKUP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 1000;
@@ -343,7 +348,6 @@ pub fn save(o: &mut Open) -> Result<()> {
         }
         togeda_project::backup::prune_store(&copy);
     }
-    let in_backups = in_backups(&o.file);
     let tmp = PathBuf::from(format!("{}.{}.part", o.file.display(), std::process::id()));
     o.ed.save(&tmp, Some(&o.project), &o.name, now_ms(), o.plugins.clone(), o.versions.clone())?;
     // The window has the project open: it brings the edits in and writes the file (one writer).
