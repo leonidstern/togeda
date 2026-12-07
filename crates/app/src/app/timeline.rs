@@ -134,7 +134,7 @@ pub(super) struct Timeline {
     pub(super) warp_batch: Cell<usize>,
     pub(super) behind: Behind,
     /// A press on the toolbar's empty space, until the pointer moves (then the window moves) or lets go.
-    pub(super) chrome_move: Rc<Cell<bool>>,
+    pub(super) chrome_move: Rc<super::shell::TitleBarPress>,
     /// Inside the window's columns (the sidebar's top holds the window buttons), not alone in the window.
     pub(super) in_shell: bool,
     /// The window buttons sit in the toolbar's own row (a window with no tab bar, such as `--bench`): keep their room.
