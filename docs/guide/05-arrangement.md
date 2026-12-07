@@ -11,12 +11,10 @@ down to single samples.
 ## The overview
 
 **See the whole project at a glance.** The strip above the ruler shows the whole project: a thin line per track with
-its clips, the sections, the loop along the top and comment pins along the
-bottom. With more tracks than the strip has lines, nearby tracks share a
+its clips, and the loop along the top. With more tracks than the strip has lines, nearby tracks share a
 line, so every track still shows.
 
-- The **lit part** is what you see below; the rest is darker. Drag it to
-  scroll; it keeps its size. Drag one of its ends to set the zoom.
+- The **box** is what you see below. Drag it to scroll; it keeps its size. Drag one of its ends to set the zoom.
 - **Click** anywhere outside it to go there. **Double-click** zooms the
   window, as a double-click on the toolbar does.
 - **Cmd+Option+O** (Windows: **Ctrl+Alt+O**) hides or shows it.
