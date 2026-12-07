@@ -484,7 +484,7 @@ impl Timeline {
     // ---------- The Track menu of the bar (the header's right-click items, on the selected track) ----------
 
     /// Duplicate Track on `id`, or on the selected tracks when it is one of them (Track menu, header menu).
-    pub(super) fn duplicate_tracks(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(in crate::app) fn duplicate_tracks(&mut self, id: &str, cx: &mut Context<Self>) {
         let ids = self.picked(id, cx);
         let made = self.write("Duplicate Track", cx, |e| e.duplicate_tracks(&ids)).unwrap_or_default();
         match made.first() {

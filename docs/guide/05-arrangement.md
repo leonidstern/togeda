@@ -619,8 +619,8 @@ track. A MIDI track's header says **MIDI**.
   copy right under the track, named like "Bass copy", as the Finder names a copy (then "Bass copy 2"). The
   copy has the track's clips, takes, Session View clips, plug-ins with their
   settings, racks, sends, Input and Output, automation, volume, pan and
-  color. **Cmd+D** with a track selected and no clips or time selected
-  duplicates the track too, as in Live.
+  color. Click a track's header and press **Cmd+D** to
+  duplicate the track, as in Live (clicking the header lets go of selected clips).
 - **Compact headers, laid out like Live's.** Each header has the name on one line, with the chat
   button at its end. Under it is **Out**, where the track plays, then the plug-ins on one line. On the
   right is Live's grid: the track number, **S** and the red dot (**Record Enable**), with volume and pan
