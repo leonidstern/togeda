@@ -119,7 +119,8 @@ pub fn chat(song: &Song, threads: &[Thread], me: &str, reads: &editor_core::chat
             let said: String = said.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(90).collect();
             v.push(Msg {
                 thread: t.id.clone(), author: r.author.clone(), at: r.at, body: r.body.clone(), place: place.clone(), tick,
-                mine: project::comments::is_me(&r.author, me), resolved, quote: Some((author_name(who), said)),
+                // Your own words quoted say "You", never your account's id (Leo 2026-12-07: a long id ran out of the card).
+                mine: project::comments::is_me(&r.author, me), resolved, quote: Some((if project::comments::is_me(who, me) { "You".into() } else { author_name(who) }, said)),
                 id: r.id.clone(), mentions: r.mentions.clone(), answered: project::comments::is_me(&r.author, me) && answered(t, r.at, me), new: !project::comments::is_me(&r.author, me) && r.at > seen,
             });
         }
@@ -148,7 +149,10 @@ pub fn chat_clock(ms: f64) -> String {
 
 /// One message as the Chat and a pin's card draw it (web Collab.tsx ChatMsg): a pin's place over it, then who and
 /// when, the quote of what it answers, the words. Yours on the right in fill-3, others on the left in fill-2.
-pub fn message(id: impl Into<gpui::ElementId>, m: &Msg, me: &str) -> gpui::Stateful<gpui::Div> {
+pub fn message(id: impl Into<gpui::ElementId>, m: &Msg, me: &str) -> gpui::Stateful<gpui::Div> { message_sel(id, m, me, None) }
+
+/// `message`, its words selectable and copyable in the Chat (super::chat_text).
+pub fn message_sel(id: impl Into<gpui::ElementId>, m: &Msg, me: &str, sel: Option<(&super::chat_text::Shared, &gpui::FocusHandle)>) -> gpui::Stateful<gpui::Div> {
     use crate::kit::icon::{glyph, Icon};
     let named = !m.mine && m.mentions.iter().any(|x| x == me);
     div()
@@ -174,7 +178,8 @@ pub fn message(id: impl Into<gpui::ElementId>, m: &Msg, me: &str) -> gpui::State
         .child(
             div().flex().items_center().gap(theme::sp(1.5)).min_h(theme::sp(4.))
                 .when(!m.mine, |d| d.child(div().min_w_0().font_weight(FontWeight::NORMAL).child(author_name(&m.author))))
-                .when(m.mine, |d| d.child(div().flex_1()))
+                // Yours start on the left too, as the words under them do (Leo 2026-12-07, "align it"): the time
+                // over the words' first letter, not across the card from them.
                 .child(div().flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(chat_clock(m.at)))
                 .when(m.answered, |d| d.child(div().id("answered").aria_label("Answered").text_size(px(theme::T_XS)).text_color(theme::c(theme::FG)).child("✓")))
                 .when(named, |d| d.child(div().px(theme::sp(1.)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_3)).text_size(px(theme::T_XS)).child("Mentions You")))
@@ -185,16 +190,10 @@ pub fn message(id: impl Into<gpui::ElementId>, m: &Msg, me: &str) -> gpui::State
             d.child(div().pl(theme::sp(1.5)).border_l_1().border_color(theme::c(theme::FG_3)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)) // ds-ok: a quote's bar, words' color
                 // One line: the quoted words end in "…" inside the card (design-system rule 7), never past its edge.
                 .child(div().flex().min_w_0().gap_x(theme::sp(1.))
-                    .child(div().flex_none().font_weight(FontWeight::NORMAL).text_color(theme::c(theme::FG)).child(who))
+                    .child(div().flex_shrink_0().max_w(gpui::relative(0.5)).truncate().font_weight(FontWeight::NORMAL).text_color(theme::c(theme::FG)).child(who))
                     .child(div().flex_1().min_w_0().truncate().child(q))))
         })
-        .child(div().text_size(px(theme::T_BASE)).child(with_mentions(&m.body, &m.mentions)))
-}
-
-/// A message's words with its "@Name"s in the accent color (Collab.tsx withMentions).
-fn with_mentions(body: &str, names: &[String]) -> gpui::StyledText {
-    let accent = gpui::HighlightStyle { color: Some(theme::c(theme::ACCENT)), ..Default::default() };
-    gpui::StyledText::new(body.to_string()).with_highlights(editor_core::chat::mention_spans(body, names).into_iter().map(|r| (r, accent)))
+        .child(div().text_size(px(theme::T_BASE)).child(super::chat_text::body(&m.id, &m.body, &m.mentions, sel)))
 }
 
 /// Add Comment… and Ask Agent… for a right-click menu on one piece (a plug-in, a slot, a scene): the Chat's box opens
@@ -244,6 +243,9 @@ pub struct SidePanel {
     versions: Entity<super::versions::VersionsPanel>,
     /// Reviewers' comments coming back (review_back.rs).
     pub(super) back: super::review_back::Back,
+    /// The Chat's selected words (chat_text.rs) and the keys' place while they're selected (Cmd+C copies them).
+    pub(super) chat_sel: super::chat_text::Shared,
+    chat_text_focus: gpui::FocusHandle,
     notes: Entity<super::notes::NotesEditor>,
     _subs: Vec<Subscription>,
 }
@@ -279,7 +281,7 @@ impl SidePanel {
         let notes = cx.new(|cx| super::notes::NotesEditor::new(doc.clone(), cx));
         let tab = if kind == Kind::Comments { Tab::Chat } else { Tab::Undo };
         SidePanel { chat_scroll: gpui::ScrollHandle::new(), chat_seen: Default::default(), chat_limit: std::cell::Cell::new(CHAT_LIMIT), chat_scope: None, chat_behind: Default::default(), versions, notes, doc, kind, tab, field, want_focus: false, line: None, picker: false, more: None, comments_tab: Tab::Chat, history_tab: Tab::Undo,
-            opened_at: super::now_ms(), back: Default::default(), _subs: subs }
+            opened_at: super::now_ms(), back: Default::default(), chat_sel: Default::default(), chat_text_focus: cx.focus_handle(), _subs: subs }
     }
     pub fn kind(&self) -> Kind { self.kind }
     /// The Chat box's words (shots' `chat_box`).
@@ -487,9 +489,28 @@ impl SidePanel {
             slots[at].push(el);
         }
         let tail = slots.pop().unwrap_or_default();
+        let (sel, focus) = (self.chat_sel.clone(), self.chat_text_focus.clone());
+        // What Cmd+C copies: the selected words of the message they're in (its words by id, as drawn).
+        let bodies: std::collections::HashMap<String, String> = msgs.iter().map(|m| (m.id.clone(), m.body.clone())).collect();
+        let (sel_copy, sel_all, sel_esc, sel_off) = (self.chat_sel.clone(), self.chat_sel.clone(), self.chat_sel.clone(), self.chat_sel.clone());
+        let bodies_all = bodies.clone();
         let mut slots: Vec<Option<Vec<gpui::AnyElement>>> = slots.into_iter().map(Some).collect();
         div().flex_1().min_h_0().relative().flex().flex_col().child(div()
             .id("chat")
+            // Words selected in a message keep the keys here: Cmd+C copies them, Cmd+A takes that whole message, Esc
+            // lets go. A press anywhere else in the Chat lets go too.
+            .track_focus(&self.chat_text_focus)
+            .key_context("TextField")
+            .on_action(move |_: &crate::kit::field::Copy, _, cx| {
+                let s = sel_copy.borrow();
+                if let Some(t) = s.as_ref().and_then(|x| bodies.get(&x.msg).and_then(|b| super::chat_text::selected(&s, &x.msg, b))) { super::chat_text::copy(t, cx); }
+            })
+            .on_action(move |_: &crate::kit::field::SelectAll, window, _| {
+                let mut s = sel_all.borrow_mut();
+                if let Some(x) = s.as_mut() { if let Some(b) = bodies_all.get(&x.msg) { x.anchor = 0; x.head = b.len(); window.refresh(); } }
+            })
+            .on_key_down(move |ev, window, _| if ev.keystroke.key == "escape" && sel_esc.borrow_mut().take().is_some() { window.refresh(); })
+            .on_mouse_down(gpui::MouseButton::Left, move |_, window, _| if sel_off.borrow_mut().take().is_some() { window.refresh(); })
             .track_scroll(&self.chat_scroll)
             .flex()
             .flex_col()
@@ -507,7 +528,7 @@ impl SidePanel {
                 // A reviewer's comment has no pin of its own: a click shows its time.
                 let tick = m.tick;
                 let open_words = format!("{}'s comment: click to open it here", m.author);
-                let msg = message(i, &m, &me).when(pinned, |d| crate::info::tip(d, open_words).on_click(move |_, _, cx| doc.update(cx, |_, cx| match tick {
+                let msg = message_sel(i, &m, &me, Some((&sel, &focus))).when(pinned, |d| crate::info::tip(d, open_words).on_click(move |_, _, cx| doc.update(cx, |_, cx| match tick {
                     Some(tick) if editor_core::reviewback::is_review(&thread) => cx.emit(super::DocEvent::Show { tick }),
                     _ => cx.emit(super::DocEvent::OpenPin(thread.clone())),
                 })));
@@ -1023,6 +1044,40 @@ mod tests {
         ));
         assert_eq!(replies, Some(vec!["Done, +2 dB.".to_string(), "sup".to_string()]), "Return answers Claude in its thread");
         assert_eq!(step.as_deref(), Some("Couldn't ask the agent: The agent is still working on this comment."), "and asks the agent, not only the project");
+    }
+
+    /// The Chat's words copy (Leo 2026-12-07, "make it copyable"): selected words go to the clipboard on Cmd+C, Cmd+A
+    /// takes the whole message; a quote of your own words says "You", not your account's id.
+    #[gpui::test]
+    fn selected_chat_words_copy_and_your_quote_says_you(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+        let doc = cx.new(|_| crate::panels::Doc::open(&file, "73014739-cc74-409c-9864-f7447a4093f2").unwrap());
+        let (id, reply) = doc.update(cx, |d, _| {
+            let id = d.edit.ed.add_comment(&serde_json::json!({"k": "song"}), "make this cooking video", &[], None).unwrap();
+            d.edit.ed.user = "agent:claude".into();
+            d.edit.ed.reply(&id, "Hey! Demo Song: 120 BPM", &[]);
+            d.edit.ed.user = "73014739-cc74-409c-9864-f7447a4093f2".into();
+            let r = d.edit.ed.threads().into_iter().find(|t| t.id == id).unwrap().replies[0].id.clone();
+            (id, r)
+        });
+        let quote = doc.read_with(cx, |d, _| chat(&d.song, &d.chat_threads(), &d.user, &d.reads).into_iter().find(|m| m.id == reply).and_then(|m| m.quote));
+        assert_eq!(quote.map(|q| q.0), Some("You".to_string()), "your words quoted say You");
+        cx.update(crate::kit::init);
+        let (view, cx) = cx.add_window_view(|_, cx| SidePanel::new(doc.clone(), Kind::Comments, cx));
+        view.update(cx, |v, cx| v.show("chat", cx));
+        cx.run_until_parked();
+        view.update_in(cx, |v, window, cx| {
+            *v.chat_sel.borrow_mut() = Some(super::super::chat_text::Sel { msg: id.clone(), anchor: 5, head: 10, dragging: false });
+            window.focus(&v.chat_text_focus, cx);
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("cmd-c");
+        assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()), Some("this ".to_string()), "Cmd+C copies the selected words");
+        cx.simulate_keystrokes("cmd-a cmd-c");
+        assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()), Some("make this cooking video".to_string()), "Cmd+A takes the whole message");
+        cx.simulate_keystrokes("escape");
+        assert!(view.read_with(cx, |v, _| v.chat_sel.borrow().is_none()), "Esc lets go");
     }
 
     #[test]
