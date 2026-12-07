@@ -31,6 +31,10 @@ pub struct Now {
     pub take_sel: bool,
     /// Something else Delete takes: a tempo change, automation points or time on a lane.
     pub other_sel: bool,
+    /// A track picked by its header and nothing since (no clip, time or point): Delete takes the track, as in Live.
+    pub track_picked: bool,
+    /// The selected tracks are every track there is: Delete Track waits, a project keeps one (Leo 2026-12-07).
+    pub last_track: bool,
     /// Clips copied here, or files copied in the Finder.
     pub clipboard: bool,
     /// The selected track (the Track menu's).
@@ -144,9 +148,11 @@ pub fn can_run(name: &str, n: &Now) -> bool {
         "Trim to Selection" | "Delete Time" | "Insert Silence" | "Insert Silence on These Tracks" | "Delete and Close Gap" => n.range,
         "Trim Start to Insert Line" | "Trim End to Insert Line" => n.clips > 0 || n.insert,
         "Copy Selection to Main" => n.take_sel,
-        "Delete" => n.take_sel || n.other_sel || sel,
+        // A picked last track still takes the key, which says it stays.
+        "Delete" => n.take_sel || n.other_sel || sel || n.track_picked,
         // The Track menu acts on the selected track.
-        "Rename Track…" | "Solo" | "Move Selected Tracks Up" | "Move Selected Tracks Down" | "Delete Track" => track.is_some(),
+        "Rename Track…" | "Solo" | "Move Selected Tracks Up" | "Move Selected Tracks Down" => track.is_some(),
+        "Delete Track" => track.is_some() && !n.last_track,
         "Mute" => track.is_some(),
         "Solo Safe" | "Make Inactive" => track.is_some_and(|t| !t.vca),
         "Timebase: Bars" | "Timebase: Time" => track.is_some_and(|t| !t.ret && !t.vca),
@@ -206,6 +212,8 @@ mod tests {
             ("Delete and Close Gap", &empty, false), ("Trim to Selection", &busy(), false),
             ("Trim Start to Insert Line", &Now { insert: true, ..Default::default() }, true), ("Trim End to Insert Line", &empty, false),
             ("Delete", &empty, false), ("Delete", &Now { other_sel: true, ..Default::default() }, true), ("Delete", &Now { take_sel: true, ..Default::default() }, true),
+            ("Delete", &Now { track_picked: true, ..Default::default() }, true), ("Delete", &Now { track_picked: true, last_track: true, ..Default::default() }, true),
+            ("Delete Track", &group, true), ("Delete Track", &Now { last_track: true, ..group.clone() }, false),
             ("Copy Selection to Main", &busy(), false), ("Copy Selection to Main", &Now { take_sel: true, ..Default::default() }, true),
             ("Close Gaps", &busy(), false), ("Close Gaps", &Now { picked: 2, ..Default::default() }, true),
             ("Link as Aliases", &Now { picked_midi: 1, ..Default::default() }, false), ("Duplicate as Alias", &Now { picked_midi: 1, ..Default::default() }, true),

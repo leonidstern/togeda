@@ -320,7 +320,7 @@ impl Editor {
         self.set_tempo(sg.bpm, 0.0);
         if (sg.sig.0, sg.sig.1) != (4, 4) { self.set_sig(sg.sig.0 as u32, sg.sig.1 as u32); }
         let mine: Vec<String> = self.song().tracks.iter().map(|t| t.id.clone()).collect();
-        for id in mine { self.delete_track(&id); }
+        for id in mine { self.drop_track(&id); } // the source's tracks come next
         self.commit();
         // Every return in the source's order, also those no track sends to.
         let here = self.song();

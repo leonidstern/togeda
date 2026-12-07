@@ -1113,3 +1113,49 @@ fn tab_commits_a_typed_number_field(cx: &mut TestAppContext) {
     let hb = b.read_with(cx, |f, cx| gpui::Focusable::focus_handle(f, cx));
     assert!(cx.update(|window, _| hb.is_focused(window)), "and moved on to the next field");
 }
+
+/// Leo 2026-12-07 ("delete track just delete key", "make one track always there"): a track picked by its header goes on
+/// Delete, as in Live; clips picked go first and a second Delete doesn't take their track; the last track stays.
+#[gpui::test]
+fn delete_takes_a_picked_track_and_the_last_track_stays(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    t.update(cx, |t, cx| { t.view.x_beats = 0.0; cx.notify(); });
+    cx.run_until_parked();
+    let tracks = |cx: &mut VisualTestContext| doc.read_with(cx, |d, _| d.song.tracks.iter().map(|t| t.id.clone()).collect::<Vec<_>>());
+    let n = tracks(cx).len();
+    assert!(n >= 2);
+    // A clip picked: Delete takes the clip, and Delete again leaves its track.
+    let (cid, cx0, cy0) = t.read_with(cx, |t, _| {
+        let (ox, oy, _, _) = t.area.get();
+        let (row, c) = t.data.project.tracks.iter().enumerate().find_map(|(i, tr)| tr.clips.first().map(|c| (i, c.clone()))).unwrap();
+        let x = ox + t.view.lanes_x() + ((c.start_beats - t.view.x_beats) * t.view.ppb) as f32 + 12.0;
+        (c.id.clone(), x, oy + t.row_top(row) + editor_core::edit::NAME_H / 2.0)
+    });
+    click(cx, cx0, cy0, 1);
+    assert!(t.read_with(cx, |t, _| t.sel.ids().contains(&cid)));
+    cx.simulate_keystrokes("backspace");
+    cx.run_until_parked();
+    assert!(doc.read_with(cx, |d, _| d.song.clips.iter().all(|c| c.id != cid)), "the clip went");
+    cx.simulate_keystrokes("backspace");
+    cx.run_until_parked();
+    assert_eq!(tracks(cx).len(), n, "its track stays");
+    // A header picked: Delete takes the track.
+    let pick = |row: usize, cx: &mut VisualTestContext| {
+        t.update(cx, |t, cx| { let y = t.row_top(row) + 20.0; assert!(t.header_body_down(y, false, false, cx)); t.reorder = None; });
+        cx.run_until_parked();
+    };
+    let first = tracks(cx)[0].clone();
+    pick(0, cx);
+    cx.simulate_keystrokes("backspace");
+    cx.run_until_parked();
+    assert!(!tracks(cx).contains(&first), "the picked track went");
+    assert_eq!(tracks(cx).len(), n - 1);
+    // Down to one: the last track stays, and says why.
+    while tracks(cx).len() > 1 { pick(0, cx); cx.simulate_keystrokes("backspace"); cx.run_until_parked(); }
+    pick(0, cx);
+    cx.simulate_keystrokes("backspace");
+    cx.run_until_parked();
+    assert_eq!(tracks(cx).len(), 1, "a project keeps one track");
+    assert!(t.read_with(cx, |t, _| t.shared.status.lock().unwrap().contains("keeps one track")));
+    assert!(t.read_with(cx, |t, cx| t.menu_disabled(cx).contains(&"Delete Track")), "the menu greys Delete Track");
+}

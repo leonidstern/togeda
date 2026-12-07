@@ -293,6 +293,8 @@ pub(super) struct Timeline {
     pub(super) reorder: Option<timeline_tracks::ReorderDrag>,
     /// The track a plain or Cmd click on a header last picked: where a Shift-click's range starts (Finder, Logic).
     pub(super) track_anchor: Option<String>,
+    /// The last press picked a track by its header (Live): Delete then takes the track. Any other press clears it.
+    pub(super) head_picked: bool,
     /// An insert line pressed on a header (it may be dragged), and where it or a card would drop (timeline_inserts.rs).
     pub(super) ins_drag: Option<timeline_inserts::InsDrag>,
     pub(super) ins_over: Option<timeline_inserts::InsOver>,
@@ -1943,14 +1945,20 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::ShorterSelectedTracks, _, cx| { this.tracks_taller(0.8, true, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { if this.cancel_render() {} else if this.midi_map_escape(cx) {} else if this.cancel_pick(cx) {} else if this.ask.is_some() { this.ask_close(cx) } else if this.strip.is_some() { this.strip_close(cx) } else if this.quant.is_some() { this.quant_close(cx) } else if this.process_shown() { this.process_hide(cx) } else if this.fades.is_some() { this.fades_close(cx) } else if this.pin_open.is_some() { this.close_pin(cx) } else { this.deselect(cx) } cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Delete, _, cx| {
-                // Map mode: the Mapping Browser's selected row. Then selected automation points, then the selected clips.
+                // Map mode: the Mapping Browser's selected row. Then selected automation points, then the selected clips;
+                // with none of those, a track picked by its header (Leo 2026-12-07, "delete track just delete key", Live).
                 if this.midi_map_delete_row(cx) { cx.notify(); return; }
                 if !this.tempo_delete_selected(cx) && !this.clear_take(cx)
                     && this.lane_call(cx, |l, _, d, lc| l.key("delete", lanes::Mods { shift: false, alt: false, cmd: false }, d, lc)) != Some(true)
                     && !this.clear_range(cx)
                 {
-                    this.delete_selected(cx);
+                    if this.sel.ids().is_empty() && this.head_picked {
+                        if let Some(id) = this.doc.as_ref().and_then(|d| d.read(cx).selected_track.clone()) { this.delete_tracks(&id, cx); }
+                    } else {
+                        this.delete_selected(cx);
+                    }
                 }
+                this.head_picked = false;
                 cx.notify();
             }))
             .on_key_up(cx.listener(|this, ev: &gpui::KeyUpEvent, window, cx| {
@@ -2015,6 +2023,7 @@ impl Render for Timeline {
                         MouseButton::Left,
                         cx.listener(|this, ev: &MouseDownEvent, window, cx| {
                             this.tb.edit = None; // a toolbar display being typed closes when the timeline is clicked
+                            this.head_picked = false; // a header's body sets it again below
                             // A press outside a track's or clip's name field keeps the typed name and closes it, as in
                             // the Finder, so the press (and the keys after it: Cmd+Z) go to the timeline, not the field.
                             if let Some(f) = this.head_naming.as_ref().map(|n| n.field.clone()) && !f.read(cx).holds(ev.position) {
