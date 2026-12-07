@@ -707,9 +707,13 @@ impl Shooter {
         }
         if let Some(inner) = step.strip_prefix("timed:") {
             self.frame()?;
+            // Work the press sent off the window's thread (the background executor, which this harness runs on the
+            // same thread) doesn't count, as in `under:`: the first click once counted the missing-audio check's file
+            // hashing, about 90 ms the app does on another thread (first-edit check, Leo 2026-12-07).
+            self.bg_ms = 0.0;
             let t = Instant::now();
             let shot = self.step(inner, out)?;
-            let input = t.elapsed().as_secs_f64() * 1e3;
+            let input = t.elapsed().as_secs_f64() * 1e3 - self.bg_ms;
             let f = self.frame()?;
             let draw: f64 = f[0].1.parse().unwrap_or(0.0);
             self.frame.push(("timed.input", format!("{input:.2}")));
