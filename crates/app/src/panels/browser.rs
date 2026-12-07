@@ -1221,10 +1221,12 @@ impl Render for BrowserPanel {
         let menu = self.menu_layer(cx);
         self.sync_list(&rows);
 
-        // The preview bar shows where something can play: My Library, a selected file of it (a search from
-        // anywhere finds them too), or while a preview plays.
-        let picked_sound = self.selected.as_ref().and_then(|k| rows.iter().find(|r| &r.key == k)).is_some_and(|r| Self::sound_of(&r.what).is_some());
-        let preview = (self.section == Section::Library && self.inside.is_none()) || picked_sound || self.playing.is_some();
+        // The preview bar shows where something can play: My Library, inside a plug-in, a list with sounds in it (a
+        // search from anywhere finds them too), or while a preview plays. It stays for the whole list, so stepping
+        // from a sound to a folder or a header never takes it away and moves the rows (Leo 2026-12-07, "make browser
+        // not jump while surfing").
+        let has_sound = rows.iter().any(|r| Self::sound_of(&r.what).is_some());
+        let preview = (self.section == Section::Library && self.inside.is_none()) || self.inside.is_some() || has_sound || self.playing.is_some();
         let crumb = inside.clone().map(|(p, src)| {
             let mut sel = crate::kit::Select::new("inside-src", src.label()).small().fit().info("Where its sounds come from");
             for x in self.sources(&p, cx) { sel = sel.option(x.label(), x.label()); }
@@ -1274,7 +1276,10 @@ impl Render for BrowserPanel {
         // Devices with none kept yet: one sentence over New Device… (rec 1 of the device onboarding page).
         let devices_hint = (plugin_list && self.filters.kind == Some(pf::Kind::Device) && !rows.iter().any(|r| matches!(r.what, What::Plugin(_))))
             .then(|| div().px(theme::sp(3.)).pb(theme::sp(1.5)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_2)).child(DEVICES_EMPTY));
-        let details = if preview { None } else { self.details(&rows, cx) };
+        // The selected plug-in's details keep their two lines on any list of plug-ins, empty while no plug-in is
+        // picked, so picking one (or a rack, a header) never shortens the list under the pointer.
+        let details_slot = !preview && (plugin_list || rows.iter().any(|r| matches!(r.what, What::Plugin(_))));
+        let details = if details_slot { Some(self.details(&rows, cx).unwrap_or_default()) } else { None };
         // Bitwig's quick source icons, then the Collections as color squares at the row's end (the head line names
         // the open one; right-click or double-click renames it).
         let source = |id: gpui::ElementId, on: bool, words: String| crate::info::tip(div().id(id), words)
@@ -1462,9 +1467,10 @@ impl Render for BrowserPanel {
             })))
             .when(preview, |d| d.child(bar))
             .when_some(details, |d, (name, line)| d.child(crate::kit::line::across()).child(
+                // One line each, ending in "…" when long (design-system rule 7): the foot is always two lines high.
                 div().id("plugin-details").flex_none().px(theme::sp(3.)).py(theme::sp(1.5)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_2))
-                    .child(div().text_color(theme::c(theme::FG)).child(name))
-                    .child(div().child(line))))
+                    .child(div().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_color(theme::c(theme::FG)).child(if name.is_empty() { "\u{a0}".to_string() } else { name }))
+                    .child(div().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().child(if line.is_empty() { "\u{a0}".to_string() } else { line }))))
     }
 }
 
