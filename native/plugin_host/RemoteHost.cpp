@@ -562,6 +562,7 @@ public:
         std::memcpy(b->event_, events_, sizeof(MidiEvent) * size_t(nEvents_));
         b->events = nEvents_;
         nAutos_ = nEvents_ = 0;
+        squeezed_ = false;
         const uint32_t n = ++seq_;
         sentAt_ = std::chrono::steady_clock::now();
         b->in.store(n, std::memory_order_release);
@@ -727,20 +728,27 @@ private:
     // A held event a newer one of the same key replaces: controllers other than pedals, mode messages, bank select
     // (CC 0, 32: its program change follows) and RPN/NRPN (ordered commands: CC 6, 38, 96-101), pressure and pitch
     // bend; -1 for what always stays.
+    static bool ordered(const MidiEvent& m) {
+        const int cc = m.data1;
+        return (m.status & 0xF0) == 0xB0 && (cc == 0 || cc == 32 || cc == 6 || cc == 38 || (cc >= 96 && cc <= 101));
+    }
     static int replaceKey(const MidiEvent& m) {
         const int kind = m.status & 0xF0, cc = m.data1;
-        if (shapesNotes(m)) return -1;
-        if (kind == 0xB0 && (cc == 0 || cc == 32 || cc == 6 || cc == 38 || (cc >= 96 && cc <= 101))) return -1;
+        if (shapesNotes(m) || ordered(m)) return -1;
         if (kind == 0xB0 || kind == 0xA0) return (m.status << 8) | cc;
         if (kind == 0xD0 || kind == 0xE0) return m.status << 8;
         return -1;
     }
+    // Takes a replaceable event's place in a full holding: note offs, pedals, mode messages and ordered commands.
     static bool mustGo(const MidiEvent& m) {
         const int kind = m.status & 0xF0;
-        return kind == 0x80 || (kind == 0x90 && m.data2 == 0) || shapesNotes(m);
+        return kind == 0x80 || (kind == 0x90 && m.data2 == 0) || shapesNotes(m) || ordered(m);
     }
-    // Drops held events a later one of the same key replaces; false when nothing could go.
+    // Drops held events a later one of the same key replaces; false when nothing could go. Once nothing could, nothing
+    // can until the holding is sent (what comes in meanwhile takes a replaceable event's place and replaces nothing),
+    // so it isn't scanned again for every event (squeezed_).
     bool squeeze() {
+        if (squeezed_) return false;
         int out = 0;
         for (int i = 0; i < nEvents_; ++i) {
             const int k = replaceKey(events_[i]);
@@ -751,6 +759,7 @@ private:
         }
         const bool freed = out < nEvents_;
         nEvents_ = out;
+        squeezed_ = !freed;
         return freed;
     }
     // Drops the oldest replaceable event; false when there is none.
@@ -768,6 +777,7 @@ private:
     int nAutos_ = 0;
     MidiEvent events_[kMaxEvents] = {};
     int nEvents_ = 0;
+    bool squeezed_ = false;  // chain thread: a squeeze freed nothing since the holding was last sent
     std::atomic<bool> dead_{false};
 };
 
