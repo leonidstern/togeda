@@ -719,9 +719,11 @@ int main() {
         for (int c = 0; c < 64; ++c) {
             e.render(l, r, 100);
             if (c == 0) continue;  // heard positions are read at each cycle's start; the first is the Play's own
-            e.render(l, r, 0);     // publishes this cycle's start without playing a frame
+            const double t0 = steadyNowMs();
+            e.render(l, r, 0);  // publishes this cycle's start without playing a frame
+            if (steadyNowMs() - t0 > 0.02) continue;  // paused meanwhile: the reading would have moved on
             double f = 0;
-            if (!e.heardAt(steadyNowMs(), f)) continue;
+            if (!e.heardAt(t0, f)) continue;  // at the moment of publishing (within 1 frame), not when read
             ++n;
             const int64_t at = 48000 + (64 + 100 * int64_t(c + 1)) % 128;  // the next frame out
             const double d = std::fabs(f - double(at));

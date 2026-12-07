@@ -214,10 +214,10 @@ int main(int argc, char** argv) {
             return m;
         };
         auto past = [] { return int64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count() - 1); };
-        auto held = [&](int moves, int offAt, int next, bool pedal = false) {
+        auto held = [&](int moves, int offAt, int next, bool pedal = false, int distinct = 0) {
             const MidiEvent on{0, 0x90, 69, 100, 0}, off{offAt, 0x80, 69, 0, 0};
             const MidiEvent down{0, 0xB0, 64, 127, 0}, up{0, 0xB0, 64, 0, 0};
-            if (pedal) synth->midi(&down, 1);
+            synth->midi(pedal ? &down : &up, 1);  // no pedal left down by the case before
             synth->midi(&on, 1);
             const bool played = peak(128, 0) > 0;
             { std::ofstream f(pause); }
@@ -231,6 +231,11 @@ int main(int argc, char** argv) {
                 synth->midi(cc, 3);
                 peak(128, past());
             }
+            // Pressure on 1,100 different keys of other channels: nothing replaces anything, the holding is full.
+            for (int b = 0; b < distinct; ++b) {
+                const MidiEvent at{0, uint8_t(0xA1 + b / 128 % 15), uint8_t(b % 128), 64, 0};
+                synth->midi(&at, 1);
+            }
             if (!pedal) synth->midi(&off, 1);
             peak(128, past());  // still late: silence, the off waits
             fs::remove(pause);
@@ -242,6 +247,7 @@ int main(int argc, char** argv) {
         expect(synth && held(0, 100, 64), "a note off held behind a late block ends the note in a shorter next block");
         expect(synth && held(400, 0, 128), "and after 1,200 controller moves held with it");
         expect(synth && held(400, 0, 128, true), "and a sustain pedal's up and down held with them both still count");
+        expect(synth && held(0, 0, 128, false, 1100), "and with the holding full of controllers nothing replaces, the note off still goes");
     }
 
     setenv("DAW_BRIDGE_TEST_CRASH", "5", 1);  // read by the next helper started

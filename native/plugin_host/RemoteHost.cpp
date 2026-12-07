@@ -515,9 +515,10 @@ public:
     // Events held from blocks that never went are already late: they play at frame 0 of the block they go with,
     // ahead of its own (still in order). When the holding fills up, controller moves give way to note ons and offs:
     // a held controller with a newer value for the same controller is dropped.
+    // Still full, a note off, pedal or mode message makes the oldest replaceable controller give way.
     void midi(const MidiEvent* e, int n) override {
         for (int i = 0; i < n; ++i) {
-            if (nEvents_ == kMaxEvents && !squeeze()) return;
+            if (nEvents_ == kMaxEvents && !squeeze() && !(mustGo(e[i]) && evictOne())) return;
             events_[nEvents_++] = e[i];
         }
     }
@@ -718,27 +719,43 @@ private:
     uint32_t late_ = 0;    // chain thread: a block sent but given up on, its answer not taken yet
     std::chrono::steady_clock::time_point sentAt_{};  // chain thread: when the last block went
     // Chain thread: what goes with the next block sent (copied into the shared block then).
-    // Drops held controller events (CC other than pedals and mode messages, pressure, pitch bend) that a later one of
-    // the same kind replaces; false when nothing could go.
+    // A held event a newer one of the same key replaces: controllers other than pedals, mode messages and RPN/NRPN
+    // (ordered commands: CC 6, 38, 96-101), pressure and pitch bend; -1 for what always stays.
+    static int replaceKey(const MidiEvent& m) {
+        const int kind = m.status & 0xF0, cc = m.data1;
+        if (shapesNotes(m)) return -1;
+        if (kind == 0xB0 && (cc == 6 || cc == 38 || (cc >= 96 && cc <= 101))) return -1;
+        if (kind == 0xB0 || kind == 0xA0) return (m.status << 8) | cc;
+        if (kind == 0xD0 || kind == 0xE0) return m.status << 8;
+        return -1;
+    }
+    static bool mustGo(const MidiEvent& m) {
+        const int kind = m.status & 0xF0;
+        return kind == 0x80 || (kind == 0x90 && m.data2 == 0) || shapesNotes(m);
+    }
+    // Drops held events a later one of the same key replaces; false when nothing could go.
     bool squeeze() {
-        auto key = [](const MidiEvent& m) {
-            const int kind = m.status & 0xF0;
-            if (shapesNotes(m)) return -1;  // each one stays
-            if (kind == 0xB0 || kind == 0xA0) return (m.status << 8) | m.data1;
-            if (kind == 0xD0 || kind == 0xE0) return m.status << 8;
-            return -1;
-        };
         int out = 0;
         for (int i = 0; i < nEvents_; ++i) {
-            const int k = key(events_[i]);
+            const int k = replaceKey(events_[i]);
             bool replaced = false;
             if (k >= 0)
-                for (int j = i + 1; j < nEvents_ && !replaced; ++j) replaced = key(events_[j]) == k;
+                for (int j = i + 1; j < nEvents_ && !replaced; ++j) replaced = replaceKey(events_[j]) == k;
             if (!replaced) events_[out++] = events_[i];
         }
         const bool freed = out < nEvents_;
         nEvents_ = out;
         return freed;
+    }
+    // Drops the oldest replaceable event; false when there is none.
+    bool evictOne() {
+        for (int i = 0; i < nEvents_; ++i)
+            if (replaceKey(events_[i]) >= 0) {
+                std::copy(events_ + i + 1, events_ + nEvents_, events_ + i);
+                --nEvents_;
+                return true;
+            }
+        return false;
     }
 
     ShmBlock::Auto autos_[ShmBlock::kAutos] = {};
