@@ -158,6 +158,10 @@ follow, add one line here in the same PR.
   only where the point itself is checked.
 - The monkey covers everything (Leo 2026-12-04, "cover everything"): every command, control and menu row is touched by
   the default round or listed in EXCLUDED with a reason; coverage.txt says what isn't.
+- Bench gaps (Leo 2026-12-07, "do recs" on the parts with no bench: 1 browser with 2,000 plug-ins, 2 Chat with 1,000
+  messages, 3 AAF/DAWproject in and out, 4 the agents' history walk, 5 `togeda loop`/`similar`/fingerprints, 6
+  native-edit-bench in the nightly): not benched on purpose, plug-in scans, hardware inserts, audio I/O, the online
+  services and the listen page (they hang on this Mac's plug-ins and devices or the network) (docs/dev/nightly.md).
 - Performance numbers live in local-tests' `perf.json` (nightly and `--perf`,
   `web/test-results/<date>/`, compared night to night in `perf.txt`); a perf
   PR quotes its before and after from it (Leo 2026-10-29).

@@ -3,7 +3,9 @@
 // project (100 tracks x 50 clips, `mkproject --big`): opening the file (cold and median), one edit as the window does
 // it (write, read again, timeline, save), one tempo change, and the window offscreen (`shots`): open, one frame's cost
 // and a whole frame drawn to pixels; a long history (2,000 edits: save, open, file size); and on `mkproject --views`
-// (32 MIDI tracks x 16 full scenes, a clip of 20,000 notes) Session View's and the piano roll's frames. No screen needed; the windowed zoom swing (`gpui-timeline --bench`) needs one and
+// (32 MIDI tracks x 16 full scenes, a clip of 20,000 notes) Session View's and the piano roll's frames; the browser with
+// 2,000 plug-ins and the Chat with 1,000 messages (`mkproject --chat`); turning on an agent feature on that long history
+// (100 agent runs: the walk for them and what of them is left). No screen needed; the windowed zoom swing (`gpui-timeline --bench`) needs one and
 // stays a by-hand bench.
 //
 //   PERF_JSON=<file> node web/scripts/perf-native.mjs       (BIG=100x50 for another size)
@@ -34,7 +36,8 @@ try {
   const open = pairs(run(join(BIN, "bench"), [file, "5"]), "rust:");
   const edit = pairs(run(join(BIN, "bench"), ["--edit", file, "30"]), "edit:");
   const tempo = pairs(run(join(BIN, "bench"), ["--tempo", file, "30"]), "tempo:");
-  const hist = pairs(run(join(BIN, "bench"), ["--history", file, process.env.HISTORY ?? "2000"]), "history:");
+  const histOut = run(join(BIN, "bench"), ["--history", file, process.env.HISTORY ?? "2000"]);
+  const hist = pairs(histOut, "history:");
   // Offscreen: open, a frame's work (views that didn't change are replayed), then 20 whole frames to pixels.
   const shot = run(join(BIN, "shots"), [file, "--size", "1440x900", "--out", join(tmp, "shots"), "frame", "do:SelectAll", "frame", "--bench", "20"]);
   const frames = shot.split("\n").filter((l) => l.startsWith("frame.ms=")).map((l) => pairs(l, "frame.ms="));
@@ -44,6 +47,12 @@ try {
   const views = run(join(BIN, "mkproject"), [tmp, "--views"]).trim().split("\n").pop();
   const vshot = run(join(BIN, "shots"), [views, "--size", "1440x900", "--out", join(tmp, "vshots"), "frame", "key:tab", "frame", "frame", "key:tab", "click:@clip:Roll", "frame", "frame"]);
   const vframes = vshot.split("\n").filter((l) => l.startsWith("frame.ms=")).map((l) => pairs(l, "frame.ms="));
+  // The browser with a big studio's plug-ins (2,000, `plugins:` step) and the Chat with 1,000 messages (`mkproject
+  // --chat`): the frame that shows each and the one after.
+  const chat = run(join(BIN, "mkproject"), [tmp, "--chat", "1000"]).trim().split("\n").pop();
+  const pshot = run(join(BIN, "shots"), [chat, "--size", "1440x900", "--out", join(tmp, "pshots"), "frame", "plugins:2000", "frame", "frame", "do:ShowComments", "frame", "frame"]);
+  const pframes = pshot.split("\n").filter((l) => l.startsWith("frame.ms=")).map((l) => pairs(l, "frame.ms="));
+  const agents = pairs(histOut, "agents:");
 
   // Noise floors from two nightly runs of the same commit on the busy Mac Studio (2026-12-03): open median moved 2.8 ms,
   // the first frame's work 1 ms. A change under its floor is never flagged.
@@ -69,6 +78,12 @@ try {
     "Session View frame": metric(vframes[2]?.ms, "ms", "lower", 2),
     "piano roll first frame (20,000 notes)": metric(vframes[3]?.ms, "ms", "lower", 5),
     "piano roll frame (20,000 notes)": metric(vframes[4]?.ms, "ms", "lower", 2),
+    "browser first frame (2,000 plug-ins)": metric(pframes[1]?.ms, "ms", "lower", 5),
+    "browser frame (2,000 plug-ins)": metric(pframes[2]?.ms, "ms", "lower", 2),
+    "Chat first frame (1,000 messages)": metric(pframes[3]?.ms, "ms", "lower", 5),
+    "Chat frame (1,000 messages)": metric(pframes[4]?.ms, "ms", "lower", 2),
+    "agents read (100 runs)": metric(agents.read_ms, "ms", "lower", 1),
+    "agents what's left (100 runs)": metric(agents.left_ms, "ms", "lower", 15),
   };
   for (const [k, m] of Object.entries(metrics)) console.log(`${k}: ${m.v} ${m.unit}`);
   if (Object.values(metrics).some((m) => m.v === null)) { console.error("FAIL: a native bench gave no number"); process.exitCode = 1; }

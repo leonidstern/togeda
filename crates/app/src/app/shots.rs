@@ -804,6 +804,12 @@ impl Shooter {
                 self.cx.run_until_parked();
             }
             "settle" => self.settle(v.parse()?),
+            // `plugins:2000`: a made-up Mac with that many plug-ins in the browser's Plug-ins section (makers, kinds,
+            // AU and VST3 twins), for the browser's frame bench (perf-native.mjs); a real scan never runs in shots.
+            "plugins" => { let n: usize = v.parse()?; self.with_browser(|b, cx| {
+                b.library().update(cx, |l, cx| { l.plugins = made_up_plugins(n); l.app = true; cx.notify(); });
+                b.set_section(crate::panels::browser::Section::Plugins, cx);
+            })? }
             // `reopen:project`, the project as the next launch opens it: the view kept now, the timeline's own marks gone, the kept view read.
             "reopen" => self.with_timeline(|t, cx| {
                 t.keep_view_now(cx);
@@ -1300,6 +1306,26 @@ fn song_diff(was: &[String], now: &[String]) -> String {
         }
     }
     if out.is_empty() { String::new() } else { format!("; song: {}", out.join(" | ")) }
+}
+
+/// `n` plug-ins as a big studio's scan lists them: 60 makers, effects and instruments by tag, every fourth an AU with a
+/// VST3 twin (one row in the list, both in Format's counts).
+fn made_up_plugins(n: usize) -> Vec<applink::msg::PluginDesc> {
+    const KINDS: [(&str, &str); 8] = [("Effect", "Fx|EQ"), ("Effect", "Fx|Dynamics"), ("Effect", "Fx|Reverb"), ("Effect", "Fx|Delay"),
+        ("Effect", "Fx|Distortion"), ("Effect", "Fx|Modulation"), ("Instrument", "Instrument|Synth"), ("Instrument", "Instrument|Sampler")];
+    let mut out = Vec::with_capacity(n);
+    let mut i = 0;
+    while out.len() < n {
+        let (category, tags) = KINDS[i % KINDS.len()];
+        let name = format!("Plug-in {} {}", i + 1, ["Pro", "Studio", "Vintage", "Space", "Mono", "Multi"][i % 6]);
+        let vendor = format!("Maker {}", i % 60 + 1);
+        let desc = |format: &str| applink::msg::PluginDesc { id: format!("{}:{i}", format.to_lowercase()), format: format.into(), name: name.clone(),
+            vendor: vendor.clone(), version: "1".into(), category: category.into(), tags: Some(tags.into()) };
+        out.push(desc("VST3"));
+        if i % 4 == 0 && out.len() < n { out.push(desc("AU")); }
+        i += 1;
+    }
+    out
 }
 
 #[cfg(test)]
