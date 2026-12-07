@@ -523,7 +523,7 @@ public:
     // Still full, a note off, pedal or mode message makes the oldest replaceable controller give way.
     void midi(const MidiEvent* e, int n) override {
         for (int i = 0; i < n; ++i) {
-            if (nEvents_ == kMaxEvents && !squeeze() && !(mustGo(e[i]) && evictOne())) return;
+            if (nEvents_ == kMaxEvents && !squeeze() && !(mustGo(e[i]) && evictOne())) continue;  // this one drops, the rest still try
             events_[nEvents_++] = e[i];
         }
     }

@@ -280,7 +280,10 @@ int main(int argc, char** argv) {
                 const MidiEvent at{0, uint8_t(0xA1 + b / 128 % 15), uint8_t(b % 128), 64, 0};
                 synth->midi(&at, 1);
             }
-            if (!pedal) synth->midi(&off, 1);
+            if (distinct) {  // a controller first in the same batch as the off: the off still comes
+                const MidiEvent both[2] = {{0, 0xAF, 1, 64, 0}, off};
+                synth->midi(both, 2);
+            } else if (!pedal) synth->midi(&off, 1);
             peak(128, past());  // still late: silence, the off waits
             fs::remove(pause);
             peak(next, 0);
