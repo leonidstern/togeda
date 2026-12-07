@@ -586,8 +586,9 @@ With the Togeda window open, its bar says **New version is ready**, and
 
 - The **Plug-ins** icon in the browser lists every plug-in the app found.
   Drag one onto a track, or into Track View.
-- **Plug-in Window** on a plug-in card opens its own window on your desktop.
-  Click it again to close the window.
+- **Plug-in Window** (the wrench at the left of a plug-in card's head) opens
+  its own window on your desktop and lights while it's open. Click it again to
+  close the window.
 - After installing new plug-ins, right-click the **Plug-ins** icon in the browser and
   choose **Rescan Plug-ins**, or choose **Audio › Rescan Plug-ins**.
 

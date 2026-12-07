@@ -315,24 +315,18 @@ to right. The track's header lists the same plug-ins by name. See
 - Drag plug-ins in from the browser's **Plug-ins** section, or use **+ Add
   Plug-in** at the end. The **+** in each gap between cards adds one right
   there. Drag a card to reorder.
-- **The inserts list** on the left names every plug-in in play order, with
-  Pro Tools' letters, its power button, its delay and its output level. Click
-  a row to select its card and bring it into view; drag a row to reorder.
-  With several rows selected, the power button on one turns them all.
-- **The track strip** beside it shows In and Out, the sends and the volume
-  and pan. Drag a value up or down, or double-click it to type.
-- **Strip** and **Inserts** on the right of the Detail View's bar show or hide
-  those two columns.
 - Click a card to select it, **Shift**-click to add more. **Delete** removes
   them.
 - The power button turns a plug-in off: the whole card greys and says
   **Off**. The swap button replaces it with another plug-in in the same place.
 - **A|B** in a card's head compares two settings: B is a copy you can change,
   and a click goes back to A. A rack has the same **A|B**.
-- The head also opens the card's **Look** and the plug-in's own window. On a
-  narrow card they're in the **···** menu (**Plug-in Window**).
-- While playing, each card shows its CPU in a line at its foot, and the
-  inserts list shows the track's total delay. A card that says **Asleep:
+- The wrench by the arrow at the left of every card's head is **Plug-in
+  Window**, as in Live: it shows the plug-in's own window, lights blue while
+  the window is open, and a second click hides it.
+- The head also opens the card's **Look**. On a narrow card it's in the
+  **···** menu.
+- While playing, each card shows its CPU in a line at its foot. A card that says **Asleep:
   silent** is resting on silence. See [Audio settings](#audio-settings).
 - Click the arrow by a plug-in's name, or double-click its title bar, to
   **fold** it to a narrow strip with its name and preset written up the side,
@@ -646,10 +640,11 @@ Your choice is saved in the project, so everyone sees the same card.
 **Meters that move with the music.** While a plug-in runs in your Togeda app and
 its card is on screen:
 
-- A thin bar between the cards shows the level there: before the first
-  plug-in what goes into it, between two what comes out of one and into the
-  next, and after the last what comes out of the chain. An instrument has no
-  bar before it, since notes go in.
+- A thin bar under the **+** between the cards shows the level there: before
+  the first plug-in what goes into it, between two what comes out of one and
+  into the next, and after the last what comes out of the chain. It stays as
+  an empty well while nothing plays. An instrument has no bar before it, since
+  notes go in.
 - A dot on a compressor's or gate's curve shows where the signal sits now. On
   a gate the dot turns green while the gate is open; the line marks its
   threshold.

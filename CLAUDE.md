@@ -323,6 +323,11 @@ follow, add one line here in the same PR.
   (one head row, foot only while playing), inserts list + track strip fixed left (devices_chain.rs), "+" in each gap,
   power glyph + whole card grey when off, A|B on every card and rack, views and Strip/Inserts in the Detail bar, rack
   toggles in its head (no view columns); no meter numbers.
+  Leo 2026-12-07 ("no empty space bottom and top, also where is open plugin window icon"): the strip, inserts list and
+  cards run from the Detail bar to the info bar, and every card's head keeps Live's Show/Hide
+  Plug-In Window (a wrench right of the fold arrow, lit while open, never moved to ···). The inserts list and the strip are
+  gone (Leo 2026-12-07, "also remove inserts", "and in/out panel"): Track View is the cards alone, edge to edge, and
+  the Detail bar has only the views (In, Out, sends, volume and pan stay on the track header and in Session View).
 - Inputs audit (Leo 2026-12-05, do recs on the inputs audit, 10a–19a): an open value field covers the whole value at
   its box's size, words centered as shown (kit TextField `center`, toolbar `open_at`); fields typed in place have one
   solid fill-3 and no veil while typed in; a header volume/pan box picks on a single click (↑/↓ step, Esc); a section
@@ -1734,7 +1739,11 @@ follow, add one line here in the same PR.
 - Plug-in meters stand in the chain between the cards, not inside them (Leo 2026-12-04, "meters should be before and
   after plugin not inside"): one bar before the first plug-in (its input), one between two (the second's input = the
   first's output), one after the last (its output); none before an instrument or around a kit or MIDI device
-  (`chain_meter`, `metered`).
+  (`chain_meter`, `metered`). Since Leo 2026-12-07 ("width similar for + and between plugins and meters (show meters
+  maybe as well"): a gap between cards is one "+" column wide (`chain::GAP_W`), the "+" on top and the meter under it,
+  shown as an empty well while stopped; Track View is one panel with no page in it ("without white holes"); the
+  cards read as one rack ("still not feels cohesive"): a gap is the cards' grey with their head band running through it,
+  the "+" in the band, the meter under it as the seam (`chain::gap_col`).
 - A card's head gives the name its room first (Leo 2026-12-04, "Ech…" and "No pre…" on 3-unit cards): the name and the
   preset line under it are measured, "Off" always shows, and Swap, then Search, then A|B, then "approx." go to the ···
   menu when they would cut either (`head_extras`); only a head with nothing left to move ends its preset in "…".

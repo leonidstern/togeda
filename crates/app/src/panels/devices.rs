@@ -318,8 +318,7 @@ pub struct DevicePanel {
     pub(super) auto_cards: std::collections::HashSet<String>,
     /// What this person turns on Auto cards (prefs `cardUse`): plug-in key → parameter id → turns.
     pub(super) used: std::collections::BTreeMap<String, std::collections::BTreeMap<String, u32>>,
-    /// Track View's Inserts list and the track's strip beside the cards (picks 2 and 4b, Leo 2026-12-05): shown or not
-    /// (prefs `trackInserts`, `trackStrip`; the bar's switches), the strip's number fields, and where each card was drawn.
+    /// What a frame of Track View counted (scripts).
     pub(super) chain: chain::ChainUi,
     pub(super) _subs: Vec<Subscription>,
 }
@@ -390,11 +389,11 @@ impl DevicePanel {
     /// The app's connection, looked at a few times a second for the cards' status lines.
     pub fn with_live(mut self, live: crate::panels::audio::LiveOf, cx: &mut Context<Self>) -> Self {
         cx.spawn(async move |this, cx| {
-            let mut seen = (false, 0);
+            let mut seen = (false, 0, 0);
             loop {
                 cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
                 let alive = this.update(cx, |p, cx| {
-                    let now = p.live.as_ref().and_then(|f| f(cx)).map_or((false, 0), |l| (true, l.chains.lock().unwrap().ticks + l.plug_params.lock().unwrap().ticks));
+                    let now = p.live.as_ref().and_then(|f| f(cx)).map_or((false, 0, 0), |l| (true, l.chains.lock().unwrap().ticks + l.plug_params.lock().unwrap().ticks, l.windows.lock().unwrap().open_len()));
                     if now != seen { seen = now; cx.notify(); }
                 });
                 if alive.is_err() { break; }
@@ -648,6 +647,11 @@ impl DevicePanel {
         cx.notify();
     }
 
+    /// The slot's own window is open (as the app last said): its card's window button is lit, as Live's.
+    pub(super) fn window_open(&self, track: &str, key: &str, cx: &gpui::App) -> bool {
+        if self.shown.is_some() { return false; }
+        self.live.as_ref().and_then(|f| f(cx)).is_some_and(|l| l.windows.lock().unwrap().is_open(track, key))
+    }
     fn open_window(&self, track: &str, key: &str, cx: &gpui::App) {
         if let Some(live) = self.live.as_ref().and_then(|f| f(cx)) {
             live.toggle_editor(track, key);
@@ -1195,14 +1199,7 @@ impl DevicePanel {
     /// selects it (Shift adds).
     fn unit_shell(&self, unit: &str, el: gpui::AnyElement, cx: &mut Context<Self>) -> gpui::AnyElement {
         let (u1, u2, u3, u4) = (unit.to_string(), unit.to_string(), unit.to_string(), unit.to_string());
-        // Where it was drawn, so its row in the inserts list can bring it into view.
-        let (xs, u5) = (self.chain.unit_x.clone(), unit.to_string());
-        let mark = gpui::canvas(move |b, _, _| {
-            let mut m = xs.borrow_mut();
-            m.insert(u5.clone(), f32::from(b.origin.x));
-            m.insert(format!("{u5}#w"), f32::from(b.size.width));
-        }, |_, _, _, _| ()).absolute().size_full();
-        div().id(SharedString::from(format!("fx-{unit}"))).relative().flex().flex_none().h_full().child(mark)
+        div().id(SharedString::from(format!("fx-{unit}"))).relative().flex().flex_none().h_full()
             .drag_over::<FxDrag>(|s, _, _, _| s.border_l_1().border_color(theme::c(theme::ACCENT)))
             .drag_over::<PluginDrag>(|s, _, _, _| s.border_l_1().border_color(theme::c(theme::ACCENT)))
             .on_drop(cx.listener(move |p, d: &FxDrag, w, cx| p.dropped(d, Some(u1.clone()), w.modifiers().alt, cx)))
@@ -1447,11 +1444,12 @@ impl Render for DevicePanel {
             .on_mouse_up_out(MouseButton::Left, cx.listener(|p, _: &gpui::MouseUpEvent, _, cx| { p.knob_end(cx); p.kit_end(cx); p.macro_drag_end(cx); p.look_up(cx) }))
             .flex()
             .items_stretch()
-            .gap(theme::sp(2.))
             .h_full()
             .w_full()
-            .p(theme::sp(2.))
-            .bg(theme::c(theme::PAGE))
+            // One panel edge to edge, as Session View (Leo 2026-12-07, "no empty space bottom and top", then "without
+            // white holes"): the chain runs from the Detail bar to the info bar and from edge to edge; the panel's grey
+            // shows between the cards, never the page.
+            .bg(theme::c(theme::FILL_2))
             .text_color(theme::c(theme::FG));
         let Some(t) = track else {
             return base.child(note("Select a track to see its plug-ins.")).into_any_element();
@@ -1505,14 +1503,14 @@ impl Render for DevicePanel {
             if review {
                 let any = match c { Card::Slot { key, .. } => changed(key), Card::Rack { inner, .. } => inner.iter().any(|(k, _, _)| changed(k)) };
                 // A hidden card still sits between its neighbours: the one before keeps its own output meter.
-                if !any { hidden += 1; if let Some(m) = self.meter_flush(&t, &mut out_after, cx) { row.push(m); } continue; }
+                if !any { hidden += 1; if let Some(m) = self.meter_flush(&t, &mut out_after, cx) { row.push(Self::plain_gap(Some(m))); } continue; }
             }
             let slot = match c { Card::Slot { key, .. } => t.fx.iter().find(|s| &s.key == key).cloned(), Card::Rack { .. } => None };
             if matches!(c, Card::Slot { .. }) && slot.is_none() { continue; }
             // Pick 15: a "+" in each gap, over the meter there.
             let m = self.meter_before(&t, slot.as_ref(), &mut out_after, cx);
             let at = first_index(&t, &c.unit()).unwrap_or(t.fx.len());
-            if review { row.extend(m); } else { let n = c.name().to_string(); row.push(self.gap(at, Some(&n), m, cx)); }
+            if review { if !row.is_empty() || m.is_some() { row.push(Self::plain_gap(m)); } } else { let n = c.name().to_string(); row.push(self.gap(at, Some(&n), m, cx)); }
             let el = match &slot {
                 Some(s) => self.slot_unit(&t, s, window, cx),
                 None => self.rack_unit(&t, c, window, cx),
@@ -1520,12 +1518,12 @@ impl Render for DevicePanel {
             row.push(el);
             // A Change with Claude chat beside its device: the device's output meter stands before the chat, not after it.
             if let Card::Slot { key, .. } = c { if let Some(b) = self.blank_card(&t.id, Some(key), false, window, cx) {
-                if let Some(m) = self.meter_flush(&t, &mut out_after, cx) { row.push(m); }
+                row.push(Self::plain_gap(self.meter_flush(&t, &mut out_after, cx)));
                 row.push(b);
             } }
         }
         let m = self.meter_flush(&t, &mut out_after, cx);
-        if review || row.is_empty() { row.extend(m); } else { row.push(self.gap(t.fx.len(), None, m, cx)); }
+        if review || row.is_empty() { if m.is_some() { row.push(Self::plain_gap(m)); } } else { row.push(self.gap(t.fx.len(), None, m, cx)); }
         if let Some(b) = self.blank_card(&t.id, None, tail, window, cx) { row.push(b); }
         if review && hidden > 0 && !row.is_empty() {
             let words = format!("{hidden} more Claude didn't change");
@@ -1542,7 +1540,7 @@ impl Render for DevicePanel {
             .aria_label(if midi { "Add Plug-in or Instrument" } else { "Add Plug-in" })
             // Lighter panels P-b (Leo 2026-12-03): "+ Add Plug-in" as words at the top, no dashed card; the whole column
             // still takes the click and a drop (its edge lights while something is over it).
-            .flex().flex_col().flex_none().items_start().w(px(ADD_W))
+            .flex().flex_col().flex_none().items_start().w(px(ADD_W)).pl(theme::sp(1.))
             .rounded(px(theme::R2)).border_1().border_color(crate::kit::line::clear())
             .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
             .hover(|s| s.text_color(theme::c(theme::FG)))
@@ -1556,7 +1554,8 @@ impl Render for DevicePanel {
         });
         // Lighter panels P-b (Leo 2026-12-03): the devices 4 px apart on the page, no black group round and between them
         // (was edge to edge with 1 px of the line between). The group's 1 px edge stays, clear, so the first card holds.
-        let group = (!row.is_empty()).then(|| div().flex().flex_none().items_stretch().gap(theme::sp(1.))
+        // The "+" columns are the gaps (Leo 2026-12-07): cards stand one column apart, stitched by the "+" and the meter.
+        let group = (!row.is_empty()).then(|| div().flex().flex_none().items_stretch()
             .border_1().border_color(crate::kit::line::clear()).children(row));
         let banner = group.is_some().then(|| self.chain_note(cx)).flatten().map(|n| crate::info::tip(div().id("fx-chain-note"), n.clone())
             .self_start().flex().flex_col().flex_none().gap(theme::sp(1.)).w(px(ADD_W)).p(theme::sp(1.5)).rounded(px(theme::R2))
@@ -1575,15 +1574,12 @@ impl Render for DevicePanel {
             self.fit_drawn = true;
             cx.on_next_frame(window, |_, _, cx| cx.notify());
         } else { self.fit_pending = false; }
-        // Picks 2 and 4b: the strip and the inserts list stay put left of the cards, which scroll.
-        let strip = self.chain.show_strip.then(|| self.strip_column(&t, window, cx));
-        let inserts = self.chain.show_inserts.then(|| self.inserts_column(&t, cx));
-        let chain = div().id("devices-chain").flex().flex_1().min_w_0().h_full().items_stretch().gap(theme::sp(2.))
+        let chain = div().id("devices-chain").flex().flex_1().min_w_0().h_full().items_stretch()
             .overflow_x_scroll().track_scroll(&self.scroll).child(crate::targets::scroll_area())
             .when(fitting, |d| d.opacity(0.)) // ds-ok: drawn unseen once to be measured (fit on open)
             .children(banner).children(group)
             .child(match picker { Some(p) => p, None => add.into_any_element() });
-        base.children(strip).children(inserts).child(chain)
+        base.child(chain)
             .children(menu)
             .children(self.preset_overlay(&t, window, cx))
             .children(self.surf_overlay(cx))
