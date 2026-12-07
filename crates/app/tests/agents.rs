@@ -355,3 +355,25 @@ fn a_track_made_and_deleted_in_one_ask_is_not_left() {
     assert_eq!(what_is_left(&window.ed.doc, &es), vec![false, false]);
 }
 
+#[test]
+fn a_run_ends_with_term_even_when_togeda_ignores_it() {
+    use std::sync::atomic::AtomicBool;
+    use std::time::{Duration, Instant};
+    let _turn = RUNS.lock().unwrap_or_else(|e| e.into_inner());
+    // As in the app: TERM ignored in this process, which a child keeps through exec unless the run gives it back.
+    let before = unsafe { libc::signal(libc::SIGTERM, libc::SIG_IGN) };
+    let tmp = tempfile::tempdir().unwrap();
+    let pid_file = tmp.path().join("pid");
+    let mut cmd = std::process::Command::new("/bin/sh");
+    cmd.args(["-c", &format!("echo $$ > '{}'; exec sleep 60", pid_file.display())]);
+    let run = std::thread::spawn(move || agents::run_command(cmd, &AtomicBool::new(false), Duration::from_secs(60)));
+    let t = Instant::now();
+    while std::fs::read_to_string(&pid_file).map_or(true, |s| s.trim().is_empty()) { assert!(t.elapsed() < Duration::from_secs(10), "the run never started"); std::thread::sleep(Duration::from_millis(20)); }
+    std::thread::sleep(Duration::from_millis(100));
+    let pid: i32 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
+    unsafe { libc::kill(pid, libc::SIGTERM); }
+    let t = Instant::now();
+    while running(pid) { assert!(t.elapsed() < Duration::from_secs(2), "TERM didn't end the run: it kept the app's ignored TERM"); std::thread::sleep(Duration::from_millis(20)); }
+    run.join().unwrap();
+    unsafe { libc::signal(libc::SIGTERM, before); }
+}

@@ -255,6 +255,14 @@ pub fn running() -> usize { RUNNING.lock().unwrap_or_else(|e| e.into_inner()).le
 pub fn run_command(mut cmd: std::process::Command, cancel: &std::sync::atomic::AtomicBool, limit: Duration) -> Ended {
     use std::os::unix::process::CommandExt;
     cmd.process_group(0).env("TOGEDA_SERVE_OWNER", std::process::id().to_string());
+    // The app ignores some signals (an ignored signal stays ignored through exec): the run gets them back, so a stop
+    // or Quit ends Claude Code and its `togeda` commands with TERM, as a terminal would, not only with the KILL after.
+    unsafe {
+        cmd.pre_exec(|| {
+            for s in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP, libc::SIGPIPE] { libc::signal(s, libc::SIG_DFL); }
+            Ok(())
+        });
+    }
     let Ok(mut child) = cmd.spawn() else { return Ended { code: Some(127), ..Default::default() } };
     let pgid = child.id() as i32;
     RUNNING.lock().unwrap_or_else(|e| e.into_inner()).push(pgid);
