@@ -790,11 +790,18 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
     let (top, bottom) = (RULER + 4.0, h - 4.0);
     // The near-black well with the waveform in the track's color as its ink (roll pick 3, the cards' well).
     quad(window, 0.0, RULER, w, h - RULER, theme::c(theme::WELL));
+    // The selected time on this clip as the arrangement draws it (Leo 2026-12-07, "maybe same selection?"): solid
+    // light blue under the waveform, the beat lines dark through it, its ends a 1 px accent line (drawn last, below).
+    let sel = f.range.map(|(a, b)| (a.clamp(0.0, w), b.clamp(0.0, w))).filter(|(a, b)| b > a);
+    if let Some((a, b)) = sel { quad(window, a, RULER, b - a, h - RULER, theme::c(theme::SEL_TIME)); }
     // Beat lines, once they are at least a few px apart.
     if g.ppb() >= 12.0 {
         let mut beat = g.b0.ceil();
         while g.x_of_beat(beat) < w {
-            quad(window, g.x_of_beat(beat), RULER, 1.0, h - RULER, crate::kit::line::Grid::Well.color());
+            let x = g.x_of_beat(beat);
+            let inside = sel.is_some_and(|(a, b)| x > a + 1.0 && x < b);
+            let c = if inside { gpui::Hsla { a: 0.14, ..theme::c(theme::PAGE) } } else { crate::kit::line::Grid::Well.color() };
+            quad(window, x, RULER, 1.0, h - RULER, c);
             beat += 1.0;
         }
     }
@@ -903,14 +910,10 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
     let ly = (gy - 18.0).clamp(top + 2.0, bottom - 16.0);
     quad(window, 8.0, ly, 6.0 * label.chars().count() as f32 + 10.0, 15.0, gpui::Hsla { a: 0.85, ..theme::c(theme::PAGE) });
     toggle::text(window, cx, &label, ox + 13.0, oy + ly + 2.0, theme::T_XS, theme::c(theme::FG), TextAlign::Left);
-    // The selected time on this clip: light blue with the lines through it, edged in the accent.
-    if let Some((a, b)) = f.range {
-        let (a, b) = (a.clamp(0.0, w), b.clamp(0.0, w));
-        if b > a {
-            quad(window, a, RULER, b - a, h - RULER, gpui::Hsla { a: 0.22, ..theme::c(theme::ACCENT) });
-            quad(window, a, RULER, 1.0, h - RULER, theme::c(theme::ACCENT));
-            quad(window, b - 1.0, RULER, 1.0, h - RULER, theme::c(theme::ACCENT));
-        }
+    // The selected time's ends: a 1 px accent line each, over the fades and gain (its fill is under the waveform).
+    if let Some((a, b)) = sel {
+        quad(window, a.round(), RULER, 1.0, h - RULER, theme::c(theme::ACCENT));
+        quad(window, b.round() - 1.0, RULER, 1.0, h - RULER, theme::c(theme::ACCENT));
     }
     // S and E flags on the ruler: where the clip starts and ends (off screen while zoomed past them).
     for (left, fx, t) in [(true, g.x_of_beat(whole.b0), "S"), (false, g.x_of_beat(whole.b0 + whole.beats) - 16.0, "E")] {
