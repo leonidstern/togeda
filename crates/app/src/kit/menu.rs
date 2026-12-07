@@ -359,7 +359,6 @@ impl RenderOnce for Menu {
             .flex()
             .flex_col()
             .min_w(px(self.min_w))
-            .when_some(self.max_h, |d, h| d.max_h(px(h)).overflow_y_scroll())
             .p(px(theme::SPACE_TIGHT))
             .rounded(px(theme::R2))
             .bg(theme::c(theme::FLOAT))
@@ -374,6 +373,9 @@ impl RenderOnce for Menu {
                 d.on_mouse_down_out(move |ev, w, cx| if !area.get().is_some_and(|b| b.contains(&ev.position)) { f(w, cx); swallow(cx) })
             })
             .map(|d| if self.nested { d } else { crate::targets::mark(d, &popup_name(&id), "popup") })
+            // The rows in a box of their own: a drop-down kept to the room under its button scrolls them inside its padding,
+            // and a block (not flex) box never squeezes a row to fit (Off ran out past the menu's foot).
+            .child(div().id("menu-rows").when_some(self.max_h, |d, h| d.max_h(px(h - 2. * theme::SPACE_TIGHT - 2.)).overflow_y_scroll())
             .children(self.items.into_iter().enumerate().map(move |(i, it)| match it {
                 MenuItem::Divider => div().my(px(4.)).h(px(1.)).bg(theme::c(theme::FILL_2)).into_any_element(),
                 MenuItem::Colors { label, swatches } => div()
@@ -489,7 +491,7 @@ impl RenderOnce for Menu {
                         .when_some(key, |d, k| d.child(div().text_color(theme::c(theme::FG_3)).child(glyphs(&k))))
                         .into_any_element()
                 }
-            }))
+            })))
     }
 }
 
