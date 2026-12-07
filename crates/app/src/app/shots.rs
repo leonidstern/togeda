@@ -1027,6 +1027,9 @@ impl Shooter {
                 b.library().update(cx, |l, cx| { l.plugins = made_up_plugins(n); l.app = true; cx.notify(); });
                 b.set_section(crate::panels::browser::Section::Plugins, cx);
             })? }
+            // `preview:0.25`: the browser's preview bar playing a made-up mix a quarter through, with its waveform
+            // (shots have no engine to play one).
+            "preview" => { let at: f64 = v.trim().parse()?; self.with_browser(move |b, cx| b.shot_preview("MIX 0006 [2026-05-05 180507]", at, cx))? }
             // `reopen:project`, the project as the next launch opens it: the view kept now, the timeline's own marks gone, the kept view read.
             "reopen" => self.with_timeline(|t, cx| {
                 t.keep_view_now(cx);

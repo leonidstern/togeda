@@ -603,6 +603,10 @@ project sooner. You always know which one you hear:
 - **My Library** holds audio from all your projects. A file from there needs
   no upload. Its clip is on the track the moment you drop it, and fills in
   as the audio arrives.
+- Click a file to hear it, for you only. The preview bar at the foot of the
+  browser shows its waveform once it has played. Click anywhere on the
+  waveform to jump there, or drag along it to scrub, as in Live's browser.
+  Clicking it before the file plays starts the file from that spot.
 - Files dragged in from the Finder are copied into the project, so everyone
   in the project can hear them. The file in your folder stays as it is.
 - **Save to Computer…** on a file or clip saves it as a WAV. In the Togeda

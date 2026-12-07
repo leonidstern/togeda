@@ -222,7 +222,9 @@ SHA-256) drag from the browser onto a track at the drop's grid line once fetched
 `Timeline::drop_browser_file`, `Timeline::fetch_then_import`, a 1 px accent drop mark). A click on a My Library file
 previews it to this person only: `nativePreview` decodes it in the engine, which adds it
 after Main at about -3 dB on the next beat while playing (`NativeEngine::preview`); the panel's foot is the preview bar
-with Preview on Click (`editor_core::browse`).
+with Preview on Click (`editor_core::browse`). Its line is the file's waveform (`peaks` in the answer,
+`NativeEngine::previewPeaks`); a press or drag on it sends `nativePreviewSeek {at}` (0..1), and a press before it plays
+sends `nativePreview` with `at`.
 
 ## Loop Playback
 

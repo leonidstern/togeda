@@ -1739,9 +1739,13 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
     if (t == "nativeLoudReset") return native_->resetLoudness(), true;
     // The browser panel's preview (web arrange/browser.ts Preview), heard only here: a project's or the app's file
     // by `hash`, or a file in Places (`place`, `path`), decoded off the main thread, from `delay` frames on.
-    //   nativePreview {req, hash | place+path, delay}  ->  nativePreview {req, frames}
+    //   nativePreview {req, hash | place+path, delay, at?}  ->  nativePreview {req, frames, rate, peaks}
     //   nativePreviewStop
+    //   nativePreviewSeek {at}
+    // `at` (0..1) is where in the file it plays from, and where a seek jumps to (a click or drag on the preview bar's
+    // line, as in Live's browser); `peaks` the bar's waveform (NativeEngine::previewPeaks).
     if (t == "nativePreviewStop") return native_->preview(nullptr), true;
+    if (t == "nativePreviewSeek") return native_->previewSeek(std::clamp(num(msg, "at", 0), 0.0, 1.0)), true;
     if (t == "nativePreview") {
         const auto refuse = [&](const std::string& text) {
             return send(s, {{"t", "error"}, {"code", "preview"}, {"for", t}, {"message", text}, {"req", req}}), true;
@@ -1761,18 +1765,23 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
         const int64_t delay = int64_t(std::clamp(num(msg, "delay", 0), 0.0, double(native_ ? native_->rate() : NativeEngine::kDefaultRate) * 10));
         std::weak_ptr<Session> weak = sp;
         const int previewRate = native_ ? native_->rate() : NativeEngine::kDefaultRate;
-        std::thread([weak, onMain = onMain_, file, delay, req, previewRate, this] {
+        const double at = std::clamp(num(msg, "at", 0), 0.0, 1.0);
+        std::thread([weak, onMain = onMain_, file, delay, at, req, previewRate, this] {
             std::string error;
             auto p = NativeEngine::decodePreview(file, previewRate, error);
-            if (p) p->delay = delay;
-            onMain([this, weak, p, error, req] {
+            if (p) {
+                p->delay = delay;
+                p->from = std::min(int64_t(std::llround(at * double(p->l.size()))), std::max<int64_t>(0, int64_t(p->l.size()) - 1));
+            }
+            auto peaks = p ? NativeEngine::previewPeaks(*p, NativeEngine::kPreviewPeaks) : std::vector<int>{};
+            onMain([this, weak, p, error, req, peaks = std::move(peaks)] {
                 auto s2 = weak.lock();
                 if (!s2) return;
                 if (!p || !native_)
                     return send(*s2, {{"t", "error"}, {"code", "preview"}, {"for", "nativePreview"}, {"message", p ? "Native playback isn't on." : kAppStart + " can't play that file (" + error + ")."}, {"req", req}});
                 const double frames = double(p->l.size());
                 native_->preview(p);
-                send(*s2, {{"t", "nativePreview"}, {"req", req}, {"frames", frames}, {"rate", native_->rate()}});
+                send(*s2, {{"t", "nativePreview"}, {"req", req}, {"frames", frames}, {"rate", native_->rate()}, {"peaks", peaks}});
             });
         }).detach();
         return true;
