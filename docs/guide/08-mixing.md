@@ -315,14 +315,9 @@ to right. The track's header lists the same plug-ins by name. See
 - Drag plug-ins in from the browser's **Plug-ins** section, or use **+ Add
   Plug-in** at the end. The **+** in each gap between cards adds one right
   there. Drag a card to reorder.
-- **The inserts list** on the left names every plug-in in play order, with
-  Pro Tools' letters, its power button, its delay and its output level. Click
-  a row to select its card and bring it into view; drag a row to reorder.
-  With several rows selected, the power button on one turns them all.
-- **The track strip** beside it shows In and Out, the sends and the volume
+- **The track strip** on the left shows In and Out, the sends and the volume
   and pan. Drag a value up or down, or double-click it to type.
-- **Strip** and **Inserts** on the right of the Detail View's bar show or hide
-  those two columns.
+- **Strip** on the right of the Detail View's bar shows or hides it.
 - Click a card to select it, **Shift**-click to add more. **Delete** removes
   them.
 - The power button turns a plug-in off: the whole card greys and says
@@ -334,8 +329,7 @@ to right. The track's header lists the same plug-ins by name. See
   the window is open, and a second click hides it.
 - The head also opens the card's **Look**. On a narrow card it's in the
   **···** menu.
-- While playing, each card shows its CPU in a line at its foot, and the
-  inserts list shows the track's total delay. A card that says **Asleep:
+- While playing, each card shows its CPU in a line at its foot. A card that says **Asleep:
   silent** is resting on silence. See [Audio settings](#audio-settings).
 - Click the arrow by a plug-in's name, or double-click its title bar, to
   **fold** it to a narrow strip with its name and preset written up the side,

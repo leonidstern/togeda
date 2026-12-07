@@ -1,56 +1,35 @@
-# Track View after Leo's pins of 2026-12-05 (the Track View page: 1, 2, 4b, 6, 7, 8, 14, 15, Bitwig views): slim cards
-# with no feet while nothing plays, the inserts list and the strip beside the cards, a row's switch (every picked row
-# with it), a row dragged to another place, the "+" between cards, the views and columns switched from the bar.
+# Track View after Leo's pins of 2026-12-05 (the Track View page: 1, 2, 4b, 6, 7, 8, 14, 15, Bitwig views) and of
+# 2026-12-07 (no empty space, the plug-in window button, one panel, no inserts list): slim cards with no feet while
+# nothing plays, the strip beside the cards, the "+" between cards, the views and the strip switched from the bar.
 # project: hostile
 open: Demo Song
 size: 1600x900
 show:Vocals
 click:@track:Vocals
 expect:detail=track
-expect:track_inserts=yes
 expect:track_strip=yes
 expect:fx_feet=0
 expect:fx_order=FabFilter Pro-Q 4, CLA-2A Compressor / Limiter Stereo, Soundtoys EchoBoy Jr., ValhallaVintageVerb, UAD Pultec EQP-1A Program Equalizer, Decapitator, Pro-DS, Ozone 11 Imager, Neutron 4 Transient Shaper, H-Delay Hybrid Delay Stereo, Little AlterBoy, SPL Transient Designer Plus
-# A row's switch turns that plug-in off: one Undo step.
-click:@Turn Off Pro-DS
-expect:fx_bypassed=Pro-DS
-key:cmd-z
-expect:fx_bypassed=
-# Two rows picked: the switch on either turns both.
-click:@Insert Decapitator
-shift:@Insert Pro-DS
-expect:fx_selected=2
-click:@Turn Off Pro-DS
-expect:fx_bypassed=Decapitator, Pro-DS
-key:cmd-z
-expect:fx_bypassed=
-# A row dragged onto another goes before it.
-drag:@Insert Pro-DS>@Insert FabFilter Pro-Q 4
-expect:fx_order~Pro-DS, FabFilter Pro-Q 4, CLA-2A
-key:cmd-z
-expect:fx_order~FabFilter Pro-Q 4, CLA-2A
-# Every card's head has Live's Show/Hide Plug-in Window left by its fold arrow, a long name or not (Leo 2026-12-07); the
-# cards and lists run from the Detail bar to the info bar with no page above or below them.
-click:@Insert H-Delay Hybrid Delay Stereo
-expect:dy@Track..Plug-in Window H-Delay Hybrid Delay Stereo=29.0
-expect:dy@Plug-in Window H-Delay Hybrid Delay Stereo..Audio: output=268.5
-targets:Plug-in Window SPL
-# Every gap is one "+" column wide (Leo 2026-12-07): the "+" fills it, with no room either side.
-expect:w@Insert Plug-in before Little AlterBoy=16.0
-# A row's click brings its card into view; the "+" before a card opens the picker for that place.
-click:@Insert FabFilter Pro-Q 4
+# No inserts list (Leo 2026-12-07, "also remove inserts"): no rows, no Inserts switch in the bar.
+targets:Plug-in Window FabFilter
+# Every card's head has Live's Show/Hide Plug-in Window left by its fold arrow (Leo 2026-12-07); the strip and the cards
+# run from the Detail bar to the info bar; a gap between cards is the "+" column, with no room either side.
+expect:dy@Track..Plug-in Window FabFilter Pro-Q 4=29.0
+expect:dy@Plug-in Window FabFilter Pro-Q 4..Audio: output=268.5
+expect:w@Insert Plug-in before CLA-2A Compressor / Limiter Stereo=16.0
+# The "+" before a card opens the picker for that place.
 click:@Insert Plug-in before CLA-2A Compressor / Limiter Stereo
 expect:fx_pick=insert 1
 key:escape
-# Views and columns from the bar, no view column down the chain.
+# Views and the strip from the bar, no view column down the chain.
 click:@Mix
 expect:fx_view=mix
 click:@Graphic
 expect:fx_view=regular
-click:@Inserts
-expect:track_inserts=no
-click:@Inserts
-expect:track_inserts=yes
+click:@Strip
+expect:track_strip=no
+click:@Strip
+expect:track_strip=yes
 # The strip's volume takes typing on a double-click.
 dbl:@Volume value
 type:-6

@@ -325,7 +325,8 @@ follow, add one line here in the same PR.
   toggles in its head (no view columns); no meter numbers.
   Leo 2026-12-07 ("no empty space bottom and top, also where is open plugin window icon"): the strip, inserts list and
   cards run from the Detail bar to the info bar, and every card's head keeps Live's Show/Hide
-  Plug-In Window (a wrench right of the fold arrow, lit while open, never moved to ···).
+  Plug-In Window (a wrench right of the fold arrow, lit while open, never moved to ···). The inserts list is gone (Leo
+  2026-12-07, "also remove inserts"): the strip alone stands left of the cards, the bar has Strip and no Inserts.
 - Inputs audit (Leo 2026-12-05, do recs on the inputs audit, 10a–19a): an open value field covers the whole value at
   its box's size, words centered as shown (kit TextField `center`, toolbar `open_at`); fields typed in place have one
   solid fill-3 and no veil while typed in; a header volume/pan box picks on a single click (↑/↓ step, Esc); a section
@@ -1740,7 +1741,7 @@ follow, add one line here in the same PR.
   (`chain_meter`, `metered`). Since Leo 2026-12-07 ("width similar for + and between plugins and meters (show meters
   maybe as well"): a gap between cards is one "+" column wide (`chain::GAP_W`), the "+" on top and the meter under it,
   shown as an empty well while stopped; Track View is one panel with no page in it ("without white holes"): the strip
-  and the inserts list touch the chain, parted by one dark hair, the panel's grey between the cards.
+  touches the chain, parted by one dark hair, the panel's grey between the cards.
 - A card's head gives the name its room first (Leo 2026-12-04, "Ech…" and "No pre…" on 3-unit cards): the name and the
   preset line under it are measured, "Off" always shows, and Swap, then Search, then A|B, then "approx." go to the ···
   menu when they would cut either (`head_extras`); only a head with nothing left to move ends its preset in "…".

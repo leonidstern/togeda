@@ -318,8 +318,8 @@ pub struct DevicePanel {
     pub(super) auto_cards: std::collections::HashSet<String>,
     /// What this person turns on Auto cards (prefs `cardUse`): plug-in key → parameter id → turns.
     pub(super) used: std::collections::BTreeMap<String, std::collections::BTreeMap<String, u32>>,
-    /// Track View's Inserts list and the track's strip beside the cards (picks 2 and 4b, Leo 2026-12-05): shown or not
-    /// (prefs `trackInserts`, `trackStrip`; the bar's switches), the strip's number fields, and where each card was drawn.
+    /// Track View's strip beside the cards (pick 4b, Leo 2026-12-05): shown or not (pref `trackStrip`, the bar's switch)
+    /// and its number fields.
     pub(super) chain: chain::ChainUi,
     pub(super) _subs: Vec<Subscription>,
 }
@@ -1200,14 +1200,7 @@ impl DevicePanel {
     /// selects it (Shift adds).
     fn unit_shell(&self, unit: &str, el: gpui::AnyElement, cx: &mut Context<Self>) -> gpui::AnyElement {
         let (u1, u2, u3, u4) = (unit.to_string(), unit.to_string(), unit.to_string(), unit.to_string());
-        // Where it was drawn, so its row in the inserts list can bring it into view.
-        let (xs, u5) = (self.chain.unit_x.clone(), unit.to_string());
-        let mark = gpui::canvas(move |b, _, _| {
-            let mut m = xs.borrow_mut();
-            m.insert(u5.clone(), f32::from(b.origin.x));
-            m.insert(format!("{u5}#w"), f32::from(b.size.width));
-        }, |_, _, _, _| ()).absolute().size_full();
-        div().id(SharedString::from(format!("fx-{unit}"))).relative().flex().flex_none().h_full().child(mark)
+        div().id(SharedString::from(format!("fx-{unit}"))).relative().flex().flex_none().h_full()
             .drag_over::<FxDrag>(|s, _, _, _| s.border_l_1().border_color(theme::c(theme::ACCENT)))
             .drag_over::<PluginDrag>(|s, _, _, _| s.border_l_1().border_color(theme::c(theme::ACCENT)))
             .on_drop(cx.listener(move |p, d: &FxDrag, w, cx| p.dropped(d, Some(u1.clone()), w.modifiers().alt, cx)))
@@ -1455,7 +1448,7 @@ impl Render for DevicePanel {
             .h_full()
             .w_full()
             // One panel edge to edge, as Session View (Leo 2026-12-07, "no empty space bottom and top", then "without
-            // white holes"): the strip, the inserts list and the chain touch, parted by one dark hair, and run from the
+            // white holes"): the strip and the chain touch, parted by one dark hair, and run from the
             // Detail bar to the info bar; the panel's grey shows between the cards, never the page.
             .bg(theme::c(theme::FILL_2))
             .text_color(theme::c(theme::FG));
@@ -1582,15 +1575,14 @@ impl Render for DevicePanel {
             self.fit_drawn = true;
             cx.on_next_frame(window, |_, _, cx| cx.notify());
         } else { self.fit_pending = false; }
-        // Picks 2 and 4b: the strip and the inserts list stay put left of the cards, which scroll.
+        // Pick 4b: the strip stays put left of the cards, which scroll.
         let strip = self.chain.show_strip.then(|| self.strip_column(&t, window, cx));
-        let inserts = self.chain.show_inserts.then(|| self.inserts_column(&t, cx));
         let chain = div().id("devices-chain").flex().flex_1().min_w_0().h_full().items_stretch()
             .overflow_x_scroll().track_scroll(&self.scroll).child(crate::targets::scroll_area())
             .when(fitting, |d| d.opacity(0.)) // ds-ok: drawn unseen once to be measured (fit on open)
             .children(banner).children(group)
             .child(match picker { Some(p) => p, None => add.into_any_element() });
-        base.children(strip).children(inserts).child(chain)
+        base.children(strip).child(chain)
             .children(menu)
             .children(self.preset_overlay(&t, window, cx))
             .children(self.surf_overlay(cx))

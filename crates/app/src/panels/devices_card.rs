@@ -536,7 +536,7 @@ impl DevicePanel {
         });
         let foot_look = match &cl { Some(c) => Some(self.foot_look(t, s, c)), None if s.kit => Some(looks::FootLook::Says("Look: Kit".into())), None => None };
         let narrow = cl.as_ref().is_some_and(|c| c.r.w < 4.0);
-        // No foot (pick 1): the Look menu and the window are in the head, latency and CPU in the Inserts list. A foot
+        // No foot (pick 1): the Look menu and the window are in the head, no foot while stopped. A foot
         // shows only while a look is tried, named or edited (Back, Keep, Revert, Done).
         let busy = !matches!(foot_look, Some(looks::FootLook::Says(_)) | None);
         self.chain.feet += busy as usize;

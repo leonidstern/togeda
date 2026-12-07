@@ -1,26 +1,19 @@
-//! Track View's two fixed columns left of the cards (Leo 2026-12-05, pins on the Track View page): the inserts list
-//! (pick 2: every plug-in one row in play order, Pro Tools' insert letters, its switch, delay and output level; a
-//! row's switch turns off every picked row with it, a row drags to another place, a click picks its card and brings it
-//! into view) and the track strip (pick 4b: In / Out, Sends, Mix in three groups, values that drag and take typing,
-//! true minus signs). Both stay put while the cards scroll; each hides from the Detail View's bar (prefs
-//! `trackInserts`, `trackStrip`). Also the "+" in each gap between cards (pick 15), which opens the picker for there.
+//! Track View's fixed column left of the cards (Leo 2026-12-05, pins on the Track View page): the track strip (pick 4b:
+//! In / Out, Sends, Mix in three groups, values that drag and take typing, true minus signs). It stays put while the
+//! cards scroll and hides from the Detail View's bar (pref `trackStrip`). The inserts list beside it was removed (Leo
+//! 2026-12-07, "also remove inserts"). Also the "+" in each gap between cards (pick 15), which opens the picker for there.
 use super::*;
 use editor_core::mixer::values::{fmt_pan, fmt_vol, parse_pan, parse_vol};
-use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
 
-/// The columns' state: shown or not, and the strip's fields.
+/// The strip's state: shown or not, and its fields.
 pub struct ChainUi {
-    pub show_inserts: bool,
     pub show_strip: bool,
     /// The strip's fields by what they set: "vol", "pan", "send:<return id>".
     fields: HashMap<String, Entity<TextField>>,
     /// What each field last showed from the song, so an edit elsewhere (Undo, the mixer) refreshes it.
     shown: HashMap<String, String>,
     track: Option<String>,
-    /// Where each card was last drawn (window x), so a click on its row can bring it into view.
-    pub unit_x: Rc<RefCell<HashMap<String, f32>>>,
     /// Cards drawn with a foot this frame (scripts check slim cards: 0 while nothing plays).
     pub feet: usize,
     subs: Vec<Subscription>,
@@ -29,45 +22,10 @@ pub struct ChainUi {
 impl ChainUi {
     pub fn new() -> Self {
         ChainUi {
-            show_inserts: crate::prefs::get_bool("trackInserts") != Some(false),
             show_strip: crate::prefs::get_bool("trackStrip") != Some(false),
-            fields: HashMap::new(), shown: HashMap::new(), track: None, unit_x: Default::default(), feet: 0, subs: vec![],
+            fields: HashMap::new(), shown: HashMap::new(), track: None, feet: 0, subs: vec![],
         }
     }
-}
-
-/// An insert's letter, as Pro Tools names its slots: A to Z, then round again.
-pub fn letter(i: usize) -> String { char::from(b'A' + (i % 26) as u8).to_string() }
-
-/// The rows a press on `row`'s switch turns: every picked row when `row` is one of several picked, else just `row`.
-pub fn bypass_targets(sel: &[String], row: &str) -> Vec<String> {
-    if sel.len() > 1 && sel.iter().any(|s| s == row) { sel.to_vec() } else { vec![row.to_string()] }
-}
-
-/// A row's output level as the list says it: whole dB with a true minus, nothing under −60.
-pub fn fmt_level(db: f32) -> String {
-    if db <= -60.0 { return String::new(); }
-    let n = db.round() as i64;
-    if n < 0 { format!("\u{2212}{}", -n) } else if n > 0 { format!("+{n}") } else { "0".into() }
-}
-
-/// One row of the list: a plug-in, or a rack and then its plug-ins one step in.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Row { pub unit: String, pub name: String, pub on: bool, pub inner: bool }
-
-/// The list's rows in play order.
-pub fn rows(t: &Track) -> Vec<Row> {
-    let mut v = vec![];
-    for c in cards(t) {
-        match &c {
-            Card::Slot { key, .. } => v.push(Row { unit: key.clone(), name: t.fx.iter().find(|s| &s.key == key).map(shown_name).unwrap_or_default(), on: c.on(), inner: false }),
-            Card::Rack { name, inner, .. } => {
-                v.push(Row { unit: c.unit(), name: name.clone(), on: c.on(), inner: false });
-                for (k, n, on) in inner { v.push(Row { unit: k.clone(), name: n.clone(), on: *on, inner: true }); }
-            }
-        }
-    }
-    v
 }
 
 const LIST_W: f32 = theme::P_CHAIN_LIST;
@@ -88,107 +46,6 @@ fn head(s: &'static str) -> gpui::Div {
 }
 
 impl DevicePanel {
-    /// A slot's delay in samples while it plays (0 off, asleep or not loaded).
-    fn slot_delay(&self, track: &str, key: &str, cx: &gpui::App) -> f64 {
-        if let Some(sh) = &self.shown { return sh.slot(track, key).filter(|x| x.status == "ok").and_then(|x| x.latency).unwrap_or(0.0); }
-        let Some(live) = self.live.as_ref().and_then(|f| f(cx)) else { return 0.0 };
-        let c = live.chains.lock().unwrap();
-        c.slot(track, key).filter(|x| x.status == "ok").and_then(|x| x.latency).unwrap_or(0.0)
-    }
-
-    /// Pick 2: the inserts list.
-    pub(super) fn inserts_column(&mut self, t: &Track, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let rows = rows(t);
-        let mut col = column("fx-inserts").child(
-            div().flex().flex_none().items_center().gap(theme::sp(1.)).h(px(theme::H_CTL_SM)).px(theme::sp(1.))
-                .child(div().flex_1().child(micro("Inserts"))).child(div().w(theme::sp(9.)).child(micro("Delay"))).child(div().w(theme::sp(6.)).child(micro("Out"))));
-        let mut total = 0.0;
-        let mut n = 0;
-        for r in rows.iter() {
-            let delay = if r.unit.starts_with("rack:") { 0.0 } else { self.slot_delay(&t.id, &r.unit, cx) };
-            if r.on { total += delay; }
-            let level = (!r.unit.starts_with("rack:")).then(|| self.level_of(&t.id, &r.unit, false, cx)).flatten();
-            let l = if r.inner { String::new() } else { n += 1; letter(n - 1) };
-            col = col.child(self.insert_row(t, r, l, delay, level, cx));
-        }
-        if rows.is_empty() { col = col.child(div().px(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child("No plug-ins yet.")); }
-        let count = t.fx.len();
-        let foot = format!("{count} plug-in{}{}", if count == 1 { "" } else { "s" }, if total > 0.0 { format!(" \u{b7} {}", fmt_latency(total)) } else { String::new() });
-        col.child(div().flex_1()).child(div().flex().flex_none().items_center().h(px(theme::H_CTL_SM)).px(theme::sp(1.)).child(micro(foot)))
-            .into_any_element()
-    }
-
-    fn insert_row(&mut self, t: &Track, r: &Row, l: String, delay: f64, level: Option<f32>, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let picked = self.sel.contains(&r.unit);
-        let (u1, u2, u3, u4) = (r.unit.clone(), r.unit.clone(), r.unit.clone(), r.unit.clone());
-        let lv = level.map(fmt_level).unwrap_or_default();
-        let lc = match level { Some(d) if d > 0.0 => theme::DANGER, Some(d) if d > -6.0 => theme::WARNING, _ => theme::FG_2 };
-        let drag = FxDrag { track: t.id.clone(), unit: r.unit.clone(), name: r.name.clone() };
-        let said = format!("Turn {} {}", if r.on { "Off" } else { "On" }, r.name);
-        let power = crate::targets::mark(div().id(SharedString::from(format!("fx-row-on-{}", r.unit))), &said, "control").role(gpui::Role::Button)
-            .aria_label(said.clone())
-            .flex().flex_none().items_center().justify_center().size(px(theme::H_CTL_SM)).cursor_pointer()
-            .child(crate::kit::icon::glyph(crate::kit::icon::Icon::Power, theme::ICON).text_color(theme::c(if r.on { theme::ACCENT } else { theme::FG_3 })))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.bypass_rows(&u1, cx) }));
-        crate::targets::mark(div().id(SharedString::from(format!("fx-row-{}", r.unit))), &format!("Insert {}", r.name), "control").role(gpui::Role::ListItem).aria_label(r.name.clone())
-            .flex().flex_none().items_center().gap(theme::sp(1.)).h(px(theme::H_CTL_SM)).pr(theme::sp(1.)).rounded(px(theme::R1))
-            .when(r.inner, |d| d.pl(theme::sp(3.)))
-            .bg(theme::c(if picked { theme::ACCENT_PICK } else { theme::FILL_2 }))
-            .when(!picked, |d| d.hover(|s| s.bg(theme::c(theme::FILL_3))))
-            .text_size(px(theme::T_XS)).text_color(theme::c(if r.on { theme::FG } else { theme::FG_3 }))
-            .on_drag(drag, |d: &FxDrag, _, _, cx| cx.new(|_| DragGhost(d.name.clone())))
-            .drag_over::<FxDrag>(|s, _, _, _| s.border_t_1().border_color(theme::c(theme::ACCENT)))
-            .on_drop(cx.listener(move |p, d: &FxDrag, w, cx| p.dropped(d, Some(u2.clone()), w.modifiers().alt, cx)))
-            .on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, w, cx| {
-                p.select(&u3, ev.modifiers.shift || ev.modifiers.platform, w, cx);
-                p.reveal_unit(&u3, cx);
-            }))
-            .on_mouse_down(MouseButton::Right, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
-                cx.stop_propagation();
-                p.menu = Some((u4.clone(), (f32::from(ev.position.x), f32::from(ev.position.y))));
-                cx.notify();
-            }))
-            .child(div().flex_none().w(theme::sp(2.5)).text_color(theme::c(theme::FG_3)).child(l))
-            .child(power)
-            .child(div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().child(r.name.clone()))
-            .child(div().flex_none().w(theme::sp(9.)).text_color(theme::c(theme::FG_3)).whitespace_nowrap().child(if delay > 0.0 { format!("{delay:.0}") } else { String::new() }))
-            .child(div().flex_none().w(theme::sp(6.)).text_color(theme::c(lc)).child(lv))
-            .into_any_element()
-    }
-
-    /// A row's switch: that row, or every picked row with it, on or off as one Undo step (all go the way this one goes).
-    pub(super) fn bypass_rows(&mut self, unit: &str, cx: &mut Context<Self>) {
-        let Some(t) = self.track(cx) else { return };
-        let rows = rows(&t);
-        let Some(row) = rows.iter().find(|r| r.unit == unit) else { return };
-        let off = row.on;
-        let units: Vec<String> = bypass_targets(&self.sel, unit).into_iter().filter(|u| rows.iter().any(|r| &r.unit == u)).collect();
-        let what = if units.len() > 1 { format!("Turn {} {} Plug-ins", if off { "Off" } else { "On" }, units.len()) } else { format!("Turn {} {}", if off { "Off" } else { "On" }, row.name) };
-        self.write(&what, cx, move |e, tid| for u in &units {
-            match u.strip_prefix("rack:") {
-                Some(r) => e.set_rack(tid, r, RackFields { bypass: Some(off), ..Default::default() }),
-                None => e.set_fx_bypass(tid, u, off),
-            }
-        });
-    }
-
-    /// Scrolls the cards so `unit`'s card shows, with the "+" before it.
-    pub(super) fn reveal_unit(&mut self, unit: &str, cx: &mut Context<Self>) {
-        let Some(x) = self.chain.unit_x.borrow().get(unit).copied() else { return };
-        let b = self.scroll.bounds();
-        let off = self.scroll.offset();
-        let left = f32::from(b.origin.x);
-        let right = left + f32::from(b.size.width);
-        let w = self.chain.unit_x.borrow().get(&format!("{unit}#w")).copied().unwrap_or(0.0);
-        if x >= left && x + w <= right { return; }
-        let content = x - left - f32::from(off.x);
-        let max = f32::from(self.scroll.max_offset().x);
-        let to = (content - f32::from(theme::sp(8.))).clamp(0.0, max.max(0.0)); // its "+" before it shows too
-        self.scroll.set_offset(point(-px(to), off.y));
-        cx.notify();
-    }
-
     /// Pick 4b: the track strip.
     pub(super) fn strip_column(&mut self, t: &Track, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         if self.chain.track.as_deref() != Some(t.id.as_str()) { self.chain.track = Some(t.id.clone()); self.chain.shown.clear(); }
@@ -314,41 +171,15 @@ impl DevicePanel {
             ("fx_selected", self.sel.len().to_string()),
             // The picker open in place of Add Plug-in: "add", "insert 3" (before the chain's fourth), "swap".
             ("fx_pick", match &self.pick { Some(Pick::Add) => "add".into(), Some(Pick::Insert(i)) => format!("insert {i}"), Some(Pick::Swap(_)) => "swap".into(), None => String::new() }),
-            ("track_inserts", yes(self.chain.show_inserts)),
             ("track_strip", yes(self.chain.show_strip)),
         ]
     }
 
-    /// The bar's Inserts and Strip switches.
-    pub fn set_columns(&mut self, inserts: Option<bool>, strip: Option<bool>, cx: &mut Context<Self>) {
-        if let Some(v) = inserts { self.chain.show_inserts = v; crate::prefs::set("trackInserts", v.into()); }
-        if let Some(v) = strip { self.chain.show_strip = v; crate::prefs::set("trackStrip", v.into()); }
+    /// The bar's Strip switch.
+    pub fn set_strip(&mut self, strip: bool, cx: &mut Context<Self>) {
+        self.chain.show_strip = strip;
+        crate::prefs::set("trackStrip", strip.into());
         cx.notify();
     }
-    pub fn columns(&self) -> (bool, bool) { (self.chain.show_inserts, self.chain.show_strip) }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn letters_run_a_to_z_then_round() {
-        assert_eq!(letter(0), "A");
-        assert_eq!(letter(9), "J");
-        assert_eq!(letter(26), "A");
-    }
-    #[test]
-    fn a_switch_on_a_picked_row_turns_every_picked_row() {
-        let sel = vec!["a".to_string(), "b".to_string(), "c".to_string()];
-        assert_eq!(bypass_targets(&sel, "b"), sel);
-        assert_eq!(bypass_targets(&sel, "d"), vec!["d".to_string()], "a row not picked turns alone");
-        assert_eq!(bypass_targets(&sel[..1], "a"), vec!["a".to_string()]);
-    }
-    #[test]
-    fn levels_read_whole_db_with_a_true_minus() {
-        assert_eq!(fmt_level(-12.4), "\u{2212}12");
-        assert_eq!(fmt_level(1.6), "+2");
-        assert_eq!(fmt_level(0.2), "0");
-        assert_eq!(fmt_level(-80.0), "");
-    }
+    pub fn strip_shown(&self) -> bool { self.chain.show_strip }
 }
