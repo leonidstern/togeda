@@ -1047,9 +1047,10 @@ impl BrowserPanel {
         let label = |t: &'static str| div().px(theme::sp(1.)).min_h(px(theme::H_CTL_SM)).flex().items_center().text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_3)).child(t);
         let mut col = div().id("filter-column").w(px(W_SIDEBAR)).flex_none().h_full().overflow_y_scroll().pt(theme::sp(0.5)).pb(theme::sp(1.)) /* level with the list's head line and rows (pin 148) */.px(theme::sp(0.5)).relative()
             .child(div().absolute().top_0().bottom_0().right_0().child(crate::kit::line::edge(crate::kit::line::Side::Right)));
-        for (w, word, opts) in self.column_groups(&plugins) {
+        for (g, (w, word, opts)) in self.column_groups(&plugins).into_iter().enumerate() {
             let now = self.filters.shown(w);
-            col = col.child(label(word));
+            // 8 px after a group's last choice before the next heading (sasa's bold themes review, comment 5).
+            col = col.child(label(word).when(g > 0, |d| d.mt(px(theme::SPACE_GAP))));
             let choices = std::iter::once((None, String::new())).chain(opts.into_iter().map(|(n, c)| (Some(n), c.to_string())));
             for (k, (value, count)) in choices.enumerate() {
                 let on = value == now;
