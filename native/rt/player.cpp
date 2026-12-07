@@ -904,6 +904,14 @@ void Player::renderMix(const Snapshot& s, int64_t pos, float* outL, float* outR,
     route(s, pos, frames, ext, 0, -1, rb, outL, outR, pk, -1, nullptr, nullptr, sm, lv);
 }
 
+LiveControls::LiveControls() {
+    constexpr float kNone = std::numeric_limits<float>::quiet_NaN();
+    for (auto& x : gain) x.store(kNone, std::memory_order_relaxed);
+    for (auto& x : pan) x.store(kNone, std::memory_order_relaxed);
+    for (auto& t : send)
+        for (auto& x : t) x.store(kNone, std::memory_order_relaxed);
+}
+
 void LiveControls::set(int t, int what, float v, uint64_t snapshotSeq) {
     if (t < 0 || t > kMaster || (t == kMaster && what != 0) || what < 0 || what >= 2 + kMaxReturns) return;
     constexpr float kNone = std::numeric_limits<float>::quiet_NaN();

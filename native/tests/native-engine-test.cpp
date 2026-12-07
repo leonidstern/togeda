@@ -750,6 +750,57 @@ int main() {
                                          (wrong ? ", e.g. " + std::to_string(got) + " for " + std::to_string(want) : std::string()) + ")");
     }
     {
+        // A loop shorter than a block [48000, 48032), cycles of 100 frames: the block goes round it four times, and each
+        // cycle's first frame is still inside it (it read 48068 for 48004: one wrap taken off, not four).
+        NativeEngine e(NativeEngine::Locate([](const std::string&) { return fs::path(); }));
+        esn1::Song song;
+        e.setSong(song.bytes(), {});
+        e.setLoop(true, 48000, 48032);
+        e.setOutLatency(0);
+        e.play(48000);
+        float l[100], r[100];
+        int outside = 0, n = 0;
+        double worst = 48000;
+        for (int c = 0; c < 64; ++c) {
+            e.render(l, r, 100);
+            if (c == 0) continue;
+            const double t0 = steadyNowMs();
+            e.render(l, r, 0);
+            if (steadyNowMs() - t0 > 0.02) continue;
+            double f = 0;
+            if (!e.heardAt(t0, f)) continue;
+            ++n;
+            if (f < 48000 || f >= 48032) ++outside, worst = f;
+        }
+        e.stop();
+        expect(n > 50 && outside == 0, "a loop shorter than a block: each cycle is heard inside it (" + std::to_string(outside) + " of " +
+                                           std::to_string(n) + " outside" + (outside ? ", e.g. " + std::to_string(worst) : std::string()) + ")");
+    }
+    {
+        // With no output latency, while a Play's plug-in cues (20 times slower than real time), what is heard stays at
+        // its place: it moved on with the clock from 96,000 before a frame had played.
+        auto chain = std::make_shared<Chain>(1, kRate, [](std::vector<uint8_t>) {});
+        chain->setSlots({ntest::slotOf(std::make_shared<ntest::Slow>(20.0, kRate), "Slow")});
+        chain->refreshLatency();
+        NativeEngine e(NativeEngine::Locate([](const std::string&) { return fs::path(); }));
+        esn1::Song song;
+        song.tracks.push_back({});
+        song.tracks[0].link = 0;
+        e.setLinks({{0, chain}});
+        e.setSong(song.bytes(), {});
+        e.setOutLatency(0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        e.play(96000);
+        float l[128], r[128];
+        e.render(l, r, 128);
+        e.render(l, r, 128);  // the next cycle publishes the Play's place (the first took it)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        double f = 0;
+        const bool playing = e.heardAt(steadyNowMs(), f);
+        e.stop();
+        expect(playing && f == 96000, "with no output latency, a Play still cueing is heard at its place (" + std::to_string(f) + ")");
+    }
+    {
         // Play from 96,000 through a plug-in that costs 30% of real time: while it cues, what is heard holds at 96,000
         // (it read up to the output's latency before it, a playhead stepping back).
         auto chain = std::make_shared<Chain>(1, kRate, [](std::vector<uint8_t>) {});

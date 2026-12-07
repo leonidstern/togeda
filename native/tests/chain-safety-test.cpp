@@ -965,6 +965,23 @@ int main() {
         expect(span(*o, 5 * kBlock, 8 * kBlock).first < 1e-6f, "an instrument switched on again doesn't play a note that ended while it was off");
         c.setTap(nullptr);
     }
+    // ---- the same with an instrument that keeps its voices through a reset (Omnisphere): it gets the note off ----
+    {
+        Chain c(30, 48000, [](std::vector<uint8_t>) {});
+        auto drone = std::make_shared<Drone>();
+        auto s = std::make_shared<Slot>();
+        s->key = s->pluginId = s->name = "Drone";
+        s->plugin = drone;
+        c.setSlots({s});
+        c.refreshLatency();
+        feedOne(c, 1, 0, 0, {{0, 0x90, 60, 100, 0}});
+        s->bypass = true;
+        for (int i = 1; i < 4; ++i) feedOne(c, 1, i * kBlock, 0);  // past the fade: fully off
+        feedOne(c, 1, 4 * kBlock, 0, {{10, 0x80, 60, 0, 0}});      // the note ends while it's off
+        s->bypass = false;
+        for (int i = 5; i < 8; ++i) feedOne(c, 1, i * kBlock, 0);
+        expect(!drone->on[0][60], "an instrument that keeps its voices through a reset gets the note off that came while it was off");
+    }
     // ---- a MIDI device switched off mid-note: the instrument lets go of the note it played ----
     {
         Chain c(21, 48000, [](std::vector<uint8_t>) {});

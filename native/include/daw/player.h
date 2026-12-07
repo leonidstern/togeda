@@ -258,6 +258,7 @@ struct LiveControls {
     std::atomic<float> gain[kMaxTracks + 1] = {};
     std::atomic<float> pan[kMaxTracks] = {};
     std::atomic<float> send[kMaxTracks][kMaxReturns] = {};
+    LiveControls();  // every value NaN: nothing dragged yet, even over a snapshot of seq 0
     // Main thread: sets one value, clearing the track's others when they
     // belong to an older snapshot. what: 0 gain, 1 pan, 2 + r send to return r.
     void set(int t, int what, float v, uint64_t snapshotSeq);

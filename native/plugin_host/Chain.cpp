@@ -943,33 +943,9 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
             if (atEnd && s.get() != gotSlot_) {  // another instrument at the path's end: it holds nothing yet
                 std::fill(&got_[0][0], &got_[0][0] + sizeof got_, uint8_t(0));
                 gotSlot_ = s.get();
+                letGo_ = false;
             }
-            if (atEnd && pathChanged) {
-                // Room: the block's note offs, pedals and mode messages always go; the offs for what it got come
-                // next; past kMaxEvents the block's other controllers make way first, then its note ons (oldest first).
-                const auto keeps = [](const MidiEvent& e) {
-                    const int k = e.status & 0xF0;
-                    return k == 0x80 || (k == 0x90 && e.data2 == 0) || shapesNotes(e);
-                };
-                const auto isOn = [](const MidiEvent& e) { return (e.status & 0xF0) == 0x90 && e.data2 > 0; };
-                int keptIn = 0, onsIn = 0;
-                for (int i = 0; i < nev; ++i) keptIn += keeps(ev[i]) ? 1 : 0, onsIn += isOn(ev[i]) ? 1 : 0;
-                int k = 0;
-                for (int c = 0; c < 16 && k < kMaxEvents - keptIn; ++c)
-                    for (int p = 0; p < 128 && k < kMaxEvents - keptIn; ++p)
-                        if (got_[c][p]) instEv_[k++] = {0, uint8_t(0x80 | c), uint8_t(p), 0, 0}, got_[c][p] = 0;
-                if (k > 0) {
-                    int over = std::max(0, k + nev - kMaxEvents);  // events of the block that can't come
-                    const int ctrlIn = nev - keptIn - onsIn;
-                    int skipCtrl = std::min(over, ctrlIn), skipOn = over - skipCtrl;
-                    for (int i = 0; i < nev && k < kMaxEvents; ++i) {
-                        if (!keeps(ev[i]) && !isOn(ev[i]) && skipCtrl > 0) { --skipCtrl; continue; }
-                        if (isOn(ev[i]) && skipOn > 0) { --skipOn; continue; }
-                        instEv_[k++] = ev[i];
-                    }
-                    ev = instEv_, nev = k;
-                }
-            }
+            if (atEnd && pathChanged) letGo_ = true;  // sent with the first block the instrument plays
             if (!s->leaving && !passes && !hears) first = false;
             stopped = stopped || s->stopped.load(std::memory_order_relaxed);
             const int before = upTo;  // latency of the slots before this one
@@ -981,7 +957,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
                 s->waking = false;
             } else if (s->mix == 0 && !s->waking && !s->stopped.load(std::memory_order_relaxed)) {
                 s->plugin->reset();
-                if (atEnd) std::fill(&got_[0][0], &got_[0][0] + sizeof got_, uint8_t(0));
+                if (atEnd) letGo_ = true;  // a reset may keep its voices (Omnisphere): it gets offs for what it got
                 s->waking = true;
                 s->warm = s->latency;
             }
@@ -1039,6 +1015,33 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
                     s->asleep.store(true, std::memory_order_relaxed);
                 } else {
                     s->asleep.store(false, std::memory_order_relaxed);
+                    if (atEnd && letGo_) {
+                        letGo_ = false;
+                        // Room: the block's note offs, pedals and mode messages always go; the offs for what it got come
+                        // next; past kMaxEvents the block's other controllers make way first, then its note ons (oldest first).
+                        const auto keeps = [](const MidiEvent& e) {
+                            const int k = e.status & 0xF0;
+                            return k == 0x80 || (k == 0x90 && e.data2 == 0) || shapesNotes(e);
+                        };
+                        const auto isOn = [](const MidiEvent& e) { return (e.status & 0xF0) == 0x90 && e.data2 > 0; };
+                        int keptIn = 0, onsIn = 0;
+                        for (int i = 0; i < nev; ++i) keptIn += keeps(ev[i]) ? 1 : 0, onsIn += isOn(ev[i]) ? 1 : 0;
+                        int k = 0;
+                        for (int c = 0; c < 16 && k < kMaxEvents - keptIn; ++c)
+                            for (int p = 0; p < 128 && k < kMaxEvents - keptIn; ++p)
+                                if (got_[c][p]) instEv_[k++] = {0, uint8_t(0x80 | c), uint8_t(p), 0, 0}, got_[c][p] = 0;
+                        if (k > 0) {
+                            int over = std::max(0, k + nev - kMaxEvents);  // events of the block that can't come
+                            const int ctrlIn = nev - keptIn - onsIn;
+                            int skipCtrl = std::min(over, ctrlIn), skipOn = over - skipCtrl;
+                            for (int i = 0; i < nev && k < kMaxEvents; ++i) {
+                                if (!keeps(ev[i]) && !isOn(ev[i]) && skipCtrl > 0) { --skipCtrl; continue; }
+                                if (isOn(ev[i]) && skipOn > 0) { --skipOn; continue; }
+                                instEv_[k++] = ev[i];
+                            }
+                            ev = instEv_, nev = k;
+                        }
+                    }
                     const double p0 = threadCpuMs(), w0 = nowMs();
                     busy_.store(s.get(), std::memory_order_release);
                     const bool ok = processSlot(*s, left, right, h.frames, time, blockNo_, ev, nev, slotSide);

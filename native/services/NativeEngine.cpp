@@ -1008,10 +1008,10 @@ bool NativeEngine::heardAt(double ms, double& frame) const {
         if (heardSeq_.load(std::memory_order_relaxed) != a) continue;
         const int lat = outLatency_.load(std::memory_order_relaxed);
         double f = double(pos) + (ms - at) * rate_ / 1000.0 - lat;
-        // The Play's first sound isn't out yet (its plug-ins still cue, or the output's latency hasn't passed): held
-        // at where it started (only before that place, so a render that ran ahead of the clock, as in tests, still
-        // reads its own frames).
-        if (playing && (ms < fromMs || (ms - fromMs) * rate_ / 1000.0 < lat) && f < double(from)) {
+        // The Play's first sound isn't out yet: held at where it started while its plug-ins still cue, and while the
+        // output's latency hasn't passed only before that place (a render that ran ahead of the clock, as in tests,
+        // still reads its own frames).
+        if (playing && (fromMs == kHeardCueing || ((ms < fromMs || (ms - fromMs) * rate_ / 1000.0 < lat) && f < double(from)))) {
             frame = double(from);
             return true;
         }
@@ -1272,7 +1272,7 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
         // leftover, which lands before the loop's start just after a wrap).
         int64_t pos = transport_.position;
         if (transport_.playing && leftAt_ < leftN_)
-            pos = leftStill_ ? leftStart_ : leftAt_ < leftWrap_ ? leftStart_ + leftAt_ : leftLoopStart_ + (leftAt_ - leftWrap_);
+            pos = leftStill_ ? leftStart_ : leftAt_ < leftWrap_ ? leftStart_ + leftAt_ : leftLoopStart_ + (leftAt_ - leftWrap_) % leftLoopLen_;
         const uint32_t seq = heardSeq_.load(std::memory_order_relaxed);
         heardSeq_.store(seq + 1, std::memory_order_relaxed);
         std::atomic_thread_fence(std::memory_order_release);
@@ -1664,6 +1664,7 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
             leftStill_ = !played;  // held (cueing, counting): it didn't move; a whole loop round ends where it began
             leftWrap_ = B;
             leftLoopStart_ = transport_.loopStart;
+            leftLoopLen_ = std::max<int64_t>(1, transport_.loopEnd - transport_.loopStart);  // a loop shorter than the block goes round again
             if (!leftStill_ && end != blockStart + B && transport_.loop && transport_.loopEnd > blockStart)
                 leftWrap_ = int(std::clamp<int64_t>(transport_.loopEnd - blockStart, 0, B));
             while (done < frames) {

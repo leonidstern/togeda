@@ -508,6 +508,16 @@ int main() {
         RT(daw::Player::renderInput(m.s, a, 0, l, r, 128, rb, nullptr, nullptr, &lv));
         check(near(l[0], 0.25f) && near(l[127], 0.25f), "EB-R8 renderInput takes a live send level without smoothing");
     }
+    {  // Live controls nobody dragged, over a snapshot of seq 0: the track plays at the snapshot's level, not silent.
+        Mix m;
+        m.track(0.5f);
+        m.s.prepare();
+        daw::LiveControls lv;
+        daw::RouteBuffers rb;
+        float l[128], r[128], peaks[2];
+        RT(daw::Player::renderMix(m.s, 0, l, r, 128, rb, nullptr, peaks, nullptr, &lv));
+        check(near(l[64], 0.5f, 1e-4f), "EB-R8 live controls nobody dragged leave a seq-0 snapshot's levels as they are");
+    }
     if (failures || knownBugs) std::fprintf(stderr, "%d failed, %d known bugs\n", failures, knownBugs);
     else std::puts("routing_test: all passed");
     return failures ? 1 : 0;

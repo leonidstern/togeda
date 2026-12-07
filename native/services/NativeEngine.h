@@ -514,9 +514,9 @@ private:
     float leftL_[daw::Player::kMaxBlock] = {}, leftR_[daw::Player::kMaxBlock] = {};
     int leftN_ = 0, leftAt_ = 0;
     // Where the leftover block's frames are on the timeline (heardAt): frame i is leftStart_ + i before leftWrap_,
-    // leftLoopStart_ + (i - leftWrap_) from it on (the loop went back inside the block); a block that didn't move
-    // (cueing, counting: it played nothing) is all at leftStart_.
-    int64_t leftStart_ = 0, leftLoopStart_ = 0;
+    // leftLoopStart_ + (i - leftWrap_) % leftLoopLen_ from it on (the loop went back inside the block, maybe more
+    // than once); a block that didn't move (cueing, counting: it played nothing) is all at leftStart_.
+    int64_t leftStart_ = 0, leftLoopStart_ = 0, leftLoopLen_ = 1;
     int leftWrap_ = daw::Player::kMaxBlock;
     bool leftStill_ = false;
     // A Play's first block hasn't played yet (its plug-ins cue): heardAt holds at its place until it has.
