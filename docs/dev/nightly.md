@@ -118,6 +118,14 @@ Numbers go into `perf.json` through `web/scripts/perf-lib.mjs`: `metric(value, u
   mkproject's demo, and `io_bench` (crates/editor_core/src/bin): opening that DAWproject and the big project's AAF round
   trip (sequence, write, open). Its server runs in a home folder of its own.
 
+Waste (Leo 2026-12-07, "write benches on speed, waste cleanup"): the shots binary counts allocations, so every `frame`
+also gives `frame.allocs` and `frame.alloc_kb` (what drawing one frame allocated); perf-native records them for the
+arrangement, Session View and the piano roll at rest, where a still frame should allocate little. `bench --leak` opens
+the big project 200 more times and makes 100 undo/redo rounds of 50 edits, and gives the memory each added (opens should
+add nothing; undo adds the history's own operations, about 1.5 MB). perf-engine adds the engine's CPU stopped and
+playing with no edits, what it costs doing nothing. The window's idle frames aren't measured: GPUI's redraw requests
+can't be read headless.
+
 A new script goes beside them as `perf-<part>.mjs` and gets a line in `tooling/nightly/run.sh`'s `perf` step and in
 `perf-stage.sh` (local-tests' own nightly). Give every metric a noise floor: a change smaller than that is never
 flagged, however big in percent.

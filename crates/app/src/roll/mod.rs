@@ -237,6 +237,10 @@ pub struct RollView {
     lane_field: Entity<TextField>,
     /// Where the canvas was last painted: its origin in window px and the geometry of that frame.
     placed: Rc<RefCell<((f32, f32), Geom)>>,
+    /// What `data` read last, by the song it read it from (a song is never changed in place: an edit makes a new
+    /// one) and the clip: a redraw reads the clip again only after an edit, not 20,000 notes every frame (waste benches,
+    /// Leo 2026-12-07: a still roll of 20,000 notes made 88,000 allocations a frame).
+    data_kept: RefCell<Option<(Rc<Song>, String, Rc<ClipData>)>>,
     /// The app, which plays the notes a click sounds on the clip's instrument (None in tests and shots).
     live: Option<crate::panels::audio::LiveOf>,
     /// The note sounding now (track, pitch) and how many have sounded, so only the newest one's timer lets it go.
@@ -319,7 +323,7 @@ impl RollView {
         });
         RollView {
             doc, focus: cx.focus_handle(), clip: None, sel: BTreeSet::new(), prefs: Prefs::default(), view: Rc::new(RefCell::new(View::default())),
-            drag: None, draft: vec![], draw: false, tab: Tab::Settings, cfields, cshown: None, mix: None, last_len: 0.0, info: String::new(), said: String::new(), cursor: gpui::CursorStyle::Arrow, ptr: None, cc_draft: None, menu: None, notes_menu: None, fields, lane_field, placed: Rc::new(RefCell::new(((0.0, 0.0), Geom::default()))), live: None, heard: None, heard_n: 0, zoom_back: vec![], step_at: None, chord: false, bar: None, seen_range: None, ticking: false,
+            drag: None, draft: vec![], draw: false, tab: Tab::Settings, cfields, cshown: None, mix: None, last_len: 0.0, info: String::new(), said: String::new(), cursor: gpui::CursorStyle::Arrow, ptr: None, cc_draft: None, menu: None, notes_menu: None, fields, lane_field, placed: Rc::new(RefCell::new(((0.0, 0.0), Geom::default()))), data_kept: RefCell::new(None), live: None, heard: None, heard_n: 0, zoom_back: vec![], step_at: None, chord: false, bar: None, seen_range: None, ticking: false,
             #[cfg(test)]
             sent: vec![],
         }
@@ -401,7 +405,14 @@ impl RollView {
         }
     }
 
-    fn data(&self, cx: &gpui::App) -> Option<ClipData> { clip_data(&self.doc.read(cx).song, self.clip.as_deref()?) }
+    fn data(&self, cx: &gpui::App) -> Option<Rc<ClipData>> {
+        let id = self.clip.as_deref()?;
+        let song = &self.doc.read(cx).song;
+        if let Some((at, kept_id, d)) = &*self.data_kept.borrow() && Rc::ptr_eq(at, song) && kept_id == id { return Some(d.clone()); }
+        let d = Rc::new(clip_data(song, id)?);
+        *self.data_kept.borrow_mut() = Some((song.clone(), id.to_string(), d.clone()));
+        Some(d)
+    }
     fn step(&self) -> f64 { grid_ticks(&self.prefs.grid) }
     fn keep(&self) { self.prefs.save(); }
 
@@ -435,12 +446,12 @@ impl RollView {
     /// The clip's notes as shown: the drag's draft in place of the originals.
     /// The draft is looked up by id once (a drag of 5,000 selected notes searched the whole draft for each note:
     /// 25 million compares a step).
-    fn shown(&self, d: &ClipData) -> Vec<Note> {
-        if self.draft.is_empty() { return d.notes.clone(); }
+    fn shown<'a>(&self, d: &'a ClipData) -> std::borrow::Cow<'a, [Note]> {
+        if self.draft.is_empty() { return std::borrow::Cow::Borrowed(&d.notes); }
         let by_id: std::collections::HashMap<&str, &Note> = self.draft.iter().map(|n| (n.id.as_str(), n)).collect();
         let mut v: Vec<Note> = d.notes.iter().map(|n| by_id.get(n.id.as_str()).map(|x| (*x).clone()).unwrap_or_else(|| n.clone())).collect();
         v.extend(self.draft.iter().filter(|n| n.id.starts_with("copy:") || n.id.starts_with("new:")).cloned());
-        v
+        std::borrow::Cow::Owned(v)
     }
 
     // ---------- step input ----------
@@ -1494,7 +1505,7 @@ impl Render for RollView {
         };
         let top = self.top_bar(&d, window, cx);
         let side = self.panel(&d, window, cx);
-        let shown = self.shown(&d);
+        let shown = if self.draft.is_empty() { paint::NoteList::Clip(d.clone()) } else { paint::NoteList::Own(self.shown(&d).into_owned()) };
         let (step, lanes, color, scale, clip, bar) = (self.step(), self.prefs.lanes.clone(), d.color, d.scale.clone(), d.clip, d.bar);
         let mut cc = d.cc.clone();
         if let Some((l, pts)) = &self.cc_draft { cc.insert(l.clone(), pts.clone()); }

@@ -4,6 +4,7 @@
 //! cargo run --release --bin bench -- --dup [file.togeda] [runs=5]: what Duplicate Track costs (copy, re-read).
 //! cargo run --release --bin bench -- --history [file.togeda] [edits=2000]: save and open once the history is long, then
 //!   100 agent runs on top and the walk an agent feature makes over it (`agents:` line).
+//! cargo run --release --bin bench -- --leak [file.togeda]: memory that grows with more of the same (open, undo/redo).
 //! Cold open = read zip + import Loro snapshot + build Project. Peak RSS = VmHWM (Linux) / ru_maxrss (mac).
 use std::{path::PathBuf, time::Instant};
 fn peak_rss_mb() -> f64 {
@@ -173,8 +174,44 @@ fn agents_walk(ed: &mut togeda_project::edit::Editor, ids: &[String], out: &std:
     println!("agents: runs={RUNS} read_ms={:.2} left_ms={:.2}", med(&mut read), med(&mut left));
 }
 
+/// Memory that grows (waste benches, Leo 2026-12-07): what the process's high-water mark gains from more of the same
+/// work once warm. Opening and dropping the project 200 times, and 50 edits undone and redone 100 times; a flat line
+/// (0 MB) means nothing is kept that should have gone. Peak, not current, memory: it reads the same on Linux and a Mac.
+fn leak_bench(path: PathBuf) {
+    use togeda_project::edit::{clips::Move, Editor, Env};
+    let open = |n: usize| for _ in 0..n { std::hint::black_box(Editor::open(&path, "bench", Env::real()).expect("open")); };
+    open(20);
+    let a = peak_rss_mb();
+    open(200);
+    let open_growth = peak_rss_mb() - a;
+    let mut ed = Editor::open(&path, "bench", Env::real()).expect("open");
+    let ids: Vec<String> = ed.song().clips.iter().map(|c| c.id.clone()).take(50).collect();
+    if ids.is_empty() { eprintln!("bench --leak needs a project with clips"); std::process::exit(2); }
+    for id in &ids {
+        let song = ed.song();
+        let c = song.clips.iter().find(|c| &c.id == id).expect("clip");
+        let mv = Move { id: c.id.clone(), span: togeda_project::types::Span { s: c.span.s + 960.0, ..c.span.clone() }, lane: None };
+        drop(song);
+        ed.tx("Move Clips", |e| e.place_clips(vec![mv], false));
+    }
+    let cycle = |ed: &mut Editor, n: usize| for _ in 0..n {
+        while ed.undo().is_some() {}
+        while ed.redo().is_some() {}
+    };
+    cycle(&mut ed, 10);
+    let b = peak_rss_mb();
+    cycle(&mut ed, 100);
+    let undo_growth = peak_rss_mb() - b;
+    println!("leak: open_growth_mb={open_growth:.1} undo_growth_mb={undo_growth:.1} peak_rss_mb={:.1}", peak_rss_mb());
+}
+
 fn main() {
     let mut a = std::env::args().skip(1).peekable();
+    if a.peek().map(String::as_str) == Some("--leak") {
+        a.next();
+        let path = a.next().map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fixtures/big.togeda"));
+        return leak_bench(path);
+    }
     if a.peek().map(String::as_str) == Some("--tempo") {
         a.next();
         let path = a.next().map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fixtures/big.togeda"));

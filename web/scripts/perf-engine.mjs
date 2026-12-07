@@ -106,6 +106,11 @@ if (existsSync(bin("native-edit-bench"))) {
   if (edit) { metrics["edit render cycle median"] = metric(Number(edit[1]), "us", "lower", 80); metrics["edit render cycle p99"] = metric(Number(edit[2]), "us", "lower", 200); }
   if (msg) metrics["edit message"] = metric(Number(msg[1]), "ms", "lower", 0.5);
   if (cpu) metrics["edit CPU while editing"] = metric(Number(cpu[1]), "%", "lower", 5);
+  // Waste (Leo 2026-12-07): what the engine burns doing nothing new, stopped and playing with no edits (the pager,
+  // publisher, link and warp threads).
+  const idle = line("idle", /([\d.]+)% of a core, stopped/), playing = line("playing", /([\d.]+)% of a core, playing$/m);
+  if (idle) metrics["engine CPU stopped"] = metric(Number(idle[1]), "%", "lower", 0.5);
+  if (playing) metrics["engine CPU playing, no edits"] = metric(Number(playing[1]), "%", "lower", 2);
   need.edit = ["edit setSong median", "edit render cycle median"];
 }
 
