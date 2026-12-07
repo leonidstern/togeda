@@ -316,7 +316,7 @@ pub fn offer(o: &mut Open, a: &Args) -> Result<Out> {
 fn keep_fx(o: &mut Open, w: &str, track: &str, key: &str, x: &Value, sg: &Song) -> Result<Out> {
     let name = x["name"].as_str().unwrap_or("");
     let slot = all_tracks(sg).into_iter().find(|t| t.id == track).or(sg.main.as_ref().filter(|m| m.id == track)).and_then(|t| t.fx.iter().find(|f| f.key == key)).cloned().ok_or_else(|| anyhow!("{w}: {name} couldn't go in"))?;
-    let state = x["st"].as_str().map(String::from).or_else(|| x["sh"].as_str().and_then(|h| o.plugins.get(h)).map(|b| crate::ops_fx::part_state(b)));
+    let state = x["st"].as_str().map(String::from).or_else(|| x["sh"].as_str().and_then(|h| crate::ops_fx::kept_part(&o.plugins, h)).map(crate::ops_fx::part_state));
     let Some(state) = state else { bail!("{name}: its settings aren't in this project file") };
     let params: Vec<togeda_project::edit::FxParam> = slot.info.as_ref().and_then(Value::as_array).map(|l| l.iter().map(|i| {
         let id = i["id"].as_str().unwrap_or("").to_string();
