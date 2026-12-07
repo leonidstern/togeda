@@ -315,9 +315,6 @@ to right. The track's header lists the same plug-ins by name. See
 - Drag plug-ins in from the browser's **Plug-ins** section, or use **+ Add
   Plug-in** at the end. The **+** in each gap between cards adds one right
   there. Drag a card to reorder.
-- **The track strip** on the left shows In and Out, the sends and the volume
-  and pan. Drag a value up or down, or double-click it to type.
-- **Strip** on the right of the Detail View's bar shows or hides it.
 - Click a card to select it, **Shift**-click to add more. **Delete** removes
   them.
 - The power button turns a plug-in off: the whole card greys and says

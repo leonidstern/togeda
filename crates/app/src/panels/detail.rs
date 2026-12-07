@@ -226,12 +226,11 @@ impl DetailBar {
 }
 
 impl DetailBar {
-    /// Track View's switches (Leo 2026-12-05, "look how bitwig solves it"): Strip shows or hides the strip, then the
-    /// cards' view (the Inserts list went 2026-12-07). Review is off on a track Claude's newest ask changed nothing on.
+    /// Track View's switches (Leo 2026-12-05, "look how bitwig solves it"): the cards' view (the Inserts list and the
+    /// strip and their switches went 2026-12-07). Review is off on a track Claude's newest ask changed nothing on.
     fn track_switches(&self, cx: &mut Context<Self>) -> gpui::Div {
         let Some(dev) = self.devices.as_ref().and_then(|d| d.upgrade()) else { return div() };
         let d = dev.read(cx);
-        let strip = d.strip_shown();
         let view = d.shown_view(cx);
         let no_review = d.doc.read(cx).agent_settled() && !d.track(cx).is_some_and(|t| d.has_review(&t));
         use editor_core::look::View as V;
@@ -239,11 +238,7 @@ impl DetailBar {
         let mut seg = Seg::new("fx-views", view.code()).small();
         for v in V::ALL { seg = seg.item_off(v.code(), v.label(), v == V::Review && no_review); }
         let seg = { let w = w.clone(); seg.on_change(move |c, _, cx| { let v = V::from_code(c); let _ = w.update(cx, |p, cx| p.set_view(v, cx)); }) };
-        let strip_push = Push::new("fx-show-strip", "Strip").small().tone(if strip { Tone::Lit } else { Tone::Plain })
-            .on_click(move |_, _, cx| { let _ = w.update(cx, |p, cx| p.set_strip(!strip, cx)); });
-        div().flex().flex_none().items_center().gap(theme::sp(2.))
-            .child(strip_push)
-            .child(seg)
+        div().flex().flex_none().items_center().gap(theme::sp(2.)).child(seg)
     }
 }
 
