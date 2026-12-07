@@ -161,7 +161,7 @@ The user guide (togeda.app/docs), developer docs, specs, other DAWs’ manuals, 
   `crates/editor_core/src/bin/io_bench.rs` (AAF and DAWproject: Import and export), `crates/snapshot/examples/bench.rs` (Engine snapshot),
   `native/tests/engine/*_bench.cpp` (Real-time player, Media), `native/tests/native-edit-bench.cpp` and
   `native-load-bench.cpp` (Bridge and native engine), `native/tests/bridge-bench.mjs` (Chains and devices),
-  `native/tools/picture-bench.sh` (Cut render), `crates/app/macos/launch-bench.sh` (Window and tabs; the nightly runs it on Togeda Edge), and `shots
-  --bench` / `frame` steps (Painting, Session View, Piano roll, Browser, Chat, Device chain with `mkproject --cards`, Timeline drags with `timed:`; `frame.allocs` counts a frame's allocations). The nightly records them through
+  `native/tools/picture-bench.sh` (Cut render), `crates/app/macos/launch-bench.sh` (Window and tabs; the nightly runs it on Togeda Edge), `crates/app/macos/present-bench.mjs` (the real window's frames on a screen, by hand), and `shots
+  --bench` / `frame` steps (Painting, Session View, Piano roll, Browser, Chat, Device chain with `mkproject --cards`, Timeline drags with `timed:`, motions with `run:`; `frame.allocs` counts a frame's allocations). The nightly records them through
   `web/scripts/perf-native.mjs`, `perf-engine.mjs` and `perf-cli.mjs` (`togeda`) into perf.json; where a new one goes
   is in [nightly.md](nightly.md).

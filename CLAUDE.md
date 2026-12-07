@@ -171,6 +171,10 @@ follow, add one line here in the same PR.
   drags on the timeline (first edit, clip move, fade, trim, Option-copy), the app's start on Togeda Edge, bounces and
   Commit Track with and without plug-ins, `listen`/`music`/`compare --deep`; not picked: Audio Clip View (2), picture
   (5), device compile (7), Versions/History (8) (docs/dev/nightly.md).
+- Visual fluency (Leo 2026-12-07, "do recs" 1, 3, 5, 6): two-second motions in `shots run:` (scroll, zoom, clip drag,
+  Detail View resize, playing, Session View scroll and playing) give p50/p99, frames over 8.3 ms and jumps in perf.json;
+  the real window at 120 Hz is `crates/app/macos/present-bench.mjs`, by hand; not picked: pacing (2), GPU time (4),
+  signposts (7) (docs/dev/nightly.md).
 - Code map for agents (Leo 2026-12-07, "yes" to writing the map down for agents): docs/dev/map.md lists every part of the
   code map with its folders and files; a PR that adds, moves or deletes a folder or a part's main file changes its line,
   and `node .github/map-check.mjs` (CI's `changes` job) fails a path that doesn't exist.

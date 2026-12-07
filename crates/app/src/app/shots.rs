@@ -229,6 +229,145 @@ impl Shooter {
         anyhow::bail!("flicker:{inner}: changed and changed back in {} of {} frames: {}", bad.len(), frames.len(), names.join("; "))
     }
 
+    /// `run:<kind>[@<point>][:<frames>]`: a motion a person makes, one input a frame for `frames` frames (240: two
+    /// seconds at 120 Hz), each frame timed as the app pays for it (its input and what that queued, then the frame
+    /// drawn; work sent off the window's thread left out, as in `timed:`), 8 ms of clock between frames. Kinds:
+    /// `scroll` (the wheel down, right, up, left over the point), `zoom` (Cmd+wheel in, then out), `drag@<clip>` (a
+    /// clip carried across the window and back, let go at the end), `detail` (the Detail View's edge up and back),
+    /// `play` (the transport playing: the playhead moving, the page turning when it leaves, the meters moving; in
+    /// the Session View, launched clips' blinks too). Prints frame times at p50/p95/p99, frames over 8.3 ms (120 Hz)
+    /// and 16.7 ms (60 Hz), and jumps: frames where a control changed size when the motion shouldn't size it, or moved
+    /// other than the rest that moved (pushed; Leo's no-layout-jumps rule as a number, fluency rec 5). Visual fluency recs 1, 5, 6 (Leo 2026-12-07).
+    pub fn run(&mut self, v: &str) -> anyhow::Result<()> {
+        let (spec, n) = match v.rsplit_once(':') { Some((a, b)) if b.parse::<usize>().is_ok() => (a, b.parse::<usize>()?), _ => (v, 240) };
+        let (kind, at) = spec.split_once('@').map_or((spec, None), |(k, a)| (k, Some(a)));
+        let (vw, vh) = self.cx.update_window(self.win, |_, window, _| { let s = window.viewport_size(); (f32::from(s.width), f32::from(s.height)) })?;
+        let at = match at {
+            Some(a) if a.starts_with('@') || a.starts_with(|c: char| c.is_ascii_digit()) => self.point(a)?,
+            Some(a) => self.point(&format!("@{a}"))?,
+            None => (vw * 0.6, vh * 0.4),
+        };
+        // What the motion sizes on purpose: zoom the timeline's widths, the Detail View's edge the panels' heights.
+        let sizes_w = kind == "zoom";
+        let sizes_h = kind == "detail";
+        let held = MouseButton::Left;
+        let mv = |p: (f32, f32), b: Option<MouseButton>| PlatformInput::MouseMove(MouseMoveEvent { position: point(px(p.0), px(p.1)), modifiers: Modifiers::default(), pressed_button: b });
+        // Where the playhead starts: a beat before the page's right edge, so the page turns early in the run.
+        let mut beat = 0.0;
+        if kind == "play" {
+            beat = self.with_timeline(|t, cx| {
+                let start = t.view.x_beats + t.lanes_width() / t.view.ppb - 1.0;
+                t.shot_playing = true;
+                t.want_playing = true;
+                t.view.playhead = start;
+                cx.notify();
+                start
+            })?;
+        }
+        let (bpm, tracks) = self.with_timeline(|t, cx| t.doc.as_ref().map_or((120.0, vec![]), |d| {
+            let s = &d.read(cx).song;
+            (s.bpm.max(1.0), s.tracks.iter().map(|x| x.id.clone()).chain([crate::mixer::MAIN_ID.to_string()]).collect())
+        }))?;
+        let (drag_from, detail_from) = (at, self.point("@Detail View edge").ok());
+        match kind {
+            "drag" => { self.input(mv(drag_from, None))?; self.input(PlatformInput::MouseDown(MouseDownEvent { position: point(px(at.0), px(at.1)), modifiers: Modifiers::default(), button: held, click_count: 1, first_mouse: false }))?; }
+            "detail" => {
+                let p = detail_from.ok_or_else(|| anyhow::anyhow!("run:detail: no Detail View edge on screen"))?;
+                self.input(mv(p, None))?;
+                self.input(PlatformInput::MouseDown(MouseDownEvent { position: point(px(p.0), px(p.1)), modifiers: Modifiers::default(), button: held, click_count: 1, first_mouse: false }))?;
+            }
+            "scroll" | "zoom" | "play" => {}
+            _ => anyhow::bail!("run:{kind}: kinds are scroll, zoom, drag@<point>, detail, play"),
+        }
+        self.frame()?;
+        let mut was = self.sizes()?;
+        self.frame()?;
+        let (mut ms, mut jumps, mut named) = (Vec::with_capacity(n), 0usize, Vec::<String>::new());
+        for i in 0..n {
+            let f = i as f32 / n as f32; // 0..1 through the run
+            // The run's shape: out and back (a triangle), so it ends near where it began.
+            let tri = 1.0 - (2.0 * f - 1.0).abs();
+            self.bg_ms = 0.0;
+            let t0 = Instant::now();
+            match kind {
+                "scroll" => {
+                    let (dx, dy) = match (f * 4.0) as usize { 0 => (0.0, -6.0), 1 => (-6.0, 0.0), 2 => (0.0, 6.0), _ => (6.0, 0.0) };
+                    self.scroll_with(at.0, at.1, dx, dy, Modifiers::default())?;
+                }
+                "zoom" => self.scroll_with(at.0, at.1, 0.0, if f < 0.5 { 2.0 } else { -2.0 }, Modifiers { platform: true, ..Default::default() })?,
+                "drag" => { let p = (drag_from.0 + 420.0 * tri, drag_from.1 + 140.0 * tri); self.input(mv(p, Some(held)))?; }
+                "detail" => { let p = detail_from.unwrap_or_default(); self.input(mv((p.0, p.1 - 200.0 * tri), Some(held)))?; }
+                _ => {
+                    // Playing with no engine: what the app's frame does with the transport the engine hands it.
+                    beat += 1.0 / 120.0 * bpm / 60.0;
+                    let lv = |k: usize| (0.3 + 0.6 * (((i + 7 * k) as f64) * 0.21).sin().abs(), 0.25 + 0.6 * (((i + 5 * k) as f64) * 0.17).sin().abs());
+                    let m: std::collections::HashMap<String, (f64, f64)> = tracks.iter().enumerate().map(|(k, id)| (id.clone(), lv(k))).collect();
+                    self.with_timeline(move |t, cx| {
+                        let Some(song) = t.doc.as_ref().map(|d| d.read(cx).song.clone()) else { return };
+                        let pos = song.tempo.as_ref().map_or(beat * 60.0 / song.bpm.max(1.0) * song.rate, |tm| tm.frame_at(beat * project::PPQ));
+                        t.view.playhead = beat;
+                        t.follow_playhead();
+                        t.mix.update(cx, |mx, cx| { mx.set_transport(crate::mixer::playback::transport(true, pos, song.rate, &song), cx); mx.set_meters(m); cx.notify(); });
+                        cx.notify();
+                    })?;
+                }
+            }
+            self.tick_clock(8);
+            let input = t0.elapsed().as_secs_f64() * 1e3 - self.bg_ms;
+            let draw: f64 = self.frame()?[0].1.parse().unwrap_or(0.0);
+            ms.push(input + draw);
+            // SHOTS_RUN_FRAMES=1: each frame's input and draw apart, to find what a slow one paid for.
+            if std::env::var_os("SHOTS_RUN_FRAMES").is_some() { println!("run {kind} frame {i}: input={input:.2} draw={draw:.2}"); }
+            // SHOTS_RUN_SHOT=<dir>: the run's middle frame as a picture (the clip halfway across, the edge up), untimed.
+            if i == n / 2 && let Some(dir) = std::env::var_os("SHOTS_RUN_SHOT") { self.save(&Path::new(&dir).join(format!("run-{kind}.png")))?; }
+            // Sizes read after the timed frame, then a frame drawn again untimed so the next timed one replays as
+            // the app would (reading targets draws the cached panels anew).
+            let now = self.sizes()?;
+            let bad = jumped(&was, &now, sizes_w, sizes_h);
+            if !bad.is_empty() { jumps += 1; for b in bad { if named.len() < 6 && !named.contains(&b) { named.push(b); } } }
+            was = now;
+            self.frame()?;
+        }
+        match kind {
+            "drag" => { let p = drag_from; self.input(PlatformInput::MouseUp(MouseUpEvent { position: point(px(p.0), px(p.1)), modifiers: Modifiers::default(), button: held, click_count: 1 }))?; }
+            "detail" => { let p = detail_from.unwrap_or_default(); self.input(PlatformInput::MouseUp(MouseUpEvent { position: point(px(p.0), px(p.1)), modifiers: Modifiers::default(), button: held, click_count: 1 }))?; }
+            "play" => self.with_timeline(|t, cx| { t.want_playing = false; t.mix.update(cx, |m, _| m.transport.playing = false); })?,
+            _ => {}
+        }
+        let mut s = ms.clone();
+        s.sort_by(f64::total_cmp);
+        let q = |p: f64| s[((s.len() - 1) as f64 * p).round() as usize];
+        let over = |b: f64| ms.iter().filter(|&&m| m > b).count();
+        let worst = ms.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).map_or(0, |(i, _)| i);
+        let line = format!("run {kind}: frames={n} p50={:.2} p95={:.2} p99={:.2} max={:.2} max_at={worst} over8={} over16={} jumps={jumps}", q(0.5), q(0.95), q(0.99), s[s.len() - 1], over(1000.0 / 120.0), over(1000.0 / 60.0));
+        if !self.quiet { println!("{line}"); if !named.is_empty() { println!("run {kind} jumped: {}", named.join("; ")); } }
+        Ok(())
+    }
+
+    /// Each control and panel part on screen by name and its box, for `run:`'s jumps: not words (their width is
+    /// their text's), not the timeline's own clips, lanes and rows (a scroll cuts them at the edges as it moves them),
+    /// not anything partly scrolled or clipped away.
+    fn sizes(&mut self) -> anyhow::Result<Boxes> {
+        let moves = |k: &str| matches!(k, "words" | "clip" | "lane" | "track" | "fade" | "bar" | "edge" | "slot");
+        Ok(self.targets()?.into_iter().filter(|t| !t.cut && !moves(t.kind)).map(|t| (t.name, (t.x, t.y, t.w, t.h))).collect())
+    }
+
+    /// The clock moved on `ms` and what came due run, background work timed apart as `park` does. Not
+    /// `advance_clock`: it runs what came due inline, background work too, and waits there for answers from real
+    /// threads (a 26 ms "frame" in the first scroll runs that the app pays off its window's thread).
+    fn tick_clock(&mut self, ms: u64) {
+        self.park();
+        if let Some(d) = self.cx.background_executor.dispatcher().as_test() { d.scheduler().clock().advance(Duration::from_millis(ms)); }
+        self.park();
+    }
+
+    /// `scroll` with keys held (Cmd+wheel zooms the timeline).
+    fn scroll_with(&mut self, x: f32, y: f32, dx: f32, dy: f32, modifiers: Modifiers) -> anyhow::Result<()> {
+        let position = point(px(x), px(y));
+        self.input(PlatformInput::MouseMove(MouseMoveEvent { position, modifiers, pressed_button: None }))?;
+        self.input(PlatformInput::Scroll(ScrollEvent { position, delta: ScrollDelta::Pixels(point(px(dx), px(dy))), modifiers, touch_phase: TouchPhase::Moved, source: ScrollSource::Pointer }))
+    }
+
     /// A trackpad scroll at a point by `dx`, `dy` points (fractions too, as a trackpad sends them).
     pub fn scroll(&mut self, x: f32, y: f32, dx: f32, dy: f32) -> anyhow::Result<()> {
         let position = point(px(x), px(y));
@@ -830,6 +969,7 @@ impl Shooter {
                 t.load_view(cx);
             })?,
             "wait" => self.wait(v.parse()?),
+            "run" => self.run(v)?,
             // Live states a picture has no engine for (motion recs): `motion:meters` (every meter loud, then quieter, so
             // the peak marks hold above), `motion:play@<beat>` (the transport playing there), `motion:agent@<track>`
             // (an agent's run just changed the track's first clip), `motion:hit@<target key>` (a controller moved it).
@@ -1393,6 +1533,21 @@ mod tests {
     /// Steps by name: a control, a clip's name bar and a lane at a bar are pressed by name, and a name that isn't on
     /// screen fails with what is near it.
     #[test]
+    fn jumps_are_size_changes_and_pushes() {
+        use super::{Boxes, jumped};
+        let b = |v: &[(&str, (f32, f32, f32, f32))]| v.iter().map(|(k, r)| (k.to_string(), *r)).collect::<Boxes>();
+        let was = b(&[("Mute", (10., 100., 20., 16.)), ("Solo", (32., 100., 20., 16.)), ("Play", (700., 8., 24., 20.)), ("Volume", (60., 100., 40., 16.))]);
+        // A scroll: the headers move up together, the toolbar stays.
+        let scrolled = b(&[("Mute", (10., 94., 20., 16.)), ("Solo", (32., 94., 20., 16.)), ("Play", (700., 8., 24., 20.)), ("Volume", (60., 94., 40., 16.))]);
+        assert!(jumped(&was, &scrolled, false, false).is_empty());
+        // The volume box grew (its words got longer) and pushed Solo.
+        let pushed = b(&[("Mute", (10., 100., 20., 16.)), ("Solo", (40., 100., 20., 16.)), ("Play", (700., 8., 24., 20.)), ("Volume", (60., 100., 48., 16.))]);
+        assert_eq!(jumped(&was, &pushed, false, false), vec!["Solo".to_string(), "Volume".to_string()]);
+        // A zoom sizes widths on purpose.
+        assert_eq!(jumped(&was, &pushed, true, false), vec!["Solo".to_string()]);
+    }
+
+    #[test]
     fn steps_press_controls_and_clips_by_name() {
         let dir = std::env::temp_dir().join("togeda-shots-names");
         let _ = std::fs::remove_dir_all(&dir);
@@ -1486,6 +1641,26 @@ fn tiles_of(sc: &gpui::Scene, scale: f32) -> std::collections::HashMap<u32, u64>
     for g in &sc.polychrome_sprites { put(&g.bounds, &g.content_mask, &|e| { format!("{:?}{}", g.tile.tile_id, g.opacity).hash(e); }); }
     for u in &sc.underlines { put(&u.bounds, &u.content_mask, &|e| { format!("{:?}", u.color).hash(e); }); }
     h.into_iter().map(|(k, v)| (k, v.finish())).collect()
+}
+
+type Boxes = std::collections::HashMap<String, (f32, f32, f32, f32)>;
+
+/// `run:`'s jumps between two frames' boxes (x, y, w, h by name): a size change the motion doesn't make (`sizes_w`,
+/// `sizes_h`: it sizes that way on purpose), or a move other than the frame's most common one (what moved moves
+/// together: a scroll carries the headers, the Detail View's edge its panel's parts; a thing that moved some other
+/// way was pushed).
+fn jumped(was: &Boxes, now: &Boxes, sizes_w: bool, sizes_h: bool) -> Vec<String> {
+    let step = |a: &(f32, f32, f32, f32), b: &(f32, f32, f32, f32)| ((a.0 - b.0).round() as i32, (a.1 - b.1).round() as i32);
+    let mut moves = std::collections::HashMap::<(i32, i32), usize>::new();
+    for (k, a) in now { if let Some(b) = was.get(k) { let d = step(a, b); if d != (0, 0) { *moves.entry(d).or_default() += 1; } } }
+    // A move counts as the motion's only when several things share it: one thing moving alone was pushed.
+    let common = moves.into_iter().filter(|m| m.1 >= 3).max_by_key(|m| (m.1, m.0)).map(|m| m.0);
+    let mut out: Vec<String> = now.iter().filter(|&(k, a)| was.get(k).is_some_and(|b| {
+        let d = step(a, b);
+        (!sizes_w && (a.2 - b.2).abs() > 1.0) || (!sizes_h && (a.3 - b.3).abs() > 1.0) || (d != (0, 0) && Some(d) != common)
+    })).map(|(k, _)| k.clone()).collect();
+    out.sort();
+    out
 }
 
 /// Tiles that showed one look, then another, then the first again across `frames`, away from the pointer (its tile
