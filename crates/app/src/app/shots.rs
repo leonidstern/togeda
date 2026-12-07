@@ -243,7 +243,9 @@ impl Shooter {
     /// `scroll` (the wheel down, right, up, left over the point), `zoom` (Cmd+wheel in, then out), `drag@<clip>` (a
     /// clip carried across the window and back, let go at the end), `detail` (the Detail View's edge up and back),
     /// `browser` / `headers` (the browser's or the track headers' edge dragged 160 pt right and back), `play` (the transport playing: the playhead moving, the page turning when it leaves, the meters moving; in
-    /// the Session View, launched clips' blinks too). Prints frame times at p50/p95/p99, frames over 8.3 ms (120 Hz)
+    /// the Session View, launched clips' blinks too), `edge@<point>` (a press there carried 40 px past the window's
+    /// right edge and held: the timeline's edge scroll, a frame step each frame, let go at the end; `edge@ruler:loop`
+    /// with the loop's end there drags the brace's end). Prints frame times at p50/p95/p99, frames over 8.3 ms (120 Hz)
     /// and 16.7 ms (60 Hz), and jumps: frames where a control changed size when the motion shouldn't size it, or moved
     /// other than the rest that moved (pushed; Leo's no-layout-jumps rule as a number, fluency rec 5). Visual fluency recs 1, 5, 6 (Leo 2026-12-07).
     pub fn run(&mut self, v: &str) -> anyhow::Result<()> {
@@ -284,7 +286,7 @@ impl Shooter {
             _ => None,
         };
         match kind {
-            "drag" => { self.input(mv(drag_from, None))?; self.input(PlatformInput::MouseDown(MouseDownEvent { position: point(px(at.0), px(at.1)), modifiers: Modifiers::default(), button: held, click_count: 1, first_mouse: false }))?; }
+            "drag" | "edge" => { self.input(mv(drag_from, None))?; self.input(PlatformInput::MouseDown(MouseDownEvent { position: point(px(at.0), px(at.1)), modifiers: Modifiers::default(), button: held, click_count: 1, first_mouse: false }))?; }
             "detail" => {
                 let p = detail_from.ok_or_else(|| anyhow::anyhow!("run:detail: no Detail View edge on screen"))?;
                 self.input(mv(p, None))?;
@@ -296,7 +298,12 @@ impl Shooter {
                 self.input(PlatformInput::MouseDown(MouseDownEvent { position: point(px(p.0), px(p.1)), modifiers: Modifiers::default(), button: held, click_count: 1, first_mouse: false }))?;
             }
             "scroll" | "zoom" | "play" => {}
-            _ => anyhow::bail!("run:{kind}: kinds are scroll, zoom, drag@<point>, detail, browser, headers, play"),
+            _ => anyhow::bail!("run:{kind}: kinds are scroll, zoom, drag@<point>, edge@<point>, detail, browser, headers, play"),
+        }
+        if kind == "edge" {
+            // A real move first, then out past the edge: only the window's own listener hears it there.
+            self.input(mv((at.0 + 40.0, at.1), Some(held)))?;
+            self.input(mv((vw + 40.0, at.1), Some(held)))?;
         }
         self.frame()?;
         let mut was = self.sizes()?;
@@ -318,6 +325,8 @@ impl Shooter {
                 "drag" => { let p = (drag_from.0 + 420.0 * tri, drag_from.1 + 140.0 * tri); self.input(mv(p, Some(held)))?; }
                 "detail" => { let p = detail_from.unwrap_or_default(); self.input(mv((p.0, p.1 - 200.0 * tri), Some(held)))?; }
                 "browser" | "headers" => { let p = split_from.unwrap_or_default(); self.input(mv((p.0 + 160.0 * tri, p.1), Some(held)))?; }
+                // Held still past the edge: the frame step the app's display link would run.
+                "edge" => self.cx.update_window(self.win, |_, window, cx| { window.simulate_next_frame(cx); })?,
                 _ => {
                     // Playing with no engine: what the app's frame does with the transport the engine hands it.
                     beat += 1.0 / 120.0 * bpm / 60.0;
@@ -353,6 +362,7 @@ impl Shooter {
             self.frame()?;
         }
         match kind {
+            "edge" => { self.input(PlatformInput::MouseUp(MouseUpEvent { position: point(px(vw + 40.0), px(at.1)), modifiers: Modifiers::default(), button: held, click_count: 1 }))?; }
             "drag" => { let p = drag_from; self.input(PlatformInput::MouseUp(MouseUpEvent { position: point(px(p.0), px(p.1)), modifiers: Modifiers::default(), button: held, click_count: 1 }))?; }
             "detail" => { let p = detail_from.unwrap_or_default(); self.input(PlatformInput::MouseUp(MouseUpEvent { position: point(px(p.0), px(p.1)), modifiers: Modifiers::default(), button: held, click_count: 1 }))?; }
             "browser" | "headers" => { let p = split_from.unwrap_or_default(); self.input(PlatformInput::MouseUp(MouseUpEvent { position: point(px(p.0), px(p.1)), modifiers: Modifiers::default(), button: held, click_count: 1 }))?; }

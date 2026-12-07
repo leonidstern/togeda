@@ -1762,6 +1762,7 @@ impl Shell {
             ("grid", format!("{} {}", tl.tb.grid.id(), if tl.tb.grid.on { "on" } else { "off" })),
             ("nudge", tl.tb.nudge.id()),
             ("loop", if tl.looped.has() { format!("{} {:.2}-{:.2}", if tl.looped.on { "on" } else { "off" }, tl.looped.s, tl.looped.e) } else { String::new() }),
+            ("loop_end", if tl.looped.has() { format!("{:.2}", tl.looped.e) } else { String::new() }), // beats, for `expect:loop_end>…`
             // The timeline's scroll: beats from the left edge and pixels from the top.
             ("scroll_x", format!("{:.2}", tl.view.x_beats)),
             ("scroll_y", format!("{:.0}", tl.view.y_px)),
