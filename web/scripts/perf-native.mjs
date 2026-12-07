@@ -6,12 +6,13 @@
 // (32 MIDI tracks x 16 full scenes, a clip of 20,000 notes) Session View's and the piano roll's frames; the browser with
 // 2,000 plug-ins and the Chat with 1,000 messages (`mkproject --chat`); turning on an agent feature on that long history
 // (100 agent runs: the walk for them and what of them is left). Waste: allocations a still frame makes and memory that
-// grows with repeated opens and undo/redo. No screen needed; the windowed zoom swing (`gpui-timeline --bench`) needs one and
+// grows with repeated opens and undo/redo. Track View with 12 full cards, drags on the timeline (first edit, clip move,
+// fade, trim, Option-copy) and the app's start (launch-bench.sh on Togeda Edge, Leo 2026-12-07 recs 1, 3, 4). No screen needed; the windowed zoom swing (`gpui-timeline --bench`) needs one and
 // stays a by-hand bench.
 //
 //   PERF_JSON=<file> node web/scripts/perf-native.mjs       (BIG=100x50 for another size)
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -55,6 +56,34 @@ try {
   const pshot = run(join(BIN, "shots"), [chat, "--size", "1440x900", "--out", join(tmp, "pshots"), "frame", "plugins:2000", "frame", "frame", "do:ShowComments", "frame", "frame"]);
   const pframes = pshot.split("\n").filter((l) => l.startsWith("frame.ms=")).map((l) => pairs(l, "frame.ms="));
   const agents = pairs(histOut, "agents:");
+  // Track View with full cards (`mkproject --cards 12`: 12 plug-ins on Main, 24 parameters each, no engine needed): the
+  // frame that shows it and the one after. Then drags on the timeline, press to the frame that shows the result
+  // (`timed:`, 8 moves and the drop): the first edit of a session apart (it pays one-off costs), then the median of 3 of
+  // each: a clip moved, a fade, an edge trimmed, an Option-copy.
+  mkdirSync(join(tmp, "cards"));
+  const cards = run(join(BIN, "mkproject"), [join(tmp, "cards"), "--cards", "12"]).trim().split("\n").pop();
+  const cshot = run(join(BIN, "shots"), [cards, "--size", "1440x900", "--out", join(tmp, "cshots"), "frame", "click:@track:Main", "frame", "frame"]);
+  const cframes = cshot.split("\n").filter((l) => l.startsWith("frame.ms=")).map((l) => pairs(l, "frame.ms="));
+  const drags = ["timed:drag:@clip:Bass>@lane:Bass|9"];
+  for (let i = 0; i < 3; i++) {
+    drags.push(`timed:drag:@clip:Bass>@lane:Bass|${i % 2 ? 9 : 11}`, "timed:drag:@clip:Drums|fadein>+20,0",
+      "timed:drag:@clip:Guitar|left>+20,0", "timed:drag.alt:@clip:Drums>@lane:Drums|9");
+  }
+  const dshot = run(join(BIN, "shots"), [cards, "--size", "1440x900", "--out", join(tmp, "dshots"), "frame", ...drags]);
+  const timedOf = [...dshot.matchAll(/^timed (\S+): .*total=([\d.]+)/gm)].map(([, step, ms]) => ({ step, ms: Number(ms) }));
+  const median = (v) => { const s = [...v].sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)] : null; };
+  const dragMs = (re) => median(timedOf.slice(1).filter((t) => re.test(t.step)).map((t) => t.ms));
+  // App start (Leo 2026-12-07, rec 4): the Togeda Edge this Mac has (built from main after each merge,
+  // /Users/Shared/Togeda Edge) through launch-bench.sh; a session with no window server gives size and time to main
+  // only. TOGEDA_APP names another bundle (none there: skipped); LAUNCH_NO_WINDOW=1 keeps windows off a person's screen.
+  const app = process.env.TOGEDA_APP ?? "/Users/Shared/Togeda Edge/Togeda Edge.app";
+  let launch = {};
+  if (existsSync(app)) {
+    const out = run(join(ROOT, "crates/app/macos/launch-bench.sh"), ["--app", app, "--label", "nightly", "--runs", "5", "--idle", "5", ...(process.env.LAUNCH_NO_WINDOW === "1" ? ["--no-window"] : [])]);
+    const val = (name) => { const l = out.split("\n").find((x) => x.includes(name)); const m = l?.match(/(?:median )?([\d.]+) (?:ms|MB)/); return m ? Number(m[1]) : null; };
+    launch = { size: val("executable size"), bundle: val("bundle size"), main: val("time to main (--help, warm)"), window: val("first window"),
+      engine: val("engine ready"), open: val("project open"), memory: val("memory") };
+  } else console.log(`app start skipped: no app at ${app}`);
 
   // Noise floors from two nightly runs of the same commit on the busy Mac Studio (2026-12-03): open median moved 2.8 ms,
   // the first frame's work 1 ms. A change under its floor is never flagged.
@@ -95,7 +124,22 @@ try {
     "frame allocations (Session View)": metric(vframes[2]?.allocs, "allocs", "lower", 300),
     "memory growth, 200 opens": metric(leak.open_growth_mb, "MB", "lower", 1),
     "memory growth, 100 undo/redo cycles": metric(leak.undo_growth_mb, "MB", "lower", 1),
+    "Track View first frame (12 cards)": metric(cframes[1]?.ms, "ms", "lower", 3),
+    "Track View frame (12 cards)": metric(cframes[2]?.ms, "ms", "lower", 1),
+    "frame allocations (Track View)": metric(cframes[2]?.allocs, "allocs", "lower", 300),
+    "first drag of a session (clip move)": metric(timedOf[0]?.ms, "ms", "lower", 20),
+    "drag: clip move": metric(dragMs(/^drag:@clip:Bass>/), "ms", "lower", 10),
+    "drag: fade": metric(dragMs(/fadein/), "ms", "lower", 10),
+    "drag: edge trim": metric(dragMs(/\|left/), "ms", "lower", 10),
+    "drag: Option-copy": metric(dragMs(/^drag\.alt/), "ms", "lower", 10),
   };
+  // App start numbers only where the app was there (and the window ones only with a window server).
+  const launchMetrics = {
+    "app executable size": [launch.size, "MB", 1], "app bundle size": [launch.bundle, "MB", 1], "app time to main": [launch.main, "ms", 5],
+    "app first window": [launch.window, "ms", 50], "app engine ready": [launch.engine, "ms", 50], "app project open": [launch.open, "ms", 50],
+    "app memory after 5 s": [launch.memory, "MB", 10],
+  };
+  for (const [k, [v, unit, noise]] of Object.entries(launchMetrics)) if (v !== null && v !== undefined) metrics[k] = metric(v, unit, "lower", noise);
   for (const [k, m] of Object.entries(metrics)) console.log(`${k}: ${m.v} ${m.unit}`);
   if (Object.values(metrics).some((m) => m.v === null)) { console.error("FAIL: a native bench gave no number"); process.exitCode = 1; }
   record("native", metrics, { project: BIG, clips: open.clips, quads: frames[0]?.quads, glyphs: frames[0]?.glyphs });

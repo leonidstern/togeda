@@ -118,6 +118,14 @@ Numbers go into `perf.json` through `web/scripts/perf-lib.mjs`: `metric(value, u
   mkproject's demo, and `io_bench` (crates/editor_core/src/bin): opening that DAWproject and the big project's AAF round
   trip (sequence, write, open). Its server runs in a home folder of its own.
 
+More (Leo 2026-12-07, "do recs" 1, 3, 4, 6, 9 on what still had no number): perf-native gives Track View's frame with
+12 full cards (`mkproject --cards 12`: 24 parameters each kept in the project, so no engine is needed), drags on the
+timeline press to drawn (`shots timed:drag…`: the session's first edit apart, then the median of 3 clip moves, fades,
+edge trims and Option-copies) and the app's start (`crates/app/macos/launch-bench.sh` on the Mac's Togeda Edge: size and
+time to main, plus first window, engine ready, project open and memory where there is a window server); perf-cli gives
+the Demo Song's mix bounced with no plug-ins, with two Apple AUs printed and Commit Track (with the headless plug-in
+host), and `listen`, `music` and `compare --deep` on it.
+
 Waste (Leo 2026-12-07, "write benches on speed, waste cleanup"): the shots binary counts allocations, so every `frame`
 also gives `frame.allocs` and `frame.alloc_kb` (what drawing one frame allocated); perf-native records them for the
 arrangement, Session View and the piano roll at rest, where a still frame should allocate little. `bench --leak` opens

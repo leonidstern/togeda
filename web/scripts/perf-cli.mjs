@@ -11,6 +11,10 @@
 // - Files in and out (bench gaps 3): `togeda export --dawproject` of mkproject's demo, then opening it, and the AAF
 //   round trip of the big project (sequence, write, open) through io_bench (crates/editor_core/src/bin/io_bench.rs).
 //
+// - Prints and slow listening (recs 6 and 9, 2026-12-07): the Demo Song's mix bounced with no plug-ins and, with the
+//   headless plug-in host (TOGEDA_PLUGIN_HOST, else beside togeda-render), with two Apple AUs printed, Commit Track;
+//   `listen`, `music` and `compare --deep` on that song.
+//
 // Its server and notes live in a home folder of its own, so a person's `togeda serve` is never touched.
 //
 //   PERF_JSON=<file> node web/scripts/perf-cli.mjs        (BIG=100x50 for another size)
@@ -148,6 +152,28 @@ try {
   run("cargo", ["build", "--release", "-q", "-p", "togeda-editor-core", "--bin", "io_bench"]);
   const io = Object.fromEntries([...run(join(BIN, "io_bench"), [file, daw]).matchAll(/(\w+)=([\d.]+)/g)].map(([, k, v]) => [k, Number(v)]));
 
+  // Prints and the slow listening commands on a whole song (Leo 2026-12-07, recs 6 and 9): the Demo Song (33 bars,
+  // real audio): the mix bounced with no plug-ins (best of 3); then, on a Mac with the headless plug-in host, Apple's
+  // AUDelay on Bass and AUDynamicsProcessor on Drums, the mix bounced once (the plug-ins printed, nothing cached yet)
+  // and Commit Track on Bass. `listen` on the project, `music` on its mix, `compare --deep` against the mix.
+  const songDir = join(tmp, "song");
+  mkdirSync(songDir);
+  const song = run(join(BIN, "mkproject"), [songDir, "--demo"]).trim().split("\n").pop();
+  const mix = join(tmp, "mix.wav");
+  const bounceMs = best(3, () => timed(["bounce", song, mix], withRender));
+  const host = process.env.TOGEDA_PLUGIN_HOST ?? join(render, "..", "daw-bridge-headless");
+  let printMs = null, commitMs = null;
+  const withHost = { ...withRender, TOGEDA_PLUGIN_HOST: host };
+  if (process.platform === "darwin" && existsSync(host)) {
+    run(join(BIN, "togeda"), ["fx", song, "Bass", "add", "AUDelay"], withHost);
+    run(join(BIN, "togeda"), ["fx", song, "Drums", "add", "AUDynamicsProcessor"], withHost);
+    printMs = timed(["bounce", song, join(tmp, "mix-fx.wav")], withHost);
+    commitMs = timed(["commit", song, "Bass"], withHost);
+  } else console.log(`prints skipped: no plug-in host at ${host}`);
+  const listenMs = best(3, () => timed(["listen", song], withHost));
+  const musicMs = best(3, () => timed(["music", mix], withHost));
+  const compareMs = best(2, () => timed(["compare", song, mix, "--deep"], withHost));
+
   // Noise floors: a process start moves a few ms on the busy Mac Studio; a device's CPU a few hundredths of a percent.
   const metrics = {
     "togeda info alone (first)": metric(alone[0], "ms", "lower", 20),
@@ -165,7 +191,15 @@ try {
     "AAF sequence (5,000 clips)": metric(io.aaf_sequence_ms, "ms", "lower", 2),
     "AAF write (5,000 clips)": metric(io.aaf_write_ms, "ms", "lower", 20),
     "AAF open (5,000 clips)": metric(io.aaf_open_ms, "ms", "lower", 30),
+    "bounce mix, no plug-ins (Demo Song)": metric(bounceMs, "ms", "lower", 20),
+    "togeda listen (Demo Song)": metric(listenMs, "ms", "lower", 30),
+    "togeda music (Demo Song's mix)": metric(musicMs, "ms", "lower", 20),
+    "togeda compare --deep (Demo Song)": metric(compareMs, "ms", "lower", 100),
   };
+  if (printMs !== null) {
+    metrics["bounce mix with 2 plug-ins, printed (Demo Song)"] = metric(printMs, "ms", "lower", 50);
+    metrics["Commit Track with a plug-in (Demo Song)"] = metric(commitMs, "ms", "lower", 50);
+  }
   for (const [k, m] of Object.entries(metrics)) console.log(`${k}: ${m.v} ${m.unit}`);
   if (Object.values(metrics).some((m) => m.v === null)) { console.error("FAIL: a togeda bench gave no number"); process.exitCode = 1; }
   record("cli", metrics, { project: process.env.BIG ?? "100x50", effectCpuPercent: effect, synthCpuPercent: synth });
