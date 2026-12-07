@@ -265,9 +265,12 @@ signature changes along.
   section, the loop or the playhead, within 8 pixels. The tag by the pointer
   names what it snapped to, such as "10.1.1 · playhead". While a clip or
   its edge holds there, a blue line runs down the tracks at that place.
-- **Drag past the edge**: drag a clip, an edge, a range, a fade or an
-  automation point to the edge of the window and the view scrolls along,
-  faster the further out you go. Clips and ranges also scroll up and down.
+- **Drag past the edge**: drag a clip, an edge, a range, a fade, an
+  automation point, the loop brace or one of its ends, or a section to the
+  edge of the timeline and the view scrolls along, as in Live, faster the further past the edge you go.
+  Keep going over the browser or past the window: it keeps scrolling while
+  you hold. Clips and ranges also scroll up and down. In a zoomed-in Clip
+  View the **S** and **E** flags, warp markers and selected time do the same.
 - **Grid**: new projects start on Live's **adaptive** grid, which follows the
   zoom: **Narrowest**, **Narrow**, **Medium**, **Wide** or **Widest** lines
   apart, whatever the zoom. **Option+1** narrows it, **Option+2** widens it,

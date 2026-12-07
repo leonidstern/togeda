@@ -140,7 +140,7 @@ impl Timeline {
         self.mix.update(cx, |m, cx| m.jump(f, t, cx));
     }
     /// The loop changed: drawn, heard, and (when `keep`) remembered.
-    pub(super) fn set_loop(&mut self, l: Loop, keep: bool, cx: &mut Context<Self>) {
+    pub(in crate::app) fn set_loop(&mut self, l: Loop, keep: bool, cx: &mut Context<Self>) {
         self.looped = l;
         *self.shared.looped.lock().unwrap() = l;
         let want = self.heard_loop(cx);

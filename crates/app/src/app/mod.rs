@@ -36,6 +36,8 @@ mod hit_tests;
 #[cfg(test)]
 #[cfg(test)]
 mod canrun_tests;
+#[cfg(test)]
+mod edge_scroll_tests;
 
 pub use run::run;
 
@@ -280,6 +282,8 @@ struct Drag {
     fine: bool,
     /// The view's left when the drag began: scrolling by the edge counts as the pointer moving on.
     x0_beats: f64,
+    /// The tracks' scroll when the drag began: scrolling by the top or bottom edge counts as the pointer moving on.
+    y0_px: f32,
 }
 
 #[derive(Clone, Copy)]

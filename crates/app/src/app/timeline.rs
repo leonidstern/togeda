@@ -298,8 +298,11 @@ pub(super) struct Timeline {
     /// An insert line pressed on a header (it may be dragged), and where it or a card would drop (timeline_inserts.rs).
     pub(super) ins_drag: Option<timeline_inserts::InsDrag>,
     pub(super) ins_over: Option<timeline_inserts::InsOver>,
-    /// The frame timer that scrolls a drag held at the edge is running.
-    pub(super) scrolling: bool,
+    /// The frame steps that scroll a drag held at the edge are running (timeline_tracks.rs `edge_frame`), the last
+    /// step's time, and the pointer during the drag, past the timeline's edges too.
+    pub(super) edge_ticking: bool,
+    pub(super) edge_at: Option<std::time::Instant>,
+    pub(super) edge_ptr: Option<(f32, f32)>,
     pub(super) height_drag: Option<timeline_tracks::HeightDrag>,
     pub(super) sel_history: editor_core::selhist::History,
     /// The last press on a fade's curve diamond (a second one within 400 ms straightens it).
@@ -864,7 +867,7 @@ impl Timeline {
             grab_start: d.grab_start,
             grab_len: d.grab_len,
             raw_beats: (d.cur.0 - d.start.0) as f64 / ppb + (self.view.x_beats - d.x0_beats),
-            raw_tracks: self.data.rows.moved(d.hit.track, d.start.1 - self.view.top() + self.view.y_px, d.cur.1 - d.start.1),
+            raw_tracks: self.data.rows.moved(d.hit.track, d.start.1 - self.view.top() + d.y0_px, d.cur.1 - d.start.1 + (self.view.y_px - d.y0_px)),
             step,
             marks,
             mark_tol: edit::MARK_PX as f64 / ppb,
@@ -1185,7 +1188,7 @@ impl Timeline {
                 Zone::EdgeR => (editor_core::edit::Mode::StretchR, vec![h.id.clone()]),
                 _ => (editor_core::edit::Mode::Slip, self.sel.ids().to_vec()),
             };
-            self.drag = Some(Drag { grab_start: c.start_beats, grab_len: c.len_beats, hit: h, start: (x, y), cur: (x, y), copy: false, snap, moved: false, ids, mode, fine: shift, x0_beats: self.view.x_beats });
+            self.drag = Some(Drag { grab_start: c.start_beats, grab_len: c.len_beats, hit: h, start: (x, y), cur: (x, y), copy: false, snap, moved: false, ids, mode, fine: shift, x0_beats: self.view.x_beats, y0_px: self.view.y_px });
             return;
         }
         if live && h.zone == Zone::Name && (shift || !snap) {
@@ -1198,7 +1201,7 @@ impl Timeline {
             self.share_sel(cx);
             if !on { return; }
             let c = &self.data.project.tracks[h.track].clips[h.clip];
-            self.drag = Some(Drag { grab_start: c.start_beats, grab_len: c.len_beats, ids: self.sel.ids().to_vec(), hit: h, start: (x, y), cur: (x, y), copy: alt, snap, moved: false, mode: editor_core::edit::Mode::Move, fine: shift, x0_beats: self.view.x_beats });
+            self.drag = Some(Drag { grab_start: c.start_beats, grab_len: c.len_beats, ids: self.sel.ids().to_vec(), hit: h, start: (x, y), cur: (x, y), copy: alt, snap, moved: false, mode: editor_core::edit::Mode::Move, fine: shift, x0_beats: self.view.x_beats, y0_px: self.view.y_px });
             return;
         }
         if shift && h.zone == Zone::Body {
@@ -1234,7 +1237,7 @@ impl Timeline {
         // Option on an edge where two clips meet: both edges move together (Pro Tools' rolling edit).
         let roll = alt && matches!(h.zone, Zone::EdgeL | Zone::EdgeR) && edit::roll_neighbor(&self.data.project, &h.id, c.start_beats, c.len_beats, h.zone == Zone::EdgeL).is_some();
         let mode = if roll { editor_core::edit::Mode::Roll } else { editor_core::edit::Mode::Move };
-        self.drag = Some(Drag { grab_start: c.start_beats, grab_len: c.len_beats, hit: h, start: (x, y), cur: (x, y), copy: alt, snap, moved: false, ids, mode, fine: shift, x0_beats: self.view.x_beats });
+        self.drag = Some(Drag { grab_start: c.start_beats, grab_len: c.len_beats, hit: h, start: (x, y), cur: (x, y), copy: alt, snap, moved: false, ids, mode, fine: shift, x0_beats: self.view.x_beats, y0_px: self.view.y_px });
     }
     fn mouse_move(&mut self, x: f32, y: f32, alt: bool, snap: bool, shift: bool) {
         if let Some(d) = self.drag.as_mut() {
@@ -2178,7 +2181,6 @@ impl Render for Timeline {
                             }
                             if y >= this.view.top() && x >= this.view.lanes_x() {
                                 this.mouse_down(x, y, ev.modifiers.shift, ev.modifiers.alt, !ev.modifiers.platform, editor_core::drag_modes::slip_keys(ev.modifiers.control, ev.modifiers.platform, ev.modifiers.shift, ev.modifiers.alt), cx);
-                                if this.drag.is_some() { this.autoscroll(cx); }
                             }
                             window.focus(&this.focus, cx);
                             cx.notify();
@@ -2212,7 +2214,7 @@ impl Render for Timeline {
                         this.update_cursor(f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy, &ev.modifiers, cx);
                     }))
                     .on_mouse_up_out(MouseButton::Middle, cx.listener(|this, _: &MouseUpEvent, _, _| this.grab_up()))
-                    .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                    .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
                         if this.launch_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) {
                             let (ox, oy, _, _) = this.area.get();
                             this.launch_move(f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy);
@@ -2250,6 +2252,7 @@ impl Render for Timeline {
                             this.mouse_move(f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy, ev.modifiers.alt, !ev.modifiers.platform, ev.modifiers.shift);
                             cx.notify();
                         }
+                        if ev.pressed_button == Some(MouseButton::Left) && this.edge_drag(cx) { this.edge_pointer(lx, ly, window, cx); }
                         this.tempo_hover_at(lx, ly, cx);
                         // A header box under the pointer changed: its hover shows (kit::hot, states audit 1a).
                         if crate::kit::hot::moved("timeline", ev.position) { cx.notify(); }
@@ -2377,6 +2380,7 @@ impl Render for Timeline {
             .children(self.box_pick_element(cx))
             .children(self.file_drop_element())
             .children(self.knob_follow(cx))
+            .children(self.edge_watch(cx))
     }
 }
 
