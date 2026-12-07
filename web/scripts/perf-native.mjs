@@ -5,7 +5,8 @@
 // and a whole frame drawn to pixels; a long history (2,000 edits: save, open, file size); and on `mkproject --views`
 // (32 MIDI tracks x 16 full scenes, a clip of 20,000 notes) Session View's and the piano roll's frames; the browser with
 // 2,000 plug-ins and the Chat with 1,000 messages (`mkproject --chat`); turning on an agent feature on that long history
-// (100 agent runs: the walk for them and what of them is left). No screen needed; the windowed zoom swing (`gpui-timeline --bench`) needs one and
+// (100 agent runs: the walk for them and what of them is left). Waste: allocations a still frame makes and memory that
+// grows with repeated opens and undo/redo. No screen needed; the windowed zoom swing (`gpui-timeline --bench`) needs one and
 // stays a by-hand bench.
 //
 //   PERF_JSON=<file> node web/scripts/perf-native.mjs       (BIG=100x50 for another size)
@@ -36,6 +37,7 @@ try {
   const open = pairs(run(join(BIN, "bench"), [file, "5"]), "rust:");
   const edit = pairs(run(join(BIN, "bench"), ["--edit", file, "30"]), "edit:");
   const tempo = pairs(run(join(BIN, "bench"), ["--tempo", file, "30"]), "tempo:");
+  const leak = pairs(run(join(BIN, "bench"), ["--leak", file]), "leak:");
   const histOut = run(join(BIN, "bench"), ["--history", file, process.env.HISTORY ?? "2000"]);
   const hist = pairs(histOut, "history:");
   // Offscreen: open, a frame's work (views that didn't change are replayed), then 20 whole frames to pixels.
@@ -84,6 +86,15 @@ try {
     "Chat frame (1,000 messages)": metric(pframes[4]?.ms, "ms", "lower", 2),
     "agents read (100 runs)": metric(agents.read_ms, "ms", "lower", 1),
     "agents what's left (100 runs)": metric(agents.left_ms, "ms", "lower", 15),
+    // Waste (Leo 2026-12-07): what a frame allocates with nothing changed (shots' counting allocator), and memory that
+    // grows with more of the same work once warm (an undo/redo cycle adds history ops: that part is by design).
+    "frame allocations (arrangement)": metric(frames[0]?.allocs, "allocs", "lower", 300),
+    "frame allocated (arrangement)": metric(frames[0]?.alloc_kb, "KB", "lower", 100),
+    "frame allocations (piano roll, 20,000 notes)": metric(vframes[4]?.allocs, "allocs", "lower", 300),
+    "frame allocated (piano roll, 20,000 notes)": metric(vframes[4]?.alloc_kb, "KB", "lower", 200),
+    "frame allocations (Session View)": metric(vframes[2]?.allocs, "allocs", "lower", 300),
+    "memory growth, 200 opens": metric(leak.open_growth_mb, "MB", "lower", 1),
+    "memory growth, 100 undo/redo cycles": metric(leak.undo_growth_mb, "MB", "lower", 1),
   };
   for (const [k, m] of Object.entries(metrics)) console.log(`${k}: ${m.v} ${m.unit}`);
   if (Object.values(metrics).some((m) => m.v === null)) { console.error("FAIL: a native bench gave no number"); process.exitCode = 1; }

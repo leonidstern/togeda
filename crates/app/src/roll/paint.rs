@@ -14,10 +14,17 @@ use project::types::Note;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Everything one frame paints.
+/// A frame's notes: the clip's own as `RollView::data` keeps them (no copy while nothing is dragged), or a drag's.
+pub enum NoteList { Clip(std::rc::Rc<super::ClipData>), Own(Vec<Note>) }
+impl std::ops::Deref for NoteList {
+    type Target = [Note];
+    fn deref(&self) -> &[Note] { match self { NoteList::Clip(d) => &d.notes, NoteList::Own(v) => v } }
+}
+
 pub struct Frame {
     pub geom: Geom,
     /// The notes as shown: the clip's, with a drag in progress applied.
-    pub notes: Vec<Note>,
+    pub notes: NoteList,
     /// Copies being dragged out (Option-drag), drawn as outlines.
     pub ghosts: Vec<Note>,
     pub sel: BTreeSet<String>,

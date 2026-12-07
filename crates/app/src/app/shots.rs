@@ -15,7 +15,8 @@
 //! Checks without pixels (Leo 2026-12-02, after LoopUI's agent CLI: "ok" on the UI tree as text, saved scripts and
 //! work per frame): `state` prints what the window shows as words (`Shell::glance`: the view, what is open, the
 //! selection, the playhead, the info bar), `frame` draws one frame as the app would and keeps its cost (`frame.ms`,
-//! `frame.quads`, `frame.paths`, `frame.glyphs`, `frame.images`, `frame.shadows`), and `expect:key=value` checks one
+//! `frame.quads`, `frame.paths`, `frame.glyphs`, `frame.images`, `frame.shadows`, and `frame.allocs`/`frame.alloc_kb`
+//! in the shots binary, whose allocator counts), and `expect:key=value` checks one
 //! of them (`=` equal, `~` contains, `<` and `>` numbers; `expect:selected_clips=2`, `expect:info~Split`,
 //! `expect:frame.quads<4000`); `expect:pixel@x,y=rrggbb` checks the color drawn at a point. A failed expect stops the run with its step and what the window showed.
 //! `shots --test a.test [b.test …]` runs saved scripts: one step a line, `#` comments, `open: <project>` and
@@ -549,18 +550,23 @@ impl Shooter {
     /// what it cost: the time and what went to the GPU.
     pub fn frame(&mut self) -> anyhow::Result<Vec<(&'static str, String)>> {
         let f = self.cx.update_window(self.win, |_, window, cx| {
+            let (n0, b0) = (ALLOCS.load(Relaxed), ALLOC_BYTES.load(Relaxed));
             let t = Instant::now();
             window.draw(cx).clear(cx);
             let ms = t.elapsed().as_secs_f64() * 1e3;
+            let (n, b) = (ALLOCS.load(Relaxed) - n0, ALLOC_BYTES.load(Relaxed) - b0);
             let sc = window.rendered_scene();
-            vec![
+            let mut f = vec![
                 ("frame.ms", format!("{ms:.2}")),
                 ("frame.quads", sc.quads.len().to_string()),
                 ("frame.paths", sc.paths.len().to_string()),
                 ("frame.glyphs", (sc.monochrome_sprites.len() + sc.subpixel_sprites.len()).to_string()),
                 ("frame.images", sc.polychrome_sprites.len().to_string()),
                 ("frame.shadows", sc.shadows.len().to_string()),
-            ]
+            ];
+            // With the counting allocator (the shots binary): what one frame allocates, a frame's waste.
+            if COUNTING.load(Relaxed) { f.push(("frame.allocs", n.to_string())); f.push(("frame.alloc_kb", format!("{:.1}", b as f64 / 1024.0))); }
+            f
         })?;
         self.frame = f.clone();
         Ok(f)
@@ -1326,6 +1332,28 @@ fn made_up_plugins(n: usize) -> Vec<applink::msg::PluginDesc> {
         i += 1;
     }
     out
+}
+
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static ALLOC_BYTES: AtomicU64 = AtomicU64::new(0);
+static COUNTING: AtomicBool = AtomicBool::new(false);
+/// The system allocator, counting: the shots binary installs it, so `frame` says how many allocations and bytes a
+/// frame made (`frame.allocs`, `frame.alloc_kb`; waste benches, Leo 2026-12-07). A relaxed add per allocation.
+pub struct Counting;
+unsafe impl std::alloc::GlobalAlloc for Counting {
+    unsafe fn alloc(&self, l: std::alloc::Layout) -> *mut u8 {
+        COUNTING.store(true, Relaxed);
+        ALLOCS.fetch_add(1, Relaxed);
+        ALLOC_BYTES.fetch_add(l.size() as u64, Relaxed);
+        unsafe { std::alloc::System.alloc(l) }
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: std::alloc::Layout) { unsafe { std::alloc::System.dealloc(p, l) } }
+    unsafe fn realloc(&self, p: *mut u8, l: std::alloc::Layout, n: usize) -> *mut u8 {
+        ALLOCS.fetch_add(1, Relaxed);
+        ALLOC_BYTES.fetch_add(n as u64, Relaxed);
+        unsafe { std::alloc::System.realloc(p, l, n) }
+    }
 }
 
 #[cfg(test)]

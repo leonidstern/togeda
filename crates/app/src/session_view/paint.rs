@@ -41,7 +41,7 @@ pub struct Frame {
     pub cols: Vec<ColView>,
     pub scenes: Vec<String>,
     /// Clip per (column, scene).
-    pub clips: HashMap<(usize, usize), ClipView>,
+    pub clips: std::rc::Rc<HashMap<(usize, usize), ClipView>>,
     /// Per column: what it plays now, and the loop position.
     pub play: HashMap<usize, super::launcher::TrackState>,
     pub returns: Vec<String>,
@@ -124,17 +124,22 @@ fn arrangement_mark(window: &mut Window, r: R, lit: bool, ox: f32, oy: f32) {
 fn rb(r: R, ox: f32, oy: f32) -> Bounds<Pixels> { Bounds::new(point(px(r.x + ox), px(r.y + oy)), size(px(r.w), px(r.h))) }
 use crate::kit::toggle::tri;
 /// Text cut to fit `w` (whole characters; the full name is in the head and the info line).
-fn fit(window: &mut Window, s: &str, sz: f32, w: f32) -> String {
-    if toggle::text_w(window, s, sz) <= w { return s.to_string(); }
-    let mut out: String = s.to_string();
-    while !out.is_empty() && toggle::text_w(window, &out, sz) > w { out.pop(); }
-    out
+fn fit<'a>(window: &mut Window, s: &'a str, sz: f32, w: f32) -> std::borrow::Cow<'a, str> {
+    if toggle::text_w(window, s, sz) <= w { return s.into(); }
+    // The longest whole-character start that fits, found by halving (a name measured once a step, not once a letter).
+    let ends: Vec<usize> = s.char_indices().map(|(i, _)| i).skip(1).collect();
+    let (mut lo, mut hi) = (0usize, ends.len());
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if toggle::text_w(window, &s[..ends[mid - 1]], sz) <= w { lo = mid; } else { hi = mid - 1; }
+    }
+    if lo == 0 { "".into() } else { s[..ends[lo - 1]].to_string().into() }
 }
 /// Full text (Leo: no cut names): words onto at most `max` lines of width `w`, breaking between words; a single word
 /// wider than a line breaks inside it. Only text past the last line is lost, which needs a name of 40+ letters.
 pub fn wrap(window: &mut Window, s: &str, sz: f32, w: f32, max: usize) -> Vec<String> {
     let mut lines = crate::kit::glyph::wrap(s, w, max, true, |t| toggle::text_w(window, t, sz));
-    if let Some(last) = lines.last_mut() { *last = fit(window, last, sz, w); }
+    if let Some(last) = lines.last_mut() { *last = fit(window, last, sz, w).into_owned(); }
     lines
 }
 /// Line height for text of size `sz`.
@@ -428,10 +433,10 @@ fn pie(window: &mut Window, x: f32, y: f32, r: f32, frac: f32, color: Hsla) {
 /// A scene's launch light (motion rec 20): blinking while any of its clips waits to start, lit while every clip in its
 /// row plays, else dark.
 pub(crate) fn scene_lit(f: &Frame, scene: usize, still: bool) -> f32 {
-    let row: Vec<(usize, &str)> = f.clips.iter().filter(|((_, s), _)| *s == scene).map(|((c, _), k)| (*c, k.id.as_str())).collect();
+    let row = || f.clips.iter().filter(move |((_, s), _)| *s == scene).map(|((c, _), k)| (*c, k.id.as_str()));
     let st = |c: usize| f.play.get(&c);
-    if row.iter().any(|(c, id)| st(*c).and_then(|t| t.pending.as_deref()) == Some(*id)) { return theme::blink(still); }
-    let playing = !row.is_empty() && row.iter().all(|(c, id)| st(*c).and_then(|t| t.playing.as_deref()) == Some(*id));
+    if row().any(|(c, id)| st(c).and_then(|t| t.pending.as_deref()) == Some(id)) { return theme::blink(still); }
+    let playing = row().next().is_some() && row().all(|(c, id)| st(c).and_then(|t| t.playing.as_deref()) == Some(id));
     if playing { 1.0 } else { 0.0 }
 }
 

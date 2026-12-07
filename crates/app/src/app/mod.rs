@@ -55,6 +55,8 @@ mod shots;
 #[cfg(feature = "shots")]
 pub use shots::shots;
 #[cfg(feature = "shots")]
+pub use shots::Counting;
+#[cfg(feature = "shots")]
 mod guide_shots;
 #[cfg(feature = "shots")]
 pub use guide_shots::{PartPage, guide_shots, lab_parts};

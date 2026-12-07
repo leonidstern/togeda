@@ -162,6 +162,10 @@ follow, add one line here in the same PR.
   messages, 3 AAF/DAWproject in and out, 4 the agents' history walk, 5 `togeda loop`/`similar`/fingerprints, 6
   native-edit-bench in the nightly): not benched on purpose, plug-in scans, hardware inserts, audio I/O, the online
   services and the listen page (they hang on this Mac's plug-ins and devices or the network) (docs/dev/nightly.md).
+- Waste benches (Leo 2026-12-07, "write benches on speed, waste cleanup"): allocations a still frame (`frame.allocs`,
+  the shots binary's counting allocator), memory added by repeated opens and undo (`bench --leak`) and the engine's idle
+  CPU are perf.json numbers like the speed ones (docs/dev/nightly.md); a still frame rebuilding what didn't change is a
+  bug (the piano roll and Session View keep their clip data while the song is the same Rc).
 - Performance numbers live in local-tests' `perf.json` (nightly and `--perf`,
   `web/test-results/<date>/`, compared night to night in `perf.txt`); a perf
   PR quotes its before and after from it (Leo 2026-10-29).
