@@ -26,7 +26,8 @@ Reference: Pro Tools Edit Modes (Grid, Relative Grid) and Nudge; Logic drag mode
 - **GRID-7** A clip that sits off the grid keeps its distance from the grid when dragged (Pro Tools' Relative
   Grid). Critique: Logic users hate a clip "jumping" onto the grid on the first drag and losing its feel.
 - **GRID-8** The arrow keys move selected clips by the Nudge amount: the grid, a note (1/16, 1/32, 1/64) or a time
-  (1, 10, 100 ms). With nothing selected, they move the playhead by the same amount.
+  (1, 10, 100 ms). With nothing selected, they move the playhead by the same amount. A group stops whole at the
+  project's start, keeping its spacing. A Bar is the bar where the playhead is (3 beats in 3/4).
 - **GRID-9** Snap also catches nearby targets within 8 px: clip starts and ends, sections, the loop, the playhead.
 
 ## CLIP: Clips
@@ -42,7 +43,8 @@ zones.
 - **CLIP-4** Rolling edit (Option-drag a shared edge): one clip gets longer by exactly what the other loses; no gap,
   no overlap.
 - **CLIP-5** Split at a point inside a clip makes two clips that meet there and play the same audio as before. A
-  split point at or outside a clip's edge changes nothing.
+  split point at or outside a clip's edge changes nothing. A drawn fade-in stays on the left piece and a fade-out on
+  the right one; neither fades at the cut (Insert Silence and Delete inside a clip the same).
 - **CLIP-6** Duplicate (Cmd+D) puts the copy right after the clip(s), end to end, keeping the group's spacing.
 - **CLIP-7** Repeat N puts N copies end to end after the selection, as one undo step.
 - **CLIP-8** Loop corner: dragging to the right repeats the clip end to end up to the drop point; the last repeat is
@@ -78,7 +80,8 @@ Reference: Pro Tools Selector and Edit selection, Shuffle, Cut Time / Insert Tim
 - **SEL-7** Delete and Close Gap (Shift+Delete) takes the range's time out of those tracks only; later clips there
   move earlier by its length, other tracks don't move.
 - **SEL-8** Delete Time takes the time out of every track; clips, automation and sections after it move earlier.
-  Insert Silence does the opposite. Each is one undo step.
+  Insert Silence does the opposite. Each is one undo step. Of the sections inside the deleted time, only the last
+  stays, moved to the cut, and only when no section starts at either end: never two sections at one place.
 - **SEL-9** Restore Last Selection walks back through earlier selections, and forward again.
 - **SEL-10** Clicking the tracks never moves the playhead; it sets the insert line. Critique: the most common Live
   complaint from Pro Tools users is the click-moves-playhead behavior.

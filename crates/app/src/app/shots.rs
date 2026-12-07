@@ -1370,6 +1370,43 @@ mod tests {
         assert!(err.contains("nothing by that name"), "{err}");
     }
 
+    /// Cmd+V puts copied clips on the track under the mouse at the insert line (CLAUDE.md's Cmd+V rule, as Finder
+    /// files go), not on the insert line's track.
+    #[test]
+    fn paste_goes_on_the_track_under_the_mouse() {
+        let dir = std::env::temp_dir().join("togeda-shots-paste-under");
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = crate::fixture::make_project(&dir, "Paste").unwrap().togeda;
+        let mut s = super::Shooter::open(&file.to_string_lossy(), 1200.0, 800.0).unwrap();
+        let all = s.targets().unwrap();
+        let clip = all.iter().find(|t| t.kind == "clip" && !t.name.contains('|')).expect("a clip").name.clone();
+        let lanes: Vec<String> = all.iter().filter(|t| t.kind == "lane" && t.name != "lane:Main").map(|t| t.name.clone()).collect();
+        assert!(lanes.len() >= 2, "two tracks: {lanes:?}");
+        s.step(&format!("click:@{clip}"), &dir).unwrap();
+        s.step("do:Copy", &dir).unwrap();
+        s.step(&format!("click:@{}|9", lanes[0]), &dir).unwrap(); // the insert line on the first track
+        s.step(&format!("move:@{}|3", lanes[1]), &dir).unwrap(); // the mouse over the second
+        s.step("do:Paste", &dir).unwrap();
+        s.step(&format!("expect:selected_clip_tracks={}", lanes[1].trim_start_matches("lane:")), &dir).unwrap();
+    }
+
+    /// In 3/4 a Bar of the grid is 3 beats: Nudge by a Bar moves the playhead to bar 2, not to bar 2's second beat.
+    #[test]
+    fn a_bar_of_the_grid_follows_the_projects_signature() {
+        let dir = std::env::temp_dir().join("togeda-shots-three-four");
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = crate::fixture::make_project(&dir, "Waltz").unwrap().togeda;
+        let mut d = editor_core::edit::EditDoc::open(&file, "t").unwrap();
+        d.ed.tx("Signature", |e| e.set_sig(3, 4));
+        d.dirty = true;
+        d.save().unwrap();
+        let mut s = super::Shooter::open(&file.to_string_lossy(), 1200.0, 800.0).unwrap();
+        for st in ["key:escape", "do:GoToStart", "do:FixedOrAdaptiveGrid", "do:WidenGrid", "do:WidenGrid", "do:WidenGrid", "do:WidenGrid", "do:NudgeRight"] {
+            s.step(st, &dir).unwrap();
+        }
+        s.step("expect:playhead=3.00", &dir).unwrap();
+    }
+
     /// A live session keeps what it did and leaves out what only looked.
     #[test]
     fn a_saved_session_keeps_doing_steps_not_looking_ones() {

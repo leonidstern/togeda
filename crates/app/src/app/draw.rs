@@ -176,23 +176,17 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         // The drop area reads as more timeline, not a hole: the lanes' canvas, zebra and grid go on down to the returns.
         if let Some((y, h)) = dz { window.paint_quad(fill(rect(ax, y, aw, h), hex(theme::FILL_2_TWICE_SOLID))); }
         // Zebra, as Bitwig's (Leo 2026-12-02, C6 "but maybe make zebra lines"): every other bar a step lighter, on the
-        // tracks, following the grid's bar step when zoomed far out.
-        {
-            let bar_px = ppb * BEATS_PER_BAR as f32;
-            let every = if bar_px >= 8.0 { 1.0 } else { (8.0 / bar_px).ceil() as f64 };
-            let step = BEATS_PER_BAR * every;
-            let mut k = (left / step).floor() as i64;
-            while (k as f64) * step <= right {
-                if k.rem_euclid(2) == 1 {
-                    let (x0, x1) = (x_of(k as f64 * step), x_of((k + 1) as f64 * step));
-                    for i in first..last {
-                        if rows.hidden(i) { continue; }
-                        window.paint_quad(fill(rect(x0, top(i), x1 - x0, th(i)), theme::c(theme::ZEBRA)));
-                    }
-                    if let Some((y, h)) = dz { window.paint_quad(fill(rect(x0, y, x1 - x0, h), theme::c(theme::ZEBRA))); }
-                }
-                k += 1;
+        // tracks, by the project's signatures (a 3/4 bar is 3 beats), following the grid's bar step when zoomed far out.
+        let bars = ruler_bars(ov);
+        let bar_step = bar_step(&bars, ppb);
+        let lines = bars.bar_lines(left, right);
+        for (b0, b1) in zebra(&lines, bar_step, right) {
+            let (x0, x1) = (x_of(b0), x_of(b1));
+            for i in first..last {
+                if rows.hidden(i) { continue; }
+                window.paint_quad(fill(rect(x0, top(i), x1 - x0, th(i)), theme::c(theme::ZEBRA)));
             }
+            if let Some((y, h)) = dz { window.paint_quad(fill(rect(x0, y, x1 - x0, h), theme::c(theme::ZEBRA))); }
         }
         // Selected time: Live's light blue on its tracks, under the grid and the clips (clips turn blue there too).
         if let Some((s0, e0, picked)) = &ov.range {
@@ -208,11 +202,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         // Grid: bar lines (and beat lines when there is room) by the project's signatures, 1 pt (kit::line, line system 2026-12-04).
         let dpr_px = window.scale_factor().max(1.0) as f64;
         let snap = |x: f32| ((x as f64 * dpr_px).round() / dpr_px) as f32;
-        let bars = ruler_bars(ov);
-        let shortest = bars.runs.iter().map(|r| r.len).fold(f64::INFINITY, f64::min);
-        let bar_px = ppb * shortest as f32;
-        let bar_step = if bar_px >= 8.0 { 1 } else { (8.0 / bar_px).ceil() as i64 };
-        for (b, bar) in bars.bar_lines(left, right) {
+        for &(b, bar) in &lines {
             if bar.rem_euclid(bar_step) != 0 { continue; }
             let x = snap(x_of(b));
             // One dark hair before the bar's place (Leo 2026-12-03, pick 3 of the crossing options: light halves only
@@ -490,21 +480,14 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     // arrangement, nothing to drop there (Leo 2026-12-04, "should be same grid on main", "and on returns").
     let grid_band = |window: &mut Window, y: f32, h: f32| {
         window.paint_quad(fill(rect(ax, y, aw, h), hex(theme::FILL_2_TWICE_SOLID)));
-        let bar_px = ppb * BEATS_PER_BAR as f32;
-        let every = if bar_px >= 8.0 { 1.0 } else { (8.0 / bar_px).ceil() as f64 };
-        let step = BEATS_PER_BAR * every;
-        let mut k = (left / step).floor() as i64;
-        while (k as f64) * step <= right {
-            if k.rem_euclid(2) == 1 { let (x0, x1) = (x_of(k as f64 * step), x_of((k + 1) as f64 * step)); window.paint_quad(fill(rect(x0, y, x1 - x0, h), theme::c(theme::ZEBRA))); }
-            k += 1;
-        }
+        let bars = ruler_bars(ov);
+        let bar_step = bar_step(&bars, ppb);
+        let lines = bars.bar_lines(left, right);
+        for (b0, b1) in zebra(&lines, bar_step, right) { let (x0, x1) = (x_of(b0), x_of(b1)); window.paint_quad(fill(rect(x0, y, x1 - x0, h), theme::c(theme::ZEBRA))); }
         let dpr_px = window.scale_factor().max(1.0) as f64;
         let snap = |x: f32| ((x as f64 * dpr_px).round() / dpr_px) as f32;
-        let bars = ruler_bars(ov);
-        let shortest = bars.runs.iter().map(|r| r.len).fold(f64::INFINITY, f64::min);
-        let bar_step = if ppb * shortest as f32 >= 8.0 { 1 } else { (8.0 / (ppb * shortest as f32)).ceil() as i64 };
         let (gy, gh) = between_rows(y, h);
-        for (b, bar) in bars.bar_lines(left, right) { if bar.rem_euclid(bar_step) == 0 { line::grid_v(window, snap(x_of(b)), gy, gh, line::Grid::Bar); } }
+        for &(b, bar) in &lines { if bar.rem_euclid(bar_step) == 0 { line::grid_v(window, snap(x_of(b)), gy, gh, line::Grid::Bar); } }
         if ppb >= 18.0 {
             for (b, _, in_bar, st) in bars.beats(left.floor(), right) { if in_bar != 0 && ppb as f64 * st >= 18.0 { line::grid_v(window, snap(x_of(b)), gy, gh, line::Grid::Beat); } }
         }
@@ -747,8 +730,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         // The picture's lane takes the tracks' bar lines (Leo 2026-12-05, the filmstrip on the design system).
         let aw = (w - v.lanes_x()).max(0.0);
         let bars = ruler_bars(ov);
-        let shortest = bars.runs.iter().map(|r| r.len).fold(f64::INFINITY, f64::min);
-        let bar_step = if v.ppb as f32 * shortest as f32 >= 8.0 { 1 } else { (8.0 / (v.ppb as f32 * shortest as f32)).ceil() as i64 };
+        let bar_step = bar_step(&bars, v.ppb as f32);
         let dpr_px = window.scale_factor().max(1.0) as f64;
         let bar_xs: Vec<f32> = bars.bar_lines(v.x_beats, v.x_beats + aw as f64 / v.ppb).into_iter().filter(|(_, bar)| bar.rem_euclid(bar_step) == 0)
             .map(|(b, _)| { let x = ox + v.lanes_x() + ((b - v.x_beats) * v.ppb) as f32; ((x as f64 * dpr_px).round() / dpr_px) as f32 }).collect();
@@ -1670,6 +1652,16 @@ pub fn with_lab_look(ink: f32, zoom: f32, f: impl FnOnce()) {
     crate::navgrab::set_wave_zoom(zoom0);
 }
 
+/// Every how many bars a bar line is drawn: each while a bar is 8 px or more, thinned when zoomed far out.
+fn bar_step(bars: &crate::ruler::Bars, ppb: f32) -> i64 {
+    let px = ppb * bars.runs.iter().map(|r| r.len).fold(f64::INFINITY, f64::min) as f32;
+    if px >= 8.0 { 1 } else { (8.0 / px).ceil() as i64 }
+}
+/// The zebra's lighter stretches (beats from, to): every other `step` bars of the bar lines, by the signatures.
+fn zebra(lines: &[(f64, i64)], step: i64, right: f64) -> Vec<(f64, f64)> {
+    lines.iter().enumerate().filter(|(_, (_, bar))| bar.div_euclid(step).rem_euclid(2) == 1)
+        .map(|(k, &(b, _))| (b, lines.get(k + 1).map_or(right, |l| l.0))).collect()
+}
 /// The project's bars (its signature changes), or 4/4 without a song.
 fn ruler_bars(ov: &Overlay) -> crate::ruler::Bars {
     match ov.song.as_ref().and_then(|s| s.tempo.as_ref()) { Some(m) => crate::ruler::Bars::of_map(m), None => crate::ruler::Bars::steady(BEATS_PER_BAR) }

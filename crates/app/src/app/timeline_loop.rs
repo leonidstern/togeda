@@ -181,12 +181,11 @@ impl Timeline {
         if let Some(l) = Loop::from_json(&s.looped) { self.set_loop(l, true, cx); }
         self.autoplay = s.playing;
     }
-    fn bar(&self) -> f64 { super::BEATS_PER_BAR }
     /// L: the selected time becomes the loop (again: off), else the loop goes on or off.
     pub(super) fn loop_selection(&mut self, cx: &mut Context<Self>) {
         let l = match self.range(cx) {
             Some(r) => self.looped.selection(r.s / PPQ, r.e / PPQ),
-            None => self.looped.toggle(self.position(), self.bar()),
+            None => self.looped.toggle(self.position(), self.bar_beats()),
         };
         self.set_loop(l, true, cx);
     }
@@ -194,7 +193,7 @@ impl Timeline {
     pub(super) fn loop_edge(&mut self, start: bool, cx: &mut Context<Self>) {
         let at = if self.want_playing { self.view.playhead } else { self.insert(cx).map(|i| i.tick / PPQ).unwrap_or_else(|| self.position()) };
         let at = edit::snap(at, self.grid_step() / 4.0); // whole sixteenths at least, as the web's rounding
-        if let Some(l) = self.looped.edge(start, at, self.bar()) { self.set_loop(l, true, cx); }
+        if let Some(l) = self.looped.edge(start, at, self.bar_beats()) { self.set_loop(l, true, cx); }
     }
     /// A press at `x` (canvas) in the play strip.
     pub(super) fn loop_down(&mut self, x: f32) {

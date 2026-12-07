@@ -135,6 +135,8 @@ pub struct Data {
     pub tags: HashMap<String, String>,
     /// The clip the Detail View shows (the thread, pick 11): its name bar turns inside out.
     pub open: Mutex<Option<String>>,
+    /// The project's bars (its signatures): the Bar grid, Nudge and the loop's bars go by them.
+    pub bars: crate::ruler::Bars,
 }
 
 /// What the painter adds over the project: the selection and where a drag would drop.

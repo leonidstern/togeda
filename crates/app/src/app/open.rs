@@ -41,7 +41,7 @@ pub(super) fn data_of(project: impl Into<Arc<Project>>, offsets: impl Into<Arc<H
         .flat_map(|t| t.clips.iter().map(|c| c.start_beats + c.len_beats))
         .fold(16.0, f64::max);
     let rows = Arc::new(rows_of(&project, takes, autos, fx).with_hidden(&hidden_of(&project, closed, mine)));
-    Data { project, peaks, samples: Arc::default(), offsets: offsets.into(), synth, max_len, end_beats, heads: Mutex::new(HashMap::new()), painted: Mutex::default(), rows, autos: autos.to_vec(), fx: fx.clone(), tags: HashMap::new(), open: Mutex::default() }
+    Data { project, peaks, samples: Arc::default(), offsets: offsets.into(), synth, max_len, end_beats, heads: Mutex::new(HashMap::new()), painted: Mutex::default(), rows, autos: autos.to_vec(), fx: fx.clone(), tags: HashMap::new(), open: Mutex::default(), bars: crate::ruler::Bars::steady(super::BEATS_PER_BAR) }
 }
 
 /// Which tracks take no room: inside a closed group (web main.tsx `inClosedGroup`), or hidden by this person in the
@@ -87,6 +87,7 @@ pub(super) fn load(spec: &str) -> anyhow::Result<(Data, Option<Opened>, Duration
     // The app's own peaks arrive after connecting.
     let mut data = data_of(opened.tl.clone(), opened.offsets.clone(), false, Arc::new(Mutex::new(HashMap::new())), &HashSet::new(), &made_closed(&opened.tl), &Default::default(), &[], &crate::inserts::counts(&opened.song));
     data.tags = crate::offers::tags(&opened.song);
+    data.bars = crate::ruler::Bars::of_song(&opened.song);
     Ok((data, Some(opened), t_open, t0.elapsed() - t_open))
 }
 

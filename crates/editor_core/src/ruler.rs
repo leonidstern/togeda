@@ -53,6 +53,10 @@ impl Bars {
             .filter(|r| r.len > 0.0 && r.step > 0.0).collect();
         if runs.is_empty() { Bars::steady(4.0) } else { Bars { runs } }
     }
+    /// The song's bars, or 4/4 without a tempo map.
+    pub fn of_song(song: &project::types::Song) -> Bars { song.tempo.as_ref().map_or_else(|| Bars::steady(4.0), Bars::of_map) }
+    /// A bar's length in quarter notes at `beat` (3 in 3/4).
+    pub fn len_at(&self, beat: f64) -> f64 { self.runs[self.index_at(beat)].len }
     fn run(&self, i: usize) -> (&Run, f64) {
         (&self.runs[i], self.runs.get(i + 1).map_or(f64::INFINITY, |n| n.beat))
     }
