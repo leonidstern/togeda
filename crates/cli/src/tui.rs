@@ -1162,12 +1162,16 @@ pub fn tui_cmd(rest: &[String]) -> Result<()> {
         libc::signal(libc::SIGWINCH, on_winch as *const () as usize);
         libc::signal(libc::SIGINT, on_term as *const () as usize);
         libc::signal(libc::SIGTERM, on_term as *const () as usize);
+        // The terminal closed (its window, an ssh drop): quit as with q, the player and Claude's run with it.
+        libc::signal(libc::SIGHUP, on_term as *const () as usize);
     }
     print!("{ESC}?1049h{ESC}?25l");
     let _ = std::io::stdout().flush();
     let restore = |saved: &libc::termios| {
-        print!("{RESET}{ESC}?25h{ESC}?1049l");
-        let _ = std::io::stdout().flush();
+        // (write!, not print!: after a hang-up the terminal is gone and print! would panic)
+        let mut o = std::io::stdout().lock();
+        let _ = write!(o, "{RESET}{ESC}?25h{ESC}?1049l");
+        let _ = o.flush();
         unsafe { libc::tcsetattr(0, libc::TCSANOW, saved); }
     };
     t.draw();
@@ -1191,6 +1195,10 @@ pub fn tui_cmd(rest: &[String]) -> Result<()> {
             let now = stamp(&t.o.file).0;
             if now != t.stamp && t.input.is_none() && now != 0.0 { t.reload(); t.draw(); }
         }
+        // The terminal is gone (hung up, closed): no key will come, so quit instead of waiting forever (a test's pty
+        // that went away left five `togeda tui` and a togeda-play running for days on the CI Mac, 2026-12-07).
+        if n < 0 && std::io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) { break; }
+        if n > 0 && p.revents & libc::POLLIN == 0 && p.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 { break; }
         if n > 0 && p.revents & libc::POLLIN != 0 {
             let mut buf = [0u8; 4096];
             let got = unsafe { libc::read(0, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };

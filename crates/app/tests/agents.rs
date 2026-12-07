@@ -121,6 +121,36 @@ fn a_run_is_waited_for_stopped_and_timed_out() {
     stop.store(false, Ordering::SeqCst);
 }
 
+/// Whether a process is still there (a zombie waiting for its parent counts as gone).
+fn running(pid: i32) -> bool {
+    let out = std::process::Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().unwrap();
+    let st = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    !st.is_empty() && !st.starts_with('Z')
+}
+
+#[test]
+fn quit_ends_a_run_and_everything_it_started() {
+    use std::sync::atomic::AtomicBool;
+    use std::time::{Duration, Instant};
+    let tmp = tempfile::tempdir().unwrap();
+    let pids = tmp.path().join("pids");
+    // A run whose shell starts a child of its own (as Claude Code starts `togeda`), each keeping its pid.
+    let mut cmd = std::process::Command::new("/bin/sh");
+    cmd.args(["-c", &format!("sleep 60 & echo $! >> '{p}'; echo $$ >> '{p}'; echo \"$TOGEDA_SERVE_OWNER\" > '{p}.owner'; wait", p = pids.display())]);
+    let run = std::thread::spawn(move || agents::run_command(cmd, &AtomicBool::new(false), Duration::from_secs(60)));
+    let t = Instant::now();
+    while std::fs::read_to_string(&pids).map_or(0, |s| s.lines().count()) < 2 { assert!(t.elapsed() < Duration::from_secs(10), "the run never started"); std::thread::sleep(Duration::from_millis(20)); }
+    assert_eq!(std::fs::read_to_string(tmp.path().join("pids.owner")).unwrap().trim(), std::process::id().to_string(), "a serve it starts knows Togeda as its owner");
+    assert_eq!(agents::running(), 1);
+    agents::stop_all();
+    let ended = run.join().unwrap();
+    assert!(ended.code.is_none() || ended.code != Some(0), "{ended:?}");
+    let all: Vec<i32> = std::fs::read_to_string(&pids).unwrap().lines().map(|l| l.trim().parse().unwrap()).collect();
+    let t = Instant::now();
+    while all.iter().any(|&p| running(p)) { assert!(t.elapsed() < Duration::from_secs(3), "left running after Quit: {all:?}"); std::thread::sleep(Duration::from_millis(20)); }
+    assert_eq!(agents::running(), 0);
+}
+
 #[test]
 fn an_edit_knows_its_bars_its_new_tracks_and_plays_them_held_back_while_the_agent_works() {
     use editor_core::agent_places::{edit_adds, edit_places};

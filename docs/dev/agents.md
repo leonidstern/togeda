@@ -54,6 +54,10 @@ curl -s 127.0.0.1:47870 -H "X-Togeda-Key: $K" -d '["mix", "~/Music/Togeda/Beat",
 curl -s 127.0.0.1:47870 -H "X-Togeda-Key: $K" -d '{"args": ["batch", "/Users/me/Music/Togeda/Beat", "-"], "stdin": "tempo 96\nsection 9 Hook"}'
 ```
 
+A serve the first command started by itself (`--auto`) ends after 30 idle minutes, or when the process named by
+`TOGEDA_SERVE_OWNER` ends: the Togeda app sets it to its own pid for its Ask Agent and look runs, which run in a
+process group the app ends on Quit (`agents::stop_all`), so nothing an agent started outlives the app.
+
 **Error codes, phase, schema** (Leo 2026-11-30, the plan's CLI follow-up):
 a failed `--json` command answers `{ok: false, command, error, code}` and every
 failed run exits with the code's number (usage 2, not_found 3, locked 4, busy 5,

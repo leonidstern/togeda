@@ -2118,6 +2118,11 @@ auto-numbered split names, and pencil waveform repair.
 - Sound on Linux (Leo 2026-12-03, "need sound on linux for our tests"): the native engine plays through ALSA
   (`io/NativeOutAlsa.cpp`, libasound by dlopen, no build dependency) and falls back to the null clock with no sound
   card; `TOGEDA_OUT_WAV=<file>` keeps what any output played, so tests in containers listen to real playback.
+- Nothing outlives Quit (Leo 2026-12-07, "when quit stop running in backgroud what ever u run"): whatever the app starts
+  runs in a process group it ends on Quit (`agents::stop_all`: Ask Agent and look runs with their `togeda` commands),
+  plug-in helpers end with their socket, a `togeda serve --auto` started under the app ends with it
+  (`TOGEDA_SERVE_OWNER`), and `togeda tui` quits, with its player, when its terminal closes. A new background process
+  follows the same rule.
 - Never stretch or scan plug-ins on a real-time or main thread.
 - Code rules from Vercel's UI SDK (Leo 2026-12-02, G1 and G2 of the Vercel UI page HU5BLoKhwHvfSMhevBEU1P): a fix comes with
   a test that fails without it (one behavior per test, titled as a sentence, waiting on real conditions, never a
