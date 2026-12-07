@@ -1115,6 +1115,19 @@ fn tab_commits_a_typed_number_field(cx: &mut TestAppContext) {
 }
 
 /// Leo 2026-12-07 ("delete track just delete key", "make one track always there"): a track picked by its header goes on
+/// Cmd+R with Live keys renames what is picked: a track picked by its header opens its name (Leo 2026-12-07).
+#[gpui::test]
+fn cmd_r_renames_a_picked_track(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    cx.run_until_parked();
+    let first = doc.read_with(cx, |d, _| d.song.tracks[0].id.clone());
+    t.update(cx, |t, cx| { let y = t.row_top(0) + 20.0; assert!(t.header_body_down(y, false, false, cx)); t.reorder = None; });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("cmd-r");
+    cx.run_until_parked();
+    assert!(t.read_with(cx, |t, _| t.head_naming.as_ref().is_some_and(|n| n.track == first && n.clip.is_none())), "the track's name opens");
+}
+
 /// Delete, as in Live; clips picked go first and a second Delete doesn't take their track; the last track stays.
 #[gpui::test]
 fn delete_takes_a_picked_track_and_the_last_track_stays(cx: &mut TestAppContext) {

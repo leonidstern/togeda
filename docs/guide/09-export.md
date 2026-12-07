@@ -8,7 +8,7 @@ your plug-ins, or leave them out.
 
 **See every file before you export.** **Export** in the toolbar opens the
 Export window. Or press **Cmd+Option+B**, Bounce Mix in Pro Tools
-(**Cmd+Shift+E** with Live keys, **Cmd+B** with Logic keys). The settings
+(**Cmd+Shift+R** with Live keys, **Cmd+B** with Logic keys). The settings
 are on the left. On the right are the files you'll get, with their names,
 mono or stereo, and the plug-ins in each. The window opens with the choices
 you made last time in this project: what, range, tail, format and the tracks
