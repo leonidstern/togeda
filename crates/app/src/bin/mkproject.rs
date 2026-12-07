@@ -11,6 +11,8 @@
 //!                                        audio, for edit, read and drawing costs; web/scripts/perf-native.mjs)
 //!        mkproject <dir> --chat 1000    (the Demo Song with that many Chat messages: threads on the project, on
 //!                                        tracks' bars and on clips, two of five a reply; the Chat's frame bench)
+//!        mkproject <dir> --cards 12     (the Demo Song with that many plug-ins on Main, 24 named parameters each, so
+//!                                        Track View draws full cards with no engine; the Track View frame bench)
 //!        mkproject <dir> --views        (the view benches' project: 32 MIDI tracks x 16 scenes, every slot a clip, and
 //!                                        "Roll", one MIDI clip of 20,000 notes; web/scripts/perf-native.mjs)
 fn main() -> anyhow::Result<()> {
@@ -30,6 +32,9 @@ fn main() -> anyhow::Result<()> {
     } else if name == "--chat" {
         let n = a.next().and_then(|n| n.parse().ok()).unwrap_or(1000);
         chat(std::path::Path::new(&dir), n)?
+    } else if name == "--cards" {
+        let n = a.next().and_then(|n| n.parse().ok()).unwrap_or(12);
+        cards(std::path::Path::new(&dir), n)?
     } else if name == "--stress" {
         stress(std::path::Path::new(&dir))?
     } else if name == "--hostile" {
@@ -73,6 +78,42 @@ fn chat(root: &std::path::Path, n: usize) -> anyhow::Result<std::path::PathBuf> 
             ed.reply(&t, &format!("Answer {}: agreed, moved it and it sits better now.", made + 1), &[]);
         }
         made += 1;
+    }
+    let parts = project::file::read_parts(&file)?;
+    let at = ed.now();
+    ed.save(&file, parts.project.as_deref(), parts.name.as_deref().unwrap_or("Demo Song"), at, Default::default(), vec![])?;
+    Ok(file)
+}
+
+/// `--cards N`: the Demo Song with `n` made-up plug-ins on Main, each with 24 parameters' names, values and shown
+/// words kept in the project (what a plug-in's window leaves), so a click on Main shows full cards in Track View with no
+/// engine running.
+fn cards(root: &std::path::Path, n: usize) -> anyhow::Result<std::path::PathBuf> {
+    use project::edit::{Editor, Env, NewFx};
+    let file = editor_core::demo::create(root)?;
+    let mut ed = Editor::open(&file, "bench", Env::real())?;
+    let song = ed.song();
+    let main = song.main.as_ref().map(|t| t.id.clone()).or(song.master_id.clone()).unwrap_or_else(|| "master".into());
+    drop(song);
+    let names = ["Gain", "Threshold", "Ratio", "Attack", "Release", "Knee", "Makeup", "Mix", "Low Freq", "Low Gain", "Mid Freq",
+        "Mid Gain", "Mid Q", "High Freq", "High Gain", "Drive", "Tone", "Width", "Pre-Delay", "Decay", "Damping", "Size", "Output", "Bypass"];
+    let units = ["dB", "dB", ":1", "ms", "ms", "dB", "dB", "%", "Hz", "dB", "Hz", "dB", "", "Hz", "dB", "%", "", "%", "ms", "s", "%", "%", "dB", ""];
+    for i in 0..n {
+        let key = format!("c{i}");
+        let plugin = format!("cards.{key}");
+        ed.add_fx(&main, &NewFx { key: key.clone(), plugin: plugin.clone(), name: format!("Channel Strip {}", i + 1), vendor: "Bench Audio".into(), format: "VST3".into(), inst: false }, true);
+        let mut info = vec![];
+        let mut params = std::collections::BTreeMap::new();
+        for (j, (nm, u)) in names.iter().zip(units).enumerate() {
+            let v = ((i * 7 + j * 3) % 20) as f64 / 20.0;
+            let id = format!("p{j}");
+            let mut p = serde_json::json!({"id": id, "name": nm, "unit": u, "text": format!("{:.1}", v * 10.0)});
+            if *nm == "Bypass" { p["steps"] = 2.into(); }
+            info.push(p);
+            ed.set_fx_param(&main, &key, &id, v, true);
+            params.insert(id, v);
+        }
+        ed.set_fx_window_state(&main, &key, &plugin, None, &serde_json::Value::Array(info), &params);
     }
     let parts = project::file::read_parts(&file)?;
     let at = ed.now();

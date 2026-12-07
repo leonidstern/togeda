@@ -167,6 +167,10 @@ follow, add one line here in the same PR.
   the shots binary's counting allocator), memory added by repeated opens and undo (`bench --leak`) and the engine's idle
   CPU are perf.json numbers like the speed ones (docs/dev/nightly.md); a still frame rebuilding what didn't change is a
   bug (the piano roll and Session View keep their clip data while the song is the same Rc).
+- More benches (Leo 2026-12-07, "do recs" 1, 3, 4, 6, 9 of what was still unmeasured): Track View with 12 full cards,
+  drags on the timeline (first edit, clip move, fade, trim, Option-copy), the app's start on Togeda Edge, bounces and
+  Commit Track with and without plug-ins, `listen`/`music`/`compare --deep`; not picked: Audio Clip View (2), picture
+  (5), device compile (7), Versions/History (8) (docs/dev/nightly.md).
 - Code map for agents (Leo 2026-12-07, "yes" to writing the map down for agents): docs/dev/map.md lists every part of the
   code map with its folders and files; a PR that adds, moves or deletes a folder or a part's main file changes its line,
   and `node .github/map-check.mjs` (CI's `changes` job) fails a path that doesn't exist.
