@@ -142,6 +142,11 @@ void tempoTests() {
             same = same && hitsOf(nullptr, 120, 4, 4, total, block) == want;
         check(same, "EB-TM5: at 120 BPM in 4/4 one hit per beat on its frame, accent on beat 1, at any block size");
         ClickHit h[8];
+        // A long block starting just after a beat (the tempo puts that beat a hair before it): the look behind
+        // doesn't take one of its 64 beats.
+        ClickHit many[64];
+        check(RT(clickHits(96000, 1536000, nullptr, 120.000006, 4, 4, kRate, many, 64)) == 64,
+              "EB-TM5: a block with 64 beats gets all 64 when one sits just before it");
         check(RT(clickHits(23900, 100, nullptr, 120, 4, 4, kRate, h, 8)) == 0, "EB-TM5: a beat on the block's end edge is not in that block");
         check(RT(clickHits(24000, 100, nullptr, 120, 4, 4, kRate, h, 8)) == 1 && h[0].offset == 0 && !h[0].accent,
               "EB-TM5: and the next block that starts on the beat has it at offset 0 (heard exactly once)");

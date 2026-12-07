@@ -222,7 +222,7 @@ public:
                 if (kind == 0xE0) { bend_ = (double((ev_[e].data2 & 0x7F) << 7 | key) - 8192.0) / 8192.0 * 2.0; continue; }  // ±2 semitones
                 if (kind != 0x90 && kind != 0x80) continue;
                 on_[key] = kind == 0x90 && ev_[e].data2 > 0 ? std::pow(2.0, (key - 69) / 12.0) * 440.0 / t.rate : 0.0;
-                if (on_[key] > 0) ph_[key] = 0;
+                if (on_[key] > 0) ph_[key] = 0, kept_[key] = false;  // played again: the pedal no longer ends it
             }
             float v = 0;
             const double bend = std::pow(2.0, bend_ / 12.0);

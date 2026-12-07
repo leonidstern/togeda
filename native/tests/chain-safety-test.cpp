@@ -196,14 +196,14 @@ std::shared_ptr<ByPos> tapByPos(Chain& c) {
     return o;
 }
 // Peak and lowest |sample| of what came out at positions [from, to). Any position missing (or an empty range)
-// gives {1e9, 0}, which fails both a silence check and a sound check.
+// gives NaNs, which fail every comparison: a silence check and a sound check alike.
 std::pair<float, float> span(ByPos& o, int32_t from, int32_t to) {
     std::lock_guard<std::mutex> lock(o.m);
     float hi = 0, lo = 1e9f;
     int32_t n = 0;
     for (auto it = o.left.lower_bound(from); it != o.left.end() && it->first < to; ++it, ++n)
         hi = std::max(hi, std::fabs(it->second)), lo = std::min(lo, std::fabs(it->second));
-    if (to <= from || n != to - from) return {1e9f, 0.0f};
+    if (to <= from || n != to - from) return {std::nanf(""), std::nanf("")};
     return {hi, lo};
 }
 constexpr int kBlock = 1024;
@@ -553,7 +553,8 @@ int main() {
     {
         ByPos none;
         none.left[0] = 0.0f;
-        expect(span(none, 0, 10).first > 1.0f && span(none, 0, 10).second < 1.0f, "missing output fails a silence or a sound check");
+        const auto [hi, lo] = span(none, 0, 10);
+        expect(!(hi > 0.2f) && !(hi < 1e-6f) && !(lo > 0.99f) && !(lo < 1.0f), "missing output fails a silence or a sound check");
     }
     // ---- an instrument switched off while a note is held, the note off coming meanwhile: no stuck note ----
     {
@@ -694,6 +695,35 @@ int main() {
         up->bypass = true;
         feedOne(c, 1, 2 * kBlock, 0, full);
         expect(span(*o, 2 * kBlock + 900, 3 * kBlock).first > 0.2f, "a note on at the end of a full block still plays when the path changes");
+        c.setTap(nullptr);
+    }
+    // ---- a full block when the note path changes: a pedal up at its start still comes (mod wheel makes way) ----
+    {
+        Chain c(28, 48000, [](std::vector<uint8_t>) {});
+        auto up = slotFor(std::make_shared<UpTwo>(), "Up Two");
+        auto synth = testSlot("Test:Bridge:Synth:1", "Test Synth");
+        c.setSlots({up, synth});
+        c.refreshLatency();
+        auto o = tapByPos(c);
+        // 60 held by the pedal after its note off, 61 still down.
+        feedOne(c, 1, 0, 0, {{0, 0x90, 60, 100, 0}, {0, 0x90, 61, 100, 0}, {10, 0xB0, 64, 127, 0}, {20, 0x80, 60, 0, 0}});
+        std::vector<MidiEvent> full{{0, 0xB0, 64, 0, 0}, {0, 0x80, 61, 0, 0}};  // pedal up, then a dense mod wheel lane
+        while (int(full.size()) < kMaxEvents) full.push_back({1, 0xB0, 1, 64, 0});
+        up->bypass = true;
+        feedOne(c, 1, kBlock, 0, full);
+        for (int i = 2; i < 5; ++i) feedOne(c, 1, i * kBlock, 0);
+        expect(span(*o, 2 * kBlock, 5 * kBlock).first < 1e-6f, "a pedal up in a full block on a path change isn't dropped: nothing rings on");
+        c.setTap(nullptr);
+    }
+    // ---- the test synth: a note played again while the pedal holds it sounds after the pedal is up ----
+    {
+        Chain c(29, 48000, [](std::vector<uint8_t>) {});
+        c.setSlots({testSlot("Test:Bridge:Synth:1", "Test Synth")});
+        c.refreshLatency();
+        auto o = tapByPos(c);
+        feedOne(c, 1, 0, 0, {{0, 0x90, 60, 100, 0}, {10, 0xB0, 64, 127, 0}, {20, 0x80, 60, 0, 0}, {30, 0x90, 60, 100, 0}, {40, 0xB0, 64, 0, 0}});
+        feedOne(c, 1, kBlock, 0);
+        expect(span(*o, kBlock, 2 * kBlock).first > 0.2f, "a note on again under the pedal keeps sounding when the pedal comes up");
         c.setTap(nullptr);
     }
     // ---- blocks without sidechain audio move its history on: none of it comes out later ----

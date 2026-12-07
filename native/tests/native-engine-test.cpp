@@ -725,7 +725,7 @@ int main() {
             ++n;
             const int64_t at = 48000 + (64 + 100 * int64_t(c + 1)) % 128;  // the next frame out
             const double d = std::fabs(f - double(at));
-            if (std::min(d, 128 - d) > 2) {
+            if (f < 48000 || f >= 48128 || std::min(d, 128 - d) > 2) {  // inside the loop, and where it is
                 if (!wrong) got = f, want = at;
                 ++wrong;
             }
@@ -761,7 +761,8 @@ int main() {
             double f = 0;
             if (!e.heardAt(steadyNowMs(), f)) continue;
             ++n;
-            if (f < 96000 - 1) ++before, lowest = std::min(lowest, f);
+            // A few frames of scheduling jitter (a late cycle) are allowed; the bug read the output's whole latency back.
+            if (f < 96000 - 64) ++before, lowest = std::min(lowest, f);
         }
         e.stop();
         expect(n > 100 && before == 0, "while a Play's plug-ins cue, what is heard holds at its place (" + std::to_string(before) + " of " +

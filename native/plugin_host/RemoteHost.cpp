@@ -723,8 +723,7 @@ private:
     bool squeeze() {
         auto key = [](const MidiEvent& m) {
             const int kind = m.status & 0xF0;
-            // Pedals (64-69) and channel mode messages (120+) change what notes do: each one stays.
-            if (kind == 0xB0 && ((m.data1 >= 64 && m.data1 <= 69) || m.data1 >= 120)) return -1;
+            if (shapesNotes(m)) return -1;  // each one stays
             if (kind == 0xB0 || kind == 0xA0) return (m.status << 8) | m.data1;
             if (kind == 0xD0 || kind == 0xE0) return m.status << 8;
             return -1;

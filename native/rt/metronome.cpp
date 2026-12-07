@@ -45,7 +45,7 @@ int clickHits(int64_t from, int frames, const TempoMap* map, double bpm, int num
     };
     int n = 0;
     double q = q0 - 1e-6;  // a beat on the block's first frame may sit up to kOn before q0
-    for (int guard = 0; guard < 64 && n < max; ++guard) {
+    for (int guard = 0; guard < 65 && n < max; ++guard) {  // 64 beats, and the one a hair before the block
         int bn = num, bd = den;
         double bs = 0;
         barOf(q, map, bn, bd, bs);

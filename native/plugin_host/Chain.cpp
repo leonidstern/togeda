@@ -760,25 +760,25 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
                 gotSlot_ = s.get();
             }
             if (atEnd && pathChanged) {
-                // Room: the block's note offs always go; the offs for what it got come next; past kMaxEvents the
-                // block's controllers make way first, then its note ons (oldest first).
-                const auto isOff = [](const MidiEvent& e) {
+                // Room: the block's note offs, pedals and mode messages always go; the offs for what it got come
+                // next; past kMaxEvents the block's other controllers make way first, then its note ons (oldest first).
+                const auto keeps = [](const MidiEvent& e) {
                     const int k = e.status & 0xF0;
-                    return k == 0x80 || (k == 0x90 && e.data2 == 0);
+                    return k == 0x80 || (k == 0x90 && e.data2 == 0) || shapesNotes(e);
                 };
                 const auto isOn = [](const MidiEvent& e) { return (e.status & 0xF0) == 0x90 && e.data2 > 0; };
-                int offsIn = 0, onsIn = 0;
-                for (int i = 0; i < nev; ++i) offsIn += isOff(ev[i]) ? 1 : 0, onsIn += isOn(ev[i]) ? 1 : 0;
+                int keptIn = 0, onsIn = 0;
+                for (int i = 0; i < nev; ++i) keptIn += keeps(ev[i]) ? 1 : 0, onsIn += isOn(ev[i]) ? 1 : 0;
                 int k = 0;
-                for (int c = 0; c < 16 && k < kMaxEvents - offsIn; ++c)
-                    for (int p = 0; p < 128 && k < kMaxEvents - offsIn; ++p)
+                for (int c = 0; c < 16 && k < kMaxEvents - keptIn; ++c)
+                    for (int p = 0; p < 128 && k < kMaxEvents - keptIn; ++p)
                         if (got_[c][p]) instEv_[k++] = {0, uint8_t(0x80 | c), uint8_t(p), 0, 0}, got_[c][p] = 0;
                 if (k > 0) {
                     int over = std::max(0, k + nev - kMaxEvents);  // events of the block that can't come
-                    const int ctrlIn = nev - offsIn - onsIn;
+                    const int ctrlIn = nev - keptIn - onsIn;
                     int skipCtrl = std::min(over, ctrlIn), skipOn = over - skipCtrl;
                     for (int i = 0; i < nev && k < kMaxEvents; ++i) {
-                        if (!isOff(ev[i]) && !isOn(ev[i]) && skipCtrl > 0) { --skipCtrl; continue; }
+                        if (!keeps(ev[i]) && !isOn(ev[i]) && skipCtrl > 0) { --skipCtrl; continue; }
                         if (isOn(ev[i]) && skipOn > 0) { --skipOn; continue; }
                         instEv_[k++] = ev[i];
                     }
