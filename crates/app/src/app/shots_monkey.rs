@@ -53,8 +53,6 @@ pub const EXCLUDED: &[(&str, &str)] = &[
     ("Save a Copy", "writes outside the run's folder"), ("Template", "writes to ~/Music/Togeda/Templates"),
     ("New Project", "switches the window to another project"), ("Combine into One Project", "folds other project folders in"),
     ("Trash", "moves projects to the Trash"), ("Delete Immediately", "deletes projects"),
-    ("Alternative", "switches the window to another folder of the project"), ("Use as Main", "switches the project's Main"),
-    ("Bring Tracks to Main", "another folder of the project"),
     // The picture is the hostile project's stand-in (frames drawn, no file to read): what needs a real video stays out.
     ("New Cut", "picks a video file outside the run's folder"),
     ("Earlier Cut", "picks a video file outside the run's folder"), ("Guide Audio", "reads the video's sound (the stand-in has none)"),
@@ -699,7 +697,8 @@ fn failure_key(msg: &str) -> String {
 /// Copies a project's folder (or a folder holding it) for one try, and gives the .togeda's path in the copy.
 fn fresh_copy(project: &Path, into: &Path) -> anyhow::Result<PathBuf> {
     let (mut folder, mut file) = if project.is_dir() { (project.to_path_buf(), None) } else { (project.parent().unwrap_or(Path::new(".")).to_path_buf(), project.file_name().map(PathBuf::from)) };
-    // An alternative plays its Main's Audio Files: the Main's folder is copied, the alternative opened inside it.
+    // An old alternative plays its Main's Audio Files: the Main's folder is copied, the alternative opened inside it
+    // (which opens the Main, its alternatives made groups).
     if let (Some(alts), Some(f)) = (folder.parent().filter(|a| a.file_name().is_some_and(|n| n == "Alternatives")), file.clone())
         && let (Some(main), Some(alt)) = (alts.parent(), folder.file_name()) {
         file = Some(Path::new("Alternatives").join(alt).join(f));

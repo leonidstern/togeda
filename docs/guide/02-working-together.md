@@ -501,7 +501,7 @@ deleted, because reviewers listen to it.
 
 A project only on your Mac keeps its versions in its `.togeda` file, so a
 copy on another Mac sees the same list
-([Alternatives and versions](03-togeda-app.md#alternatives-and-versions)).
+([Versions and ideas](03-togeda-app.md#versions-and-ideas)).
 
 ![A version's menu: Bring Back Tracks…, Rename… and Delete Version…](images/version-menu.png)
 

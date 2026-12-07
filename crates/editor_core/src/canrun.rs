@@ -48,8 +48,6 @@ pub struct Now {
     pub agent_edits: bool,
     /// The waveforms are drawn bigger or smaller than 1x.
     pub wave_zoomed: bool,
-    /// The open project is an alternative, not the Main.
-    pub alternative: bool,
     /// Drum kits can be made here (AUSampler: a Mac).
     pub kits: bool,
 }
@@ -105,8 +103,7 @@ pub const RULED: &[&str] = &[
     "Copy Selection to Main", "Delete", "Rename Track…", "Solo", "Move Selected Tracks Up", "Move Selected Tracks Down",
     "Delete Track", "Mute", "Solo Safe", "Make Inactive", "Timebase: Bars", "Timebase: Time",
     "Duplicate Track", "Commit Track", "Ungroup Tracks", "Group Tracks", "Taller Selected Tracks", "Shorter Selected Tracks",
-    "New Return Track", "Revert Last Agent Edit", "Reset Waveform Zoom", "Use as Main", "Bring Tracks to Main…",
-    "Rename Alternative…", "Delete Alternative…", "Move Left One Frame", "Move Right One Frame", "Next Cut Mark",
+    "New Return Track", "Revert Last Agent Edit", "Reset Waveform Zoom", "Move Left One Frame", "Move Right One Frame", "Next Cut Mark",
     "Previous Cut Mark", "Show Picture Window", "Quarter Size", "Half Size", "Actual Size", "Double Size",
     "Full Screen Picture", "Timecode Overlay", "Keep Picture on Top", "Offset for You…", "Lock Picture", "Add New Cut…",
     "Spot Video…", "Set Picture Timecode…", "Make Playable Copy…", "Delete Picture Track…", "New Cut from Link…",
@@ -164,7 +161,6 @@ pub fn can_run(name: &str, n: &Now) -> bool {
         "New Return Track" => n.returns < 4,
         "Revert Last Agent Edit" => n.agent_edits,
         "Reset Waveform Zoom" => n.wave_zoomed,
-        "Use as Main" | "Bring Tracks to Main…" | "Rename Alternative…" | "Delete Alternative…" => n.alternative,
         // The picture's (web pictureEdit.ts): with none, only adding one.
         "Move Left One Frame" | "Move Right One Frame" | "Next Cut Mark" | "Previous Cut Mark" | "Show Picture Window"
         | "Quarter Size" | "Half Size" | "Actual Size" | "Double Size" | "Full Screen Picture" | "Timecode Overlay"
@@ -228,7 +224,6 @@ mod tests {
             ("Make Inactive", &vca, false), ("Timebase: Time", &vca, false), ("Solo", &vca, true),
             ("New Return Track", &Now { returns: 4, ..Default::default() }, false), ("New Return Track", &empty, true),
             ("Revert Last Agent Edit", &empty, false), ("Reset Waveform Zoom", &empty, false),
-            ("Use as Main", &empty, false), ("Rename Alternative…", &Now { alternative: true, ..Default::default() }, true),
             ("Show Picture Window", &empty, false), ("Show Picture Window", &locked, true), ("Next Cut Mark", &busy(), true),
             ("Spot Video…", &locked, false), ("Spot Video…", &busy(), true), ("Lock Picture", &locked, true),
             ("Compare with Earlier Cut…", &locked, false), ("Compare with Earlier Cut…", &busy(), true),

@@ -3,7 +3,8 @@
 //! the piano roll and the Session View, the mixer's values, timecode and position text, sample pages, imports and
 //! per-person settings. No window, no drawing: it builds and tests on any computer, and `crates/app` (the GPUI
 //! editor) re-exports each module under its old path.
-pub mod alternatives;
+pub mod alt_groups;
+pub mod spot;
 pub mod value_drag;
 pub mod autosave;
 pub mod bringin;

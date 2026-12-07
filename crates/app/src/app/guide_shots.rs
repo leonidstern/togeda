@@ -844,7 +844,6 @@ fn shots() -> Vec<Shot> {
         shot("browser-sections", "The browser's Sections in their colors, the Chorus selected", Some((0.0, 50.0)), &["move:700,820"]).crop(560, 900).setup(sections_setup).after(show_sections),
         shot("feedback", "Send Feedback", Some((480.0, 326.0)), &["do:SendFeedback"]).crop(960, 416),
         shot("update-bar", "The update bar", Some((0.0, 8.0)), &["update:ready"]),
-        shot("app-alternatives", "The Alternatives window with Main and Claude cut", Some((508.0, 325.0)), &["do:Alternatives"]).crop(848, 416).setup(|p| p.edit("anna", |d, _| { let _ = editor_core::alternatives::create(d, "Claude cut"); })),
         shot("overview", "The overview", Some((540.0, 52.0)), &[]).crop(1800, 76),
         shot("fades-dialog", "The Fades dialog", Some((960.0, 100.0)), &["click:900,240", "do:FadesDialog"]),
         shot("quantize-audio", "Quantize Audio on the Drums", None, &["click:700,180", "do:QuantizeAudio"]),

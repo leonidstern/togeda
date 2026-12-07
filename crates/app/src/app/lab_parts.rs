@@ -146,7 +146,7 @@ fn panels() -> Vec<Part> {
     // The Detail View 40 pt taller (`pick`), cut from its top to the info bar.
     const LOOKS: (f32, f32, f32, f32) = (280.0, 486.0, 1160.0, 344.0);
     vec![
-        Part { name: "Browser panel", about: "The left panel: Project Audio, Projects with their alternatives, Tracks, Plug-ins, a search.", cells: vec![
+        Part { name: "Browser panel", about: "The left panel: Project Audio, Projects, Tracks, Plug-ins, a search.", cells: vec![
             cell("Project Audio", BROWSER, &["move:700,820"]),
             cell("Projects", BROWSER, &["click:63,127", "move:700,820"]).setup(projects_setup),
             cell("Tracks", BROWSER, &["click:55,157", "move:700,820"]),
@@ -189,11 +189,10 @@ fn panels() -> Vec<Part> {
             cell("MIDI: Controllers", (1006.0, 664.0, 426.0, 170.0), &[]).live(midi_controllers),
             cell("MIDI: Map", WIN, &[]).live(midi_map),
         ] },
-        Part { name: "Sheets", about: "Export, Set Start Timecode, Send Feedback and Alternatives as they open over the window.", cells: vec![
+        Part { name: "Sheets", about: "Export, Set Start Timecode, Send Feedback as they open over the window.", cells: vec![
             cell("Export", WIN, &["click:700,180", "do:Export", "move:700,820"]),
             cell("Set Start Timecode", (490.0, 66.0, 450.0, 274.0), &["do:SetStartTimecode"]),
             cell("Send Feedback", (480.0, 72.0, 480.0, 444.0), &["do:SendFeedback"]),
-            cell("Alternatives", (508.0, 70.0, 424.0, 200.0), &["do:Alternatives"]).setup(|p| p.edit("anna", |d, _| { let _ = editor_core::alternatives::create(d, "Claude cut"); })),
         ] },
         Part { name: "Kits, agent edits, Conform, quick copies, presets", about: "A kit's pad grid, an agent's edit card in the Chat, the Conform sheet, the quick-copy question before an export, a rack's preset line.", cells: vec![
             cell("Kit: the pad grid", DETAIL, &["click:27,25", "click:55,160", "move:1100,400"]).setup(kit_setup),

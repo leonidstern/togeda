@@ -82,7 +82,7 @@ Everything works as on studio.togeda.app, and more:
   save loads straight away. They all go up by themselves when you're back
   online. Restoring an old version of an online project still needs the
   internet; a project only on this Mac restores any time
-  ([Alternatives and versions](#alternatives-and-versions)).
+  ([Versions and ideas](#versions-and-ideas)).
 - **New projects stay on your Mac until you share them.** A new project says
   **Only on this computer** under its name and in Projects. Nothing about
   it goes to Togeda, not its audio, comments or versions, until you choose
@@ -168,9 +168,8 @@ into the project's `.togeda` when you choose **File › Save** (**Cmd+S**).
   **Cancel** when a project has unsaved edits. **Don't Save** goes back to
   the project as you last saved it.
 - **These save too:** **Save Version…**, **Put Online and Share**, **Stop
-  Sharing**, **Clean Up Project…**, **Save as Template…** and the
-  alternatives' **New**, **Switch**, **Rename**, **Delete** and **Use as
-  Main**: each writes the project first.
+  Sharing**, **Clean Up Project…** and **Save as Template…**: each writes
+  the project first.
 - **Agents see your latest.** An agent's `togeda` reads what's in the
   window, saved or not, and its edits come in unsaved, like your own.
 - A tab with unsaved edits stays loaded in the background until you save
@@ -195,8 +194,6 @@ into the project's `.togeda` when you choose **File › Save** (**Cmd+S**).
   keeps for you stay for good: a damaged file before its repair, a file from
   before a newer Togeda converted it, and edits recovered or not after a
   crash.
-- **Alternatives:** each alternative of the project in its own folder, with
-  its own `.togeda` and Backups. Its sounds go in the project's Audio Files.
 
 Nothing in the folder is a cache: plug-in prints and other scratch live in
 the Mac's own cache folder (**Library › Caches › Togeda**, newest 4 GB), so
@@ -205,7 +202,7 @@ the folder holds only what's yours and the `.togeda` itself is compressed.
 Time Machine backs it all up. **Show in Finder**, in the open project's menu
 in Projects, opens the folder. Renaming the project renames its folder.
 Togeda never deletes a sound from Audio Files that the project, any
-alternative, any backup or any saved version still uses.
+backup or any saved version still uses.
 
 ### When something goes wrong
 
@@ -260,35 +257,27 @@ alternative, any backup or any saved version still uses.
   doesn't go to sleep. The display can still dim; when it all stops, the Mac
   sleeps as you set it.
 
-### Alternatives and versions
+### Versions and ideas
 
 **Try ideas without copies.** One project, one folder: a different cut or a
-darker mix is an **alternative** inside the project, as in Logic, never
-another project beside it.
+darker mix is a **group** inside the project, never another project beside
+it. Put the idea's tracks in a group (**Cmd+G**) and make the group you're
+not using Inactive (**Make Inactive** in its header's menu): it stops
+playing and its plug-ins rest, and one click on **Make Active** brings it
+back. Solo or switch groups to hear the difference at the same spot.
 
-![The Alternatives window with Main and Claude cut](images/app-alternatives.png)
-
-- **New Alternative…:** choose **File › Alternatives › New Alternative…** and name it. It starts as the project is now.
-  Edits there leave the Main as it was. The toolbar names the Main above the
-  alternative's name.
-- **Switch:** choose **File › Alternatives › Switch Alternative…** and open Main or another
-  alternative. The
-  playhead, the view and the loop stay where they are, and playback goes on,
-  so you hear the difference at the same spot.
-- **Use as Main:** the alternative becomes the project. Togeda saves a
-  version of the Main first ("Main before Claude cut"), so History can take
-  it back.
-- **Bring Tracks to Main…:** copy only some of its tracks to the Main.
-- **Rename Alternative…** and **Delete Alternative…** do what they say. A
-  deleted one goes to Trash first.
-- **Projects** lists alternatives under their project, folded.
-
-Alternatives stay on this Mac. **Share** on an alternative offers **Use as
-Main…**, which puts it in the Main's place so it can go online, and **Send for
-Review…**, which sends only its mix.
+**Projects with alternatives become groups.** A project made before
+Togeda had groups for ideas may still have alternatives. The first time
+you open it, Togeda saves a version, "Before alternatives became groups",
+then puts the Main's tracks in a group named **Main** and each alternative
+in a group of its own named after it, closed and Inactive. A track name
+the project already has gets the alternative's name after it, and an
+alternative at another tempo says so in its group's name ("drums · 126
+BPM"). Its clips keep their bars. The old alternatives stay in the folder
+under **Backups › Alternatives**, and the info bar says what happened.
 
 **Versions in the file.** Versions of a project on this Mac (**File › Save
-Version…**, and the ones Restore and Use as Main save first) are kept in its
+Version…**, and the ones Restore saves first) are kept in its
 `.togeda`, so a copy on another Mac, a Time Machine restore
 and agents all see the same list in **History › Versions**. Preview and
 Restore work offline; Restore saves a version of the project as it was first.
@@ -296,8 +285,8 @@ Restore work offline; Restore saves a version of the project as it was first.
 **Combine copies into one project.** Have folders like "Night Drive v2" and
 "Night Drive (copy)"? In **Projects**, Cmd-click them and the project to
 keep, right-click and choose **Combine into One Project…**. Pick the Main and
-a name for each of the others: each becomes an alternative of the Main, its
-sounds go into the Main's Audio Files once, its exports into Bounced Files ›
+a name for each of the others: each becomes an Inactive group of the Main,
+its sounds go into the Main's Audio Files once, its exports into Bounced Files ›
 (its name), and its old folder goes to the Trash.
 
 ### Open a project from the Finder
@@ -359,7 +348,7 @@ the next section, track heights and the like) have no line of their own, and
 - **File:** New Project, New from Template, Open…, Open Recent, Save, Save
   Version…, Save a Copy…, Save as Template…, **Import** (audio, tracks from
   another project, video, video from a link), Export…, Share…, Send for
-  Review…, Set Start Timecode…, Show in Finder, **Alternatives**, **Picture**
+  Review…, Set Start Timecode…, Show in Finder, **Picture**
   (the picture track's tools), Close Tab, Close Window and Reopen Closed Tab.
   **Find Missing Audio…** shows up here while some of the project's audio
   isn't in its Audio Files, and **Clean Up Project…** lists what the folder
@@ -431,10 +420,6 @@ plug-ins, comments and history, exactly as it was when you left it.
 - **Open a project** from Projects, **File › Open…**, Open Recent, the
   Finder or the Dock: it opens in a new tab right of the one you're in. A
   project that already has a tab goes to that tab.
-- **An alternative** opened on its own gets a tab named after the project
-  and the alternative ("o11 Spot · Garage"), so two tabs of one project read
-  apart. To switch alternatives in one tab, use the project's name in the
-  toolbar or **File › Alternatives › Switch Alternative…**.
 - **+** at the end of the row, or **Cmd+N**, makes a new project in a new
   tab.
 - **Switch** with a click, **Control+Tab** and **Control+Shift+Tab**, or

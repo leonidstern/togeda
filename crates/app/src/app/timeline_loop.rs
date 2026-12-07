@@ -168,14 +168,14 @@ impl Timeline {
         }
         cx.notify();
     }
-    /// A window opened from another alternative of the project: the same playhead, view and loop, playing if it played.
-    pub(in crate::app) fn apply_spot(&mut self, s: &editor_core::alternatives::Spot, cx: &mut Context<Self>) {
+    /// A window opened from another (a clean copy Put Online made): the same playhead, view and loop, playing if it played.
+    pub(in crate::app) fn apply_spot(&mut self, s: &editor_core::spot::Spot, cx: &mut Context<Self>) {
         self.view.x_beats = s.x_beats;
         self.view.y_px = s.y_px as f32;
         self.view.ppb = s.ppb;
         self.view.playhead = s.playhead;
         self.stopped_at = s.playhead;
-        // The other window's place wins over this alternative's saved insert line and Play start.
+        // The other window's place wins over this project's saved insert line and Play start.
         self.set_marks(None, None, cx);
         self.play_from = None;
         if let Some(l) = Loop::from_json(&s.looped) { self.set_loop(l, true, cx); }

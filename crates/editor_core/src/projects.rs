@@ -23,7 +23,7 @@ pub fn free_name(root: &Path, want: &str) -> String {
 }
 
 /// File › New Project: a new project in `root`. `name` None is "Untitled" (" 2" and on when taken); a typed name that
-/// is taken or looks like a variant of another project is refused (make an alternative instead). Returns its .togeda.
+/// is taken or looks like a variant of another project is refused (make a group in that project instead). Returns its .togeda.
 pub fn create(root: &Path, name: Option<&str>) -> Result<PathBuf> {
     let (name, dir) = match name.map(str::trim).filter(|n| !n.is_empty()) {
         None => { let n = free_name(root, DEFAULT_NAME); let d = root.join(&n); (n, d) }
@@ -31,7 +31,7 @@ pub fn create(root: &Path, name: Option<&str>) -> Result<PathBuf> {
             let dir = root.join(folder_name(n));
             if dir.exists() { bail!("“{n}” already exists in {}.", root.display()); }
             if let Some(like) = project::alt::look_alike_of(&dir, &folder_name(n)) {
-                bail!("“{n}” looks like a variant of “{like}”: make it an alternative inside that project (File › New Alternative…) instead.");
+                bail!("“{n}” looks like a variant of “{like}”: make it a group inside that project instead.");
             }
             (n.to_string(), dir)
         }
@@ -92,14 +92,15 @@ pub fn delete_now(file: &Path) -> Result<PathBuf> {
     Ok(to)
 }
 
-/// Combine into One Project… (web Browser.tsx `combine`, rec 5): the projects picked become alternatives of one of
-/// them. `picked` is each project's .togeda. The Main is the family's when the names say one project is the others'
-/// (look-alikes), else the oldest. Returns the Main's file, the others' files and each one's alternative name.
+/// Combine into One Project… (web Browser.tsx `combine`, rec 5): the projects picked become groups of one of them
+/// (Leo 2026-12-07, alternatives became groups). `picked` is each project's .togeda. The Main is the family's when the
+/// names say one project is the others' (look-alikes), else the oldest. Returns the Main's file, the others' files and
+/// each one's group name.
 pub struct Combine { pub main: PathBuf, pub name: String, pub others: Vec<(PathBuf, String)> }
 
 pub fn combine_plan(picked: &[PathBuf]) -> Result<Combine> {
     use project::alt::{look_alikes, suffix_name, Item};
-    let rows: Vec<(PathBuf, String, f64)> = picked.iter().filter(|f| !crate::alternatives::is_alternative(f)).map(|f| {
+    let rows: Vec<(PathBuf, String, f64)> = picked.iter().filter(|f| project::alt::main_dir_of(f.parent().unwrap_or(Path::new(""))) == f.parent().unwrap_or(Path::new(""))).map(|f| {
         let name = project::file::read_parts(f).ok().and_then(|p| p.name).unwrap_or_else(|| f.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default());
         let at = std::fs::metadata(f).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0.0, |d| d.as_secs_f64() * 1000.0);
         (f.clone(), name, at)
@@ -119,14 +120,18 @@ pub fn combine_plan(picked: &[PathBuf]) -> Result<Combine> {
     Ok(Combine { main: rows[main].0.clone(), name: rows[main].1.clone(), others })
 }
 
-/// Combines: the others' folders move into the Main's (`project::alt::fold`, as `togeda fold`); `open` says which
-/// folders a window has open (those are refused). Returns the sentence for the status line.
-pub fn combine(plan: &Combine, open: &dyn Fn(&Path) -> bool) -> Result<String> {
+/// Combines: the others' folders move into the Main's (`project::alt::fold`, as `togeda fold`) and become Inactive
+/// groups of it (`project::alt_groups`); `open` says which folders a window has open (those are refused, the Main's
+/// too: the window writes it). Returns the sentence for the status line.
+pub fn combine(plan: &Combine, user: &str, open: &dyn Fn(&Path) -> bool) -> Result<String> {
+    let main_dir = plan.main.parent().unwrap_or(Path::new("")).to_path_buf();
+    if open(&main_dir) { bail!("“{}” is open: open another project first.", plan.name); }
     let files: Vec<PathBuf> = plan.others.iter().map(|(f, _)| f.clone()).collect();
     let steps = project::alt::fold(&plan.main, &files, false, open)?;
+    project::alt_groups::to_groups(&plan.main, user)?;
     let n = steps.len();
-    Ok(if n == 1 { format!("1 project is now an alternative of “{}”. Its old folder is in the Trash.", plan.name) }
-       else { format!("{n} projects are now alternatives of “{}”. Their old folders are in the Trash.", plan.name) })
+    Ok(if n == 1 { format!("1 project is now an Inactive group of “{}”. Its old folder is in the Trash.", plan.name) }
+       else { format!("{n} projects are now Inactive groups of “{}”. Their old folders are in the Trash.", plan.name) })
 }
 
 /// What this person set on their projects: the pinned (first is on top) and the ones in Trash, by .togeda path.
@@ -221,7 +226,7 @@ mod tests {
     }
 
     #[test]
-    fn combine_makes_the_others_alternatives_of_the_family_main() {
+    fn combine_makes_the_others_groups_of_the_family_main() {
         let root = tempfile::tempdir().unwrap();
         let a = create(root.path(), Some("Night Drive")).unwrap();
         // Look-alike names can't be made with `create`: write the second folder by renaming.
@@ -231,9 +236,12 @@ mod tests {
         assert_eq!(plan.name, "Night Drive");
         assert_eq!(plan.others.len(), 1);
         assert_eq!(plan.others[0].1, "v2");
-        let line = combine(&plan, &|_| false).unwrap();
-        assert_eq!(line, "1 project is now an alternative of “Night Drive”. Its old folder is in the Trash.");
-        assert!(root.path().join("Night Drive/Alternatives/v2/v2.togeda").is_file());
+        assert!(combine(&plan, "t", &|d| d.ends_with("Night Drive")).is_err(), "the Main is open");
+        let line = combine(&plan, "t", &|_| false).unwrap();
+        assert_eq!(line, "1 project is now an Inactive group of “Night Drive”. Its old folder is in the Trash.");
+        let song = crate::edit::EditDoc::open(&a, "t").unwrap().song();
+        assert!(song.tracks.iter().any(|t| t.group && t.name == "v2" && t.off));
+        assert!(root.path().join("Night Drive/Backups/Alternatives/v2/v2.togeda").is_file());
         assert!(!root.path().join("Night Drive v2").exists());
         // An open project is refused, one project is not enough.
         assert!(combine_plan(&[a.clone()]).is_err());

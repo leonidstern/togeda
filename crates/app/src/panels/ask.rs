@@ -1,26 +1,21 @@
-//! File › Alternatives… and the questions of New Alternative…, Rename Alternative…, Use as Main and Delete Alternative…
-//! (web main.tsx altItems and its askText/askConfirm sheets). One sheet in three shapes: the list of Main and the
-//! alternatives to open, a name, or a question. It only collects the answer and says it in an event; the shell does the
-//! work (app/shell/alternatives.rs) with `editor_core::alternatives`.
+//! The window's small sheets: a name to type, or a question to answer, with tickboxes under it (Save as Template…,
+//! Combine into One Project…, Clean Up Project…, Bring In, Delete Immediately). It only collects the answer and says it
+//! in an event; the shell does the work.
 use crate::kit::ScrollBar;
-use crate::kit::{sheet, theme, Checkbox, FieldEvent, ListRow, Push, TextField, Tone};
-use editor_core::alternatives::Entry;
+use crate::kit::{sheet, theme, Checkbox, FieldEvent, Push, TextField, Tone};
 use gpui::{Context, Entity, EventEmitter, FocusHandle, Subscription, Window, div, prelude::*, px};
-use std::path::PathBuf;
 
 #[derive(Clone)]
-pub enum AltEvent { Cancel, Open(PathBuf), Name(String), Yes }
+pub enum AskEvent { Cancel, Name(String), Yes }
 
 pub enum Shape {
-    /// Main and each alternative; a click opens one.
-    List(Vec<Entry>),
-    /// A name (New Alternative…, Rename Alternative…).
+    /// A name (Save as Template…, Rename Project…).
     Name { title: String, ok: String, text: String },
-    /// A question (Use as Main, Delete Alternative…).
+    /// A question (Combine into One Project…, Delete Immediately, Clean Up Project…).
     Ask { title: String, message: String, ok: String, danger: bool },
 }
 
-pub struct AltSheet {
+pub struct AskSheet {
     shape: Shape,
     name: Option<Entity<TextField>>,
     typed: String,
@@ -33,9 +28,9 @@ pub struct AltSheet {
     focus: FocusHandle,
     _sub: Option<Subscription>,
 }
-impl EventEmitter<AltEvent> for AltSheet {}
+impl EventEmitter<AskEvent> for AskSheet {}
 
-impl AltSheet {
+impl AskSheet {
     pub fn new(shape: Shape, cx: &mut Context<Self>) -> Self {
         let (mut name, mut sub, mut typed) = (None, None, String::new());
         if let Shape::Name { text, .. } = &shape {
@@ -45,13 +40,13 @@ impl AltSheet {
                 match ev {
                     FieldEvent::Changed(s) => this.typed = s.clone(),
                     FieldEvent::Submit(_) => this.go(cx),
-                    FieldEvent::Cancel => cx.emit(AltEvent::Cancel),
+                    FieldEvent::Cancel => cx.emit(AskEvent::Cancel),
                 }
                 cx.notify();
             }));
             name = Some(f);
         }
-        AltSheet { shape, name, typed, ticks: vec![], error: String::new(), busy: false, focus: cx.focus_handle(), _sub: sub }
+        AskSheet { shape, name, typed, ticks: vec![], error: String::new(), busy: false, focus: cx.focus_handle(), _sub: sub }
     }
     pub fn focus_handle(&self) -> &FocusHandle { &self.focus }
     /// Tickboxes with their first states (Clean Up Project…'s list, under an Ask's message).
@@ -86,17 +81,16 @@ impl AltSheet {
     }
     fn go(&mut self, cx: &mut Context<Self>) {
         match &self.shape {
-            Shape::Name { .. } => { if !self.typed.trim().is_empty() { cx.emit(AltEvent::Name(self.typed.trim().to_string())); } }
-            Shape::Ask { .. } => if !self.busy { cx.emit(AltEvent::Yes) },
-            Shape::List(_) => {}
+            Shape::Name { .. } => { if !self.typed.trim().is_empty() { cx.emit(AskEvent::Name(self.typed.trim().to_string())); } }
+            Shape::Ask { .. } => if !self.busy { cx.emit(AskEvent::Yes) },
         }
     }
 }
 
-impl Render for AltSheet {
+impl Render for AskSheet {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let err = (!self.error.is_empty()).then(|| div().text_size(px(theme::T_XS)).text_color(theme::c(theme::DANGER)).child(self.error.clone()));
-        let cancel = Push::new("cancel", "Cancel").on_click(cx.listener(|_, _, _, cx| cx.emit(AltEvent::Cancel)));
+        let cancel = Push::new("cancel", "Cancel").on_click(cx.listener(|_, _, _, cx| cx.emit(AskEvent::Cancel)));
         let me = cx.entity().downgrade();
         let ticks: Vec<_> = self.ticks.iter().enumerate().map(|(i, (label, on))| {
             let me = me.clone();
@@ -105,17 +99,6 @@ impl Render for AltSheet {
             })
         }).collect();
         let (title, body) = match &self.shape {
-            Shape::List(entries) => {
-                let mut list = div().id("alt-rows").flex().flex_col().max_h(theme::sp(75.)).overflow_y_scroll();
-                for (i, e) in entries.iter().enumerate() {
-                    let file = e.file.clone();
-                    list = list.child(ListRow::new(("alt", i), e.name.clone()).selected(e.current).right(if e.current { "✓" } else { "" })
-                        .on_click(cx.listener(move |_, _, _, cx| cx.emit(AltEvent::Open(file.clone())))));
-                }
-                ("Alternatives".to_string(), div().flex().flex_col().gap(theme::sp(2.5)).child(list.scroll_bar("alt-rows"))
-                    .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("Each alternative is its own copy of the project's edits; they share its audio. Opening one keeps the playhead, the view and the loop."))
-                    .child(div().flex().child(div().flex_1()).child(Push::new("close", "Close").on_click(cx.listener(|_, _, _, cx| cx.emit(AltEvent::Cancel))))))
-            }
             Shape::Name { title, ok, .. } => {
                 let ok_label = ok.clone();
                 (title.clone(), div().flex().flex_col().gap(theme::sp(2.5))
@@ -138,7 +121,7 @@ impl Render for AltSheet {
         };
         div().size_full().track_focus(&self.focus)
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| match ev.keystroke.key.as_str() {
-                "escape" => cx.emit(AltEvent::Cancel),
+                "escape" => cx.emit(AskEvent::Cancel),
                 "enter" if matches!(this.shape, Shape::Ask { .. }) => this.go(cx),
                 _ => {}
             }))

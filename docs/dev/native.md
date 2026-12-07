@@ -372,7 +372,7 @@ tracks have no meter in the timeline header). Main's automation lanes are built 
   its `.togeda` with the online id, the comments and the audio it plays, made aside and moved in last) and renames
   the original's folder and file to "<Name> (before sharing)" (the open document follows; a failed step puts back
   what it moved). The app's projects list (`togeda.localProjects`) then names the original that way with
-  `sharedAs` set and doesn't list the copy. The shell opens the copy like an alternative (`moved_to_copy`) and says
+  `sharedAs` set and doesn't list the copy. The shell opens the copy in the window's place (`moved_to_copy`) and says
   "The project is online. This window now has the online copy; “<Name> (before sharing)” stays on this Mac." Without
   the app shell it says where the copy is.
 - **Online**: the project link's mode (Off, listen, comment; an old edit link shows as comment) and address with

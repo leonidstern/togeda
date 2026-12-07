@@ -83,7 +83,6 @@ impl Timeline {
             // Before agent features are in use the history isn't read: Revert Last Agent Edit stays on, and turns them on.
             agent_edits: !d.agent.on || !d.open_agent_edits().is_empty(),
             wave_zoomed: (editor_core::navgrab::wave_zoom() - 1.0).abs() > 1e-3,
-            alternative: editor_core::alternatives::is_alternative(&d.edit.path),
             kits: super::timeline_kit::kits_here(),
         }
     }

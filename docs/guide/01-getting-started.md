@@ -119,7 +119,6 @@ Projects has up to three lists: **Pinned**, **My Projects** and **Trash**.
 
 Each project is one line: its name, and on the right **Open** for the one
 you have open, else how long ago it was last edited (**2 h**, **3 d**).
-Alternatives sit under their project, marked **Alt**.
 
 ![The Projects section](images/projects.png)
 
@@ -136,10 +135,10 @@ Alternatives sit under their project, marked **Alt**.
   **File › New from Template** starts a project from one, and its
   **Default for New Projects** makes **New Project** (Cmd+N) start from it.
 - **Rename** a project: double-click its name in the toolbar.
-- **Alternatives** of a project (a different cut, a darker mix) fold under
-  it, with a count. Click its arrow to show them. Pick several copies of one
-  project and choose **Combine into One Project…** to make them one
-  ([Alternatives and versions](03-togeda-app.md#alternatives-and-versions)).
+- **Ideas of a project** (a different cut, a darker mix) are groups inside
+  it. Pick several copies of one project and choose **Combine into One
+  Project…** to make them one, each copy an Inactive group
+  ([Versions and ideas](03-togeda-app.md#versions-and-ideas)).
 - **Pin to Top**, in a project's right-click menu, keeps it in a **Pinned**
   group at the top. **Unpin** puts it back. Pins follow your account.
 - **Right-click a project** to open it in a new tab, rename it, move it to
