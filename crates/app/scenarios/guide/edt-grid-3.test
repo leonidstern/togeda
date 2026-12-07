@@ -1,0 +1,10 @@
+# Option+3 toggles triplets: 1/8 becomes 1/8T and back.
+# covers: EDT-GRID-3
+open: Demo Song
+key:alt-5
+key:alt-2
+expect:grid=8 on
+key:alt-3
+expect:grid=8t on
+key:alt-3
+expect:grid=8 on

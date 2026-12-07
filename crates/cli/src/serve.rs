@@ -28,7 +28,7 @@ const PASSED: [&str; 10] = ["TOGEDA_AGENT", "TOGEDA_AGENT_ICON", "TOGEDA_THREAD"
 const HANDED: [&str; 5] = ["TOGEDA_AGENT", "TOGEDA_AGENT_ICON", "TOGEDA_THREAD", "TOGEDA_GUARD", "TOGEDA_ASK"];
 
 fn set_in_env(k: &str) -> bool { std::env::var(k).is_ok_and(|v| !v.is_empty()) }
-fn home() -> PathBuf { PathBuf::from(std::env::var("HOME").unwrap_or_default()) }
+use crate::library::home_dir as home;
 fn keep_dir() -> PathBuf { home().join(".togeda") }
 
 /// The settings a server runs with, as one string (the same on both sides).

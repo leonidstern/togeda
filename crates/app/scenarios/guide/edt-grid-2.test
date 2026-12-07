@@ -1,0 +1,24 @@
+# Option+1 one step finer, Option+2 one wider, stopping at the ends; either turns Snap on.
+# covers: EDT-GRID-2
+open: Demo Song
+key:alt-5
+expect:grid=16 on
+key:alt-1
+expect:grid=32 on
+key:alt-1
+expect:grid=32 on
+key:alt-2
+key:alt-2
+key:alt-2
+key:alt-2
+key:alt-2
+key:alt-2
+key:alt-2
+key:alt-2
+keep:grid
+key:alt-2
+same:grid
+key:alt-4
+expect:grid~off
+key:alt-1
+expect:grid~on

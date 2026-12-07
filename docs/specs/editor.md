@@ -58,6 +58,9 @@ zones.
 - **CLIP-15** Spot parses "17.2.3" as bar 17, beat 2, sixteenth 3 and "1:23.5" as minutes:seconds; anything else is
   refused, not guessed.
 - **CLIP-16** Fades never overlap past each other: fade-in plus fade-out is at most the clip's length.
+- **CLIP-17** A clip fills its grid cells exactly: from its start's bar line to its end's, its row's top to its
+  bottom (over the line between tracks), square, with no line round it; every pixel of it is the clip for the
+  pointer. A faint seam shows only where one clip ends as the next starts. Tested in edit.rs (`hits_zones_and_tracks`).
 - Critique: Pro Tools users expect Separate at the edit cursor (not the playhead) while stopped, and expect Undo to
   bring back exactly what was there. Live users complain that clicking a clip body moves clips by accident: in Togeda
   only the name bar moves a clip.
@@ -79,6 +82,10 @@ Reference: Pro Tools Selector and Edit selection, Shuffle, Cut Time / Insert Tim
 - **SEL-9** Restore Last Selection walks back through earlier selections, and forward again.
 - **SEL-10** Clicking the tracks never moves the playhead; it sets the insert line. Critique: the most common Live
   complaint from Pro Tools users is the click-moves-playhead behavior.
+- **SEL-11** One time selection for the Arrangement and the Detail View (Live; Leo 2026-12-04, "selecting on
+  arrangement should select in clip as well?"): a range over a MIDI clip's track shows the same time shaded in the
+  piano roll and selects the notes that start inside it; a box drawn in the roll is the Arrangement's range on that
+  track. Tested in crates/app's view_tests (`a_time_selection_is_one_for_the_arrangement_and_the_piano_roll`).
 
 ## LOOP: Loop and moving around
 
@@ -139,9 +146,25 @@ Reference: Live's MIDI editor (Note Stretch, Fold, Multi-Clip), Logic Piano Roll
 - **ROLL-6** Box select picks notes that touch the box; Shift adds to the selection.
 - **ROLL-7** Quantize moves note starts toward the grid by Strength (100% = on the grid, 0% = unchanged) and keeps
   lengths; swing delays every second step.
-- **ROLL-8** Rows are 6 to 24 px; time zoom keeps the tick under the pointer still.
+- **ROLL-8** Rows are 6 to 48 px (20 to start); time zoom keeps the tick under the pointer still.
 - **ROLL-9** Controller lanes: one lane shows at a time, picked in the bar over it (Leo 2026-12-02); a stroke
   replaces the points under it, values clamp to 0..1.
+- **ROLL-10** With Preview on (Live's switch, Bitwig's Audition; on by default, the person's for every MIDI track),
+  a click on a key, a press on a note, a new note and a note moved to another pitch (drag or ↑ ↓) sound that pitch
+  for a moment on the clip's track's instrument, playing or stopped. Tested in crates/app's view_tests
+  (`a_click_on_a_key_or_a_note_in_the_piano_roll_sounds_it`).
+- **ROLL-11** Z zooms to the selected notes (else all of them) and X goes back (Live), while the Computer MIDI
+  Keyboard is off (on, Z and X move its octave, ROLL-12). Tested in view_tests
+  (`z_zooms_the_piano_roll_to_the_notes_and_x_goes_back`).
+- **ROLL-12** Computer MIDI Keyboard (Cmd+K, Live's): A W S E D F T G Y H U J K O L P ; ' play C to F an octave
+  and a half up from C3, Z X move the octave, C V the velocity (1, 20, 40 … 120, 127); a key let go after an octave
+  change lets go of its own note, on the track its note went to; the window going behind lets go of every held
+  note. Text fields and keys with Cmd, Option or Control keep their keys. Tested in
+  editor_core::qwerty.
+- **ROLL-13** Step input: with the clip's track armed and the song stopped, a note from the computer keyboard goes in
+  at the step line (playhead in the clip, else its start; a click on the empty grid moves it), one grid step long;
+  keys held together make a chord, and the line moves on a step when every key is up. Playing or not armed, the keys
+  only sound. Tested in view_tests (`the_computer_keyboard_steps_notes_into_an_armed_clip`).
 
 ## TRACK: Tracks and headers
 

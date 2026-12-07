@@ -1,4 +1,4 @@
-//! A small made-up project on disk, written the way the page writes one (web/src/arrange/songFile.ts: a zip with
+//! A small made-up project on disk, written the way the page writes one (web/src/arrange/songFile.ts (deleted with the web editor): a zip with
 //! `togeda.json` and `song.loro`, next to an `Audio Files` folder), for tests and screenshots.
 //! Three audio tracks play two generated WAV files, one MIDI track holds a riff.
 use anyhow::Result;

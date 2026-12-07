@@ -13,6 +13,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 
 namespace bridge {
@@ -53,8 +54,15 @@ struct BlockHeader {
 #pragma pack(pop)
 static_assert(sizeof(BlockHeader) == 64, "header is 64 bytes");
 
-// With kBeat: the quarter note the first frame's bar starts on.
-inline double barOf(const BlockHeader& h) { return h.beat - double(uint32_t(h.flags) >> kBarShift) / kBarTicks; }
+// With kBeat: the quarter note the first frame's bar starts on. The offset is kept in whole ticks, up to half a tick
+// off, which put a block just before a bar line into the next bar (transport-probe-test, 2026-12-04: plug-ins were
+// told bar 3 for the last frames of bar 2). Bar lines lie on a grid of 4/den quarters (whole bars of signatures up
+// to x/64, or the block's own if finer), far coarser than a tick, so the start snaps back to its exact line.
+inline double barOf(const BlockHeader& h) {
+    const double raw = h.beat - double(uint32_t(h.flags) >> kBarShift) / kBarTicks;
+    const double grid = 4.0 / std::max(64, int(h.sigDen));
+    return std::round(raw / grid) * grid;
+}
 // Sets the beat and its bar (kBeat), keeping the other flags.
 inline void setBeat(BlockHeader& h, double beat, double bar) {
     const double ticks = (beat - bar) * kBarTicks;

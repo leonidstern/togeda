@@ -1,4 +1,4 @@
-//! A project link (web/src/agentLink.ts, web/scripts/headless/projectLink.ts) as a folder on this computer: the Togeda
+//! A project link (web/src/agentLink.ts, web/scripts/headless/projectLink.ts (deleted with the web editor)) as a folder on this computer: the Togeda
 //! app keeps each project it opens in a folder (~/Music/Togeda/<name>) and remembers which folder is which project id
 //! in song-folders.json in its data folder. A link is looked up there; a folder the index doesn't know (moved, another
 //! data folder) is found by the id inside each project's .togeda. Nothing is fetched from anywhere.

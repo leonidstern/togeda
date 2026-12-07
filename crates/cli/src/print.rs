@@ -1,4 +1,4 @@
-//! Plug-ins printed through the headless plug-in host (togeda.ts `printPlugins`, web/scripts/headless/printChain.mjs):
+//! Plug-ins printed through the headless plug-in host (togeda.ts `printPlugins`, web/scripts/headless/printChain.mjs (deleted with the web editor)):
 //! every chain that plays, in the order the audio flows, each fed its input from togeda-render (with the prints made
 //! before it), streamed through the host in blocks and kept as a print (a planar f32 file) for togeda-render's mix.
 //! A chain's print is kept by its input's samples and everything about the chain (the print cache), so after an edit

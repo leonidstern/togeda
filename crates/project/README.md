@@ -26,6 +26,10 @@ The TypeScript model is deleted (2026-12-02). Its answers are frozen in `../fixt
 `tests/golden.rs` compares the Rust reader's canonical dump and the Editor's writes with them, numbers within 1e-9
 relative, everything else exactly. The known-key lists are the `*_KEYS` constants in `src/read.rs`.
 
+The page still reads projects with `web/src/arrange/model.ts` (the listen view, comment export).
+`node web/scripts/reader-parity.mjs` (in local-tests) reads every parity project with it and with this crate and
+compares every field both read: tracks, returns, clips, markers, sections, tempo.
+
 ## Bench
 
     cargo run --release --bin bench -- ../fixtures/big.togeda 5

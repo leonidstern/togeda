@@ -2,27 +2,27 @@
 # The pointer shows what a press would do (main.tsx setCursor), and the Tracks list hides tracks for you.
 open: Demo Song
 size: 1440x900
-move:800,156
+move:@clip:Drums|name
 frame
 expect:cursor=OpenHand
-move:800,185
+move:@clip:Drums|body
 frame
 expect:cursor=IBeam
-move:734,245
+move:@clip:Bass|left
 frame
 expect:cursor=ResizeLeft
-move:300,209.5
+move:@track:Drums|foot
 frame
 expect:cursor=ResizeUpDown
-move:459,179
+move:@Drums volume
 frame
 expect:cursor=ResizeUpDown
-move:800,121
+move:@bar:6
 frame
 expect:cursor=ResizeUpDown
-move:800,133
+move:@ruler:loop
 frame
 expect:cursor=PointingHand
-hold:800,156,900,156
+hold:@clip:Drums>@lane:Drums|3
 frame
 expect:cursor=ClosedHand

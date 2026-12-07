@@ -8,6 +8,46 @@ use project::edit::FxParam;
 /// Ids of My Devices in the browser: `Togeda:Device:<file name>`; the slot itself keeps `Togeda:Device`.
 pub const MINE: &str = "Togeda:Device:";
 pub use togeda_device::PLUGIN_ID;
+/// The browser's New Device… line (Leo 2026-12-03, recs 1 and 2 of the device onboarding page): not a file, a blank
+/// card on the track that asks Claude to build one.
+pub const NEW: &str = "Togeda:NewDevice";
+
+/// What a blank card's field asks for (an effect, or a sound on a MIDI track) and the line under it.
+pub fn blank_words(midi: bool) -> (&'static str, &'static str) {
+    if midi { ("Describe the sound…", "e.g. a glassy pad that swells with velocity") } else { ("Describe the effect…", "e.g. a delay that ducks under the vocal") }
+}
+
+/// Claude's first line in a blank card's chat: what it wants to know.
+pub fn greeting(midi: bool) -> &'static str {
+    if midi { "What should it sound like? For example, a glassy pad that swells with velocity." } else { "What should the effect do? For example, a delay that ducks under the vocal." }
+}
+
+/// Claude's first line in a device's Change with Claude chat (Leo 2026-12-03, "chat for changing existing plugin?").
+pub fn change_greeting(name: &str) -> String {
+    format!("What should change in {name}? For example, a Mix knob, or a softer top end.")
+}
+
+/// The Chat message a blank card's Build sends: the person's words, said as a device to build on this track.
+pub fn build_ask(track: &str, midi: bool, words: &str) -> String {
+    let what = if midi { "an instrument device" } else { "a device" };
+    format!("Build {what} on {track}: {}", words.trim())
+}
+
+/// The person's own words in a Build message (the card's chat shows those, not the "Build a device on …:" lead):
+/// the exact lead for this track taken off, else the message as it is.
+pub fn asked_words<'a>(body: &'a str, track: &str, midi: bool) -> &'a str {
+    body.strip_prefix(build_ask(track, midi, "").as_str()).unwrap_or(body)
+}
+
+/// The keys of a track's device slots (a blank card goes once a device slot is there that wasn't when it asked).
+pub fn keys_on(t: &project::types::Track) -> std::collections::BTreeSet<String> {
+    t.fx.iter().filter(|s| s.plugin == PLUGIN_ID).map(|s| s.key.clone()).collect()
+}
+
+/// Whether a device slot is on the track that wasn't among `before`.
+pub fn new_device_on(t: &project::types::Track, before: &std::collections::BTreeSet<String>) -> bool {
+    t.fx.iter().any(|s| s.plugin == PLUGIN_ID && !before.contains(&s.key))
+}
 
 pub fn dir() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("HOME")?).join("Music").join("Togeda").join("Devices"))
@@ -115,6 +155,16 @@ pub fn save_to_library(state: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_blank_card_asks_for_an_effect_or_on_a_midi_track_a_sound() {
+        assert_eq!(blank_words(false).0, "Describe the effect…");
+        assert_eq!(blank_words(true).0, "Describe the sound…");
+        assert_eq!(build_ask("Vocal", false, " a delay that ducks "), "Build a device on Vocal: a delay that ducks");
+        assert_eq!(build_ask("Keys", true, "a glassy pad"), "Build an instrument device on Keys: a glassy pad");
+        assert_eq!(asked_words(&build_ask("Vox: Lead", false, "a delay: short"), "Vox: Lead", false), "a delay: short");
+        assert_eq!(asked_words("make it wider", "Vox", false), "make it wider");
+        assert_eq!(change_greeting("Tape Wobble"), "What should change in Tape Wobble? For example, a Mix knob, or a softer top end.");
+    }
     #[test]
     fn my_devices_are_offered_as_effects_and_bad_files_are_left_out() {
         let tmp = tempfile::tempdir().unwrap();

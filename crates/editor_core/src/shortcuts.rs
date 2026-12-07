@@ -37,7 +37,8 @@ pub const GESTURES: &[(&str, &str)] = &[
     ("Reorder project tabs", "Drag a tab along the row"),
     ("Surf a plug-in's sounds", "Click its sound line's name, then ↑ ↓ play, Return keeps, Esc goes back"),
     ("Change a knob, fader or box", "Drag up or down (Shift or Cmd: fine), or scroll over it"),
-    ("Reset a knob, fader or box", "Double-click or Option+click it"),
+    ("Reset a knob, fader or box", "Option+click it"),
+    ("Type a value", "Double-click it (a single click never types)"),
     ("More actions", "Right-click or Control-click"),
 ];
 

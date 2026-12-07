@@ -20,11 +20,16 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 #include "AudioPriority.h"
 #include "Protocol.h"
 #include "Random.h"
 #include "RemoteHost.h"
+#include "Scan.h"
+#include "VendorPresets.h"
 #include "daw/media.h"
 #include "daw/snapshot_io.h"
 
@@ -33,7 +38,7 @@ using nlohmann::json;
 namespace bridge {
 
 namespace {
-// AUSampler: a Togeda drum kit plays through it (web/src/arrange/sampler.ts, Bridge::localKit).
+// AUSampler: a Togeda drum kit plays through it (web/src/arrange/sampler.ts (deleted with the web editor), Bridge::localKit).
 constexpr const char* kKitPlugin = "AU:aumu:samp:appl";
 
 const char* kVersion = DAW_BRIDGE_VERSION;
@@ -41,6 +46,36 @@ const char* kVersion = DAW_BRIDGE_VERSION;
 // What the app is called in its messages (Leo 2026-11-09, "rename app to just
 // Togeda, without bridge"): the Togeda app on a Mac and on Windows.
 const std::string kApp = "the Togeda app", kAppStart = "The Togeda app";
+
+// A plug-in's built-in presets (AU factory presets, VST3 programs: `file` false), kept for the computer in
+// builtin-presets.json beside the shared scans by plug-in id, so the browser lists them for a plug-in that isn't
+// playing (Leo 2026-12-03, "show all plug-in presets in the browser"; editor_core plugin_filters::builtin_presets).
+// Written whenever something asks a plug-in for its presets: a card, the browser's look, `togeda fx … presets`.
+// Several Togedas may write at once: the last rename wins, and a lost entry is read again next time.
+void keepBuiltinPresets(const std::string& pluginId, const std::vector<PresetInfo>& all) {
+    if (pluginId.empty() || (pluginId.rfind("Test:", 0) == 0 && !std::getenv("DAW_BRIDGE_SCAN_SHARED"))) return;
+    const fs::path f = sharedCachePath("builtin-presets.json");
+    if (f.empty()) return;
+    static std::mutex m;
+    std::lock_guard<std::mutex> lock(m);
+    json j = json::object();
+    try {
+        j = json::parse(readFile(f));
+    } catch (...) {
+    }
+    if (!j.is_object() || !j.contains("plugins") || !j["plugins"].is_object()) j = json{{"plugins", json::object()}};
+    json list = json::array();
+    for (const auto& pr : all)
+        if (!pr.file && list.size() < 2000) list.push_back({{"name", pr.name}, {"folder", pr.folder}});
+    if (j["plugins"].contains(pluginId) && j["plugins"][pluginId] == list) return;
+    j["plugins"][pluginId] = list;
+    std::error_code e;
+    fs::create_directories(f.parent_path(), e);
+    fs::path tmp = f;
+    tmp += "." + std::to_string(getpid()) + ".tmp";
+    if (writeFile(tmp, j.dump(-1, ' ', false, json::error_handler_t::replace))) fs::rename(tmp, f, e);
+    if (e) fs::remove(tmp, e);
+}
 
 constexpr int64_t kMaxFrames53 = int64_t(1) << 50;  // far past any project, well inside a double's whole numbers
 
@@ -257,7 +292,7 @@ int indexField(const json& j, const char* key) {
 }
 
 // Warped clips' renders a page names ({renders: [{key, blob, map, mode, transpose, formants}]},
-// web/src/arrange/warp.ts RenderSpec): made in the app from the song's files with the same code.
+// crates/snapshot/src/warp.rs RenderSpec): made in the app from the song's files with the same code.
 std::map<std::string, NativeEngine::Render> warpRenders(const json& msg) {
     std::map<std::string, NativeEngine::Render> renders;
     if (msg.contains("renders") && msg["renders"].is_array())
@@ -317,6 +352,7 @@ struct Bridge::Session {
     std::map<std::tuple<std::string, std::string, uint64_t>, std::set<int>> changed;
     bool midi = false;             // the page takes MIDI controllers ("midiOn")
     std::string thru;              // the track whose instrument plays what the controllers play ("midiThru")
+    std::string heard;             // a piano roll preview's track Native plays live while stopped, in thru's place
     std::set<std::string> surfaces;  // ports a controller file drives ("midiSurface"): never played on `thru`
     bool hardware = false;         // the page asked about outboard gear ("hwStatus"): changes go to it
     bool media = false;            // a window page's media connection (MediaStore.h): only "media" requests
@@ -1142,13 +1178,23 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
     if (t == "state") return answer([stateMessage] { return stateMessage("state"); });
     // Presets the plug-in offers (its own and preset files), and loading one:
     // its settings come back as with "state", for the project.
+    // The maker's own preset files (VendorPresets.h: FabFilter, Valhalla, SSL) come after the plug-in's own list.
+    std::string vendor, plugName = slot->name;
+    if (t == "presets" || t == "loadPreset")
+        if (const PluginDesc* d = findPlugin(slot->pluginId)) vendor = d->vendor, plugName = d->name;
     if (t == "presets") {
-        return answer([&p, track, key, req] {
+        return answer([&p, track, key, req, pluginId = slot->pluginId, vendor, plugName] {
             json list = json::array();
-            for (const auto& pr : p.presets()) {
+            const auto all = p.presets();
+            for (const auto& pr : all) {
                 if (list.size() >= 2000) break;
                 list.push_back({{"name", pr.name}, {"folder", pr.folder}, {"file", pr.file}});
             }
+            for (const auto& f : vendorPresetFiles(vendorRoots(), vendor, plugName)) {
+                if (list.size() >= 4000) break;
+                list.push_back({{"name", f.name}, {"folder", f.folder}, {"file", true}});
+            }
+            keepBuiltinPresets(pluginId, all);
             json m = {{"t", "presets"}, {"track", track}, {"key", key}, {"list", list}};
             if (!req.is_null()) m["req"] = req;
             return m;
@@ -1175,8 +1221,15 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
     }
     if (t == "loadPreset") {
         const int i = indexField(msg, "i");
-        return answer([&p, stateMessage, i, req, name = slot->name] {
-            if (p.loadPreset(i)) return stateMessage("presetLoaded");
+        return answer([&p, stateMessage, i, req, name = slot->name, vendor, plugName] {
+            // Past the plug-in's own list: one of its maker's files, in the order "presets" listed them.
+            const int own = int(std::min<size_t>(p.presets().size(), 2000));
+            if (i >= 0 && i < own ? p.loadPreset(i) : [&] {
+                    const auto files = vendorPresetFiles(vendorRoots(), vendor, plugName);
+                    VendorPreset v;
+                    return i >= own && size_t(i - own) < files.size() && readVendorPreset(files[size_t(i - own)].path, v) && applyVendorPreset(p, v);
+                }())
+                return stateMessage("presetLoaded");
             json e = {{"t", "error"}, {"code", "preset"}, {"for", "loadPreset"}, {"message", name + " didn't load that preset."}};
             if (!req.is_null()) e["req"] = req;
             return e;
@@ -1184,7 +1237,7 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
     }
     // New settings for the plug-in that plays (Load Preset, Compare, Undo, preset surfing; Leo 2026-11-29, live
     // edits): the same plug-in takes them, no new copy and no gap. Also the sound map's kept chains (a new Omnisphere
-    // patch between prints, web/scripts/headless/printChain.mjs), which wait for "stateSet" and its latency.
+    // patch between prints, web/scripts/headless/printChain.mjs (deleted with the web editor)), which wait for "stateSet" and its latency.
     if (t == "setState") {
         std::vector<uint8_t> data;
         if (msg.contains("data") && msg["data"].is_string()) {
@@ -1209,6 +1262,13 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
         });
     }
     if (t == "editor") {
+        // A second click on what opened it closes it (Leo 2026-12-03, "plugin window one click open second should close").
+        if (flag(msg, "close")) {
+            p.closeEditor();
+            // As a window the person closes (onEditorClosed): "dirty" too, so settings only the window holds are saved.
+            send(s, {{"t", "editor"}, {"track", track}, {"key", key}, {"open", false}});
+            return send(s, {{"t", "dirty"}, {"track", track}, {"key", key}});
+        }
         if (!p.hasEditor()) return fail("no-editor", slot->name + " has no editor window.");
         std::string title = slot->name;
         if (auto tn = str(ts->second.spec, "trackName", 80); !tn.empty()) title = tn + " · " + title;
@@ -1437,8 +1497,11 @@ bool Bridge::handlePlaces(const SessionPtr& sp, const std::string& t, const json
 //   nativeOff                     stops it
 //   nativeBuffer {frames}         Buffer Size (Leo 2026-11-09): answers nativeOut {out}
 //   nativeDevice {uid}            Output Device (Leo 2026-12-02): "" follows System Settings; answers nativeOut {out}
+//   nativeCue {pair, preview, click}  Cue Out (Leo 2026-12-04, G1 + G3 of the cue options): the output pair the cue
+//                                 bus plays on (1 = outputs 3/4, 0 off; nativeOn's cue the same), and whether previews and
+//                                 the Click go there instead of Main; answers nativeOut {out}
 //   out: {buffer, min, max, rate, deviceMs, device, note, devices: [{uid, name}], uid,
-//   picked}, sent again as
+//   picked, channels, cuePair}, sent again as
 //   nativeOut when another output is picked
 //   nativeSong {snap (base64 ESN1), sources: [[engine source id, sha256], ...]}
 //   nativePlay {from}, nativeStop, nativeLoop {on, start, end}
@@ -1507,6 +1570,8 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
             auto onMain = onMain_;
             nativeOut_->setEvents([this, onMain, gen](NativeOut::Event e) { onMain([this, e, gen] { nativeOutEvent(int(e), gen); }); });
         }
+        nativeOut_->setCue([engine](float* l, float* r, int n) { engine->takeCue(l, r, n); });
+        nativeCue(msg.contains("cue") ? msg["cue"] : json::object());  // before start: the output opens with the cue pair's channels
         if (!nativeOut_->start([engine](float* l, float* r, int n, uint64_t host) { engine->render(l, r, n, host); }, error)) {
             nativeOff();
             return fail("native", "The Togeda app couldn't open the sound output: " + error + ".");
@@ -1537,10 +1602,15 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
         latencyNative();
         return send(s, {{"t", "nativeOut"}, {"out", nativeOutJson()}}), true;
     }
+    if (t == "nativeCue") {
+        nativeCue(msg);
+        nativeOutVersion_ = nativeOut_->infoVersion();
+        return send(s, {{"t", "nativeOut"}, {"out", nativeOutJson()}}), true;
+    }
     if (t == "nativeSong") {
         std::vector<uint8_t> bytes;
         if (!base64Decode(str(msg, "snap", 64u << 20), bytes)) return fail("native", "The project didn't arrive whole.");
-        // Warped clips' renders: made in the app from the song's files (web/src/arrange/warp.ts RenderSpec).
+        // Warped clips' renders: made in the app from the song's files (crates/snapshot/src/warp.rs RenderSpec).
         const std::map<std::string, NativeEngine::Render> renders = warpRenders(msg);
         std::vector<std::pair<int, std::string>> sources;
         if (msg.contains("sources") && msg["sources"].is_array())
@@ -1798,13 +1868,16 @@ std::vector<std::string> Bridge::lowLatencyNative(const Session& s) {
     return off;
 }
 
-// The track the controllers play, for Native's live instrument while stopped (live edits 5).
+// The track the controllers play, for Native's live instrument while stopped (live edits 5), or a piano roll
+// preview's track while it has that place (`heard`).
 void Bridge::thruNative(const Session& s) {
     if (!native_ || nativeConn_ != s.conn->id) return;
-    const auto k = nativeLinks_.find(s.thru);
-    const auto tr = s.tracks.find(s.thru);
-    if (s.thru.empty() || k == nativeLinks_.end() || tr == s.tracks.end() || !tr->second.chain) native_->setThru(-1, nullptr);
-    else native_->setThru(k->second, tr->second.chain);
+    const std::string& id = s.heard.empty() ? s.thru : s.heard;
+    const auto k = nativeLinks_.find(id);
+    const auto tr = s.tracks.find(id);
+    if (id.empty() || k == nativeLinks_.end() || tr == s.tracks.end() || !tr->second.chain) return native_->setThru(-1, nullptr);
+    native_->setThru(k->second, tr->second.chain);
+    tr->second.chain->wakeLive();  // what's played next isn't dropped while it starts running
 }
 
 // What is heard lags what the engine renders by the output's buffer and the device's own latency (heardAt).
@@ -1824,13 +1897,23 @@ void Bridge::focusNative() {
 
 // What the output does now, for the Audio menu: frames per cycle, the range the device allows, its rate, its own
 // latency past the buffer and its name.
+// Cue Out from nativeOn or nativeCue: {pair, preview, click} (pair 0 or missing: off). The engine makes the cue
+// pair only while the output plays one.
+void Bridge::nativeCue(const json& msg) {
+    if (!native_ || !nativeOut_) return;
+    const int pair = int(std::clamp(num(msg, "pair", 0), 0.0, 15.0));
+    const bool live = nativeOut_->setCuePair(pair) && pair > 0;
+    const auto flag = [&](const char* k) { return msg.contains(k) && msg[k].is_boolean() && msg[k].get<bool>(); };
+    native_->setCue(live, flag("preview"), flag("click"));
+}
+
 json Bridge::nativeOutJson() const {
     const NativeOut::Info i = nativeOut_ ? nativeOut_->info() : NativeOut::Info{};
     json devices = json::array();
     for (const auto& d : i.devices) devices.push_back({{"uid", d.uid}, {"name", d.name}});
     return {{"buffer", i.buffer}, {"min", i.min}, {"max", i.max}, {"rate", i.rate}, {"deviceMs", i.deviceMs}, {"device", i.device},
             {"devices", devices},
-            {"uid", i.uid}, {"picked", i.picked}};
+            {"uid", i.uid}, {"picked", i.picked}, {"channels", i.channels}, {"cuePair", i.cuePair}};
 }
 
 void Bridge::nativeOff() {
@@ -1942,12 +2025,14 @@ void Bridge::flushNative() {
     for (double v : st.loud) loud.push_back(std::isfinite(v) ? json(v) : json(nullptr));
     json state = {{"t", "nativeState"}, {"playing", st.playing}, {"pos", double(st.position)}, {"peaks", st.peaks},
                   {"missing", missing}, {"loud", loud}};
+    if (st.cue > 0.0f) state["cue"] = st.cue;  // the Cue meter (Main's strip), only while something is cued
     // The frame heard now (pos is where rendering got to, ahead of it by the output's latency and more): the
     // playhead draws from it and moves on by the clock until the next state.
     double heardFrame = 0;
     if (native_->heardAt(nowMs(), heardFrame) && st.playing) state["heard"] = heardFrame;
     if (!drops.is_null()) state["drops"] = drops;
     if (recFull) state["recFull"] = true;  // the disk filled up: the take ended there (recs 17)
+    if (!st.rec.empty()) state["rec"] = st.rec;  // the take's newest peaks, 20 ms each (motion rec 26)
     send(*it->second, state);
 }
 
@@ -2146,16 +2231,7 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
 namespace {
 // One piece of an offered file.
 bool readOpenedChunk(const fs::path& file, uint64_t offset, std::vector<uint8_t>& out, uint64_t& size) {
-    std::error_code ec;
-    if (!fs::is_regular_file(file, ec)) return false;
-    size = fs::file_size(file, ec);
-    if (ec || size > kMaxSongFile || offset > size) return false;
-    std::ifstream f(file, std::ios::binary);
-    if (!f) return false;
-    f.seekg(std::streamoff(offset));
-    out.resize(size_t(std::min<uint64_t>(kSongChunk, size - offset)));
-    f.read(reinterpret_cast<char*>(out.data()), std::streamsize(out.size()));
-    return f.gcount() == std::streamsize(out.size());
+    return readFileChunk(file, offset, kSongChunk, kMaxSongFile, out, size);
 }
 // A file the song's own Audio Files folder holds (directlyIn, above).
 bool inAudioFiles(const fs::path& dir, const fs::path& file) { return directlyIn(dir, file); }
@@ -2350,7 +2426,7 @@ std::string freeName(const fs::path& dir, const std::string& name, const std::se
     return out;
 }
 double finite(double v, double def) { return std::isfinite(v) ? v : def; }
-// A placed cut list's stretches, as web/src/arrange/cutList.ts segments: cut at every shot's start (on whole frames)
+// A placed cut list's stretches, as crates/cli/src/cut_list.rs segments: cut at every shot's start (on whole frames)
 // and at the end; each keyed by what it draws (its shots, the layers over it, the music under those that follow it),
 // so an export after a small edit renders only the stretches it changed. The files' sizes and times are added later.
 json cutSegments(const json& plan) {
@@ -3476,6 +3552,10 @@ void Bridge::flushMidi() {
     // Played on the armed MIDI track (Leo 2026-11-28, pick 1): its instrument gets notes, controllers and pitch
     // bend straight away, with the next block it plays, while the page records them.
     Session& s = *it->second;
+    if (!s.heard.empty()) {  // a piano roll preview had Native's live track: the controllers' track gets it back
+        s.heard.clear();
+        thruNative(s);
+    }
     if (!s.thru.empty()) {
         auto tr = s.tracks.find(s.thru);
         if (tr != s.tracks.end() && tr->second.chain)
@@ -3502,7 +3582,7 @@ void Bridge::flushMidi() {
     send(s, m);
 }
 
-// "midiOn", "midiFocus", "midiSurface", "midiSet", "midiOut" and "midiTest"; false for anything else.
+// "midiOn", "midiNote", "midiFocus", "midiSurface", "midiSet", "midiOut" and "midiTest"; false for anything else.
 bool Bridge::handleMidi(const SessionPtr& sp, const std::string& t, const json& msg) {
     Session& s = *sp;
     if (t.rfind("midi", 0) != 0) return false;
@@ -3513,10 +3593,35 @@ bool Bridge::handleMidi(const SessionPtr& sp, const std::string& t, const json& 
         sendMidiOwner();
         return true;
     }
+    if (t == "midiNote") {  // {track, d}: a note on or off on that track's instrument now (the piano roll's clicks)
+        const std::string id = str(msg, "track", 200);
+        auto tr = s.tracks.find(id);
+        auto d = msg.find("d");
+        // A project track only: never an export's or render's own chain (render:…), whose prints must hear only their input.
+        if (id.rfind("render:", 0) == 0 || tr == s.tracks.end() || !tr->second.chain || d == msg.end() || !d->is_array() || d->size() != 3)
+            return true;
+        uint8_t b[3];
+        for (int i = 0; i < 3; ++i)  // the status byte, then two data bytes (0..127)
+            b[i] = (*d)[i].is_number_unsigned() ? uint8_t(std::min<unsigned>((*d)[i].get<unsigned>(), i ? 127 : 255)) : 0;
+        if ((b[0] & 0xF0) != 0x80 && (b[0] & 0xF0) != 0x90) return true;
+        // Stopped, Native plays only one track's instrument live: a preview on another track takes that place until
+        // a controller plays or the controllers' track changes (flushMidi, midiThru put it back).
+        const bool on = (b[0] & 0xF0) == 0x90 && b[2] > 0;
+        if (on && native_ && nativeConn_ == s.conn->id) {
+            const std::string want = id == s.thru || !nativeLinks_.count(id) ? std::string() : id;
+            if (want != s.heard) {
+                s.heard = want;
+                thruNative(s);
+            }
+        }
+        tr->second.chain->liveMidi(b, 3);
+        return true;
+    }
     if (!s.midi) return send(s, {{"t", "error"}, {"code", "midi-off"}, {"for", t}}), true;
     if (t == "midiThru") {  // {track} or {track: null}: where controllers play live (pick 1)
         auto tr = msg.find("track");
         s.thru = tr != msg.end() && tr->is_string() ? tr->get<std::string>() : std::string();
+        s.heard.clear();
         thruNative(s);
         return true;
     }

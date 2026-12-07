@@ -43,8 +43,7 @@ pub fn lead(picked: &[Note]) -> Option<&Note> {
     picked.iter().min_by(|a, b| a.t.total_cmp(&b.t).then(b.p.cmp(&a.p)))
 }
 
-const NAMES: [&str; 12] = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
-fn note_name(p: i64) -> String { format!("{}{}", NAMES[p.rem_euclid(12) as usize], p.div_euclid(12) - 2) }
+use super::layout::note_name;
 
 /// A pitch typed as a number or a name (C3 = 60, C#3, Db3).
 pub fn parse_pitch(s: &str) -> Option<i64> {
@@ -161,6 +160,10 @@ pub enum Over<'a> {
     /// A controller lane: its name, its value there as shown, and that place in bars.
     Cc { name: String, value: String, at: String },
     LaneBar,
+    /// The line between the notes and the lanes.
+    LaneEdge,
+    /// Fold in the corner over the keys.
+    Corner,
     Grid { draw: bool },
 }
 
@@ -174,7 +177,9 @@ pub fn hover_line(o: &Over, b: Bars) -> String {
         Over::Stems { chance: true } => "Drag a stem to set its note's chance".into(),
         Over::Stems { chance: false } => "Drag a stem to set its note's velocity".into(),
         Over::Cc { name, value, at } => format!("{name} {value} at {at} · drag to draw, drag a point to move it"),
-        Over::LaneBar => "Lanes under the notes: click a name to show or hide it, drag here to make them taller or shorter".into(),
+        Over::LaneBar => "Lanes under the notes: click a name to show or hide it".into(),
+        Over::LaneEdge => "Drag up or down to make the lanes taller or shorter, double-click for their usual height".into(),
+        Over::Corner => "Fold: click for every row, only the rows with notes, or the scale's".into(),
         Over::Grid { draw: true } => "Draw mode (B): drag to draw notes, click a note to delete it".into(),
         Over::Grid { draw: false } => "Double-click to add a note, drag to select".into(),
     }

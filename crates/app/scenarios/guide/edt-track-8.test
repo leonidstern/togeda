@@ -1,0 +1,11 @@
+# Group (Cmd+G) puts the selected tracks in a new group in the first one's place; Ungroup puts them back.
+# covers: EDT-TRACK-8
+open: Demo Song
+click:@track:Bass
+shift:@track:Keys
+key:cmd-g
+expect:group_tracks=Group 1
+expect:track_names~Group 1
+key:cmd-shift-g
+expect:group_tracks=
+expect:track_names=Drums, Bass, Keys, Vocals, Guitar

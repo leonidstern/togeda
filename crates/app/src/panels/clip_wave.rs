@@ -26,10 +26,10 @@ use project::types::Clip;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-const FLAG_W: f32 = 8.0;
-const FLAG_H: f32 = 10.0;
+const FLAG_W: f32 = crate::kit::theme::P_FLAG_W;
+const FLAG_H: f32 = crate::kit::theme::P_FLAG_H;
 const COL_STEP: f32 = 2.0;
 
 /// A marker being dragged: its index, the beat it had and where the pointer started (pane px).
@@ -43,6 +43,10 @@ enum Kind { Pt(usize), Line, Fade(bool), Curve(bool, f64) }
 #[derive(Clone, Copy, Debug)]
 struct Grab { kind: Kind, x0: f32, y0: f32, moved: bool, gain0: f64 }
 
+/// What a press in the waveform took hold of, so the Clip View's row shows that task (pick 9).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WaveTook { Gain, Warp }
+
 pub struct WavePane {
     /// A gain or fade gesture in progress and what it has so far (the clip's own until it ends).
     grab: Option<Grab>,
@@ -55,7 +59,7 @@ pub struct WavePane {
     pt: Option<usize>,
     doc: Entity<Doc>,
     clip: Option<String>,
-    peaks: Arc<Mutex<HashMap<String, project::Peaks>>>,
+    peaks: crate::PeakStore,
     focus: FocusHandle,
     /// The pane's left, top, width, height in window px (set while painting).
     placed: Rc<Cell<(f32, f32, f32, f32)>>,
@@ -79,10 +83,14 @@ pub struct WavePane {
     sweep: Option<(f32, bool)>,
     /// The S or E flag being dragged (Live's Start and End): which, where the press began, where the pointer is now.
     edge: Option<(bool, f32, Option<f32>)>,
+    /// The right-click menu: where it opened (window px) and the press in pane px, its rows made from there.
+    menu: Option<(gpui::Point<Pixels>, f32, f32)>,
 }
 
 /// What a gesture needs of the clip, read once.
 struct Ctx { clip: Arc<Clip>, rate: f64, bpm: f64, src: f64 }
+
+impl gpui::EventEmitter<WaveTook> for WavePane {}
 
 impl WavePane {
     pub fn new(doc: Entity<Doc>, cx: &mut Context<Self>) -> Self {
@@ -93,7 +101,7 @@ impl WavePane {
             (w.grab, w.draft_gp, w.draft_gain, w.draft_fades, w.gbase) = (None, None, None, None, None);
             (w.drag, w.draft, w.base) = (None, None, None);
         });
-        WavePane { grab: None, draft_gp: None, draft_gain: None, gbase: None, draft_fades: None, pt: None, doc, clip: None, peaks: Arc::default(), focus: cx.focus_handle(), placed: Rc::default(), picked: None, drag: None, draft: None, base: None, over: false, live: None, hits: HashMap::new(), asked: HashSet::new(), view: None, ruler: None, sweep: None, edge: None }
+        WavePane { grab: None, draft_gp: None, draft_gain: None, gbase: None, draft_fades: None, pt: None, doc, clip: None, peaks: Arc::default(), focus: cx.focus_handle(), placed: Rc::default(), picked: None, drag: None, draft: None, base: None, over: false, live: None, hits: HashMap::new(), asked: HashSet::new(), view: None, ruler: None, sweep: None, edge: None, menu: None }
     }
     pub fn set_live(&mut self, live: crate::panels::audio::LiveOf, cx: &mut Context<Self>) { self.live = Some(live); self.want_hits(cx); }
     /// Asks the app for the shown warped clip's hits once (never blocks; no hits yet draws and snaps as before).
@@ -120,7 +128,7 @@ impl WavePane {
         (!c.clip.wm.iter().any(|m| (m.f - f).abs() < 1.0)).then_some(f)
     }
     fn hits_of(&self, clip: &Clip) -> Arc<Vec<f64>> { clip.blob.as_ref().and_then(|b| self.hits.get(b)).cloned().unwrap_or_default() }
-    pub fn set_peaks(&mut self, peaks: Arc<Mutex<HashMap<String, project::Peaks>>>) { self.peaks = peaks; }
+    pub fn set_peaks(&mut self, peaks: crate::PeakStore) { self.peaks = peaks; }
     pub fn set_clip(&mut self, id: Option<String>, cx: &mut Context<Self>) {
         if self.clip != id { self.clip = id; self.pt = None; (self.grab, self.draft_gp, self.draft_gain, self.draft_fades, self.gbase) = (None, None, None, None, None); self.picked = None; self.drag = None; self.draft = None; self.want_hits(cx); cx.notify(); }
     }
@@ -176,7 +184,7 @@ impl WavePane {
     }
     /// The S or E flag under (x, y) on the ruler: Some(true) for Start.
     fn flag_at(&self, c: &Ctx, x: f32, y: f32) -> Option<bool> {
-        if c.clip.midi || c.clip.lock || !(4.0..4.0 + FLAG_ROW_H).contains(&y) { return None; }
+        if c.clip.midi || c.clip.lock || !(FLAG_Y..FLAG_Y + FLAG_ROW_H).contains(&y) { return None; }
         let (map, g, ..) = self.lay(c);
         let sp = &c.clip.span;
         let (sx, ex) = (g.x_of_frame(&map, sp.o), g.x_of_frame(&map, sp.o + sp.n) - 16.0);
@@ -354,6 +362,7 @@ impl WavePane {
                 self.grab = Some(Grab { kind, x0: x, y0: y, moved: false, gain0: c.clip.gain_db });
                 self.gbase = Some((c.clip.gain_db, c.clip.gp.clone()));
                 if !matches!(kind, Kind::Pt(_)) { self.pt = None; }
+                cx.emit(WaveTook::Gain);
             }
             return cx.notify();
         }
@@ -385,6 +394,7 @@ impl WavePane {
                 self.picked = Some(c.clip.wm[i].f);
                 self.drag = Some(Drag { i, beat: c.clip.wm[i].b, x0: x, moved: false, slide: ev.modifiers.shift });
                 self.base = Some(c.clip.wm.clone());
+                cx.emit(WaveTook::Warp);
             }
         } else if let Some(f) = (ev.click_count < 2).then(|| self.hit_under(&c, &g, &map, x)).flatten() {
             // Live's grey marker on a hit: a press on it makes a warp marker there, and the drag moves it.
@@ -500,10 +510,15 @@ impl WavePane {
     /// Warp Marker (elsewhere) and Clear Warp Markers.
     fn context(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
-        let Some(c) = self.ctx(cx) else { return };
-        if !menu::native(cx) { return; }
-        let (map, g, ..) = self.lay(&c);
+        if self.ctx(cx).is_none() { return; }
         let (x, y) = self.local(ev.position);
+        self.menu = Some((ev.position, x, y));
+        cx.notify();
+    }
+    /// The right-click menu's rows for a press at pane (x, y).
+    fn context_items(&self, x: f32, y: f32, cx: &mut Context<Self>) -> Vec<MenuItem> {
+        let Some(c) = self.ctx(cx) else { return vec![] };
+        let (map, g, ..) = self.lay(&c);
         let me: WeakEntity<Self> = cx.entity().downgrade();
         let id = c.clip.id.clone();
         // Gain points: on a point delete it, else add one on the line at the press; Clear drops them all.
@@ -565,7 +580,7 @@ impl WavePane {
                 me.update(cx, |p, cx| p.doc.update(cx, |_, cx| cx.emit(crate::panels::state::DocEvent::Warp { clip, auto: true }))).ok();
             }));
         }
-        menu::pop(items, ev.position, window, cx, |_, _| {});
+        items
     }
 
     fn mouse_up(&mut self, ev: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -644,7 +659,7 @@ struct Frame {
     rate: f64,
     bpm: f64,
     warped: bool,
-    peaks: Arc<Mutex<HashMap<String, project::Peaks>>>,
+    peaks: crate::PeakStore,
     hits: Arc<Vec<f64>>,
     /// The clip's color (its own, else its track's), its gain, and the tempo map the ruler's bar lines come from.
     color: u32,
@@ -660,8 +675,9 @@ struct Frame {
     edge: Option<(bool, f32)>,
 }
 
-const RULER: f32 = 22.0; // the bar numbers' strip on top (the web's RULER)
+const RULER: f32 = 18.0; // the bar numbers' strip on top, the piano roll's height (Leo 2026-12-04, pin 81)
 const FLAG_ROW_H: f32 = 16.0;
+const FLAG_Y: f32 = 1.0; // the S and E flags' top: inside the ruler, above its line (pin 120)
 
 fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) {
     let (ox, oy) = (f32::from(b.origin.x), f32::from(b.origin.y));
@@ -677,24 +693,30 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
     let g = whole.within(f.view);
     let map = WarpMap::new(if f.warped { &f.wm } else { none }, wb, f.rate);
     let col = theme::c(f.color);
-    let ink = theme::c(theme::PAGE);
+    let ink = theme::c(theme::LABEL);
     // The ruler: bar numbers, then the clip in its color below (the web's look D), as the old Clip View drew it.
-    quad(window, 0.0, 0.0, w, RULER, theme::c(theme::FILL_2));
-    quad(window, 0.0, RULER - 1.0, w, 1.0, theme::c(theme::EDGE));
+    // As the piano roll's ruler (Leo 2026-12-04, pin 81): its fill, a quiet bar-strength hairline at the foot.
+    let hair = crate::kit::line::hair(window);
+    quad(window, 0.0, 0.0, w, RULER, theme::c(theme::FILL_2_SOLID));
+    quad(window, 0.0, RULER - hair, w, hair, crate::kit::line::Grid::Bar.color());
     // The ticks on show: the clip's, or the zoomed part of it.
     let tick = |b: f64| f.clip.span.s + (b - whole.b0) / whole.beats * (f.clip.end_tick - f.clip.span.s);
     let marks = f.tempo.as_ref().map(|m| wv::bar_marks(m, tick(g.b0), tick(g.b0 + g.beats), w, 40.0)).unwrap_or_default();
     for (x, bar) in marks {
-        quad(window, x.round(), 0.0, 1.0, RULER, theme::c(theme::FILL_3));
-        toggle::text(window, cx, &bar.to_string(), ox + x.round() + 4.0, oy + 5.0, theme::T_XS, theme::c(theme::FG_2), TextAlign::Left, false);
+        // The roll's ticks and numbers: a hairline from 40 % down, the number small and grey.
+        let d = window.scale_factor().max(1.0);
+        let xs = ((x + ox) * d).round() / d - ox;
+        quad(window, xs - hair, RULER * 0.4, hair, RULER * 0.6, theme::c(theme::RULER_TICK));
+        toggle::text(window, cx, &bar.to_string(), ox + xs + 3.0, oy + (RULER - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, theme::c(theme::FG_3), TextAlign::Left);
     }
     let (top, bottom) = (RULER + 4.0, h - 4.0);
-    quad(window, 0.0, RULER, w, h - RULER, gpui::Hsla { a: 0.85, ..col });
+    // The near-black well with the waveform in the track's color as its ink (roll pick 3, the cards' well).
+    quad(window, 0.0, RULER, w, h - RULER, theme::c(theme::WELL));
     // Beat lines, once they are at least a few px apart.
     if g.ppb() >= 12.0 {
         let mut beat = g.b0.ceil();
         while g.x_of_beat(beat) < w {
-            quad(window, g.x_of_beat(beat), RULER, 1.0, h - RULER, gpui::Hsla { a: 0.12, ..ink });
+            quad(window, g.x_of_beat(beat), RULER, 1.0, h - RULER, crate::kit::line::Grid::Well.color());
             beat += 1.0;
         }
     }
@@ -742,11 +764,11 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
                 for k in 1..n { pb.line_to(gpui::point(px(ox + cols[k].0), px(oy + edge(k, true)))); }
                 for k in (0..n).rev() { pb.line_to(gpui::point(px(ox + cols[k].0), px(oy + edge(k, false)))); }
                 pb.close();
-                if let Ok(p) = pb.build() { window.paint_path(p, gpui::Hsla { a: 0.85, ..ink }); }
+                if let Ok(p) = pb.build() { window.paint_path(p, gpui::Hsla { a: 0.85, ..col }); }
             }
         }
         // Peaks still loading (or no audio): the clip's color as it is, with the words, as the web drew it.
-        None => toggle::text(window, cx, if f.clip.blob.is_some() { "Loading audio…" } else { "No audio" }, ox + w * 0.5, oy + mid - 6.0, theme::T_SM, ink, TextAlign::Center, false),
+        None => toggle::text(window, cx, if f.clip.blob.is_some() { "Loading audio…" } else { "No audio" }, ox + w * 0.5, oy + mid - 6.0, theme::T_XS, theme::c(theme::FG_2), TextAlign::Center),
     }
     drop(peaks);
     // Fades: the part a fade quiets shaded, its curve as a line, handles on the top corners, a diamond in the middle.
@@ -802,7 +824,7 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
         if f.gp.is_empty() { String::new() } else { format!(" · {} point{}", f.gp.len(), if f.gp.len() == 1 { "" } else { "s" }) });
     let ly = (gy - 18.0).clamp(top + 2.0, bottom - 16.0);
     quad(window, 8.0, ly, 6.0 * label.chars().count() as f32 + 10.0, 15.0, gpui::Hsla { a: 0.85, ..theme::c(theme::PAGE) });
-    toggle::text(window, cx, &label, ox + 13.0, oy + ly + 2.0, theme::T_XS, theme::c(theme::FG), TextAlign::Left, false);
+    toggle::text(window, cx, &label, ox + 13.0, oy + ly + 2.0, theme::T_XS, theme::c(theme::FG), TextAlign::Left);
     // The selected time on this clip: light blue with the lines through it, edged in the accent.
     if let Some((a, b)) = f.range {
         let (a, b) = (a.clamp(0.0, w), b.clamp(0.0, w));
@@ -820,13 +842,16 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
             if left { x } else { x - 16.0 }
         } _ => fx };
         if fx < -16.0 || fx > w { continue; }
-        quad(window, fx, 4.0, 16.0, FLAG_ROW_H, col);
-        toggle::text(window, cx, t, ox + fx + 8.0, oy + 7.0, theme::T_XS, ink, TextAlign::Center, true);
+        // Inside the ruler, above its line, clear of the fade handles under it (Leo 2026-12-04, pin 120: "why its here
+        // overlaping?").
+        let fy = FLAG_Y;
+        quad(window, fx, fy, 16.0, FLAG_ROW_H, col);
+        toggle::text(window, cx, t, ox + fx + 8.0, oy + fy + 3.0, theme::T_XS, ink, TextAlign::Center);
     }
     // Detected hits, faint ticks along the top (the web's grey ticks): where a double-click snaps a new marker.
     for &hf in f.hits.iter().filter(|h| **h >= f.clip.span.o && **h < f.clip.span.o + f.clip.span.n) {
         let x = g.x_of_frame(&map, hf).round();
-        if (0.0..w).contains(&x) { quad(window, x, RULER, 1.0, 6.0, theme::c(theme::FG_3)); }
+        if (0.0..w).contains(&x) { quad(window, x, RULER, 1.0, 6.0, theme::c(theme::RULER_TICK)); }
     }
     // Markers: a line down and a small handle on top, the yellow of problems and warnings, bright when picked.
     for m in &f.wm {
@@ -862,7 +887,7 @@ impl Render for WavePane {
             .relative()
             .bg(theme::c(theme::SUNK))
             .border_l_1()
-            .border_color(theme::c(theme::FILL_2));
+            .border_color(crate::kit::line::outline());
         let Some(c) = self.ctx(cx) else { return base.into_any_element() };
         let warped = is_warped(&c.clip);
         let hits = self.hits_of(&c.clip);
@@ -882,6 +907,12 @@ impl Render for WavePane {
             clip: c.clip, picked: self.picked, rate: c.rate, bpm: c.bpm, warped, peaks: self.peaks.clone(), hits,
         };
         let placed = self.placed.clone();
+        let menu = self.menu.map(|(at, x, y)| {
+            let items = self.context_items(x, y, cx);
+            let me = cx.entity().downgrade();
+            let close = move |_: &mut Window, cx: &mut gpui::App| { me.update(cx, |p, cx| { p.menu = None; cx.notify(); }).ok(); };
+            gpui::deferred(gpui::anchored().position(at).child(div().occlude().child(menu::Menu::new("wave-menu", items).min_w(200.).on_close(close)))).with_priority(theme::Z_POP)
+        });
         base
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
@@ -901,6 +932,7 @@ impl Render for WavePane {
                 )
                 .size_full(),
             )
+            .children(menu)
             .into_any_element()
     }
 }

@@ -1,0 +1,10 @@
+# Delete and Close Gap takes the range's time out of its tracks only: later clips there move earlier, others stay.
+# covers: EDT-SEL-7
+open: Demo Song
+drag:@lane:Vocals|5>@lane:Vocals|9
+do:ExtendSelectionUp
+do:ShuffleDelete
+expect:clips=8
+click:@lane:Keys|8
+expect:selected_clip_starts=16.00
+expect:selected_clip_lengths=96.00

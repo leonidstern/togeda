@@ -2,11 +2,11 @@
 //! key shown in grey, dividers. The owner keeps `open` and draws `Menu` inside a `deferred(anchored())` next to the
 //! button; a click outside closes it. A submenu (`MenuItem::sub`) opens to the right of its row when the pointer is
 //! over it, as the Mac's do.
-//! Right-click menus are the Mac's own in the Mac app (Leo 2026-12-01, "yes" to native context menus): where the
-//! shell installed `NativePopup`, `native(cx)` is true and `pop` shows the same items as an NSMenu; elsewhere (Linux,
-//! tests) the owner draws `Menu` as before.
+//! Right-click menus are ours too, in every build (Leo 2026-12-05, "make right clicks menu ours too"; they were the
+//! Mac's NSMenu): the owner draws `Menu` where the press was, and it takes the keyboard as the drop-downs do.
+use super::states::{self, Control, State};
 use super::theme;
-use gpui::{App, Bounds, ElementId, Global, Pixels, Point, SharedString, Window, canvas, div, prelude::*, px};
+use gpui::{App, Bounds, ElementId, Pixels, SharedString, Window, canvas, div, prelude::*, px};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -62,6 +62,11 @@ pub fn find(items: &[MenuItem], path: &str) -> Option<(bool, Rc<dyn Fn(&mut Wind
     items.iter().find_map(|it| match (it, rest) {
         (MenuItem::Item { label, disabled, act, .. }, None) if label.as_ref() == head => Some((*disabled, act.clone())),
         (MenuItem::Sub { label, items }, Some(r)) if label.as_ref() == head => find(items, r),
+        // A color row: "Clip Color › 3" is its third square, "Clip Color" the first that isn't the current one.
+        (MenuItem::Colors { label, swatches }, r) if label.as_ref() == head => match r {
+            Some(n) => swatches.get(n.parse::<usize>().ok()?.checked_sub(1)?),
+            None => swatches.iter().find(|w| !w.on),
+        }.map(|w| (false, w.act.clone())),
         _ => None,
     })
 }
@@ -155,14 +160,55 @@ pub struct Menu {
     nested: bool,
     /// The rows' text size: a small Select's menu is as small as its button (web `smallItem`).
     size: f32,
+    /// It takes the keyboard when it opens, every menu but a submenu (Leo 2026-12-04 drop-downs, 2026-12-05 right-click
+    /// menus): Up and Down move along the rows (from the picked one), Return runs the row, Esc and Tab close, and typed
+    /// letters go to the first row that starts with them.
+    keys: bool,
+}
+
+/// A drop-down menu's keyboard (Leo 2026-12-02 option 1 on drop-downs, the kit's own menu): the row the arrows are on,
+/// letters typed in the last second (type to select, as the Mac's pop-up buttons), and its focus.
+/// The row is kept by its words too (`hi_label`: the words and which of the rows with those words, two takes may share a
+/// name): an owner that builds the rows again each frame may put one ahead of it (Takes' greyed Comp row), and Return
+/// must still run the row that lit. `back`: who had the keys before it opened.
+struct Nav { hi: Option<usize>, hi_label: Option<(SharedString, usize)>, typed: String, at: std::time::Instant, focus: gpui::FocusHandle, focused: bool, back: Option<gpui::FocusHandle> }
+impl Nav {
+    fn set(&mut self, rows: &[(usize, SharedString, bool)], to: Option<usize>) {
+        self.hi = to;
+        self.hi_label = to.and_then(|i| row_key(rows, i));
+    }
+}
+
+/// Row `i` by its words and which of the rows with those words it is (0: the first). Greyed rows don't count: a greyed
+/// Comp row can't take a lane named Comp's place (CodeRabbit on PR 733).
+fn row_key(rows: &[(usize, SharedString, bool)], i: usize) -> Option<(SharedString, usize)> {
+    let label = &rows.iter().find(|r| r.0 == i && !r.2)?.1;
+    Some((label.clone(), rows.iter().filter(|r| r.0 < i && !r.2 && &r.1 == label).count()))
+}
+/// The row a `row_key` names in `rows` now; None when it's gone (nothing lit, so Return runs nothing).
+fn row_at(rows: &[(usize, SharedString, bool)], key: &(SharedString, usize)) -> Option<usize> {
+    rows.iter().filter(|r| !r.2 && r.1 == key.0).nth(key.1).map(|r| r.0)
+}
+
+/// The row `typed` names: the first one that can run whose words start with it (any case), else None.
+pub fn typed_row(rows: &[(usize, SharedString, bool)], typed: &str) -> Option<usize> {
+    let t = typed.to_lowercase();
+    rows.iter().find(|(_, l, off)| !off && l.to_lowercase().starts_with(&t)).map(|r| r.0)
+}
+/// The next row that can run from `from`, down (`step` 1) or up (-1), stopping at the ends.
+pub fn step_row(rows: &[(usize, SharedString, bool)], from: Option<usize>, step: i32) -> Option<usize> {
+    let live: Vec<usize> = rows.iter().filter(|r| !r.2).map(|r| r.0).collect();
+    if live.is_empty() { return None; }
+    let Some(f) = from.and_then(|f| live.iter().position(|&i| i == f)) else { return Some(if step > 0 { live[0] } else { *live.last().unwrap() }) };
+    Some(live[(f as i32 + step).clamp(0, live.len() as i32 - 1) as usize])
 }
 
 /// The open submenu (by row) and where it was drawn, so a click in it isn't a click outside its parent.
 struct SubState { open: Option<usize>, want: Option<usize>, ask: u32, area: Rc<Cell<Option<Bounds<Pixels>>>> }
 
 /// A submenu opens 100 ms after the pointer rests on its row, and an open one waits 250 ms before another row closes
-/// or replaces it, so a pointer crossing a row on its way into the submenu (the diagonal) doesn't lose it (the Mac's
-/// NSMenu does the same; this is the drawn menu of Linux and the tests). Only the newest wish counts: an older timer
+/// or replaces it, so a pointer crossing a row on its way into the submenu (the diagonal) doesn't lose it (as the Mac's
+/// NSMenu does). Only the newest wish counts: an older timer
 /// finds its ask number gone and does nothing.
 fn want_sub(o: &gpui::Entity<SubState>, want: Option<usize>, cx: &mut App) {
     if o.read(cx).want == want { return; } // already wished for: its timer is running, or it is open
@@ -177,7 +223,7 @@ fn want_sub(o: &gpui::Entity<SubState>, want: Option<usize>, cx: &mut App) {
 
 impl Menu {
     pub fn new(id: impl Into<ElementId>, items: Vec<MenuItem>) -> Self {
-        Menu { id: id.into(), items: tidy(items), min_w: 160., on_close: None, nested: false, size: theme::T_BASE }
+        Menu { id: id.into(), items: tidy(items), min_w: 160., on_close: None, nested: false, size: theme::T_BASE, keys: true }
     }
     /// At least as wide as the button that opened it.
     pub fn min_w(mut self, w: f32) -> Self { self.min_w = w; self }
@@ -188,7 +234,7 @@ impl Menu {
 
 impl RenderOnce for Menu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let close = self.on_close.clone();
+        let mut close = self.on_close.clone();
         // Which submenu is open: the one whose row the pointer last went over.
         let open = window.use_keyed_state(ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "open".into()), cx, |_, _| SubState { open: None, want: None, ask: 0, area: Rc::new(Cell::new(None)) });
         let (shown, area) = { let s = open.read(cx); (s.open, s.area.clone()) };
@@ -205,17 +251,87 @@ impl RenderOnce for Menu {
             }).collect();
             canvas(move |b, window, _| if !once.replace(true) { trace_popup(b, items, window) }, |_, _, _, _| {}).absolute().top_0().left_0().size_full()
         });
+        // The menu's keyboard (`keys`).
+        let rows: Vec<(usize, SharedString, bool)> = self.items.iter().enumerate().filter_map(|(i, it)| match it { MenuItem::Item { label, disabled, .. } => Some((i, label.clone(), *disabled)), _ => None }).collect();
+        let acts: Vec<(usize, Rc<dyn Fn(&mut Window, &mut App)>)> = self.items.iter().enumerate().filter_map(|(i, it)| match it { MenuItem::Item { act, disabled: false, .. } => Some((i, act.clone())), _ => None }).collect();
+        let picked = self.items.iter().position(|it| matches!(it, MenuItem::Item { checked: true, .. }));
+        let nav = self.keys.then(|| window.use_keyed_state(ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "nav".into()), cx, |_, cx| Nav { hi: None, hi_label: None, typed: String::new(), at: std::time::Instant::now(), focus: cx.focus_handle(), focused: false, back: None }));
+        if let Some(n) = &nav {
+            // Opened: the picked row lights. Later frames find the lit row again by its words.
+            let first = !n.read(cx).focused;
+            n.update(cx, |n, _| match (first, n.hi_label.clone()) {
+                (true, _) => n.set(&rows, picked),
+                (false, Some(k)) => n.hi = row_at(&rows, &k),
+                _ => {}
+            });
+            if first {
+                let back = window.focused(cx);
+                let f = n.update(cx, |n, _| { n.focused = true; n.back = back; n.focus.clone() });
+                window.focus(&f, cx);
+            }
+            // Closed by a pick, Esc, Tab or a click outside: the keys go back to whoever had them.
+            if let Some(c) = close.take() {
+                let n = n.clone();
+                close = Some(Rc::new(move |w: &mut Window, cx: &mut App| {
+                    let back = n.read(cx).back.clone();
+                    c(w, cx);
+                    if let Some(b) = back { w.focus(&b, cx); }
+                }));
+            }
+        }
+        let hi = nav.as_ref().and_then(|n| n.read(cx).hi);
+        let row_keys: Vec<Option<(SharedString, usize)>> = (0..self.items.len()).map(|i| row_key(&rows, i)).collect();
+        let keyed = nav.clone().map(|n| {
+            let f = n.read(cx).focus.clone();
+            // Return (and Space before any typing) runs the row the keys are on and closes; a binding (focus.rs
+            // MenuRun in "DropMenu"), since the button's own "Control" binds them too.
+            let run = {
+                let (close, n) = (close.clone(), n.clone());
+                move |_: &super::focus::MenuRun, w: &mut Window, cx: &mut App| {
+                    let hi = n.read(cx).hi;
+                    if let Some(act) = hi.and_then(|h| acts.iter().find(|a| a.0 == h)).map(|a| a.1.clone()) { act(w, cx); }
+                    if let Some(f) = &close { f(w, cx) }
+                    cx.stop_propagation();
+                }
+            };
+            let close = close.clone();
+            (f, run, move |ev: &gpui::KeyDownEvent, w: &mut Window, cx: &mut App| {
+                let k = ev.keystroke.key.as_str();
+                let m = &ev.keystroke.modifiers;
+                if m.platform || m.control || m.alt { return; }
+                let hi = n.read(cx).hi;
+                match k {
+                    "down" | "up" => { let to = step_row(&rows, hi, if k == "down" { 1 } else { -1 }); n.update(cx, |n, cx| { n.set(&rows, to); cx.notify(); }); }
+                    "escape" => { if let Some(f) = &close { f(w, cx) } }
+                    _ => {
+                        let Some(ch) = ev.keystroke.key_char.as_deref().filter(|c| c.chars().all(|c| !c.is_control())) else { return };
+                        n.update(cx, |n, cx| {
+                            if n.at.elapsed() > std::time::Duration::from_secs(1) { n.typed.clear(); }
+                            n.typed.push_str(ch);
+                            n.at = std::time::Instant::now();
+                            if let Some(r) = typed_row(&rows, &n.typed) { n.set(&rows, Some(r)); }
+                            cx.notify();
+                        });
+                    }
+                }
+                cx.stop_propagation();
+            })
+        });
         div()
             .id(self.id)
             .role(gpui::Role::Menu)
+            .when_some(keyed, |d, (f, run, on)| d.track_focus(&f).key_context("DropMenu").on_action(run).on_key_down(on)
+                // Tab and Shift-Tab (focus.rs FocusNext/FocusPrev) would take the keys from the open menu: they close it.
+                .when_some(close.clone(), |d, c| { let c2 = c.clone(); d.on_action(move |_: &super::focus::FocusNext, w, cx| { c(w, cx); cx.stop_propagation(); })
+                    .on_action(move |_: &super::focus::FocusPrev, w, cx| { c2(w, cx); cx.stop_propagation(); }) }))
             .flex()
             .flex_col()
             .min_w(px(self.min_w))
-            .p(px(4.))
+            .p(px(theme::SPACE_TIGHT))
             .rounded(px(theme::R2))
             .bg(theme::c(theme::FLOAT))
             .border_1()
-            .border_color(theme::ca(theme::WHITE, 0.1))
+            .border_color(crate::kit::line::outline())
             .shadow(theme::shadow_pop())
             .text_size(px(self.size))
             .text_color(theme::c(theme::FG))
@@ -235,12 +351,13 @@ impl RenderOnce for Menu {
                     .gap(px(3.))
                     .pl(px(28.)) // under the labels, past the check column
                     .pr(px(8.))
-                    .py(px(4.))
+                    .py(px(theme::SPACE_TIGHT))
                     .children(swatches.into_iter().enumerate().map(|(k, sw)| {
                         let close = close.clone();
                         let act = sw.act.clone();
                         div()
                             .id(ElementId::NamedChild(std::sync::Arc::new(ElementId::from(i)), format!("sw-{k}").into()))
+                            .debug_selector(move || format!("menu-swatch-{k}"))
                             .role(gpui::Role::Button)
                             .size(px(14.))
                             .rounded(px(theme::R1))
@@ -256,7 +373,7 @@ impl RenderOnce for Menu {
                     }))
                     .into_any_element(),
                 MenuItem::Heading(t) => div()
-                    .px(px(8.)).pt(px(4.)).pb(px(2.))
+                    .px(px(theme::SPACE_GAP)).pt(px(4.)).pb(px(2.))
                     .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3))
                     .child(t).into_any_element(),
                 MenuItem::Sub { label, items } => {
@@ -264,19 +381,22 @@ impl RenderOnce for Menu {
                     let mut sub = Menu::new(ElementId::NamedChild(std::sync::Arc::new(id.clone()), format!("sub-{i}").into()), items).min_w(min_w).text_size(size);
                     sub.on_close = close.clone();
                     sub.nested = true;
+                    sub.keys = false;
                     let area = area.clone();
+                    let row_name = format!("menu-row-{label}");
                     div()
                         .id(i)
+                        .debug_selector(move || row_name.clone())
                         .role(gpui::Role::MenuItem)
                         .aria_label(label.clone())
                         .relative()
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(px(theme::SPACE_GAP))
                         .h(px(super::seg::SEG_ITEM))
-                        .px(px(8.))
+                        .px(px(theme::SPACE_GAP))
                         .rounded(px(theme::R1))
-                        .when(shown == Some(i), |d| d.bg(theme::c(theme::ACCENT)).text_color(theme::c(theme::WHITE)))
+                        .when(shown == Some(i), |d| row_look(d, State::Focus))
                         .on_hover({ let o = o.clone(); move |over, _, cx| if *over { want_sub(&o, Some(i), cx) } })
                         .child(div().w(px(12.)))
                         .child(div().flex_1().child(label))
@@ -292,34 +412,74 @@ impl RenderOnce for Menu {
                 MenuItem::Item { label, key, checked, disabled, act } => {
                     let close = close.clone();
                     let o = open.clone();
+                    let (nv, hl) = (nav.clone(), row_keys[i].clone());
+                    let row_name = format!("menu-row-{label}");
                     div()
                         .id(i)
-                        .on_hover(move |over, _, cx| if *over { want_sub(&o, None, cx) })
+                        .debug_selector(move || row_name.clone())
+                        .on_hover(move |over, _, cx| if *over {
+                            want_sub(&o, None, cx);
+                            // The pointer's row is the keys' row too, so one row lights and Return runs it.
+                            if let Some(n) = nv.as_ref().filter(|_| !disabled) { n.update(cx, |n, cx| if n.hi != Some(i) { n.hi = Some(i); n.hi_label = hl.clone(); cx.notify(); }); }
+                        })
                         .role(if checked { gpui::Role::MenuItemCheckBox } else { gpui::Role::MenuItem })
                         .aria_label(label.clone())
                         .when(checked, |d| d.aria_toggled(gpui::Toggled::True))
                         .when_some(key.clone(), |d, k| d.aria_keyshortcuts(crate::commands::aria_keys(&k)))
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(px(theme::SPACE_GAP))
                         .h(px(super::seg::SEG_ITEM))
-                        .px(px(8.))
+                        .px(px(theme::SPACE_GAP))
                         .rounded(px(theme::R1))
-                        .when(disabled, |d| d.opacity(0.4))
+                        .when(disabled, |d| d.opacity(states::look(Control::MenuRow, State::Disabled).opacity))
+                        .when(hi == Some(i) && !disabled, |d| row_look(d, State::Focus))
                         .when(!disabled, |d| {
-                            d.hover(|s| s.bg(theme::c(theme::ACCENT)).text_color(theme::c(theme::WHITE)))
+                            d.group("kit-menu-row").hover(|s| row_style(s, State::Hover)).active(|s| row_style(s, State::Pressed))
                                 .on_click(move |_, w, cx| {
                                     act(w, cx);
                                     if let Some(f) = &close { f(w, cx) }
                                 })
                         })
-                        .child(div().w(px(12.)).child(if checked { "✓" } else { "" }))
+                        .child(check_mark(checked))
                         .child(div().flex_1().child(label))
-                        .when_some(key, |d, k| d.child(div().text_color(theme::c(theme::FG_3)).child(k)))
+                        .when_some(key, |d, k| d.child(div().text_color(theme::c(theme::FG_3)).child(glyphs(&k))))
                         .into_any_element()
                 }
             }))
     }
+}
+
+/// A menu row's highlight in state `s` (hover, pressed, the keyboard's row): the contract's accent with its words.
+fn row_style(s: gpui::StyleRefinement, st: State) -> gpui::StyleRefinement {
+    let l = states::look(Control::MenuRow, st);
+    let s = match l.layer { Some(c) => s.bg(theme::c(c)), None => s };
+    match l.word { Some(c) => s.text_color(theme::c(c)), None => s }
+}
+fn row_look<E: Styled + gpui::prelude::FluentBuilder>(d: E, st: State) -> E {
+    let l = states::look(Control::MenuRow, st);
+    d.when_some(l.layer, |d, c| d.bg(theme::c(c))).when_some(l.word, |d, c| d.text_color(theme::c(c)))
+}
+/// The check of a picked row: in the accent at rest, in the highlight's words under the pointer.
+fn check_mark(checked: bool) -> gpui::Div {
+    let on = states::look(Control::MenuRow, State::On).word.unwrap_or(theme::FG);
+    let lit = states::look(Control::MenuRow, State::Hover).word.unwrap_or(theme::FG);
+    div().w(px(12.)).text_color(theme::c(on)).group_hover("kit-menu-row", move |s| s.text_color(theme::c(lit)))
+        .child(if checked { "✓" } else { "" })
+}
+
+/// One menu row drawn still in state `s` (the lab's States page): the same looks a live row takes.
+pub fn sample_row(label: &str, key: Option<&str>, checked: bool, s: State) -> impl IntoElement {
+    let on = s == State::On || checked;
+    div().flex().items_center().gap(px(theme::SPACE_GAP)).h(px(super::seg::SEG_ITEM)).px(px(theme::SPACE_GAP)).rounded(px(theme::R1))
+        .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG))
+        .map(|d| if matches!(s, State::Hover | State::Pressed | State::Focus) { row_look(d, s) } else { d })
+        .when(s == State::Disabled, |d| d.opacity(states::look(Control::MenuRow, State::Disabled).opacity))
+        .child(if matches!(s, State::Hover | State::Pressed | State::Focus) {
+            div().w(px(12.)).child(if on { "✓" } else { "" })
+        } else { check_mark(on) })
+        .child(div().flex_1().child(label.to_string()))
+        .when_some(key.map(str::to_string), |d, k| d.child(div().text_color(theme::c(theme::FG_3)).child(k)))
 }
 
 /// A menu that opened, for the feedback trace: where the press that opened it was, its top and height, the window's
@@ -343,130 +503,36 @@ fn trace_popup(b: Bounds<Pixels>, items: Vec<String>, window: &Window) {
     });
 }
 
-/// The Mac shell's context menu (macshell `mac::popup`): the menu as `spec` lines, where to show it in the window
-/// (points from its top left), and `done` with the picked item's number. False when it couldn't show.
-pub struct NativePopup(pub Rc<dyn Fn(&str, f64, f64, Box<dyn FnOnce(Option<usize>)>) -> bool>);
-impl Global for NativePopup {}
-
-/// Right-click menus are the system's here.
-pub fn native(cx: &App) -> bool { cx.has_global::<NativePopup>() }
-
-/// Shows `items` as the system's context menu at `at` (window coordinates); the picked item runs, then `after`.
-/// Without `NativePopup` it does nothing: callers check `native` first.
-pub fn pop(items: Vec<MenuItem>, at: Point<Pixels>, window: &mut Window, cx: &mut App, after: impl FnOnce(&mut Window, &mut App) + 'static) {
-    pop_wide(items, at, 0., window, cx, after)
-}
-
-/// `pop` for a drop-down: the menu is at least `min_w` points wide (its button's width).
-pub fn pop_wide(items: Vec<MenuItem>, at: Point<Pixels>, min_w: f32, window: &mut Window, cx: &mut App, after: impl FnOnce(&mut Window, &mut App) + 'static) {
-    let Some(hook) = cx.try_global::<NativePopup>().map(|h| h.0.clone()) else { return };
-    let items = tidy(items);
-    let mut spec = if min_w > 0. { format!("W\t{}\n", min_w.round()) } else { String::new() };
-    let mut acts = Vec::new();
-    let rows: Vec<String> = items.iter().filter_map(|it| match it {
-        MenuItem::Item { label, .. } | MenuItem::Sub { label, .. } => Some(label.to_string()),
-        _ => None,
-    }).collect();
-    flatten(items, &mut spec, &mut acts);
-    // The system's menu fits itself: the trace says only where it was asked for and its rows.
-    let on = editor_core::trace::pointer().filter(|p| editor_core::trace::now_ms() - p.at < 1500).map(|p| p.on).unwrap_or_default();
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    if !hook(&spec, f32::from(at.x) as f64, f32::from(at.y) as f64, Box::new(move |p| { let _ = tx.send(p); })) { return; }
-    editor_core::trace::popup(&editor_core::trace::Popup { role: "menu".into(), at: Some(f32::from(at.y).round() as i64), rows: rows.len(), on, items: rows, ..Default::default() });
-    let handle = window.window_handle();
-    // The menu answers from AppKit's run loop, outside any GPUI update: the pick runs in a task of its own.
-    cx.spawn(async move |cx| {
-        let picked = rx.await.ok().flatten();
-        let _ = handle.update(cx, |_, w, cx| {
-            if let Some(f) = picked.and_then(|i| acts.get(i)) { f(w, cx) }
-            after(w, cx);
-        });
-    })
-    .detach();
-}
-
-/// For a menu its owner keeps in a field and draws on render (a ··· menu, a lane's or a routing drop-down): in the Mac
-/// app the owner empties the field and calls this instead of drawing, and the rows show as the Mac's own menu right
-/// after this frame, at `at` (window points), at least `min_w` wide (a drop-down's button width; 0 for a right-click).
-pub fn pop_after(items: Vec<MenuItem>, at: (f32, f32), min_w: f32, window: &mut Window, cx: &mut App) {
-    let handle = window.window_handle();
-    cx.defer(move |cx| {
-        let _ = handle.update(cx, |_, w, cx| pop_wide(items, gpui::point(px(at.0), px(at.1)), min_w, w, cx, |_, _| {}));
-    });
-}
-
-/// One line per row (after an optional `W\t<least width>`): `I\t<checked>\t<disabled>\t<modifier mask>\t<key equivalent>\t<label>`, `-` a divider,
-/// `H\t<label>` a heading, `S\t<label>` … `E` a submenu, `C\t<label>\t<rrggbb or ->:<on>,…` a row of color squares
-/// (one number per square). Items are numbered in order, as `acts`.
-fn flatten(items: Vec<MenuItem>, spec: &mut String, acts: &mut Vec<Rc<dyn Fn(&mut Window, &mut App)>>) {
-    let clean = |s: &str| s.replace(['\t', '\n', '\r'], " "); // one line each: Swift reads \r\n as one character
-    for it in items {
-        match it {
-            MenuItem::Divider => spec.push_str("-\n"),
-            MenuItem::Heading(t) => spec.push_str(&format!("H\t{}\n", clean(&t))),
-            MenuItem::Colors { label, swatches } => {
-                let row: Vec<String> = swatches.iter().map(|w| format!("{}:{}", w.rgb.map_or("-".into(), |c| format!("{c:06x}")), w.on as u8)).collect();
-                spec.push_str(&format!("C\t{}\t{}\n", clean(&label), row.join(",")));
-                acts.extend(swatches.into_iter().map(|w| w.act));
-            }
-            MenuItem::Sub { label, items } => {
-                spec.push_str(&format!("S\t{}\n", clean(&label)));
-                flatten(items, spec, acts);
-                spec.push_str("E\n");
-            }
-            MenuItem::Item { label, key, checked, disabled, act } => {
-                let (mods, k) = key.as_deref().map(key_equivalent).unwrap_or((0, String::new()));
-                spec.push_str(&format!("I\t{}\t{}\t{mods}\t{k}\t{}\n", checked as u8, disabled as u8, clean(&label)));
-                acts.push(act);
-            }
-        }
+/// A shown key ("Cmd+Option+S", in the Mac's words) as a Mac menu writes it beside a row: the modifier glyphs in the
+/// Mac's order (⌃⌥⇧⌘) with no plus signs, then the key ("⌥⇧N", "⌘⌫"). Leo 2026-12-05, "use icons for cmd/opt/shift".
+/// VoiceOver keeps the words (`aria_keys`). A label that isn't a key in those words is shown as it is.
+pub fn glyphs(shown: &str) -> String {
+    let (mods, key) = match shown.strip_suffix("++") { Some(m) => (m, "+"), None => shown.rsplit_once('+').unwrap_or(("", shown)) };
+    let mut on = [false; 4];
+    for m in mods.split('+').filter(|m| !m.is_empty()) {
+        match m { "Control" => on[0] = true, "Option" => on[1] = true, "Shift" => on[2] = true, "Cmd" => on[3] = true, _ => return shown.to_string() }
     }
-}
-
-/// A shown key ("Cmd+Shift+E", "Option+←", "D") as AppKit's key equivalent: NSEvent modifier flags and the key's
-/// character (arrows and Forward Delete are AppKit's function-key characters).
-pub fn key_equivalent(label: &str) -> (u64, String) {
-    let mut parts: Vec<&str> = label.split('+').collect();
-    let key = parts.pop().unwrap_or("");
-    let mut mods = 0u64;
-    for m in parts {
-        mods |= match m { "Shift" => 1 << 17, "Control" => 1 << 18, "Option" => 1 << 19, "Cmd" => 1 << 20, _ => 0 };
-    }
-    let k = match key {
-        "Delete" => "\u{8}".to_string(),
-        "Forward Delete" => "\u{f728}".into(),
-        "Esc" => "\u{1b}".into(),
-        "←" => "\u{f702}".into(),
-        "→" => "\u{f703}".into(),
-        "↑" => "\u{f700}".into(),
-        "↓" => "\u{f701}".into(),
-        "Return" => "\r".into(),
-        "Space" => " ".into(),
-        "Tab" => "\t".into(),
-        k => k.to_lowercase(),
-    };
-    (mods, k)
+    let mut out: String = ["⌃", "⌥", "⇧", "⌘"].iter().zip(on).filter(|(_, o)| *o).map(|(g, _)| *g).collect();
+    out.push_str(match key { "Delete" => "⌫", "Forward Delete" => "⌦", "Return" => "↩", "Esc" => "⎋", "Tab" => "⇥", k => k });
+    out
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     #[test]
-    fn menus_flatten_for_the_mac_with_their_keys() {
-        let items = vec![
-            MenuItem::new("Split Here", |_, _| {}),
-            MenuItem::Divider,
-            MenuItem::sub("Fades", vec![MenuItem::new("Fade In", |_, _| {}).key("D").checked(true)]),
-            MenuItem::new("Paste", |_, _| {}).key("Cmd+V").disabled(true),
-            MenuItem::colors("Track Color", vec![Swatch::new(None, true, |_, _| {}), Swatch::new(Some(project::PALETTE[0]), false, |_, _| {})]),
-        ];
-        let (mut spec, mut acts) = (String::new(), vec![]);
-        flatten(items, &mut spec, &mut acts);
-        assert_eq!(spec, "I\t0\t0\t0\t\tSplit Here\n-\nS\tFades\nI\t1\t0\t0\td\tFade In\nE\nI\t0\t1\t1048576\tv\tPaste\nC\tTrack Color\t-:1,d9a066:0\n");
-        assert_eq!(acts.len(), 5, "a color row takes a number per square");
-        assert_eq!(key_equivalent("Option+Shift+←"), ((1 << 19) | (1 << 17), "\u{f702}".into()));
+    fn keys_beside_a_row_are_mac_glyphs() {
+        use super::glyphs;
+        assert_eq!(glyphs("Option+Shift+N"), "⌥⇧N");
+        assert_eq!(glyphs("Cmd+Shift+Option+S"), "⌥⇧⌘S", "the Mac's order");
+        assert_eq!(glyphs("Control+Cmd+F"), "⌃⌘F");
+        assert_eq!(glyphs("Cmd+Delete"), "⌘⌫");
+        assert_eq!(glyphs("Cmd++"), "⌘+");
+        assert_eq!(glyphs("A"), "A");
+        assert_eq!(glyphs("Space"), "Space");
+        assert_eq!(glyphs("⌘-click S"), "⌘-click S", "not a key in words: as it is");
     }
 
+    use super::*;
     #[test]
     fn a_path_finds_a_row_in_a_submenu_and_labels_name_every_row() {
         let items = vec![
@@ -545,11 +611,23 @@ mod tests {
         assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
 
-    /// Every menu drawn with our `Menu` has the Mac's own in the Mac app too (Leo 2026-12-02, "why not native"): a file
-    /// that builds one also asks `native` (and pops the Mac's) or hands its rows to `pop_after` (the lane picker's go through
-    /// `menu_rows` to the timeline).
+    /// A drop-down's keys: arrows skip greyed rows and stop at the ends; typed letters find the first row that starts
+    /// with them, any case.
     #[test]
-    fn every_drawn_menu_has_the_macs_own_beside_it() {
+    fn drop_down_keys_step_and_type_to_a_row() {
+        let rows: Vec<(usize, SharedString, bool)> = vec![(0, "1/4".into(), false), (1, "1/8".into(), true), (2, "1/16".into(), false), (4, "Bar".into(), false)];
+        assert_eq!(step_row(&rows, Some(0), 1), Some(2), "past the greyed 1/8");
+        assert_eq!(step_row(&rows, Some(4), 1), Some(4), "stays at the end");
+        assert_eq!(step_row(&rows, None, -1), Some(4), "up with nothing picked: the last");
+        assert_eq!(typed_row(&rows, "b"), Some(4));
+        assert_eq!(typed_row(&rows, "1/1"), Some(2));
+        assert_eq!(typed_row(&rows, "1/8"), None, "a greyed row isn't picked");
+    }
+
+    /// Every menu is ours, right-click menus too (Leo 2026-12-05, "make right clicks menu ours too"): nothing hands
+    /// rows to the Mac's NSMenu.
+    #[test]
+    fn no_menu_is_the_macs_own() {
         fn walk(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
             for e in std::fs::read_dir(d).unwrap().flatten() {
                 let p = e.path();
@@ -558,11 +636,11 @@ mod tests {
         }
         let mut files = vec![];
         walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
-        let missing: Vec<String> = files.iter().filter_map(|f| {
+        let gone = ["menu::native(", "menu::pop(", "pop_after(", "pop_wide(", "NativePopup", "mac::popup("];
+        let bad: Vec<String> = files.iter().filter(|f| !f.ends_with("kit/menu.rs")).filter_map(|f| {
             let s = std::fs::read_to_string(f).ok()?;
-            if f.ends_with("kit/menu.rs") || f.ends_with("view_tests.rs") { return None; }
-            (s.contains("Menu::new(\"") && !s.contains("menu::native(") && !s.contains("pop_after(") && !s.contains("fn menu_rows(")).then(|| f.display().to_string())
+            gone.iter().find(|g| s.contains(*g)).map(|g| format!("{}: {g}", f.display()))
         }).collect();
-        assert!(missing.is_empty(), "drawn menus with no Mac menu: {missing:?}");
+        assert!(bad.is_empty(), "the Mac's menus are gone: {bad:?}");
     }
 }

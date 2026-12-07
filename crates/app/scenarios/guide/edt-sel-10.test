@@ -1,0 +1,7 @@
+# Clicking the tracks never moves the playhead; it sets the insert line.
+# covers: EDT-SEL-10
+open: Demo Song
+expect:playhead=0.00
+click:@lane:Vocals|9
+expect:playhead=0.00
+expect:insert~32.00 on Vocals

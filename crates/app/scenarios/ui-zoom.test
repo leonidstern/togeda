@@ -1,0 +1,19 @@
+# UI zoom (Settings › General › Zoom, Leo 2026-12-04): at 150 % the editor on the same screen is drawn 1.5 times as big,
+# sharp, and nothing lands on anything else. 100 %: a track header is 64 high, its name 106 by 18, its volume box 44 by
+# 18; a Session View strip's name is 79 wide. ui-zoom-75.test: the small end.
+open: Demo Song
+size: 2560x1313
+zoom: 150
+frame
+expect:dy@track:Bass..track:Keys=96.0
+expect:w@Bass=159.0
+expect:h@Bass=27.0
+expect:w@Bass volume=66.0
+expect:h@Bass volume=27.0
+expect:overlaps=0
+expect:fits@Bass volume=yes
+do:ToggleSessionView
+expect:view=session
+expect:w@Bass=118.5
+expect:overlaps=0
+expect:fits@Bass volume=yes

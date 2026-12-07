@@ -1,4 +1,4 @@
-//! MIDI from controllers (web/src/arrange/midiRecord.ts; Leo 2026-11-28, pick 1): what a controller plays reaches
+//! MIDI from controllers (web/src/arrange/midiRecord.ts (deleted with the web editor); Leo 2026-11-28, pick 1): what a controller plays reaches
 //! the editor through the Togeda app (`midi`, with how long ago each message came in). It is kept for Capture MIDI
 //! (Live's Cmd+Shift+C: the last phrase of the last 10 minutes becomes a MIDI clip without Record) and, while a
 //! take records, for the take. Nothing here draws or talks to the app: ring, phrase finding, turning messages into
@@ -137,6 +137,9 @@ pub fn to_take(evs: &[(f64, Vec<u8>)], end: f64) -> Take {
     sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
     let note = |p: u8, t: f64, v: u8, at: f64| TakeNote { p: p as i64, t, d: (at - t).round().max(1.0), v: v as i64 };
     for (tick, d) in sorted.into_iter().map(|e| (e.0, &e.1)) {
+        // A data byte over 127 is no MIDI (the app's parser never sends one; a tool on the loopback socket might): left out.
+        if d.iter().skip(1).any(|b| *b > 127) { continue; }
+        let tick = tick.max(0.0); // a message from before the song's start (a pre-roll) lands on it
         let k = d.first().map_or(0, |b| b & 0xf0);
         if is_on(d) {
             if let Some((t, v)) = held.get(&d[1]).copied() { notes.push(note(d[1], t, v, tick)); } // the same key again: the last one ends

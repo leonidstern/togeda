@@ -5,7 +5,9 @@
 //! Not testable headless (they live in GPUI pointer and drawing code in crates/app): the tempo row's mouse gestures
 //! (click a square to grab it, drag it, double-click to add a change, Shift for a tenth), how the line and the squares
 //! are drawn, and the signature strip's click-to-edit popover. The numbers they use are tested here.
-use editor_core::tempo_track::{dragged, fmt_bpm, nearest, parse_bpm, parse_sig, range, shown, y_of, bpm_at_y, H};
+/// A lane's height for the geometry checks (Main's row).
+const H: f32 = 64.0;
+use editor_core::tempo_track::{dragged, fmt_bpm, nearest, parse_bpm, parse_sig, range, shown, y_of, bpm_at_y};
 use loro::LoroDoc;
 use project::edit::auto::AutoPut;
 use project::edit::{map_of, Editor, Env, NewClip, TempoPut};
@@ -384,11 +386,11 @@ fn tempo_7_the_tempo_line_maps_a_tempo_to_a_height_and_back_inside_the_row() {
     let r = range([90.0, 150.0]);
     assert!(r.0 < 90.0 && r.1 > 150.0, "room above and below");
     for bpm in [90.0, 120.0, 150.0] {
-        let y = y_of(bpm, r, 0.0);
+        let y = y_of(bpm, r, 0.0, H);
         assert!(y > 0.0 && y < H, "{bpm} is drawn inside the row at {y}");
-        assert!((bpm_at_y(y, r, 0.0) - bpm).abs() < 1e-3);
+        assert!((bpm_at_y(y, r, 0.0, H) - bpm).abs() < 1e-3);
     }
-    assert!(y_of(150.0, r, 0.0) < y_of(90.0, r, 0.0), "faster is higher");
+    assert!(y_of(150.0, r, 0.0, H) < y_of(90.0, r, 0.0, H), "faster is higher");
     let lo = range([20.0]);
     assert!(lo.0 >= MIN_BPM, "the range never goes under the lowest tempo");
     let hi = range([999.0]);

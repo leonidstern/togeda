@@ -62,16 +62,7 @@ bool listPlace(const fs::path& root, const fs::path& dir, std::vector<PlaceEntry
 }
 
 bool readPlaceChunk(const fs::path& file, uint64_t offset, size_t max, std::vector<uint8_t>& out, uint64_t& size) {
-    std::error_code ec;
-    if (!fs::is_regular_file(file, ec) || !isAudioFile(file)) return false;
-    size = fs::file_size(file, ec);
-    if (ec || size > kMaxPlaceFile || offset > size) return false;
-    std::ifstream f(file, std::ios::binary);
-    if (!f) return false;
-    f.seekg(std::streamoff(offset));
-    out.resize(size_t(std::min<uint64_t>(max, size - offset)));
-    f.read(reinterpret_cast<char*>(out.data()), std::streamsize(out.size()));
-    return f.gcount() == std::streamsize(out.size());
+    return isAudioFile(file) && readFileChunk(file, offset, max, kMaxPlaceFile, out, size);
 }
 
 }  // namespace bridge

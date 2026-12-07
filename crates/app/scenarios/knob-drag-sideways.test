@@ -1,0 +1,12 @@
+# A sideways drag on Main's volume box is a drag, not a click: no box opens for typing, so Cmd+Z after it undoes the song (monkey 2026-12-04).
+open: Demo Song
+size: 960x600
+keep:song_sig
+do:AddSection
+key:s
+drag:@Main volume>+300,0
+key:cmd-z
+expect:last_step=Undo Rename Section
+key:cmd-z
+expect:last_step=Undo Add Section
+same:song_sig

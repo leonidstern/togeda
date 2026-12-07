@@ -66,7 +66,7 @@ impl Timeline {
     /// The section's note in a field over the band: Return keeps it (empty takes it away), Esc leaves it.
     pub(super) fn edit_note(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(m) = self.doc.as_ref().and_then(|d| d.read(cx).song.markers.iter().find(|m| m.id == id).cloned()) else { return };
-        let f = cx.new(|cx| { let mut f = TextField::new("Togeda note", cx); f.inline(crate::kit::theme::T_XS, crate::kit::theme::H_CTL_XS, false); f.set_text(m.about.clone().unwrap_or_default(), cx); f.select_whole(cx); f });
+        let f = cx.new(|cx| { let mut f = TextField::new("Togeda note", cx); f.inline(crate::kit::theme::T_XS, crate::kit::theme::H_CTL_XS); f.set_text(m.about.clone().unwrap_or_default(), cx); f.select_whole(cx); f });
         let key = id.to_string();
         self._subs.push(cx.subscribe(&f, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {

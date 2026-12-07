@@ -5,6 +5,8 @@
 
 #include <clap/clap.h>
 
+#include "Probe.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -27,6 +29,7 @@ struct Delay {
     bool bypass = false;
     std::vector<float> line[2];
     size_t pos = 0;
+    FILE* probe = nullptr;  // TEST_CLAP_PROBE: one ProbeRecord a process call (Probe.h)
 
     void clear() {
         for (auto& l : line) std::fill(l.begin(), l.end(), 0.0f);
@@ -120,12 +123,16 @@ const clap_plugin_state_t kState = {stateSave, stateLoad};
 // ---------- Plug-in ----------
 
 bool init(const clap_plugin_t*) { return true; }
-void destroy(const clap_plugin_t* p) { delete self(p); }
+void destroy(const clap_plugin_t* p) {
+    if (self(p)->probe) std::fclose(self(p)->probe);
+    delete self(p);
+}
 bool activate(const clap_plugin_t* p, double rate, uint32_t, uint32_t) {
     Delay* d = self(p);
     d->rate = rate;
     for (auto& l : d->line) l.assign(size_t(rate) + 1, 0.0f);
     d->pos = 0;
+    if (const char* f = std::getenv("TEST_CLAP_PROBE"); f && !d->probe) d->probe = std::fopen(f, "wb");
     return true;
 }
 void deactivate(const clap_plugin_t*) {}
@@ -136,6 +143,23 @@ void reset(const clap_plugin_t* p) { self(p)->clear(); }
 clap_process_status process(const clap_plugin_t* p, const clap_process_t* pr) {
     Delay* d = self(p);
     d->apply(pr->in_events);
+    if (d->probe) {  // a test plug-in: the file write is fine here
+        ProbeRecord r;
+        r.frames = int32_t(pr->frames_count);
+        if (const clap_event_transport_t* t = pr->transport) {
+            r.hasTransport = 1;
+            r.songBeats = double(t->song_pos_beats) / double(CLAP_BEATTIME_FACTOR);
+            r.songSeconds = double(t->song_pos_seconds) / double(CLAP_SECTIME_FACTOR);
+            r.tempo = t->tempo;
+            r.barStart = double(t->bar_start) / double(CLAP_BEATTIME_FACTOR);
+            r.barNumber = t->bar_number;
+            r.flags = t->flags;
+            r.sigNum = t->tsig_num;
+            r.sigDen = t->tsig_denom;
+        }
+        std::fwrite(&r, sizeof r, 1, d->probe);
+        std::fflush(d->probe);
+    }
     if (pr->audio_inputs_count < 1 || pr->audio_outputs_count < 1) return CLAP_PROCESS_ERROR;
     float* const* in = pr->audio_inputs[0].data32;
     float* const* out = pr->audio_outputs[0].data32;

@@ -78,7 +78,7 @@ impl Timeline {
             v
         };
         let main = song.main.iter().map(|t| (crate::mixer::MAIN_ID.to_string(), lines(t)));
-        song.tracks.iter().map(|t| (t.id.clone(), lines(t))).chain(main).filter(|(_, l)| !l.is_empty()).collect()
+        song.tracks.iter().chain(song.returns.iter()).map(|t| (t.id.clone(), lines(t))).chain(main).filter(|(_, l)| !l.is_empty()).collect()
     }
 
     /// Whether the project has a picture (the corner shows the track count instead of "+ Video").
@@ -112,7 +112,7 @@ impl Timeline {
     /// `id`.
     fn insert_in(&self, x: f32, y: f32, key: &str, id: &str, top: f32) -> Option<(String, Vec<inserts::Line>, usize, bool)> {
         let p = self.data.painted.lock().unwrap().get(key).cloned()?;
-        let (i, square) = inserts::hit(x, y - top, p.y0, &p.lines, p.indent)?;
+        let (i, square) = if p.across.is_empty() { inserts::hit(x, y - top, p.y0, &p.lines, p.indent)? } else { inserts::hit_across(x, y - top, p.y0, &p.across)? };
         Some((id.to_string(), p.lines, i, square))
     }
     fn insert_at(&self, x: f32, y: f32, row: usize, _cx: &App) -> Option<(String, Vec<inserts::Line>, usize, bool)> {
@@ -144,7 +144,7 @@ impl Timeline {
         self.insert_press(hit, x, y, dbl, cx);
         true
     }
-    fn insert_press(&mut self, (id, lines, i, square): (String, Vec<inserts::Line>, usize, bool), x: f32, y: f32, dbl: bool, cx: &mut Context<Self>) {
+    fn insert_press(&mut self, (id, lines, i, square): (String, Vec<inserts::Line>, usize, bool), x: f32, y: f32, _dbl: bool, cx: &mut Context<Self>) {
         let l = &lines[i];
         if l.kind == inserts::Kind::Tail { return; } // where it plays and the like: the header's own click
         if let Some(doc) = self.doc.clone() { let t = id.clone(); doc.update(cx, |d, cx| d.select_track(Some(t), cx)); }
@@ -165,11 +165,9 @@ impl Timeline {
             }
             return;
         }
-        // A double-click on a plug-in opens its window (Inserts.tsx).
-        if dbl && !l.rack {
-            if let Some(live) = self.live() { let _ = live.client.send(&applink::msg::ClientMsg::Editor { track: id.clone(), key: key.clone() }); }
-            return;
-        }
+        // A click on a plug-in opens its window and the next one closes it, as Pro Tools' inserts (Leo 2026-12-03, "plugin
+        // window one click open second should close"): on letting go without a move (`ins_up`); a double-click's second
+        // press is that next click, so it records its own press too.
         // The name: it may be dragged to another place or track.
         self.ins_drag = Some(InsDrag { track: id, unit: key, name: l.name.clone(), x0: x, y0: y, moved: false });
     }
@@ -190,6 +188,7 @@ impl Timeline {
         let p = self.data.painted.lock().unwrap().get(&key).cloned()?;
         let i = p.lines.iter().position(|l| l.unit == unit)?;
         let (ox, oy, _, _) = self.area.get();
+        if let Some((x, _)) = p.across.get(i) { return Some((ox + x, oy + top + p.y0 + inserts::H)); }
         Some((ox + inserts::X + p.indent, oy + top + p.y0 + i as f32 * inserts::STEP + inserts::H))
     }
 
@@ -238,6 +237,11 @@ impl Timeline {
         let (t, key, top) = if self.in_main(y) {
             let m = song.main.as_ref()?;
             (m.clone(), crate::mixer::MAIN_ID.to_string(), self.main_top() + self.view.top())
+        } else if let Some(k) = self.ret_at(y) {
+            // A return's header or lane: after its inserts.
+            let id = &self.data.project.returns.get(k)?.id;
+            let t = song.returns.iter().find(|t| &t.id == id)?;
+            (t.clone(), t.id.clone(), self.ret_top(k))
         } else {
             let row = self.track_row(y)?;
             let id = &self.data.project.tracks.get(row)?.id;
@@ -245,14 +249,18 @@ impl Timeline {
             (t.clone(), t.id.clone(), self.row_top(row))
         };
         if t.vca { return None; }
-        let ins: Vec<inserts::Line> = self.data.painted.lock().unwrap().get(&key).map_or(vec![], |p| inserts::inserts_in(&p.lines).to_vec());
+        let (lines, across): (Vec<inserts::Line>, Vec<(f32, f32)>) = self.data.painted.lock().unwrap().get(&key).map_or((vec![], vec![]), |p| (p.lines.clone(), p.across.clone()));
+        let ins = inserts::inserts_in(&lines);
         let y0 = self.lines_y0(&key);
-        let place = if on_lanes { ins.len() } else { inserts::place_at(y - top, y0, &ins) };
+        // Lanes and the "+N" box (plug-ins a short header hides) drop after every unit, not after the shown ones.
+        let total = inserts::units(&t).len();
+        // A header showing no plug-ins (no room for the row) drops at the end too.
+        let place = if on_lanes || (across.is_empty() && ins.is_empty()) { total } else if !across.is_empty() { inserts::place_across_all(x, &across, ins.len(), total) } else { inserts::place_at_all(y - top, y0, &lines, total) };
         Some(InsOver { track: t.id.clone(), key, place })
     }
-    /// Live's drop area: under the last track (not on Main), where a dropped plug-in or card makes a new track.
+    /// Live's drop area: under the last track (not on the returns or Main), where a dropped plug-in or card makes a new track.
     pub(super) fn below_tracks(&self, x: f32, y: f32) -> bool {
-        x >= 0.0 && y >= self.view.top() && !self.in_main(y) && self.track_row(y).is_none()
+        x >= 0.0 && y >= self.view.top() && !self.in_pin(y) && self.track_row(y).is_none()
             && y - self.view.top() + self.view.y_px >= self.data.rows.top(self.data.project.tracks.len())
     }
 
@@ -268,7 +276,10 @@ impl Timeline {
     pub(super) fn ins_up(&mut self, alt: bool, cx: &mut Context<Self>) {
         let over = self.ins_over.take();
         let Some(d) = self.ins_drag.take() else { return };
-        if !d.moved { return; }
+        if !d.moved {
+            if !d.unit.starts_with("rack:") && let Some(live) = self.live() { live.toggle_editor(&d.track, &d.unit); }
+            return;
+        }
         if let Some(o) = over { self.drop_unit(&d.track, &d.unit, &d.name, &o, alt, cx); }
         cx.notify();
     }
@@ -381,7 +392,7 @@ impl Timeline {
             let running = self.live().is_some_and(|l| l.chains.lock().unwrap().slot(track, &s.key).is_some_and(|x| x.status == "ok"));
             let (tid, k) = (tid.clone(), k.clone());
             v.push(MenuItem::new("Show Plug-in Window", act(Box::new(move |t, _| {
-                if let Some(l) = t.live() { let _ = l.client.send(&applink::msg::ClientMsg::Editor { track: tid.clone(), key: k.clone() }); }
+                if let Some(l) = t.live() { let _ = l.client.send(&applink::msg::ClientMsg::Editor { track: tid.clone(), key: k.clone(), close: false }); }
             }))).disabled(!running));
         }
         {

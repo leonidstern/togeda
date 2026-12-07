@@ -11,8 +11,8 @@ use std::collections::BTreeSet;
 
 /// Point squares are skipped when more than this many are in view (a recorded ride): the line is enough.
 const MAX_MARKERS: usize = 400;
-const MARK: f32 = 3.5; // a point's radius (canvas.ts: dots)
-const MARK_HOT: f32 = 4.5;
+const MARK: f32 = crate::kit::theme::P_MARK;
+const MARK_HOT: f32 = crate::kit::theme::P_MARK_HOT;
 
 #[derive(Clone, Debug, Default)]
 pub struct RowFrame {
@@ -59,7 +59,8 @@ fn stroke(window: &mut Window, pts: &[(f32, f32)], w: f32, color: gpui::Hsla) {
 /// y, width and height in the window). The caller has set the content mask to the area they sit in.
 pub fn paint(window: &mut Window, f: &Frame, geo: &Geo, area: (f32, f32, f32, f32), main: bool) {
     let (ax, ay, aw, _) = area;
-    for r in f.rows.iter().filter(|r| (r.ti == MAIN) == main) {
+    // Song Tempo is the timeline's to draw (timeline_tempo.rs): the tempo map, not points of a lane.
+    for r in f.rows.iter().filter(|r| (r.ti == MAIN) == main && r.target != crate::tempo_track::LANE) {
         let og;
         let geo = match (r.ti == MAIN, r.own, f.main) {
             (true, None, Some((top, h))) => { og = geo.main_row(top, h); &og }
@@ -70,9 +71,9 @@ pub fn paint(window: &mut Window, f: &Frame, geo: &Geo, area: (f32, f32, f32, f3
         if let Some((s, e)) = r.range {
             let (top, bottom) = geo.range(r.ti);
             let (x0, x1) = ((ax + geo.x_of(s)).max(ax), (ax + geo.x_of(e)).min(ax + aw));
-            if x1 > x0 { boxed(window, bounds(x0, ay + top, x1 - x0, bottom - top), theme::ca(theme::SEL_TIME, 0.22), Some(theme::ca(theme::SEL_TIME, 0.5))); }
+            if x1 > x0 { boxed(window, bounds(x0, ay + top, x1 - x0, bottom - top), theme::c(theme::SEL_WASH), Some(theme::c(theme::SEL_EDGE))); }
         }
-        let (line, halo) = if r.read { (theme::c(theme::FG), theme::ca(theme::EDGE, 0.5)) } else { (theme::c(theme::FG_3), theme::ca(theme::EDGE, 0.3)) };
+        let (line, halo) = if r.read { (theme::c(theme::FG), theme::c(theme::HALO)) } else { (theme::c(theme::FG_3), theme::c(theme::HALO)) };
         let at = |l: Vec<(f32, f32)>| -> Vec<(f32, f32)> { l.into_iter().map(|(x, y)| (ax + x, ay + y)).collect() };
         let l = at(polyline(geo, r.ti, &r.pts, &r.target, r.static_v, 0.0, aw));
         stroke(window, &l, 3.5, halo);
@@ -105,8 +106,8 @@ pub fn picker(window: &mut Window, cx: &mut App, r: &RowFrame, mode: &str, x: f3
         boxed(window, bounds(cx0, cy0, w, h), theme::c(theme::FILL_3_SOLID), None);
         let room = w - 20.0;
         let mut label = label.to_string();
-        while label.chars().count() > 1 && text_w(window, &label, theme::T_XS, false) > room { label.pop(); }
-        text(window, cx, &label, cx0 + 6.0, cy0 + (h - theme::T_XS - 4.0) / 2.0, theme::T_XS, theme::c(color), TextAlign::Left, false);
+        while label.chars().count() > 1 && text_w(window, &label, theme::T_XS) > room { label.pop(); }
+        text(window, cx, &label, cx0 + 6.0, cy0 + (h - theme::T_XS - 4.0) / 2.0, theme::T_XS, theme::c(color), TextAlign::Left);
         let (tx, ty) = (cx0 + w - 11.0, cy0 + h / 2.0 - 1.5);
         let mut pb = PathBuilder::fill();
         pb.move_to(point(px(tx), px(ty)));
@@ -119,19 +120,21 @@ pub fn picker(window: &mut Window, cx: &mut App, r: &RowFrame, mode: &str, x: f3
 
 /// The header of a lane in its own row (top-left (x, y), `h` tall): its color strip, name, and Read, Off and Hide.
 pub fn own_header(window: &mut Window, cx: &mut App, r: &RowFrame, x: f32, y: f32, w: f32, h: f32, color: gpui::Hsla) {
-    boxed(window, bounds(x, y, w, h), theme::c(theme::FILL_1_SOLID), None);
+    boxed(window, bounds(x, y, w, h), theme::c(theme::FILL_2_SOLID), None);
     boxed(window, bounds(x, y, 3.0, h), color, None);
     // The full name, wrapped to two lines between words (no hover-only text).
-    let lines = crate::session_view::paint::wrap(window, &r.label, theme::T_XS, false, 86.0, 2);
+    let lines = crate::session_view::paint::wrap(window, &r.label, theme::T_XS, 86.0, 2);
     let lh = theme::T_XS + 3.0;
     let ty = y + (h - lh * lines.len() as f32) / 2.0;
     for (i, l) in lines.iter().enumerate() {
-        text(window, cx, l, x + 22.0, ty + i as f32 * lh, theme::T_XS, theme::c(if r.read { theme::FG } else { theme::FG_3 }), TextAlign::Left, false);
+        text(window, cx, l, x + 22.0, ty + i as f32 * lh, theme::T_XS, theme::c(if r.read { theme::FG } else { theme::FG_3 }), TextAlign::Left);
     }
     for (b, (bx, by, bw, bh)) in own_buttons(x, y) {
+        // Song Tempo always plays: only Hide (state.rs header_down).
+        if r.target == crate::tempo_track::LANE && b != OwnBtn::Hide { continue; }
         let lit = match b { OwnBtn::Read => r.read, OwnBtn::Off => !r.read, OwnBtn::Hide => false };
         boxed(window, bounds(bx, by, bw, bh), theme::c(if lit { theme::FILL_4_SOLID } else { theme::FILL_3_SOLID }), None);
         let word = match b { OwnBtn::Read => "Read", OwnBtn::Off => "Off", OwnBtn::Hide => "Hide" };
-        text(window, cx, word, bx + bw / 2.0, by + (bh - theme::T_XS - 4.0) / 2.0, theme::T_XS, theme::c(theme::FG), TextAlign::Center, false);
+        text(window, cx, word, bx + bw / 2.0, by + (bh - theme::T_XS - 4.0) / 2.0, theme::T_XS, theme::c(theme::FG), TextAlign::Center);
     }
 }

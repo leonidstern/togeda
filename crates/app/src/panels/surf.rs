@@ -4,6 +4,7 @@
 //! that plays; the project never changes meanwhile and an open plug-in window's reads are ignored); Keep puts the
 //! sound in the project as one Undo step and Back plays what was there. In the list ↑ ↓ play the next sound, Return
 //! keeps it, Esc goes back, and a click outside keeps it. What needs no app is in editor_core::surf.
+use crate::kit::ScrollBar;
 use super::devices::DevicePanel;
 use crate::kit::{theme, FieldEvent, Seg, TextField};
 use editor_core::surf::{self, Item, Played, Src, Surfs};
@@ -66,7 +67,7 @@ fn folder_words(f: &str) -> String { f.split('/').filter(|x| !x.is_empty()).coll
 const MAX_ROWS: usize = 400;
 const LIST_H: f32 = 260.0; // ds-ok: the list shows about ten sounds
 const NAME_BASIS: f32 = 120.0; // ds-ok: ‹ name › before Keep and Back wrap (basis-[120px])
-const PANEL_W: f32 = 260.0; // ds-ok: the popup, as the presets list
+const PANEL_W: f32 = crate::kit::theme::P_PANEL_SM;
 
 /// The parameters as the kept values the plug-in reports (0..1).
 fn values(params: &[applink::msg::ParamInfo]) -> BTreeMap<String, f64> { params.iter().map(|p| (p.id.clone(), p.v.clamp(0.0, 1.0))).collect() }
@@ -100,14 +101,14 @@ impl DevicePanel {
                 }
             }
             let Some(live) = live else { return say(&this, cx, format!("The plug-in didn't start in time for “{}”: pick it on its card.", item.name())) };
-            // A preset file is a number in the app's list of the plug-in's presets.
+            // A preset (a file, or one built into the plug-in) is a number in the app's list of the plug-in's presets.
             let item = match item {
-                Item::Own { name, folder, .. } => {
+                Item::Own { name, folder, builtin, .. } => {
                     let (c, t2, k2) = (live.client.clone(), track.clone(), key.clone());
                     let list = live.on_runtime(async move { c.plugin_presets(&t2, &k2).await }).await;
-                    let at = match list { Ok(Ok(l)) => l.iter().position(|e| e.file && e.name == name && e.folder == folder), _ => None };
+                    let at = match list { Ok(Ok(l)) => l.iter().position(|e| e.file != builtin && e.name == name && e.folder == folder), _ => None };
                     match at {
-                        Some(at) => Item::Own { name, folder, at },
+                        Some(at) => Item::Own { name, folder, at, builtin },
                         None => return say(&this, cx, format!("“{name}” isn't among the plug-in's presets.")),
                     }
                 }
@@ -199,10 +200,16 @@ impl DevicePanel {
 
     /// Plays a sound in the slot, for this person only (a surf starts with the first step).
     pub(super) fn surf_play(&mut self, t: &Track, s: &FxSlot, item: Item, cx: &mut Context<Self>) {
-        let Some(live) = self.live.as_ref().and_then(|f| f(cx)) else { return };
         let me = (t.id.clone(), s.key.clone());
-        if !self.runs(&t.id, &s.key, cx) { self.surf.says.insert(me, "Surfing sounds needs the Togeda app: it plays the plug-ins.".into()); cx.notify(); return; }
-        if self.surf.surfs.begin(&t.id, s) { live.windows.lock().unwrap().set_surfing(&t.id, &s.key, true); live.chains.lock().unwrap().set_surfing(&t.id, &s.key, true); }
+        // The list closes so the line under the sound row shows (the list would cover it).
+        let Some(live) = self.live.as_ref().and_then(|f| f(cx)) else { self.surf.says.insert(me, super::audio::needs_engine("Surfing sounds")); self.surf.open = None; cx.notify(); return };
+        // The engine runs, so a slot that isn't "ok" is this plug-in's own trouble (loading, stopped, not found).
+        if !self.runs(&t.id, &s.key, cx) { self.surf.says.insert(me, format!("{} isn't running, so its sounds can't play.", s.name)); self.surf.open = None; cx.notify(); return; }
+        if self.surf.surfs.begin(&t.id, s) {
+            live.windows.lock().unwrap().set_surfing(&t.id, &s.key, true);
+            live.chains.lock().unwrap().set_surfing(&t.id, &s.key, true);
+            self.surf_cue(cx);
+        }
         self.surf.says.remove(&me);
         let Some(n) = self.surf.surfs.step(&t.id, &s.key) else { return };
         let (user, states) = { let d = self.doc.read(cx); (d.edit.ed.user.clone(), d.edit.plugin_states().clone()) };
@@ -308,7 +315,14 @@ impl DevicePanel {
     fn surf_end(&mut self, track: &str, key: &str, cx: &mut Context<Self>) {
         self.surf.surfs.remove(track, key);
         if let Some(live) = self.live.as_ref().and_then(|f| f(cx)) { live.windows.lock().unwrap().set_surfing(track, key, false); live.chains.lock().unwrap().set_surfing(track, key, false); }
+        self.surf_cue(cx);
         cx.notify();
+    }
+    /// Preview to Cue (Leo 2026-12-04, G3): the tracks being surfed, for the Mix to play on Cue Out only.
+    fn surf_cue(&mut self, cx: &mut Context<Self>) {
+        let Some(mix) = self.mix.clone() else { return };
+        let tracks: BTreeSet<String> = self.surf.surfs.keys().into_iter().map(|k| k.0).collect();
+        mix.update(cx, |m, cx| m.set_surfing(tracks, cx));
     }
     /// The list closes: what plays is kept (Return, a click outside) or the sound from before plays again (Esc).
     pub(super) fn surf_close(&mut self, keep: bool, cx: &mut Context<Self>) {
@@ -325,7 +339,7 @@ impl DevicePanel {
         self.surf.open = None;
     }
 
-    fn open_list(&mut self, track: &str, key: &str, at: (f32, f32), window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_list(&mut self, track: &str, key: &str, at: (f32, f32), window: &mut Window, cx: &mut Context<Self>) {
         let Some((t, s)) = self.slot_of(track, key, cx) else { return };
         let sources = surf::sources_of(&s, self.app_can_library(cx));
         let src = self.surf.last.get(&(track.to_string(), key.to_string())).copied().filter(|x| sources.contains(x)).unwrap_or(sources[0]);
@@ -369,15 +383,15 @@ impl DevicePanel {
         use crate::kit::icon::{self, Icon};
         use super::devices::{arrow, tiny_said};
         let _ = ready;
-        div().flex().flex_col().flex_none().border_b_1().border_color(theme::c(theme::EDGE)).bg(theme::ca(theme::WHITE, 0.04))
+        div().flex().flex_col().flex_none().border_b_1().border_color(crate::kit::line::edge_color()).bg(theme::c(theme::FILL_2))
             .child(div().flex().flex_wrap().items_center().gap_x(theme::sp(0.5)).pr(theme::sp(0.5)).min_h(theme::sp(5.))
                 .child(div().flex().flex_1().flex_basis(px(NAME_BASIS)).min_w_0().min_h(theme::sp(5.)).items_center().gap(theme::sp(0.5))
                     .child(arrow(format!("surf-prev-{key}"), Icon::Chevron, 90.0, &format!("Previous sound for {}", s.name), !ready).when(ready, |d| d.on_click(step(-1))))
                     .child(div().id(SharedString::from(format!("surf-name-{key}")))
                         .role(gpui::Role::Button).aria_label(SharedString::from(format!("Sounds for {}: {}", s.name, name.clone().unwrap_or_else(|| "no preset".into()))))
                         .flex().flex_1().min_w_0().min_h(theme::sp(5.)).items_center().gap(theme::sp(1.)).px(theme::sp(1.)).py(px(theme::LINE_W))
-                        .text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).when(sf.is_some(), |d| d.bg(theme::ca(theme::WHITE, 0.08)))
-                        .hover(|st| st.bg(theme::ca(theme::WHITE, 0.06)))
+                        .text_size(px(theme::T_XS)).line_height(px(crate::kit::theme::TS_LABEL.lead)).when(sf.is_some(), |d| d.bg(theme::c(theme::FILL_2)))
+                        .hover(|st| st.bg(theme::c(theme::HOVER)))
                         .on_hover(crate::info::hover(if sf.is_some() { "Surfing: only you hear these sounds. Keep puts the one playing in the project as one Undo step; Back plays the sound from before.".to_string() }
                             else { format!("Sounds for {}: click to list them (Library, its presets, yours); ‹ and › step through them", s.name) }))
                         .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, w, cx| {
@@ -387,7 +401,7 @@ impl DevicePanel {
                             let _ = this2.update(cx, |p, cx| p.open_list(&t2, &k2, at, w, cx));
                         })
                         .child(div().flex_1().min_w_0().text_color(theme::c(if name.is_some() { theme::FG } else { theme::FG_3 })).child(word))
-                        .child(icon::glyph(Icon::Chevron, 16).text_color(theme::c(theme::FG_2))))
+                        .child(icon::glyph(Icon::Chevron, crate::kit::theme::ICON).text_color(theme::c(theme::FG_2))))
                     .child(arrow(format!("surf-next-{key}"), Icon::Chevron, -90.0, &format!("Next sound for {}", s.name), !ready).when(ready, |d| d.on_click(step(1)))))
                 .when(sf.is_some(), |d| d.child(div().ml_auto().flex().flex_none().min_h(theme::sp(5.)).items_center().gap(theme::sp(0.5))
                     .child(tiny_said(format!("surf-keep-{key}"), "Keep", false, !keep, "Keep: the sound playing goes into the project, for everyone, as one Undo step")
@@ -396,6 +410,12 @@ impl DevicePanel {
                         .on_click(move |_, _, cx| { let (t, k) = (t4.clone(), k4.clone()); let _ = this4.update(cx, |p, cx| p.surf_back(&t, &k, cx)); })))))
             .children(said.map(|w| div().px(theme::sp(2.)).pb(theme::sp(0.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::WARNING)).child(w)))
             .into_any_element()
+    }
+
+
+    /// Whether the card needs its whole sound line (surfing's Keep and Back, or a sound's warning).
+    pub(super) fn sound_line_open(&self, t: &Track, s: &FxSlot) -> bool {
+        self.surf.surfs.get(&t.id, &s.key).is_some() || self.surf.says.contains_key(&(t.id.clone(), s.key.clone()))
     }
 
     /// The list popup: search, sources, folders and sounds; a click plays one, Return keeps, Esc goes back.
@@ -432,7 +452,7 @@ impl DevicePanel {
                 Row::Folder(f, count) => {
                     let (this, f2) = (this.clone(), f.clone());
                     div().id(("surf-folder", n)).flex().items_center().gap(theme::sp(1.5)).px(theme::sp(1.)).py(theme::sp(0.5)).rounded(px(theme::R1)).text_size(px(theme::T_XS))
-                        .hover(|st| st.bg(theme::ca(theme::WHITE, 0.06)))
+                        .hover(|st| st.bg(theme::c(theme::HOVER)))
                         .on_click(move |_, _, cx| { let f = f2.clone(); let _ = this.update(cx, |p, cx| { if let Some(o) = p.surf.open.as_mut() { o.folder = Some(f); } p.surf.query.clear(); p.surf.search.update(cx, |x, cx| x.set_text(String::new(), cx)); cx.notify(); }); })
                         .child(div().flex_1().min_w_0().child(if f.is_empty() { "Presets".to_string() } else { folder_words(&f) }))
                         .child(div().text_color(theme::c(theme::FG_3)).child(count.to_string()))
@@ -444,15 +464,15 @@ impl DevicePanel {
                     let searching = !words.is_empty();
                     let it = item.clone();
                     div().id(("surf-item", n)).flex().items_center().gap(theme::sp(1.5)).px(theme::sp(1.)).py(theme::sp(0.5)).rounded(px(theme::R1)).text_size(px(theme::T_XS))
-                        .when(is_was, |d| d.mb(theme::sp(1.)).border_b_1().border_color(theme::c(theme::EDGE)))
-                        .when(on, |d| d.bg(theme::c(theme::ACCENT)).text_color(theme::c(theme::WHITE)))
-                        .when(!on, |d| d.hover(|st| st.bg(theme::ca(theme::WHITE, 0.06))))
+                        .when(is_was, |d| d.mb(theme::sp(1.)).border_b_1().border_color(crate::kit::line::edge_color()))
+                        .when(on, |d| d.bg(theme::c(theme::ACCENT)).text_color(theme::c(theme::ON_ACCENT)))
+                        .when(!on, |d| d.hover(|st| st.bg(theme::c(theme::HOVER))))
                         .on_click(move |_, _, cx| { let (it, t2, k2) = (it.clone(), t2.clone(), k2.clone()); let _ = this.update(cx, |p, cx| if let Some((t, s)) = p.slot_of(&t2, &k2, cx) { p.surf_play(&t, &s, it, cx) }); })
                         .child(div().flex_1().min_w_0().child(name)
-                            .when(!why.is_empty(), |d| d.child(div().text_size(px(theme::T_MICRO)).opacity(0.7).child(why.clone()))))
+                            .when(!why.is_empty(), |d| d.child(div().text_size(px(theme::T_MICRO)).opacity(theme::O_QUIET).child(why.clone()))))
                         .when(is_was && !folder_here.is_empty(), |d| d.child(div().text_color(theme::c(theme::FG_3)).child(folder_here.clone())))
                         .when(on, |d| d.child(div().flex_none().child(if surfing { "playing" } else { "kept" })))
-                        .when(searching && !folder_here.is_empty() && !is_was, |d| d.child(div().text_size(px(theme::T_MICRO)).opacity(0.7).child(folder_words(&folder_here))))
+                        .when(searching && !folder_here.is_empty() && !is_was, |d| d.child(div().text_size(px(theme::T_MICRO)).opacity(theme::O_QUIET).child(folder_words(&folder_here))))
                         .into_any_element()
                 }
             }
@@ -466,10 +486,10 @@ impl DevicePanel {
             .when(items.is_none() && failed.is_none(), |d| d.child(div().px(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(format!("Reading {}…", o.src.label().to_lowercase()))))
             .children(failed.map(|f| div().px(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::WARNING)).child(f)))
             .when(empty && items.is_some(), |d| d.child(div().px(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3))
-                .child(if !words.is_empty() { "Nothing matches." } else if o.src == Src::Mine { "No presets of yours for it yet." } else { "It lists none." })));
+                .child(if !words.is_empty() { "Nothing matches." } else if o.src == Src::Mine { "No presets of yours for it yet." } else { "It lists none." }))).scroll_bar(format!("surf-list-{}", cx.entity_id()));
         let panel = div().id("surf-panel").occlude().flex().flex_col().gap(theme::sp(1.)).p(theme::sp(1.)).w(px(PANEL_W)).rounded(px(theme::R2))
             // A hard surface: the card's knobs showed through fill-2 (Leo 2026-12-03).
-            .bg(theme::c(theme::FLOAT)).border_1().border_color(theme::c(theme::EDGE)).text_size(px(theme::T_XS))
+            .bg(theme::c(theme::FLOAT)).border_1().border_color(crate::kit::line::edge_color()).text_size(px(theme::T_XS))
             .on_mouse_down_out(move |_, _, cx| { let _ = this_a.update(cx, |p, cx| p.surf_close(true, cx)); })
             .child(self.surf.search.clone())
             .when(sources.len() > 1, |d| d.child({

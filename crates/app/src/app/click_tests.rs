@@ -10,12 +10,24 @@ impl Render for Host {
 
 /// The fixture's project in a shell: its timeline, its doc and the test window.
 pub(super) fn open(cx: &mut TestAppContext) -> (Entity<Timeline>, Entity<Doc>, &mut VisualTestContext, tempfile::TempDir) {
+    let (_, t, d, cx, dir) = open_shell(cx);
+    (t, d, cx, dir)
+}
+
+/// The same, with its shell.
+fn open_shell(cx: &mut TestAppContext) -> (Entity<Shell>, Entity<Timeline>, Entity<Doc>, &mut VisualTestContext, tempfile::TempDir) {
+    open_shell_with(cx, |_| {})
+}
+
+/// `open_shell` with `prep` run on the saved project before it opens (a project made earlier, its tempo map say).
+fn open_shell_with(cx: &mut TestAppContext, prep: impl FnOnce(&mut EditDoc)) -> (Entity<Shell>, Entity<Timeline>, Entity<Doc>, &mut VisualTestContext, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let file = crate::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
     // Each test's project gets its own id: this person's view of a project (selected time, scroll) is kept in the
     // editor's prefs by id, so one fixed id let a test see the selected time another test kept.
     let mut e = EditDoc::open(&file, "gpui").unwrap();
     e.set_project_id(editor_core::share::new_id());
+    prep(&mut e);
     e.save().unwrap();
     drop(e);
     let spec = file.to_string_lossy().into_owned();
@@ -31,7 +43,11 @@ pub(super) fn open(cx: &mut TestAppContext) -> (Entity<Timeline>, Entity<Doc>, &
     cx.run_until_parked();
     let shell = host.read_with(cx, |h, _| h.shell.clone());
     let (t, d) = shell.read_with(cx, |s, _| (s.timeline(), s.doc().unwrap()));
-    (t, d, cx, dir)
+    // The side panel comes back as the editor's prefs (shared by every test, and on a Mac the real ones) left it: each
+    // test starts with it closed, so a Chat another test left open doesn't cover the timeline's right end.
+    shell.update(cx, |s, cx| s.set_side(None, cx));
+    cx.run_until_parked();
+    (shell, t, d, cx, dir)
 }
 
 /// A press and release at window (x, y), `n` the click count (2 for a double-click's second).
@@ -52,6 +68,47 @@ fn first_head(t: &Entity<Timeline>, cx: &mut VisualTestContext) -> (String, f32,
 }
 
 #[gpui::test]
+fn a_long_track_name_stays_on_one_line_and_moves_nothing(cx: &mut TestAppContext) {
+    let (t, _doc, cx, _dir) = open(cx);
+    let (id, x, y) = first_head(&t, cx);
+    let painted = |t: &Entity<Timeline>, cx: &mut VisualTestContext| t.read_with(cx, |t, _| t.data.painted.lock().unwrap().get(&id).cloned()).expect("the header was painted");
+    let rename = |to: &str, cx: &mut VisualTestContext| {
+        let name_x = painted(&t, cx).name.0;
+        dbl(cx, x + name_x + 4.0, y + 10.0);
+        cx.simulate_keystrokes("cmd-a");
+        cx.simulate_input(to);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+    };
+    // Selected by the first rename (its automation pickers show), then compared long against short.
+    rename("Kick", cx);
+    rename("Open Hat 41233412213131 2312 with a very long name indeed", cx);
+    let after = painted(&t, cx);
+    rename("Kick", cx);
+    let before = painted(&t, cx);
+    assert_eq!(after.name.2, crate::header::NAME_DY.1, "the name is one line high");
+    assert_eq!(after.y0, before.y0, "the inserts start where they did");
+    assert_eq!(after.chips.iter().map(|c| c.2).collect::<Vec<_>>(), before.chips.iter().map(|c| c.2).collect::<Vec<_>>(), "the chips stay on their line");
+    assert!(after.name.0 + after.name.1 <= crate::header::CHAT.0, "the cut name ends before the chat button");
+}
+
+#[gpui::test]
+fn the_header_output_chooser_opens_the_output_menu_and_a_tall_track_shows_input(cx: &mut TestAppContext) {
+    let (t, _doc, cx, _dir) = open(cx);
+    let (id, x, y) = first_head(&t, cx);
+    let io = |t: &Entity<Timeline>, cx: &mut VisualTestContext| t.read_with(cx, |t, _| t.data.painted.lock().unwrap().get(&id).map(|p| p.io)).expect("the header was painted");
+    let out = io(&t, cx).out.expect("a 64 px track shows Output");
+    assert_eq!(io(&t, cx).inp, None, "Input only on a tall track");
+    click(cx, x + 40.0, y + out + 9.0, 1);
+    let opened = t.read_with(cx, |t, _| t.ctx_menu.as_ref().map(|m| m.what.clone()));
+    assert!(matches!(opened, Some(super::timeline_menu::Ctx::Io { input: false, .. })), "the Output menu opened: {opened:?}");
+    t.update(cx, |t, cx| { t.ctx_menu = None; editor_core::track_layout::set_heights(std::slice::from_ref(&id), Some(120.0), false); t.relayout(cx); });
+    cx.run_until_parked();
+    assert!(io(&t, cx).inp.is_some(), "made taller, it shows Input");
+    editor_core::track_layout::set_heights(std::slice::from_ref(&id), None, false);
+}
+
+#[gpui::test]
 fn a_double_click_on_a_track_name_renames_it_with_the_keys(cx: &mut TestAppContext) {
     let (t, doc, cx, _dir) = open(cx);
     let (id, x, y) = first_head(&t, cx);
@@ -64,6 +121,26 @@ fn a_double_click_on_a_track_name_renames_it_with_the_keys(cx: &mut TestAppConte
     cx.run_until_parked();
     let name = doc.read_with(cx, |d, _| d.song.tracks.iter().find(|x| x.id == id).map(|x| x.name.clone()));
     assert_eq!(name.as_deref(), Some("Drumz"), "the typed name lands: the timeline didn't take the field's keys");
+}
+
+#[gpui::test]
+fn a_press_outside_a_track_name_field_keeps_the_name_and_gives_the_keys_back(cx: &mut TestAppContext) {
+    // The monkey found it (shots --monkey, seed 11): a press elsewhere left the field holding the keyboard, so after
+    // a track drag Cmd+Z undid the field's typing instead of the drag.
+    let (t, doc, cx, _dir) = open(cx);
+    let (id, x, y) = first_head(&t, cx);
+    let was = doc.read_with(cx, |d, _| d.song.tracks.iter().find(|x| x.id == id).map(|x| x.name.clone())).unwrap();
+    let name_x = t.read_with(cx, |t, _| t.data.painted.lock().unwrap().get(&id).map(|p| p.name.0)).expect("the header was painted");
+    dbl(cx, x + name_x + 4.0, y + 10.0);
+    cx.simulate_keystrokes("cmd-a");
+    cx.simulate_input("Drumz");
+    click(cx, x + super::HEADER_W + 300.0, y + 30.0, 1);
+    assert!(t.read_with(cx, |t, _| t.head_naming.is_none()), "the press closes the field");
+    let name = |cx: &mut VisualTestContext| doc.read_with(cx, |d, _| d.song.tracks.iter().find(|x| x.id == id).map(|x| x.name.clone())).unwrap();
+    assert_eq!(name(cx), "Drumz", "and keeps the typed name, as the Finder does");
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    assert_eq!(name(cx), was, "Cmd+Z reaches the project: it undoes the rename, not the field's typing");
 }
 
 #[gpui::test]
@@ -82,18 +159,40 @@ fn rename_clip_opens_on_the_clips_name_bar_and_keeps_the_typed_name(cx: &mut Tes
     assert!(t.read_with(cx, |t, _| t.head_naming.is_none()), "and the field closes");
 }
 
+/// An Option-click at window (x, y).
+fn alt_click(cx: &mut VisualTestContext, x: f32, y: f32) {
+    let (position, modifiers) = (point(px(x), px(y)), Modifiers { alt: true, ..Default::default() });
+    cx.simulate_event(MouseDownEvent { button: MouseButton::Left, position, modifiers, click_count: 1, first_mouse: false });
+    cx.simulate_event(MouseUpEvent { button: MouseButton::Left, position, modifiers, click_count: 1 });
+    cx.run_until_parked();
+}
+
 #[gpui::test]
-fn a_double_click_on_a_volume_box_resets_it_to_0_db(cx: &mut TestAppContext) {
+fn a_volume_box_types_on_a_double_click_only_and_option_click_resets_it(cx: &mut TestAppContext) {
     let (t, doc, cx, _dir) = open(cx);
     let (id, x, y) = first_head(&t, cx);
     cx.update(|_, cx| crate::mixer::write_volume(&doc, &id, -6.0, cx));
     cx.run_until_parked();
     let v = crate::header::VOL;
     let (bx, by) = (x + v.0 + v.2 / 2.0, y + v.1 + v.3 / 2.0);
-    dbl(cx, bx, by);
-    let vol = doc.read_with(cx, |d, _| d.song.tracks.iter().find(|x| x.id == id).map(|x| x.volume_db));
-    assert_eq!(vol, Some(0.0), "the first click's typing field doesn't eat the second click");
+    let vol = |cx: &mut VisualTestContext| doc.read_with(cx, |d, _| d.song.tracks.iter().find(|x| x.id == id).map(|x| x.volume_db));
+    // A single click: no field, nothing changes (values are typed on double-click only, Leo 2026-12-04).
+    click(cx, bx, by, 1);
+    assert!(t.read_with(cx, |t, _| t.box_typing.is_none()), "a single click never types");
+    assert_eq!(vol(cx), Some(-6.0));
+    // The double-click's second click: the field, its value selected; what is typed lands.
+    click(cx, bx, by, 2);
+    assert!(t.read_with(cx, |t, _| t.box_typing.is_some()), "a double-click types");
+    assert_eq!(vol(cx), Some(-6.0), "a double-click doesn't reset");
+    cx.simulate_input("-3");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(vol(cx), Some(-3.0));
     assert!(t.read_with(cx, |t, _| t.box_typing.is_none()), "and the field closes");
+    // Option-click alone resets it to 0 dB.
+    alt_click(cx, bx, by);
+    assert_eq!(vol(cx), Some(0.0));
+    assert!(t.read_with(cx, |t, _| t.box_typing.is_none()));
 }
 
 #[gpui::test]
@@ -156,4 +255,817 @@ fn show_menu_opens_the_selected_clips_menu_when_it_is_scrolled_away(cx: &mut Tes
     let (what, picked) = t.read_with(cx, |t, cx| (t.ctx_menu.as_ref().map(|m| m.what.clone()), t.picked_clips(cx)));
     assert!(matches!(what, Some(super::timeline::timeline_menu::Ctx::Clip { id: ref m, .. }) if *m == id), "{what:?}");
     assert_eq!(picked, vec![id]);
+}
+
+/// A project tab sent behind another in the same window lets go of its Computer MIDI Keyboard's notes, and its
+/// keyboard leaves the keys to the tab in front (CodeRabbit on #644).
+#[gpui::test]
+fn a_tab_behind_lets_go_of_its_keyboard_notes_and_leaves_the_keys(cx: &mut TestAppContext) {
+    let (shell, t, _doc, cx, _dir) = open_shell(cx);
+    t.update(cx, |t, cx| t.toggle_qwerty(cx));
+    cx.simulate_keystrokes("a");
+    assert!(t.read_with(cx, |t, _| !t.qwerty.as_ref().unwrap().idle()), "A is down");
+    // Sent behind (tabs.rs send_behind).
+    shell.update(cx, |s, cx| { s.qwerty_let_go(cx); s.behind = true; });
+    assert!(t.read_with(cx, |t, _| t.qwerty.as_ref().unwrap().idle()), "its note let go");
+    cx.simulate_keystrokes("s");
+    assert!(t.read_with(cx, |t, _| t.qwerty.as_ref().unwrap().idle()), "a tab behind plays nothing");
+}
+
+/// Two computer-keyboard notes of one pitch on two tracks, from two keys (A, then Z for an octave down and K on another
+/// armed track): each key's note-off goes to the track its own note-on went to, whichever key lets go first (CodeRabbit
+/// on #644).
+#[gpui::test]
+fn same_pitch_notes_on_two_tracks_each_get_their_note_off(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    let (mut a, mut b) = (String::new(), String::new());
+    doc.update(cx, |d, cx| d.write("Add MIDI Tracks", cx, |e| { a = e.add_midi_track("A", None, None); b = e.add_midi_track("B", None, None); }));
+    cx.run_until_parked();
+    let arm = |id: &str, cx: &mut VisualTestContext| { let id = id.to_string(); t.update(cx, |t, cx| t.mix.update(cx, |m, _| m.armed = Some(id))); };
+    t.update(cx, |t, _| t.qwerty = Some(Default::default()));
+    arm(&a, cx);
+    cx.update(|w, _| w.activate_window()); // an inactive window lets go of held keys when it draws
+    cx.run_until_parked();
+    t.update(cx, |t, cx| t.qwerty_down("a", cx));
+    t.update(cx, |t, cx| t.qwerty_down("z", cx));
+    arm(&b, cx);
+    assert_eq!(t.update(cx, |t, cx| t.qwerty_down("k", cx)), Some(editor_core::qwerty::Press::Note([0x90, 60, 100])), "K is the same C an octave down");
+    assert_eq!(t.read_with(cx, |t, _| t.qwerty_tracks.clone()), vec![("a".to_string(), a.clone()), ("k".to_string(), b.clone())], "both notes are kept");
+    t.update(cx, |t, cx| t.qwerty_up("k", cx));
+    assert_eq!(t.read_with(cx, |t, _| t.qwerty_tracks.clone()), vec![("a".to_string(), a.clone())], "K's note-off went to B, its own track");
+    t.update(cx, |t, cx| t.qwerty_up("a", cx));
+    assert!(t.read_with(cx, |t, _| t.qwerty_tracks.is_empty()), "and A's to A");
+}
+
+/// A key GPUI names otherwise than the keyboard's table (semicolon, ";") still lets go on its own track when the
+/// keyboard is turned off after the armed track changed (CodeRabbit on #644).
+#[gpui::test]
+fn turning_the_keyboard_off_lets_go_on_each_keys_own_track(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    let (mut a, mut b) = (String::new(), String::new());
+    doc.update(cx, |d, cx| d.write("Add MIDI Tracks", cx, |e| { a = e.add_midi_track("A", None, None); b = e.add_midi_track("B", None, None); }));
+    cx.run_until_parked();
+    cx.update(|w, _| w.activate_window());
+    cx.run_until_parked();
+    t.update(cx, |t, _| t.qwerty = Some(Default::default()));
+    let id = a.clone();
+    t.update(cx, |t, cx| t.mix.update(cx, |m, _| m.armed = Some(id)));
+    assert!(matches!(t.update(cx, |t, cx| t.qwerty_down("semicolon", cx)), Some(editor_core::qwerty::Press::Note(_))));
+    let id = b.clone();
+    t.update(cx, |t, cx| t.mix.update(cx, |m, _| m.armed = Some(id)));
+    t.update(cx, |t, cx| t.toggle_qwerty(cx));
+    assert!(t.read_with(cx, |t, _| t.qwerty_tracks.is_empty()), "the note-off found A's note, not B");
+}
+
+/// A step chord still held when the window goes behind moves step input on a step, as its key-ups would have
+/// (CodeRabbit on #644).
+#[gpui::test]
+fn a_held_step_chord_let_go_by_the_window_moves_step_input_on(cx: &mut TestAppContext) {
+    let (shell, t, doc, cx, _dir) = open_shell(cx);
+    let (mut track, mut clip) = (String::new(), None);
+    doc.update(cx, |d, cx| d.write("Add MIDI Clip", cx, |e| {
+        track = e.add_midi_track("Keys", None, None);
+        clip = e.add_midi_clip(&track, 0.0, 4.0 * project::PPQ * 4.0, None, &[], None, false);
+    }));
+    let id = track.clone();
+    t.update(cx, |t, cx| t.mix.update(cx, |m, _| m.armed = Some(id)));
+    let roll = shell.read_with(cx, |s, _| s.roll_for_tests()).expect("the shell has a piano roll");
+    // The clip selected: the shell opens it in the roll.
+    let c = clip.clone().unwrap();
+    t.update(cx, |t, cx| { t.sel.replace(vec![c]); t.share_sel(cx); });
+    cx.run_until_parked();
+    t.update(cx, |t, cx| t.toggle_qwerty(cx));
+    cx.update(|w, _| w.activate_window());
+    cx.run_until_parked();
+    let before = roll.read_with(cx, |r, cx| r.step_line(cx)).expect("step input is on");
+    shell.update(cx, |s, cx| { s.qwerty_down("a", cx); s.qwerty_down("d", cx); }); // C and E held: a chord
+    // The window goes behind another app: its next draw lets go of the keys whose key-ups went elsewhere.
+    cx.deactivate_window();
+    cx.run_until_parked();
+    assert!(t.read_with(cx, |t, _| t.qwerty.as_ref().unwrap().idle()), "the chord was let go");
+    let after = roll.read_with(cx, |r, cx| r.step_line(cx)).unwrap();
+    assert!(after > before, "the line moved on a step ({before} -> {after})");
+    // Back in front: the next note goes in at the moved line, not over the chord.
+    cx.update(|w, _| w.activate_window());
+    cx.run_until_parked();
+    shell.update(cx, |s, cx| { s.qwerty_down("g", cx); s.qwerty_up("g", cx); });
+    let c = clip.clone().unwrap();
+    let at: Vec<(i64, f64)> = doc.read_with(cx, |d, _| d.song.clips.iter().find(|x| x.id == c).unwrap().notes.clone().unwrap_or_default().iter().map(|n| (n.p, n.t)).collect());
+    assert!(at.contains(&(67, after)), "G went in at {after}: {at:?}");
+}
+
+/// A track header's right-click menu deletes and duplicates the track, as the guide says (Leo 2026-12-03, "why there
+/// is no delete track").
+#[gpui::test]
+fn a_track_headers_menu_deletes_and_duplicates_the_track(cx: &mut TestAppContext) {
+    use super::timeline::timeline_menu::{CtxMenu, Ctx};
+    let (t, doc, cx, _dir) = open(cx);
+    let id = t.read_with(cx, |t, _| t.data.project.tracks[0].id.clone());
+    let names = |cx: &mut VisualTestContext| doc.read_with(cx, |d, _| d.song.tracks.iter().map(|x| x.name.clone()).collect::<Vec<_>>());
+    let before = names(cx);
+    let run = |label: &'static str, cx: &mut VisualTestContext| {
+        // A right press on a header selects its track first (open_menu).
+        doc.update(cx, |d, cx| d.select_track(Some(id.clone()), cx));
+        let items = t.update(cx, |t, cx| {
+            t.ctx_menu = Some(CtxMenu { at: gpui::point(gpui::px(10.), gpui::px(10.)), what: Ctx::Header { track: id.clone() }, drop: None });
+            t.open_menu_items(cx).unwrap()
+        });
+        let (grey, act) = crate::kit::menu::find(&items, label).unwrap_or_else(|| panic!("{label}: {:?}", crate::kit::menu::labels(&items)));
+        assert!(!grey, "{label} is greyed");
+        cx.update(|window, cx| act(window, cx));
+        cx.run_until_parked();
+    };
+    run("Duplicate Track", cx);
+    assert_eq!(names(cx).len(), before.len() + 1, "a copy");
+    run("Delete Track", cx);
+    let after = names(cx);
+    assert_eq!(after.len(), before.len(), "{after:?}");
+    assert!(!doc.read_with(cx, |d, _| d.song.tracks.iter().any(|x| x.id == id)), "the track is gone");
+}
+
+/// A selected track's header (and lane) is drawn lit: the painter is told which one (Leo 2026-12-03, "selecting track
+/// should be more visible").
+#[gpui::test]
+fn the_selected_track_is_lit_and_only_it(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    let ids: Vec<String> = t.read_with(cx, |t, _| t.data.project.tracks.iter().map(|x| x.id.clone()).collect());
+    doc.update(cx, |d, cx| d.select_track(Some(ids[1].clone()), cx));
+    cx.run_until_parked();
+    let lit: Vec<bool> = t.read_with(cx, |t, cx| { let ov = t.overlay(cx); ids.iter().map(|id| ov.heads[id].sel).collect() });
+    assert!(lit[1], "{lit:?}");
+    assert_eq!(lit.iter().filter(|x| **x).count(), 1, "{lit:?}");
+}
+
+#[gpui::test]
+fn the_chat_button_opens_the_chat_with_its_box_typing_and_a_second_press_closes_it(cx: &mut TestAppContext) {
+    let (shell, _t, _doc, cx, _dir) = open_shell(cx);
+    // Tests side by side share the editor's prefs: start with the side panel closed, whatever another test left.
+    shell.update(cx, |s, cx| s.set_side(None, cx));
+    let show = |cx: &mut VisualTestContext| { cx.dispatch_action(commands::ShowComments); cx.run_until_parked(); };
+    show(cx);
+    assert_eq!(shell.read_with(cx, |s, _| s.side_open()), Some("chat"), "the first press opens the Chat");
+    let typing = shell.update_in(cx, |s, window, cx| s.chat_box_focused(window, cx));
+    assert!(typing, "the Chat opens with its box taking the keyboard");
+    show(cx);
+    assert_eq!(shell.read_with(cx, |s, _| s.side_open()), None, "the second press closes it");
+}
+
+#[gpui::test]
+fn a_tracks_chat_button_pressed_again_closes_the_chat(cx: &mut TestAppContext) {
+    let (shell, t, doc, cx, _dir) = open_shell(cx);
+    shell.update(cx, |s, cx| s.set_side(None, cx));
+    let id = t.read_with(cx, |t, _| t.data.project.tracks[0].id.clone());
+    let press = |cx: &mut VisualTestContext| { doc.update(cx, |d, cx| d.show_chat_for(id.clone(), "Drums".into(), cx)); cx.run_until_parked(); };
+    press(cx);
+    assert_eq!(shell.read_with(cx, |s, _| s.side_open()), Some("chat"));
+    press(cx);
+    assert_eq!(shell.read_with(cx, |s, _| s.side_open()), None, "the same track's button closes it");
+}
+
+#[gpui::test]
+fn a_tracks_chat_button_over_notes_shows_the_chat(cx: &mut TestAppContext) {
+    let (shell, t, doc, cx, _dir) = open_shell(cx);
+    shell.update(cx, |s, cx| s.set_side(None, cx));
+    let id = t.read_with(cx, |t, _| t.data.project.tracks[0].id.clone());
+    let press = |cx: &mut VisualTestContext| { doc.update(cx, |d, cx| d.show_chat_for(id.clone(), "Drums".into(), cx)); cx.run_until_parked(); };
+    press(cx);
+    shell.update(cx, |s, cx| s.show_tab("notes", cx));
+    cx.run_until_parked();
+    assert!(!shell.read_with(cx, |s, cx| s.chat_showing(cx)), "Notes shows");
+    press(cx);
+    assert!(shell.read_with(cx, |s, cx| s.chat_showing(cx)), "the track's button brings the Chat back over Notes");
+}
+
+#[gpui::test]
+fn sizing_a_track_lays_the_rows_out_again_without_copying_the_clips(cx: &mut TestAppContext) {
+    let (t, _doc, cx, _dir) = open(cx);
+    let (id, _, _) = first_head(&t, cx);
+    let before = t.read_with(cx, |t, _| (t.data.project.clone(), t.data.offsets.clone(), t.data.rows.track_h_of(0)));
+    // Option+wheel with Live's keys, as a trackpad sends it: many events (120 fps rec 1 of the burst test).
+    t.update(cx, |t, cx| for _ in 0..5 { editor_core::track_layout::set_heights(std::slice::from_ref(&id), Some(120.0), false); t.relayout(cx); });
+    let (same_project, same_offsets, h) = t.read_with(cx, |t, _| (std::sync::Arc::ptr_eq(&t.data.project, &before.0), std::sync::Arc::ptr_eq(&t.data.offsets, &before.1), t.data.rows.track_h_of(0)));
+    editor_core::track_layout::set_heights(std::slice::from_ref(&id), None, false);
+    assert!(same_project && same_offsets, "the project and clip offsets are shared, not copied");
+    assert!(h > before.2, "the track is taller: {} -> {h}", before.2);
+}
+
+/// The take chooser (Leo 2026-12-04, "put takes same as out, with selector"): a track with takes shows "Take 1 of 3" on
+/// a row under Output, a click opens its menu (the takes, the one that plays ticked, then Show Takes), and picking a
+/// take makes it play throughout in one Undo step.
+#[gpui::test]
+fn the_take_chooser_opens_its_menu_and_a_pick_plays_that_take_in_one_step(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    let (id, x, y) = first_head(&t, cx);
+    let mut lanes = vec![];
+    let tid = id.clone();
+    // Each take in its own step, so each lane's number follows the one before (as recorded passes do).
+    for n in 1..=3 {
+        doc.update(cx, |d, cx| d.write("Record", cx, |e| {
+            let l = e.add_lane(&tid, &format!("Take {n}"), "", "", false);
+            e.add_clip(project::edit::NewClip { lane: Some(l.clone()), ..project::edit::NewClip::audio(&tid, 0.0, "b", 48000.0, "v") }, false);
+            lanes.push(l);
+        }));
+    }
+    cx.run_until_parked();
+    let word = |cx: &mut VisualTestContext| t.read_with(cx, |t, cx| t.head_of(&id, cx).take);
+    assert_eq!(word(cx).as_deref(), Some("1 of 3"));
+    let io = t.read_with(cx, |t, _| t.data.painted.lock().unwrap().get(&id).map(|p| p.io)).expect("the header was painted");
+    let take = io.take.expect("a 64 px track with takes shows the chooser");
+    assert_eq!(Some(take), io.out.map(|o| o + crate::header::ROW), "on its own row under Output");
+    click(cx, x + 40.0, y + take + 9.0, 1);
+    let opened = t.read_with(cx, |t, _| t.ctx_menu.as_ref().map(|m| m.what.clone()));
+    assert!(matches!(opened, Some(super::timeline_menu::Ctx::Takes { .. })), "the take menu opened: {opened:?}");
+    let rows: Vec<(String, bool)> = t.update(cx, |t, cx| t.open_menu_items(cx)).unwrap().iter().filter_map(|i| match i {
+        crate::kit::menu::MenuItem::Item { label, checked, .. } => Some((label.to_string(), *checked)),
+        _ => None,
+    }).collect();
+    assert_eq!(rows, [("Take 1".into(), true), ("Take 2".into(), false), ("Take 3".into(), false), ("Show Takes".into(), false)]);
+    let (tr, lane) = (id.clone(), lanes[1].clone());
+    t.update(cx, |t, cx| { t.ctx_menu = None; t.use_take(&tr, &lane, cx); });
+    cx.run_until_parked();
+    assert_eq!(word(cx).as_deref(), Some("2 of 3"), "picked: take 2 plays");
+    doc.update(cx, |d, cx| { d.undo(cx); });
+    cx.run_until_parked();
+    assert_eq!(word(cx).as_deref(), Some("1 of 3"), "one Undo step takes it back");
+}
+
+/// The scripts' `typing` word for the shell (`glance`): which value is being typed, or "no".
+fn typing(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> String {
+    shell.read_with(cx, |s, cx| s.typing_glance(cx))
+}
+/// The middle of the element drawn with `selector` (`debug_selector`) in the window, if it is drawn.
+fn middle(cx: &mut VisualTestContext, selector: &'static str) -> Option<(f32, f32)> {
+    let b = cx.debug_bounds(selector)?;
+    Some((f32::from(b.origin.x + b.size.width / 2.0), f32::from(b.origin.y + b.size.height / 2.0)))
+}
+
+/// Values are typed on double-click only (Leo 2026-12-04): a single click on the toolbar's tempo opens no field, the
+/// double-click's second click does, and what is typed lands. The position and the loop's fields follow the same rule.
+#[gpui::test]
+fn the_toolbar_tempo_types_on_a_double_click_only(cx: &mut TestAppContext) {
+    let (shell, _t, doc, cx, _dir) = open_shell(cx);
+    let (x, y) = middle(cx, "tb-field-1").expect("the tempo is drawn");
+    click(cx, x, y, 1);
+    assert_eq!(typing(&shell, cx), "no", "a single click never types");
+    click(cx, x, y, 2);
+    assert_eq!(typing(&shell, cx), "bpm", "a double-click types the tempo");
+    cx.simulate_input("97");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(typing(&shell, cx), "no");
+    assert_eq!(doc.read_with(cx, |d, _| d.song.bpm), 97.0, "the typed tempo lands");
+    for (sel, word) in [("tb-field-0", "position"), ("tb-field-3", "loopstart")] {
+        let Some((x, y)) = middle(cx, sel) else { continue }; // the loop's fields show only with room
+        click(cx, x, y, 1);
+        assert_eq!(typing(&shell, cx), "no", "{sel}: a single click never types");
+        click(cx, x, y, 2);
+        assert_eq!(typing(&shell, cx), word, "{sel}: a double-click types");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+    }
+}
+
+/// The info bar's Start of selected time: a single click opens no field, a double-click does.
+#[gpui::test]
+fn the_info_bars_selected_time_types_on_a_double_click_only(cx: &mut TestAppContext) {
+    let (shell, _t, doc, cx, _dir) = open_shell(cx);
+    let first = doc.read_with(cx, |d, _| d.song.tracks[0].id.clone());
+    doc.update(cx, |d, cx| d.set_range(Some(crate::ranges::TimeRange { s: 0.0, e: 4.0 * project::PPQ, tracks: vec![first] }), cx));
+    cx.run_until_parked();
+    let (x, y) = middle(cx, "info-start").expect("Start is drawn");
+    click(cx, x, y, 1);
+    assert_eq!(typing(&shell, cx), "no", "a single click never types");
+    click(cx, x, y, 2);
+    assert_eq!(typing(&shell, cx), "start", "a double-click types the start");
+}
+
+// Tempo on Main (Leo 2026-12-05, like Live): no Tempo track; the song's tempo is Main's "Song Tempo" lane and the
+// signatures a thin strip under the ruler, over the same stored map.
+
+/// A ramp up at bar 9, a step down at bar 17 and a 7/8 bar at 13, saved in the project before it opens.
+fn ramps(e: &mut EditDoc) {
+    use project::edit::TempoPut;
+    let bar = 4.0 * project::PPQ;
+    e.ed.edit_tempo(&[TempoPut { id: None, tick: Some(8.0 * bar), bpm: Some(132.0), ramp: Some(true) }, TempoPut { id: None, tick: Some(16.0 * bar), bpm: Some(100.0), ramp: None }], &[]).unwrap();
+    e.ed.edit_sigs(&[(None, 12.0, 7.0, 8)], &[]);
+}
+fn map_of(t: &Entity<Timeline>, cx: &mut VisualTestContext) -> Vec<(f64, f64, bool)> {
+    t.read_with(cx, |t, cx| t.tempo_map(cx).unwrap().points.iter().map(|p| (p.tick, p.bpm, p.ramp)).collect())
+}
+
+#[gpui::test]
+fn a_project_with_ramps_opens_with_the_same_tempo_map_and_no_tempo_row(cx: &mut TestAppContext) {
+    let (_, t, _, cx, _dir) = open_shell_with(cx, ramps);
+    let bar = 4.0 * project::PPQ;
+    assert_eq!(map_of(&t, cx), vec![(8.0 * bar, 132.0, true), (16.0 * bar, 100.0, false)]);
+    assert_eq!(t.read_with(cx, |t, cx| t.tempo_map(cx).unwrap().sigs.len()), 1);
+    // The signatures take only their thin strip: hiding it lifts the tracks by just that, so no tempo row is there.
+    let top = t.read_with(cx, |t, _| t.row_top(0));
+    t.update(cx, |t, cx| t.toggle_sigs(cx));
+    cx.run_until_parked();
+    assert_eq!(top - t.read_with(cx, |t, _| t.row_top(0)), crate::tempo_track::SIG_H, "only the signature strip comes between the ruler and the tracks");
+    t.update(cx, |t, cx| t.toggle_sigs(cx));
+    cx.run_until_parked();
+    // Song Tempo is not shown until it is picked, and it then sits on Main, not in a row of its own.
+    assert!(t.read_with(cx, |t, cx| t.tempo_area(cx)).is_none());
+    t.update(cx, |t, cx| t.toggle_tempo(cx));
+    cx.run_until_parked();
+    let (a, main) = t.read_with(cx, |t, cx| (t.tempo_area(cx).unwrap(), t.main_span().unwrap()));
+    assert_eq!(a, (t.read_with(cx, |t, _| t.view.top()) + main.0, main.1), "Song Tempo is drawn over Main's row");
+    assert_eq!(t.read_with(cx, |t, _| t.row_top(0)), top, "showing Song Tempo moves no track");
+}
+
+#[gpui::test]
+fn a_double_click_on_mains_song_tempo_lane_adds_a_tempo_change(cx: &mut TestAppContext) {
+    let (_, t, d, cx, _dir) = open_shell_with(cx, ramps);
+    t.update(cx, |t, cx| t.toggle_tempo(cx));
+    cx.run_until_parked();
+    let before = map_of(&t, cx);
+    // Halfway along bar 5 (before the ramp), in the middle of the lane's height.
+    let (wx, wy) = t.read_with(cx, |t, cx| {
+        let (ox, oy, _, _) = t.area.get();
+        let (top, h) = t.tempo_area(cx).unwrap();
+        let x = t.view.lanes_x() + ((4.5 * 4.0 - t.view.x_beats) * t.view.ppb) as f32;
+        (ox + x, oy + top + h / 2.0)
+    });
+    dbl(cx, wx, wy);
+    let after = map_of(&t, cx);
+    assert_eq!(after.len(), before.len() + 1, "one change added: {after:?}");
+    let new = after.iter().find(|p| !before.contains(p)).unwrap();
+    assert!(new.0 > 0.0 && new.0 < 8.0 * 4.0 * project::PPQ, "it lands before the ramp, on the grid: {new:?}");
+    // It's the song's map that changed, saved in the project (undo takes it back in one step).
+    assert_eq!(d.read_with(cx, |d, _| d.song.tempo.as_ref().unwrap().points.len()), after.len());
+}
+
+#[gpui::test]
+fn mains_lane_chooser_lists_song_tempo_even_before_main_has_a_node(cx: &mut TestAppContext) {
+    // A new project's Main gets its node only when its fader first moves; its chooser still offers Song Tempo.
+    let (_, t, _, cx, _dir) = open_shell(cx);
+    t.read_with(cx, |t, cx| {
+        let song = &t.doc.as_ref().unwrap().read(cx).song;
+        assert!(crate::lanes::ops::main_node(song).is_none());
+        let opts = crate::lanes::ops::options(song, crate::lanes::ops::main_key(song));
+        assert!(opts.iter().any(|(k, l)| k == crate::tempo_track::LANE && l == "Song Tempo"), "{opts:?}");
+        assert!(!opts.iter().any(|(k, _)| k == "pan"), "Main has no Pan lane");
+    });
+}
+
+#[gpui::test]
+fn a_click_on_mains_lane_chooser_opens_it_and_doesnt_just_select_main(cx: &mut TestAppContext) {
+    let (_, t, _, cx, _dir) = open_shell(cx);
+    t.update(cx, |t, cx| t.toggle_tempo(cx)); // automation shown, Main's chooser on Song Tempo
+    cx.run_until_parked();
+    let (wx, wy) = t.read_with(cx, |t, _| {
+        let (ox, oy, _, _) = t.area.get();
+        let (top, _) = t.main_span().unwrap();
+        let (x, y) = crate::lanes::Lanes::main_picker_mid(t.view.top() + top);
+        (ox + x, oy + y)
+    });
+    click(cx, wx, wy, 1);
+    let open = t.read_with(cx, |t, cx| t.lanes.read(cx).menu_on().map(str::to_string));
+    let key = t.read_with(cx, |t, cx| crate::lanes::ops::main_key(&t.doc.as_ref().unwrap().read(cx).song).to_string());
+    assert_eq!(open.as_deref(), Some(key.as_str()), "Main's chooser opened");
+}
+
+/// A right-click on the Song Tempo line over Main's row opens the tempo menu (Main's other lanes have none yet).
+#[gpui::test]
+fn a_right_click_on_song_tempo_over_main_opens_the_tempo_menu(cx: &mut TestAppContext) {
+    use super::timeline::timeline_menu::Ctx;
+    let (_, t, _, cx, _dir) = open_shell_with(cx, ramps);
+    t.update(cx, |t, cx| t.toggle_tempo(cx));
+    cx.run_until_parked();
+    let (wx, wy) = t.read_with(cx, |t, cx| {
+        let (ox, oy, _, _) = t.area.get();
+        let (top, h) = t.tempo_area(cx).unwrap();
+        (ox + t.view.lanes_x() + 40.0, oy + top + h / 2.0)
+    });
+    let position = point(px(wx), px(wy));
+    cx.simulate_event(MouseDownEvent { button: MouseButton::Right, position, modifiers: Modifiers::default(), click_count: 1, first_mouse: false });
+    cx.simulate_event(MouseUpEvent { button: MouseButton::Right, position, modifiers: Modifiers::default(), click_count: 1 });
+    cx.run_until_parked();
+    let tempo = t.read_with(cx, |t, _| t.ctx_menu.as_ref().map(|m| matches!(m.what, Ctx::Tempo { .. })));
+    assert_eq!(tempo, Some(true), "the tempo menu opened");
+    let items = t.update(cx, |t, cx| t.open_menu_items(cx).unwrap());
+    assert!(crate::kit::menu::find(&items, "Clear Tempo Changes").is_some(), "{:?}", crate::kit::menu::labels(&items));
+}
+
+/// CodeRabbit on PR 732: Song Tempo shown on a new project's Main (no node yet) stays shown after the first fader
+/// move gives Main its node.
+#[gpui::test]
+fn song_tempo_on_a_new_main_stays_when_its_fader_first_moves(cx: &mut TestAppContext) {
+    let (_, t, d, cx, _dir) = open_shell_with(cx, ramps);
+    assert!(d.read_with(cx, |d, _| crate::lanes::ops::main_node(&d.song).is_none()), "Main has no node yet");
+    t.update(cx, |t, cx| t.toggle_tempo(cx));
+    cx.run_until_parked();
+    assert!(t.read_with(cx, |t, cx| t.tempo_area(cx).is_some()), "Song Tempo shows over Main");
+    d.update(cx, |d, cx| d.write("Main Volume", cx, |e| e.set_master_volume(-3.0)));
+    cx.run_until_parked();
+    assert!(d.read_with(cx, |d, _| crate::lanes::ops::main_node(&d.song).is_some()), "the fader gave Main its node");
+    assert!(t.read_with(cx, |t, cx| t.tempo_area(cx).is_some()), "Song Tempo still shows");
+    // Undo takes Main's node away again, Redo brings it back: Song Tempo shows all along.
+    d.update(cx, |d, cx| { d.undo(cx); });
+    cx.run_until_parked();
+    assert!(d.read_with(cx, |d, _| crate::lanes::ops::main_node(&d.song).is_none()), "Undo took the node away");
+    assert!(t.read_with(cx, |t, cx| t.tempo_area(cx).is_some()), "Song Tempo shows after Undo");
+    d.update(cx, |d, cx| { d.redo(cx); });
+    cx.run_until_parked();
+    assert!(d.read_with(cx, |d, _| crate::lanes::ops::main_node(&d.song).is_some()), "Redo brought it back");
+    assert!(t.read_with(cx, |t, cx| t.tempo_area(cx).is_some()), "Song Tempo shows after Redo");
+}
+
+/// CodeRabbit on PR 732: with the lanes hidden (A), Delete leaves a picked tempo change alone: it can't be seen.
+#[gpui::test]
+fn delete_leaves_a_hidden_tempo_change_alone(cx: &mut TestAppContext) {
+    let (_, t, _, cx, _dir) = open_shell_with(cx, ramps);
+    t.update(cx, |t, cx| t.toggle_tempo(cx));
+    cx.run_until_parked();
+    let before = map_of(&t, cx);
+    let id = t.read_with(cx, |t, cx| t.tempo_map(cx).unwrap().points.last().unwrap().id.clone());
+    t.update(cx, |t, cx| { t.tempo_sel = Some(id); t.lanes.update(cx, |l, _| l.show = false); });
+    cx.run_until_parked();
+    assert!(!t.update(cx, |t, cx| t.tempo_delete_selected(cx)), "Delete doesn't take it");
+    assert_eq!(map_of(&t, cx), before, "the map is as it was");
+}
+
+/// CodeRabbit on PR 732: Main's lane chooser open when its key changes (the first fader move, its Undo) closes.
+#[gpui::test]
+fn mains_open_chooser_closes_when_main_gets_its_node(cx: &mut TestAppContext) {
+    let (_, t, d, cx, _dir) = open_shell(cx);
+    t.update(cx, |t, cx| t.toggle_tempo(cx));
+    cx.run_until_parked();
+    let (wx, wy) = t.read_with(cx, |t, _| {
+        let (ox, oy, _, _) = t.area.get();
+        let (top, _) = t.main_span().unwrap();
+        let (x, y) = crate::lanes::Lanes::main_picker_mid(t.view.top() + top);
+        (ox + x, oy + y)
+    });
+    click(cx, wx, wy, 1);
+    assert_eq!(t.read_with(cx, |t, cx| t.lanes.read(cx).menu_on().map(str::to_string)).as_deref(), Some("main"), "open under \"main\"");
+    d.update(cx, |d, cx| d.write("Main Volume", cx, |e| e.set_master_volume(-3.0)));
+    cx.run_until_parked();
+    assert!(t.read_with(cx, |t, cx| t.lanes.read(cx).menu_on().is_none()), "it closed when Main got its node");
+}
+
+/// CodeRabbit on PR 732: Song Tempo hidden (A) during a drag of a tempo change: the drag ends, nothing is written.
+#[gpui::test]
+fn hiding_song_tempo_mid_drag_drops_the_drag(cx: &mut TestAppContext) {
+    let (_, t, _, cx, _dir) = open_shell_with(cx, ramps);
+    t.update(cx, |t, cx| t.toggle_tempo(cx));
+    cx.run_until_parked();
+    let before = map_of(&t, cx);
+    let (x, y) = t.read_with(cx, |t, cx| {
+        let m = t.tempo_map(cx).unwrap();
+        let (top, h) = t.tempo_area(cx).unwrap();
+        let p = m.points.first().unwrap();
+        (t.x_of_tick(p.tick), crate::tempo_track::y_of(p.bpm, t.tempo_range(&m), top, h))
+    });
+    cx.update(|w, cx| t.update(cx, |t, cx| t.tempo_down(x, y, false, 1, w, cx)));
+    t.update(cx, |t, cx| t.tempo_move(x, y - 20.0, false, cx));
+    assert!(t.read_with(cx, |t, _| t.tempo_drag.is_some()), "dragging");
+    t.update(cx, |t, cx| t.lanes.update(cx, |l, _| l.show = false));
+    t.update(cx, |t, cx| { t.tempo_move(x, y - 40.0, false, cx); t.tempo_up(cx); });
+    cx.run_until_parked();
+    assert!(t.read_with(cx, |t, _| t.tempo_drag.is_none()), "the drag ended");
+    assert_eq!(map_of(&t, cx), before, "nothing moved");
+}
+
+/// CodeRabbit on PR 733: a timeline header's drop-down (no Control round it) closes on Tab as on Esc, and either way
+/// the keys go back to the timeline that had them.
+#[gpui::test]
+fn a_header_drop_down_closes_on_tab_and_esc_and_gives_the_keys_back(cx: &mut TestAppContext) {
+    let (t, _doc, cx, _dir) = open(cx);
+    let (id, x, y) = first_head(&t, cx);
+    let out = t.read_with(cx, |t, _| t.data.painted.lock().unwrap().get(&id).map(|p| p.io.out)).flatten().expect("Output shows");
+    for key in ["tab", "escape"] {
+        let f = t.read_with(cx, |t, _| t.focus.clone());
+        cx.update(|w, cx| w.focus(&f, cx));
+        click(cx, x + 40.0, y + out + 9.0, 1);
+        assert!(t.read_with(cx, |t, _| t.ctx_menu.is_some()), "the Output menu opened");
+        assert!(!cx.update(|w, _| f.is_focused(w)), "the open menu has the keys");
+        cx.simulate_keystrokes(key);
+        cx.run_until_parked();
+        assert!(t.read_with(cx, |t, _| t.ctx_menu.is_none()), "{key} closed it");
+        assert!(cx.update(|w, _| f.is_focused(w)), "after {key} the timeline has the keys again");
+    }
+}
+
+/// The window going behind mid-drag (its mouse-up goes to another app): the drag ends as on Esc, the tempo from before
+/// it, its Undo step closed, the pointer back (CodeRabbit on #737).
+#[gpui::test]
+fn the_window_going_behind_mid_drag_ends_the_drag(cx: &mut TestAppContext) {
+    use super::timeline::timeline_toolbar::Field;
+    use super::timeline::timeline_value_drag::Bit;
+    let (_shell, t, d, cx, _dir) = open_shell(cx);
+    let bpm = |cx: &mut VisualTestContext| t.read_with(cx, |t, cx| t.tb_text(Field::Bpm, cx));
+    let before = bpm(cx);
+    t.update(cx, |t, cx| { t.tb_press(Field::Bpm, Bit::Whole, 100.0, 100.0, cx); t.tb_drag_move(100.0, 60.0, false, cx); });
+    crate::kit::value::scrub_pointer(true);
+    cx.run_until_parked();
+    assert_ne!(bpm(cx), before, "the drag moved the tempo");
+    assert!(d.read_with(cx, |d, _| d.edit.ed.undo.holding()), "one Undo step while it is held");
+    cx.update(|w, _| w.activate_window());
+    _shell.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(cx.update(|w, _| w.is_window_active()), "the window in front");
+    cx.deactivate_window();
+    // The next frame sees the window behind.
+    _shell.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(t.read_with(cx, |t, _| t.tb.vdrag.is_none()), "the drag ended");
+    assert_eq!(bpm(cx), before, "the tempo from before the drag");
+    assert!(!d.read_with(cx, |d, _| d.edit.ed.undo.holding()), "its Undo step closed");
+    assert!(!crate::kit::value::pointer_hidden(), "the pointer back");
+}
+
+/// The tempo map as words: the opening tempo and signature, every tempo point (ramps marked) and signature change.
+fn map_words(d: &Entity<Doc>, cx: &mut VisualTestContext) -> String {
+    d.read_with(cx, |d, _| d.song.tempo.as_ref().map(|m| format!("{} {:?} {:?} {:?}", m.bpm0, m.sig0, m.points, m.sigs)).unwrap_or_default())
+}
+
+/// A signature drag with a later signature change (CodeRabbit on #737): the change in force at the playhead takes it,
+/// not the opening signature.
+#[gpui::test]
+fn a_signature_drag_changes_the_signature_in_force_at_the_playhead(cx: &mut TestAppContext) {
+    use super::timeline::timeline_toolbar::Field;
+    use super::timeline::timeline_value_drag::Bit;
+    let (_shell, t, d, cx, _dir) = open_shell(cx);
+    d.update(cx, |d, cx| { d.write("Time Signature Change", cx, |e| e.edit_sigs(&[(None, 4.0, 3.0, 4)], &[])); });
+    // The playhead in bar 7 (0-based 6): past the change at bar 5 (0-based 4).
+    let at = d.read_with(cx, |d, _| d.song.tempo.as_ref().unwrap().tick_of_bar(6.0)) / project::PPQ;
+    t.update(cx, |t, cx| { t.relocate(at); t.tb_press(Field::Sig, Bit::Num, 100.0, 100.0, cx); t.tb_drag_move(100.0, 76.0, false, cx); t.tb_drag_up_for_test(cx); });
+    let (sig0, sigs) = d.read_with(cx, |d, _| { let m = d.song.tempo.as_ref().unwrap(); (m.sig0, m.sigs.iter().map(|s| (s.bar, s.n, s.d)).collect::<Vec<_>>()) });
+    assert_eq!(sig0, (4, 4), "the opening signature stays");
+    assert_eq!(sigs.len(), 1, "no new change");
+    assert_eq!((sigs[0].0, sigs[0].2), (4.0, 4), "the change stays on its bar");
+    assert!(sigs[0].1 > 3, "the change in force took the drag: {sigs:?}");
+}
+
+/// A signature drag edits the change it pressed on for the whole drag (CodeRabbit on #737): an earlier step can move bar
+/// lines so that a later change is in force at the playhead, but that change stays as it was.
+#[gpui::test]
+fn a_signature_drag_keeps_the_change_it_started_on(cx: &mut TestAppContext) {
+    use super::timeline::timeline_toolbar::Field;
+    use super::timeline::timeline_value_drag::Bit;
+    let (_shell, t, d, cx, _dir) = open_shell(cx);
+    // 4/4, 3/4 at bar 4 (0-based), 5/4 at bar 8; the playhead at beat 22 is in the 3/4 stretch.
+    d.update(cx, |d, cx| { d.write("Time Signature Change", cx, |e| e.edit_sigs(&[(None, 4.0, 3.0, 4), (None, 8.0, 5.0, 4)], &[])); });
+    let step = editor_core::value_drag::PX_PER_STEP;
+    t.update(cx, |t, cx| {
+        t.relocate(22.0);
+        t.tb_press(Field::Sig, Bit::Num, 100.0, 100.0, cx);
+        // Down a step at a time: at 1/4 the bar lines before the playhead shrink and 5/4 is in force at beat 22.
+        for k in 1..=4 { t.tb_drag_move(100.0, 100.0 + step * k as f32 + 1.0, false, cx); }
+        t.tb_drag_up_for_test(cx);
+    });
+    let sigs = d.read_with(cx, |d, _| d.song.tempo.as_ref().unwrap().sigs.iter().map(|s| (s.bar, s.n, s.d)).collect::<Vec<_>>());
+    assert_eq!(sigs, vec![(4.0, 1, 4), (8.0, 5, 4)], "only the change at bar 4 took the drag");
+}
+
+/// Esc in a tempo drag inside a ramp (CodeRabbit on #737): the drag's step is taken back whole, the ramp exactly as it
+/// was, and Redo doesn't offer the canceled drag.
+#[gpui::test]
+fn esc_in_a_tempo_drag_inside_a_ramp_puts_the_map_back_exactly(cx: &mut TestAppContext) {
+    use super::timeline::timeline_toolbar::Field;
+    use super::timeline::timeline_value_drag::Bit;
+    let (_shell, t, d, cx, _dir) = open_shell(cx);
+    d.update(cx, |d, cx| { d.write("Add Tempo Change", cx, |e| { let _ = e.edit_tempo(&[project::edit::TempoPut { tick: Some(16.0 * project::PPQ), bpm: Some(140.0), ramp: Some(true), ..Default::default() }], &[]); }); });
+    let before = map_words(&d, cx);
+    t.update(cx, |t, cx| { t.relocate(8.0); t.tb_press(Field::Bpm, Bit::Whole, 100.0, 100.0, cx); t.tb_drag_move(100.0, 60.0, false, cx); });
+    cx.run_until_parked();
+    assert_ne!(map_words(&d, cx), before, "the drag moved the tempo");
+    t.update(cx, |t, cx| t.cancel_drags(cx));
+    cx.run_until_parked();
+    assert_eq!(map_words(&d, cx), before, "the map exactly as before");
+    assert!(!d.read_with(cx, |d, _| d.edit.ed.undo.holding()), "no step held");
+    assert!(!d.read_with(cx, |d, _| d.edit.ed.undo.can_redo()), "Redo doesn't offer the canceled drag");
+    assert_eq!(d.read_with(cx, |d, _| d.edit.ed.undo.next(false)), Some("Add Tempo Change".to_string()), "Undo's next is the step before the drag");
+}
+
+/// Rec 7 (Leo 2026-12-05, "do recs"): a held tempo drag shows and plays each step without writing it (each write read
+/// the whole song again, 14-18 ms a step on a real project): the project, its hidden copy and Undo are untouched until
+/// the let-go, which writes the last value as one "Tempo" step. Undo takes it back whole.
+#[gpui::test]
+fn a_tempo_drag_writes_once_at_the_let_go(cx: &mut TestAppContext) {
+    use super::timeline::timeline_toolbar::Field;
+    use super::timeline::timeline_value_drag::Bit;
+    let (_shell, t, d, cx, _dir) = open_shell(cx);
+    let written = |cx: &mut VisualTestContext| d.read_with(cx, |d, _| d.edit.song().tempo.as_ref().map(|m| m.bpm0).unwrap());
+    let before = written(cx);
+    let step = editor_core::value_drag::PX_PER_STEP;
+    t.update(cx, |t, cx| { t.tb_press(Field::Bpm, Bit::Whole, 100.0, 100.0, cx); for k in 1..=5 { t.tb_drag_move(100.0, 100.0 - step * k as f32 - 1.0, false, cx); } });
+    cx.run_until_parked();
+    let shown = t.read_with(cx, |t, cx| t.tb_text(Field::Bpm, cx));
+    assert_ne!(shown, format!("{before:.2} BPM"), "the drag shows its tempo");
+    assert_eq!(written(cx), before, "nothing written mid-drag");
+    assert!(!d.read_with(cx, |d, _| d.edit.dirty), "nothing to save mid-drag");
+    t.update(cx, |t, cx| t.tb_drag_up_for_test(cx));
+    cx.run_until_parked();
+    assert_eq!(format!("{:.2} BPM", written(cx)), shown, "the let-go writes what the drag showed");
+    assert_eq!(t.read_with(cx, |t, cx| t.tb_text(Field::Bpm, cx)), shown);
+    assert_eq!(d.read_with(cx, |d, _| d.edit.ed.undo.next(false)), Some("Tempo".to_string()), "one Tempo step");
+    d.update(cx, |d, cx| { d.undo(cx); });
+    assert_eq!(written(cx), before, "Undo takes the whole drag back");
+}
+
+/// Rec 7's fallback: with a Time track a tempo change moves its clips, so each step of the drag is written as before
+/// (still one Undo step).
+#[gpui::test]
+fn a_tempo_drag_with_a_time_track_writes_each_step(cx: &mut TestAppContext) {
+    use super::timeline::timeline_toolbar::Field;
+    use super::timeline::timeline_value_drag::Bit;
+    let (_shell, t, d, cx, _dir) = open_shell(cx);
+    let id = d.read_with(cx, |d, _| d.song.tracks[0].id.clone());
+    d.update(cx, |d, cx| { d.write("Timebase", cx, |e| e.set_timebase(std::slice::from_ref(&id), "time")); });
+    let written = |cx: &mut VisualTestContext| d.read_with(cx, |d, _| d.edit.song().tempo.as_ref().map(|m| m.bpm0).unwrap());
+    let before = written(cx);
+    t.update(cx, |t, cx| { t.tb_press(Field::Bpm, Bit::Whole, 100.0, 100.0, cx); t.tb_drag_move(100.0, 60.0, false, cx); });
+    cx.run_until_parked();
+    assert_ne!(written(cx), before, "written mid-drag: the Time track's clips keep their time");
+    t.update(cx, |t, cx| t.tb_drag_up_for_test(cx));
+    d.update(cx, |d, cx| { d.undo(cx); });
+    assert_eq!(written(cx), before, "one Undo step");
+}
+
+/// Rec 9 (Leo 2026-12-05, "do recs"): a held drag's steps don't each write the hidden copy (20 ms behind the window
+/// a step on a real project): the copy is written once, at the let-go.
+#[gpui::test]
+fn a_held_drag_writes_the_hidden_copy_once_at_the_let_go(cx: &mut TestAppContext) {
+    use super::timeline::timeline_toolbar::Field;
+    use super::timeline::timeline_value_drag::Bit;
+    let (_shell, t, d, cx, _dir) = open_shell(cx);
+    let copy = d.read_with(cx, |d, _| editor_core::edit::unsaved_path(&d.edit.path));
+    let _ = std::fs::remove_file(&copy);
+    let step = editor_core::value_drag::PX_PER_STEP;
+    t.update(cx, |t, cx| t.tb_press(Field::Sig, Bit::Num, 100.0, 100.0, cx));
+    for k in 1..=3 {
+        t.update(cx, |t, cx| t.tb_drag_move(100.0, 100.0 - step * k as f32 - 1.0, false, cx));
+        cx.run_until_parked();
+        assert!(d.read_with(cx, |d, _| d.edit.dirty), "step {k}: its edit waits for the let-go");
+        assert!(!copy.exists(), "step {k}: no copy written");
+    }
+    t.update(cx, |t, cx| t.tb_drag_up_for_test(cx));
+    cx.run_until_parked();
+    assert!(!d.read_with(cx, |d, _| d.edit.dirty), "the let-go wrote it");
+    let look = copy.with_file_name("Copy.togeda");
+    std::fs::copy(&copy, &look).unwrap();
+    let back = EditDoc::open(&look, "gpui").unwrap().song().tempo.as_ref().unwrap().sig0;
+    assert_eq!(back, d.read_with(cx, |d, _| d.song.tempo.as_ref().unwrap().sig0), "the copy has the last step");
+}
+
+/// Leo 2026-12-05, "make right clicks menu ours too": a track header's right-click menu takes the keys: Down lights a
+/// row, Esc closes it and the timeline has the keys again.
+#[gpui::test]
+fn a_headers_right_click_menu_takes_the_keys(cx: &mut TestAppContext) {
+    let (_, t, d, cx, _dir) = open_shell(cx);
+    let (_, x, y) = first_head(&t, cx);
+    let position = point(px(x + 40.0), px(y + 6.0));
+    cx.simulate_event(MouseDownEvent { button: MouseButton::Right, position, modifiers: Modifiers::default(), click_count: 1, first_mouse: false });
+    cx.simulate_event(MouseUpEvent { button: MouseButton::Right, position, modifiers: Modifiers::default(), click_count: 1 });
+    cx.run_until_parked();
+    assert!(t.read_with(cx, |t, _| t.ctx_menu.is_some()), "the track menu opened");
+    let f = t.read_with(cx, |t, _| t.focus.clone());
+    assert!(!cx.update(|w, _| f.is_focused(w)), "the menu has the keys");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(t.read_with(cx, |t, _| t.ctx_menu.is_none()), "Esc closed it");
+    assert!(cx.update(|w, _| f.is_focused(w)), "the timeline has the keys again");
+    // Down and Return run a row (Up and Down pick tracks in the timeline: not while the menu is open).
+    let open = |cx: &mut VisualTestContext| {
+        cx.simulate_event(MouseDownEvent { button: MouseButton::Right, position, modifiers: Modifiers::default(), click_count: 1, first_mouse: false });
+        cx.simulate_event(MouseUpEvent { button: MouseButton::Right, position, modifiers: Modifiers::default(), click_count: 1 });
+        cx.run_until_parked();
+    };
+    open(cx);
+    cx.simulate_keystrokes("down down enter");
+    cx.run_until_parked();
+    assert_eq!(d.read_with(cx, |d, _| d.last_step.clone()).as_deref(), Some("Make Inactive"), "the second row ran");
+    // A typed letter goes to its row (S is a tool in the timeline: not while the menu is open).
+    open(cx);
+    cx.simulate_keystrokes("s enter");
+    cx.run_until_parked();
+    assert!(t.read_with(cx, |t, _| !t.sel.ids().is_empty()), "Select Clips on Track ran");
+}
+
+/// Inputs audit 10a, 17a (Leo 2026-12-05): the tempo box opens over the whole number, and a tempo it can't read keeps
+/// it open, its words selected and its edge red, the reason in the info bar; a good one then lands and closes it.
+#[gpui::test]
+fn the_tempo_box_covers_the_number_and_a_bad_tempo_keeps_it_open(cx: &mut TestAppContext) {
+    use super::timeline::timeline_toolbar::Field;
+    let (_shell, t, _d, cx, _dir) = open_shell(cx);
+    let bpm = |cx: &mut VisualTestContext| t.read_with(cx, |t, cx| t.tb_text(Field::Bpm, cx));
+    let before = bpm(cx);
+    t.update_in(cx, |t, window, cx| t.tb_open(Field::Bpm, window, cx));
+    cx.run_until_parked();
+    let shown_w = cx.update(|window, _| crate::kit::toggle::text_w(window, before.trim_end_matches(" BPM"), crate::kit::theme::T_XS));
+    assert!(t.read_with(cx, |t, _| t.tb.edit_w) >= shown_w - 0.5, "the box is at least the number's width (was 18 pt)");
+    cx.simulate_input("abc");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let field = t.read_with(cx, |t, _| t.tb.edit.as_ref().map(|(_, f)| f.clone())).expect("a bad tempo keeps the box open");
+    assert!(field.read_with(cx, |f, _| f.error.is_some()), "its edge says it was refused");
+    assert_eq!(cx.update(|_, cx| cx.global::<crate::info::Info>().text().to_string()), "Type a tempo in BPM.", "the reason in the info bar");
+    assert_eq!(bpm(cx), before, "nothing written");
+    cx.simulate_input("100");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(t.read_with(cx, |t, _| t.tb.edit.is_none()), "a good tempo closes it");
+    assert!(bpm(cx).starts_with("100.00"), "and lands: {}", bpm(cx));
+    assert_eq!(cx.update(|_, cx| cx.global::<crate::info::Info>().text().to_string()), "", "the reason goes with it");
+}
+
+/// Inputs audit 11a, 13a (Leo 2026-12-05): a single click on a header volume box picks it (the ring, ↑/↓ step it, Esc
+/// gives the arrows back); a double-click types in the box's own rect, its words centered.
+#[gpui::test]
+fn a_click_picks_a_volume_box_and_the_arrows_step_it(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    let (id, x, y) = first_head(&t, cx);
+    cx.update(|_, cx| crate::mixer::write_volume(&doc, &id, -6.0, cx));
+    cx.run_until_parked();
+    let v = crate::header::VOL;
+    let (bx, by) = (x + v.0 + v.2 / 2.0, y + v.1 + v.3 / 2.0);
+    let vol = |cx: &mut VisualTestContext| doc.read_with(cx, |d, _| d.song.tracks.iter().find(|x| x.id == id).map(|x| x.volume_db));
+    click(cx, bx, by, 1);
+    assert_eq!(t.read_with(cx, |t, _| t.box_picked.clone()), Some((id.clone(), false)), "a single click picks it");
+    cx.simulate_keystrokes("up");
+    assert_eq!(vol(cx), Some(-5.9), "↑ steps the value, not the track selection");
+    cx.simulate_keystrokes("shift-down");
+    assert_eq!(vol(cx), Some(-6.9));
+    cx.simulate_keystrokes("escape");
+    assert!(t.read_with(cx, |t, _| t.box_picked.is_none()), "Esc gives the arrows back");
+    click(cx, bx, by, 1);
+    click(cx, bx, by, 2);
+    let f = t.read_with(cx, |t, _| t.box_typing.as_ref().map(|b| b.field.clone())).expect("a double-click types");
+    let (inline, center) = f.read_with(cx, |f, _| (f.inline.map(|i| i.h), f.center));
+    assert_eq!(inline, Some(v.3), "the box's own height");
+    assert!(center, "its words centered as the box shows them");
+}
+
+/// Inputs audit 15a (Leo 2026-12-05): a double-click on a clip's name bar renames it there, as Live and Pro Tools.
+#[gpui::test]
+fn a_double_click_on_a_clip_name_bar_renames_it(cx: &mut TestAppContext) {
+    let (t, _doc, cx, _dir) = open(cx);
+    t.update(cx, |t, cx| { t.view.x_beats = 0.0; cx.notify(); });
+    cx.run_until_parked();
+    let (cid, cx0, cy0) = t.read_with(cx, |t, _| {
+        let (ox, oy, _, _) = t.area.get();
+        let (row, c) = t.data.project.tracks.iter().enumerate().find_map(|(i, tr)| tr.clips.first().map(|c| (i, c.clone()))).unwrap();
+        let x = ox + t.view.lanes_x() + ((c.start_beats - t.view.x_beats) * t.view.ppb) as f32 + 12.0;
+        (c.id.clone(), x, oy + t.row_top(row) + editor_core::edit::NAME_H / 2.0)
+    });
+    dbl(cx, cx0, cy0);
+    assert!(t.read_with(cx, |t, _| t.head_naming.as_ref().is_some_and(|n| n.clip.as_ref().is_some_and(|c| c.0 == cid))), "the name bar's field opened");
+    cx.simulate_keystrokes("cmd-a");
+    cx.simulate_input("Hook");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let name = t.read_with(cx, |t, _| t.data.project.tracks.iter().flat_map(|t| t.clips.iter()).find(|c| c.id == cid).map(|c| c.name.clone()));
+    assert_eq!(name.as_deref(), Some("Hook"));
+}
+
+/// Inputs audit 18a (Leo 2026-12-05): in the Export sheet Tab walks on from File name to the sheet's other controls
+/// (it stayed on File name: segments, ticks and buttons had no keyboard stop with Keyboard Navigation off).
+#[gpui::test]
+fn tab_walks_the_export_sheet(cx: &mut TestAppContext) {
+    let (shell, t, _d, cx, _dir) = open_shell(cx);
+    let h = t.read_with(cx, |t, _| t.focus.clone());
+    cx.update(|window, cx| window.focus(&h, cx));
+    cx.dispatch_action(crate::commands::Export);
+    cx.run_until_parked();
+    assert!(shell.read_with(cx, |s, _| s.sheet.is_some()), "the Export sheet is open");
+    let mut seen = vec![];
+    for _ in 0..4 {
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+        seen.push(cx.update(|window, cx| window.focused(cx)).expect("something has the keyboard"));
+    }
+    seen.dedup();
+    assert!(seen.len() >= 3, "Tab goes past File name to the sheet's other controls ({} stops)", seen.len());
+}
+
+/// Inputs audit 19a (Leo 2026-12-05): Tab keeps a number that was typed, as Return does, then moves on (Clip View's
+/// Start kept a raw, unsaved "7").
+#[gpui::test]
+fn tab_commits_a_typed_number_field(cx: &mut TestAppContext) {
+    use crate::kit::field::{FieldEvent, TextField};
+    struct Two { a: Entity<TextField>, b: Entity<TextField>, got: Vec<String> }
+    impl Render for Two {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement { div().child(self.a.clone()).child(self.b.clone()) }
+    }
+    cx.update(|cx| { kit::init(cx); crate::info::Info::init(cx); });
+    let (view, cx) = cx.add_window_view(|_, cx| {
+        let a = cx.new(|cx| { let mut f = TextField::number(cx); f.set_text("5.1.1", cx); f });
+        let b = cx.new(|cx| { let mut f = TextField::number(cx); f.set_text("1.0.0", cx); f });
+        cx.subscribe(&a, |this: &mut Two, _, ev: &FieldEvent, _| if let FieldEvent::Submit(s) = ev { this.got.push(s.clone()); }).detach();
+        Two { a, b, got: vec![] }
+    });
+    let (a, b) = view.read_with(cx, |v, _| (v.a.clone(), v.b.clone()));
+    let ha = a.read_with(cx, |f, cx| gpui::Focusable::focus_handle(f, cx));
+    cx.update(|window, cx| window.focus(&ha, cx));
+    a.update(cx, |f, cx| f.select_whole(cx));
+    cx.simulate_input("7");
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    assert_eq!(view.read_with(cx, |v, _| v.got.clone()), vec!["7".to_string()], "Tab kept the typed 7");
+    let hb = b.read_with(cx, |f, cx| gpui::Focusable::focus_handle(f, cx));
+    assert!(cx.update(|window, _| hb.is_focused(window)), "and moved on to the next field");
 }

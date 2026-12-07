@@ -9,11 +9,17 @@ impl Shell {
 
     /// Locks (`want`) or unlocks the project: the app is asked, and the status line says how it stands now.
     pub(super) fn lock_to_this_mac(&mut self, want: bool, cx: &mut Context<Self>) {
-        let project = match mac_lock::plan(self.project_id(cx).as_deref()) {
+        let id = self.project_id(cx);
+        self.lock_id(id.as_deref(), want, cx);
+    }
+
+    /// Lock to This Mac / Unlock from This Mac for the project with this id (the open one, or one of the list).
+    pub(super) fn lock_id(&mut self, id: Option<&str>, want: bool, cx: &mut Context<Self>) {
+        let project = match mac_lock::plan(id) {
             Ok(x) => x,
             Err(e) => return self.say(cx, e),
         };
-        let Some(live) = self.timeline.read(cx).live() else { return self.say(cx, "Lock to This Mac is kept by the Togeda app, which isn't connected.") };
+        let Some(live) = self.timeline.read(cx).live() else { return self.say(cx, crate::panels::audio::needs_engine("Lock to This Mac")) };
         let shared = self.timeline.read(cx).shared.clone();
         cx.spawn(async move |_, _| {
             let l = live.clone();

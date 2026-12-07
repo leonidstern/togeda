@@ -30,7 +30,7 @@ impl Timeline {
         if self.midi_rec.is_none() && self.rec_busy { return; }
         if self.midi_record(cx) { return; }
         let Some(doc) = self.doc.clone() else { return };
-        let Some(live) = self.live() else { return self.say("Recording needs the Togeda app") };
+        let Some(live) = self.live() else { return self.say(crate::panels::audio::needs_engine("Recording")) };
         let (song, selected) = { let d = doc.read(cx); (d.song.clone(), d.selected_track.clone()) };
         let armed = self.mix.read(cx).armed.clone();
         let Some(track) = record::target(&song, armed.as_deref(), selected.as_deref()) else {
@@ -43,7 +43,7 @@ impl Timeline {
         };
         self.mix.update(cx, |m, cx| m.set_armed(Some(track.clone()), cx));
         self.rec_busy = true;
-        { let mut a = live.audio.lock().unwrap(); a.recording = true; a.rec_full = false; }
+        { let mut a = live.audio.lock().unwrap(); a.recording = true; a.rec_full = false; a.rec_peaks.clear(); }
         // Little room left on the disk (recs 17): said, and the take still starts.
         let low = record::free_bytes(&doc.read(cx).folder())
             .and_then(|free| record::space_warning(free, live.rate as f64, if source == Source::Mic { 1 } else { 2 }));
@@ -123,8 +123,8 @@ impl Timeline {
 
     /// Panic (recs 28): every instrument lets go of every note and every plug-in's tail is cut; playback goes on.
     pub(in crate::app) fn panic(&mut self, _cx: &mut Context<Self>) {
-        let Some(live) = self.live() else { return self.say("Panic needs the Togeda app") };
-        self.say(if live.panic() { "All notes off" } else { "The Togeda app isn't connected" });
+        let Some(live) = self.live() else { return self.say(crate::panels::audio::needs_engine("Panic")) };
+        self.say(if live.panic() { "All notes off" } else { crate::panels::audio::ENGINE_DOWN });
     }
 
     /// The app ended the take because the disk filled up (recs 17): stop and keep what was recorded, as Stop would.
@@ -143,6 +143,29 @@ impl Timeline {
         Some((self.data.project.tracks.iter().position(|t| t.id == r.track)?, from))
     }
 
+    /// The take's waveform as it comes in (motion rec 26): the peaks of this pass (a loop's passes each start at the
+    /// loop), from where it started to the last peak in, laid on beats by the tempo at its two ends.
+    pub(super) fn rec_wave_ov(&self) -> Option<(f64, f64, Vec<u8>)> {
+        let (_, from) = self.recording_ov()?;
+        let live = self.live()?;
+        let peaks = live.audio.lock().unwrap().rec_peaks.clone();
+        if peaks.is_empty() { return None; }
+        let per = live.rate as f64 / editor_core::audio::REC_PEAKS_PER_SECOND;
+        let f0 = live.frame_of_beat(from) as f64;
+        let n = (((live.frame_of_beat(self.view.playhead) as f64 - f0) / per).floor().max(0.0) as usize).min(peaks.len());
+        if n == 0 { return None; }
+        let end = live.beat_of_frame(f0 + n as f64 * per);
+        Some((from, end, peaks[peaks.len() - n..].to_vec()))
+    }
+
+    /// Record is on but not taking yet (motion rec 8): a Countoff is running, or the playhead is before the punch-in.
+    pub(in crate::app) fn rec_waiting(&self) -> bool {
+        if !self.want_playing { return false; }
+        if self.count_left().is_some() { return true; }
+        let Some((a, _)) = self.rec.as_ref().and_then(|r| r.punch) else { return false };
+        self.live().is_some_and(|l| l.heard_frame() < a)
+    }
+
     // ---------- Click, Countoff, Punch In/Out and Low Latency Monitoring (Leo 2026-12-02, recs 1-4) ----------
 
     /// The settings changed (a key, the menu bar, the Audio menu): kept for this Mac, and the click goes to the app now.
@@ -151,6 +174,11 @@ impl Timeline {
         if let Some(l) = self.live() { let _ = l.set_click(&self.click); }
         self.sync_menus(cx);
         cx.notify();
+    }
+    /// Cue Out or Preview to Cue changed in the Audio menu: the snapshot goes again (surfed tracks to Cue only or back).
+    pub(in crate::app) fn cue_changed(&mut self, cx: &mut Context<Self>) {
+        let mix = self.mix.clone();
+        self.on_mix(mix, &crate::mixer::MixEvent::Solo, cx);
     }
     fn change_click(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut record::ClickPrefs) -> String) {
         let mut c = record::ClickPrefs::load();

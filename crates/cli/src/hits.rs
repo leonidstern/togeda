@@ -1,6 +1,6 @@
 //! `split --hits` (Separate Clip at Transients): the hits in tracks' audio as the window finds them, through
 //! togeda-render's `onsets` (daw::media::findHits), each with its attack's level, then the cuts they make. The same
-//! steps as togeda.ts `hitsIn` and web/src/arrange/quantize.ts `cuts` / cutting.ts `editHits`, so both CLIs cut in
+//! steps as togeda.ts `hitsIn` and crates/project/src/edit/quantize.rs `cuts` / cutting.ts `editHits`, so both CLIs cut in
 //! the same places.
 use crate::project::Open;
 use anyhow::{anyhow, bail, Context, Result};

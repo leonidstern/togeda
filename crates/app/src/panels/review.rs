@@ -9,10 +9,11 @@
 use crate::kit::{sheet, theme, Checkbox, FieldEvent, Push, Select, TextField, Tone};
 use crate::panels::audio::LiveOf;
 use crate::panels::Doc;
+use super::share::{copy_marked, danger, grey, project_of, run_linked};
 use editor_core::review::{self, Link, SendOpts};
 use editor_core::share::{self, PutError, Site, Standing};
 use editor_core::versions as logic;
-use gpui::{App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, FontWeight, SharedString, Subscription, Window, div, prelude::*, px};
+use gpui::{App, Context, Entity, EventEmitter, FocusHandle, FontWeight, SharedString, Subscription, Window, div, prelude::*, px};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -61,8 +62,6 @@ impl EventEmitter<ReviewEvent> for ReviewSheet {}
 
 const DAYS: [(&str, &str); 4] = [("7", "7 days"), ("14", "14 days"), ("30", "30 days"), ("90", "90 days")];
 
-fn grey(s: impl Into<SharedString>) -> gpui::Div { div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(s.into()) }
-fn danger(s: impl Into<SharedString>) -> gpui::Div { div().text_size(px(theme::T_SM)).text_color(theme::c(theme::DANGER)).child(s.into()) }
 
 impl ReviewSheet {
     pub fn new(doc: Entity<Doc>, live: LiveOf, cx: &mut Context<Self>) -> Self {
@@ -115,20 +114,13 @@ impl ReviewSheet {
     }
 
     fn run<T: Send + 'static, F: std::future::Future<Output = T> + Send + 'static>(&mut self, cx: &mut Context<Self>, work: impl FnOnce(applink::Client, Site) -> F, then: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static) {
-        let Some(live) = (self.live)(cx) else {
-            self.stage = Stage::Problem("Sending for review needs the Togeda app, which isn't connected.".into());
-            return cx.notify();
-        };
-        let job = live.handle.spawn(work(live.client.clone(), self.site.clone()));
-        cx.spawn(async move |this, cx| {
-            if let Ok(v) = job.await { let _ = this.update(cx, |s, cx| { then(s, v, cx); cx.notify(); }); }
-        }).detach();
+        if !run_linked(&self.live, &self.site, cx, work, then) {
+            self.stage = Stage::Problem(super::audio::needs_engine("Sending for review"));
+            cx.notify();
+        }
     }
 
-    fn project(&self, cx: &App) -> String {
-        let d = self.doc.read(cx);
-        d.edit.project_id().map(String::from).or_else(|| (self.live)(cx).map(|l| l.project.clone())).unwrap_or_default()
-    }
+    fn project(&self, cx: &App) -> String { project_of(&self.doc, &self.live, cx) }
 
     /// Where the project stands: signed out, only here, or online.
     fn load(&mut self, cx: &mut Context<Self>) {
@@ -186,7 +178,7 @@ impl ReviewSheet {
         if !matches!(self.stage, Stage::Form { .. }) { return; }
         let typed = self.to.read(cx).text().to_string();
         let people = match review::people(&typed, self.link) { Ok(p) => p, Err(e) => return self.fail(e) };
-        let Some(live) = (self.live)(cx) else { return self.fail("Sending for review needs the Togeda app, which isn't connected.".into()) };
+        let Some(live) = (self.live)(cx) else { return self.fail(super::audio::needs_engine("Sending for review")) };
         let (song, project_name) = { let d = self.doc.read(cx); (d.song.clone(), d.name().to_string()) };
         if song.clips.is_empty() { return self.fail("There's nothing to play yet. Add audio first.".into()); }
         let name = self.name.read(cx).text().to_string();
@@ -261,15 +253,7 @@ impl ReviewSheet {
         cx.notify();
     }
 
-    fn copy(&mut self, i: usize, text: String, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
-        self.copied = Some(i);
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(1500)).await;
-            let _ = this.update(cx, |s, cx| { s.copied = None; cx.notify(); });
-        }).detach();
-    }
+    fn copy(&mut self, i: usize, text: String, cx: &mut Context<Self>) { copy_marked(self, cx, text, |s| &mut s.copied, i); }
 
     fn form(&self, error: &Option<String>, cx: &mut Context<Self>) -> gpui::Div {
         let view = cx.entity().downgrade();
@@ -281,7 +265,7 @@ impl ReviewSheet {
         let days = DAYS.iter().fold(days, |s, (v, l)| s.option(*v, *l));
         let cover = match &self.cover {
             Some((name, _)) => div().flex().items_center().gap(theme::sp(2.))
-                .child(div().min_w_0().text_size(px(theme::T_SM)).child(name.clone()))
+                .child(div().min_w_0().text_size(px(theme::T_XS)).child(name.clone()))
                 .child(Push::new("cover-remove", "Remove").small().on_click(cx.listener(|this, _, _, cx| { this.cover = None; cx.notify(); }))),
             None => div().flex().child(Push::new("cover-pick", "Choose Picture…").small().on_click(cx.listener(|this, _, _, cx| this.pick_cover(cx)))),
         };
@@ -304,7 +288,7 @@ impl ReviewSheet {
 
     fn sent(&self, m: &Made, cx: &mut Context<Self>) -> gpui::Div {
         let mut body = div().flex().flex_col().gap(theme::sp(2.5))
-            .child(div().font_weight(FontWeight::MEDIUM).child(format!("Review v{} is ready.", m.n)))
+            .child(div().font_weight(FontWeight::NORMAL).child(format!("Review v{} is ready.", m.n)))
             .child(grey("Togeda doesn't email reviewers yet. Copy each link and send it yourself."))
             .when_some(m.note.clone(), |d, n| d.child(grey(n)));
         for (i, l) in m.links.iter().enumerate() {
@@ -312,9 +296,9 @@ impl ReviewSheet {
             let who = if l.email.is_empty() { l.name.clone() } else { format!("{} · {}", l.name, l.email) };
             let label = if self.copied == Some(i) { "Copied" } else { "Copy Link" };
             body = body.child(div().flex().flex_col().gap(theme::sp(1.))
-                .child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(who))
+                .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(who))
                 .child(div().flex().items_center().gap(theme::sp(2.))
-                    .child(div().flex_1().min_w_0().text_size(px(theme::T_SM)).child(l.url.clone()))
+                    .child(div().flex_1().min_w_0().text_size(px(theme::T_XS)).child(l.url.clone()))
                     .child(Push::new(SharedString::from(format!("copy-{i}")), label).small().tone(Tone::Main)
                         .on_click(cx.listener(move |this, _, _, cx| this.copy(i, url.clone(), cx))))));
         }
@@ -352,6 +336,6 @@ impl Render for ReviewSheet {
         self.stage = stage;
         div().size_full().track_focus(&self.focus)
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| if ev.keystroke.key == "escape" { this.close(cx) }))
-            .child(sheet::sheet("Send for Review", 520.0, body))
+            .child(sheet::sheet("Send for Review", theme::P_SHEET, body))
     }
 }

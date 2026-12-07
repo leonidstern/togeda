@@ -1,0 +1,9 @@
+# Zoom to selection (Z) and back (X) are a stack: X gives the zoom from before.
+# covers: EDT-LOOP-7
+open: Demo Song
+keep:zoom
+click:@clip:Guitar
+key:z
+changed:zoom
+key:x
+same:zoom

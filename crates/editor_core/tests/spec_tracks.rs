@@ -2,7 +2,7 @@
 use project::edit::trackcopy::{CopyOpts, DUPLICATE};
 use loro::ToJson;
 use project::edit::{Editor, Env, NewClip, TrackFields};
-use editor_core::header::{self, Head, Tag};
+use editor_core::header::{Head, Tag};
 use editor_core::track_layout as tl;
 
 const BAR: f64 = 4.0 * 960.0;

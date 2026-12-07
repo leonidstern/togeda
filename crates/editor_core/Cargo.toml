@@ -10,6 +10,8 @@ name = "editor_core"
 path = "src/lib.rs"
 
 [dev-dependencies]
+# Projects with odd values (tests/load_fuzz.rs), shrunk to the fewest writes that fail.
+proptest = { version = "1", default-features = false, features = ["std"] }
 tempfile = "3"
 axum = "0.8" # the fake api and media edge of share.rs's tests (as crates/sync's tests)
 tokio = { version = "1", features = ["net"] }

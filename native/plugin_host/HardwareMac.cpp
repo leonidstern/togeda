@@ -14,6 +14,7 @@
 
 #include "DevicePick.h"
 #include "Hardware.h"
+#include "daw/rt.h"
 
 namespace bridge {
 
@@ -175,14 +176,15 @@ public:
     double hostRate() const override { return hostRate_; }
 
 private:
+    // Core Audio's I/O callback (the SDK's AudioDeviceIOProc is marked nonblocking): the real-time checks see it too.
     static OSStatus io(AudioObjectID, const AudioTimeStamp*, const AudioBufferList* in, const AudioTimeStamp*,
-                       AudioBufferList* out, const AudioTimeStamp* outTime, void* self) {
+                       AudioBufferList* out, const AudioTimeStamp* outTime, void* self) DAW_NONBLOCKING {
         static_cast<CoreAudioDuplex*>(self)->run(in, out, outTime);
         return noErr;
     }
 
     // Device buffers are interleaved per stream; the hub wants planar channels.
-    void run(const AudioBufferList* in, AudioBufferList* out, const AudioTimeStamp* outTime) {
+    void run(const AudioBufferList* in, AudioBufferList* out, const AudioTimeStamp* outTime) DAW_NONBLOCKING {
         if (!out || out->mNumberBuffers == 0 || out->mBuffers[0].mNumberChannels == 0) return;
         const int frames = int(out->mBuffers[0].mDataByteSize / (sizeof(float) * out->mBuffers[0].mNumberChannels));
         if (frames <= 0 || frames > 8192) return;
@@ -196,8 +198,10 @@ private:
                     for (int i = 0; i < frames; ++i) ins_[c][size_t(i)] = src ? src[size_t(i) * nc + k] : 0.0f;
             }
         for (; c < ins_.size(); ++c) std::fill(ins_[c].begin(), ins_[c].begin() + frames, 0.0f);
+        DAW_RT_UNSEEN_BEGIN  // HardwareHub::cycle through a std::function, and the host clock; RealtimeSanitizer checks both
         cycle_(inPtr_.data(), int(inPtr_.size()), outPtr_.data(), int(outPtr_.size()), frames,
                outTime && (outTime->mFlags & kAudioTimeStampHostTimeValid) ? outTime->mHostTime : mach_absolute_time());
+        DAW_RT_UNSEEN_END
         c = 0;
         for (UInt32 b = 0; b < out->mNumberBuffers; ++b) {
             auto& buf = out->mBuffers[b];
@@ -335,11 +339,11 @@ public:
 
 private:
     static OSStatus io(AudioObjectID, const AudioTimeStamp*, const AudioBufferList* in, const AudioTimeStamp* inTime, AudioBufferList*,
-                       const AudioTimeStamp*, void* self) {
+                       const AudioTimeStamp*, void* self) DAW_NONBLOCKING {
         static_cast<CoreAudioMic*>(self)->run(in, inTime);
         return noErr;
     }
-    void run(const AudioBufferList* in, const AudioTimeStamp* inTime) {
+    void run(const AudioBufferList* in, const AudioTimeStamp* inTime) DAW_NONBLOCKING {
         if (!in || in->mNumberBuffers == 0 || in->mBuffers[0].mNumberChannels == 0) return;
         const int frames = int(in->mBuffers[0].mDataByteSize / (sizeof(float) * in->mBuffers[0].mNumberChannels));
         if (frames <= 0 || frames > 8192) return;
@@ -352,8 +356,10 @@ private:
                 for (int i = 0; i < frames; ++i) ins_[c][size_t(i)] = src ? src[size_t(i) * nc + k] : 0.0f;
         }
         for (; c < ins_.size(); ++c) std::fill(ins_[c].begin(), ins_[c].begin() + frames, 0.0f);
+        DAW_RT_UNSEEN_BEGIN  // HardwareHub::cycle through a std::function, and the host clock; RealtimeSanitizer checks both
         cycle_(inPtr_.data(), int(inPtr_.size()), nullptr, 0, frames,
                inTime && (inTime->mFlags & kAudioTimeStampHostTimeValid) ? inTime->mHostTime : mach_absolute_time());
+        DAW_RT_UNSEEN_END
     }
 
     double hostRate_ = 1e9;

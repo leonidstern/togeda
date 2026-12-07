@@ -1,0 +1,5 @@
+# A clip dragged onto a bar where nothing else is shows no snap line: the grid alone needs none (motion rec 30).
+open: Demo Song
+size: 1440x900
+hold:@clip:Guitar>+-334,1
+expect:snap_line=none

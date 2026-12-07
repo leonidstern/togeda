@@ -102,10 +102,13 @@ Firefox, without changing the project.
 
 ## The picture track
 
-**Your picture, right in the timeline.** The picture track's header is laid
-out like a track's: the name with the cut playing, then a line each for the
-file, its frame rate and size, where it starts, and the guide audio. On the
-right are four boxes:
+**Your picture, right in the timeline.** The picture track's header sits on
+the same grid as every track's, at a track's height. The top line is
+**Picture** with the cut playing (click it to pick another cut) and the chat
+button. Under it the file, like a track's Output: click it for the track's
+menu. The third line says the frame rate, the size and where the picture
+starts, or what needs you (a late play, a 2-pop off). On the right are four
+boxes, where a track has its number, S, volume and pan:
 
 ![The picture track's header](images/picture-header.png)
 
@@ -114,24 +117,39 @@ right are four boxes:
   new cuts, removing the track and an **Undo** that would move the picture
   all wait until someone presses **Lock** again. Lock the picture once it's
   spotted, so a stray click can't move it.
-- **+0 f** is your offset in frames. Drag or scroll it, or click it and
+- **+0 f** is your offset in frames. Drag it, or double-click it and
   type. See [Offset for you](#offset-for-you).
 - **Sync** stays gray while the picture plays in time. When your computer
   can't keep up, it turns red and shows the frames, such as **−2 f** when
   the picture is two frames behind the sound, or **+** when it runs ahead.
 
 **Know when sync slips.** If the picture dropped frames or fell out of sync
-during a play, an orange line stays under the name until the next play, as
+during a play, the header's third line turns orange until the next play, as
 Pro Tools' dropped frames counter does: **4 frames dropped at
 01:00:12:04**. The picture window says it in full on the picture, at the
 edge away from the timecode, so the picture never moves. Click either to go
 where it started. Closing other tabs and apps, a smaller picture window,
 or a shared copy instead of a 4K original usually helps.
 
+**Click the header to see it all.** A click on the picture track's header
+picks it, as a click picks a track: the header lights up, and the Track View
+at the bottom shows the picture's cards, the way it shows a track's plug-ins:
+
+- **Picture**: the picture itself when it's docked there, else **Show Here**.
+- **Timing**: **Frame Rate**, **Start Timecode**, your offset, **Sync** and
+  the 2-pop check.
+- **Cut**: the cut playing, its cut marks with their timecodes (click one to
+  go there), **Add New Cut…** and **Conform…**.
+- **Display**: **Timecode Burn-in**, **Keep on Top**, **Lock Picture**, and
+  **Float** or **Dock Here**.
+- **Share**: **Share Picture Copy…**, **Spot Video…** and the guide audio.
+
+Clicking a track's header picks that track again.
+
 Under the header:
 
-- **Filmstrip**: frames from the video along the timeline. Click the row to
-  move the playhead there.
+- **Filmstrip**: frames from the video along the timeline, edge to edge,
+  over the bar lines. Click the row to move the playhead there.
 - **Cut marks**: short yellow ticks at the top and bottom of the picture track where the picture cuts. Togeda finds them once,
   on the computer of the first editor who links the file, and shares them.
   With Snap on, clips you drag snap to a cut when they come within a few
@@ -191,8 +209,8 @@ takes about as long as finding its cut marks.
 
 ## Guide audio
 
-**Hear the editor's temp mix.** **+ Guide Audio** under the picture's name
-puts the video's own sound, the temp mix or production sound, on a new track
+**Hear the editor's temp mix.** **Add Guide Audio** in the picture track's
+menu (or **Add** on the Track View's Share card) puts the video's own sound, the temp mix or production sound, on a new track
 at the top of the project. It starts on the picture's first frame. It's an
 ordinary track: mute it, lower it or delete it when you're done with it. **Spot Video…** moves
 it with the picture, and it stays on the picture when the tempo changes,
@@ -251,7 +269,8 @@ use **Export > AAF** (see [AAF](09-export.md#aaf)).
   pick another rate if the file's rate is wrong (or **Frame Rate** in the
   track's menu). It changes for everyone. The rates are 23.976, 24, 25, 29.97, 29.97 Drop, 30, 50, 59.94,
   59.94 Drop and 60 fps. Drop-frame rates count with semicolons.
-- The bottom row of the ruler shows timecode under the bar numbers.
+- The ruler marks each whole minute of the picture's timecode with a thin
+  tick; the toolbar reads the timecode itself.
 - **Go to Position…** (**Option+G**) moves the playhead to the timecode you
   type.
 - **Set Picture Timecode…**, in **File** › **Picture**, fixes a video with
@@ -315,8 +334,9 @@ check again after a change.
 
 **Everything lands where it was recorded.** The project's **Start
 Timecode** is the timecode at bar 1, as Pro Tools' Session Start. With a
-picture, the picture sets it, and Spot Video moves it; its header's
-**Starts** line shows it. Without one, set it and its frame rate with
+picture, the picture sets it, and Spot Video moves it; the picture track's
+header shows it on its third line, and **Start Timecode…** in the track's
+menu changes it. Without one, set it and its frame rate with
 **File** › **Set Start Timecode…**. Until then it's 00:00:00:00. It's the
 same for everyone in the project.
 
@@ -340,7 +360,8 @@ the picture track, or press **Option+V**, to show or hide the picture. In its
 title bar:
 
 - **Dock** puts the picture in the Detail View at the bottom, next to the
-  clip or track. **Float** takes it out again.
+  clip or track, or first in the picture's own Track View. **Float** takes
+  it out again.
 - **Window** opens the picture's menu (also on a right-click on the
   picture):
   - **Quarter Size**, **Half Size**, **Actual Size** and **Double Size** of
@@ -351,6 +372,7 @@ title bar:
   - **Timecode Overlay** turns the timecode over the picture on or off, and
     **Overlay Style** sets how it looks (below).
   - **Keep Picture on Top** keeps the window over other apps' windows too.
+  - **Set Offset…** sets your offset (below).
   - **Dock in Detail View** or **Float Picture Window**, and **Hide Picture
     Window**.
 - **Pin** comments on a spot of the frame (below).
@@ -385,7 +407,9 @@ your comment as usual. It goes on that frame and that spot.
 **Timecode on the picture, the way you like it.** The overlay is yours to
 set, only for you: on or off, at the top or the bottom, small, medium or
 large (it grows with the window), on no box or a light, dark or black box,
-and with the bar position under it if you like. The pop-out window uses the same, and so does **Burn in timecode**
+and with the bar position under it if you like. It reads the project's
+picture timecode, the same as the toolbar (01:00:00:00 at the picture's first
+frame), not the file's own count. The pop-out window uses the same, and so does **Burn in timecode**
 when you export a video to share.
 
 ## Animation and code as the picture
@@ -450,7 +474,8 @@ To make one: ask Claude, or run `togeda video <project> add film.mov` and the co
 
 **Match your screen.** Some screens and TVs show the picture slightly late.
 Move the picture by a number of frames, on your computer only, with the
-**+0 f** box on the picture track, **Set Offset…** in the picture window, or
+**+0 f** box on the picture track, **Set Offset…** in the picture window's
+**Window** menu, **Offset** in the picture's Track View, or
 **Offset for You…** in **File** › **Picture**. Positive shows it later,
 negative earlier. Only the picture you see moves. The filmstrip, cut marks,
 timecode and your edits stay on the same frames as everyone else's.
@@ -465,7 +490,8 @@ It holds what you use while you work: **Show** or **Hide Picture Window**,
 **Float** or **Dock**, **Go to Next** and **Previous Cut Mark**, **Picture
 Cut** (the cuts, with **Add New Cut…**; see [Cuts of the
 picture](#cuts-of-the-picture)), **Compare with Earlier Cut and
-Conform…**, **Spot Video…**, **Lock Picture**, **Share Picture Copy…** and
+Conform…**, **Spot Video…**, **Lock Picture**, **Start Timecode…**, **Add Guide Audio**
+(or the guide's name once it's there), **Share Picture Copy…** and
 **Delete Picture Track**.
 
 The setup you do once is in **File** › **Picture** in the menu bar: **Set Picture Timecode…**, **Offset for You…**, **Frame

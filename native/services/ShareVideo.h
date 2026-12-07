@@ -1,7 +1,7 @@
 // Export Video, To Share, made in the app (Leo 2026-11-30, "do 1 and 3 do more native"): the picture from the
 // project folder's Picture decoded, scaled, the timecode burnt in and encoded again as H.264, the mix (made in
 // the app too, NativeExport.h) as AAC at 256 kbps, into one .mp4, with the platform's own codecs (the Mac:
-// AVFoundation, services/ShareVideo.mm) instead of the page's WebCodecs (web/src/arrange/video-worker.ts share,
+// AVFoundation, services/ShareVideo.mm) instead of the page's WebCodecs (web/src/arrange/video-worker.ts (deleted with the web editor) share,
 // whose look and frame rules it follows: frame N of the file is frame first + N of the picture, a frame the
 // file skips repeats the one before, keyframes every two seconds).
 #pragma once

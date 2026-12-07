@@ -269,6 +269,37 @@ fn the_error_schema_does_not_mention_the_removed_plan_row() {
     assert!(out.contains("locked from Claude on their sections"));
 }
 
+// SCH-3
+#[test]
+fn schema_commands_lists_every_command_with_its_flags_and_the_exit_codes() {
+    let sb = Sb::new("sch3");
+    let j = sb.run(&["schema", "commands"]).ok().json();
+    let cmds = j["commands"].as_array().unwrap();
+    let trim = cmds.iter().find(|c| c["name"] == "trim").expect("trim is listed");
+    assert_eq!(trim["write"], true);
+    assert!(trim["flags"].as_array().unwrap().iter().any(|f| f["name"] == "--slip" && f["value"] == "<ms>" && f["required"] == false), "{trim}");
+    assert!(trim["args"].as_array().unwrap().iter().any(|a| a["name"] == "<project>" && a["required"] == true), "{trim}");
+    for name in ["phase", "info", "help", "watch", "serve", "batch"] { assert!(cmds.iter().any(|c| c["name"] == name), "{name}"); }
+    let codes: Vec<(String, i64)> = j["exitCodes"].as_array().unwrap().iter().map(|c| (c["code"].as_str().unwrap().to_string(), c["exit"].as_i64().unwrap())).collect();
+    assert_eq!(codes, vec![("usage".into(), 2), ("not_found".into(), 3), ("locked".into(), 4), ("busy".into(), 5), ("failed".into(), 1)]);
+    assert!(j["exitCodes"].as_array().unwrap().iter().all(|c| !c["hint"].as_str().unwrap().is_empty()));
+    assert_eq!(sb.run(&["schema", "commands", "trim"]).ok().json()["name"], "trim");
+    sb.run(&["schema", "commands", "nope"]).code(2);
+}
+
+// G-3
+#[test]
+fn a_json_failure_carries_a_hint_for_its_code_and_stderr_keeps_one_line() {
+    let sb = Sb::new("g3hint");
+    let j = sb.run(&["info", "/no/such", "--json"]).code(3).json();
+    assert_eq!(j["code"], "not_found");
+    assert!(j["hint"].as_str().unwrap().contains("togeda info <project>"), "{j}");
+    let plain = sb.run(&["info", "/no/such"]).code(3);
+    assert_eq!(plain.err.trim().lines().count(), 1, "{}", plain.all());
+    let schema = sb.run(&["schema", "error"]).ok().json();
+    assert!(schema["required"].as_array().unwrap().iter().any(|x| x == "hint"));
+}
+
 // ---------------------------------------------------------------- guide, agent-brief
 
 // GUIDE-1, GUIDE-2

@@ -1,6 +1,5 @@
 //! Spec "edit" part 4 (crates/cli/spec/edit.md): mix, send, auto.
 mod spec_edit_support;
-use serde_json::Value;
 use spec_edit_support::*;
 
 fn two_tracks(e: &Env) {
@@ -410,4 +409,24 @@ fn mains_automation_shows_in_changes() {
     two_tracks(&e);
     let j = e.go("auto", &["main", "vol", "1=0", "5=-3", "--json"]).json();
     assert!(j["changes"].as_array().is_some_and(|c| !c.is_empty()), "{j}");
+}
+
+// ---------- phase ----------
+
+// PH-1
+#[test]
+fn phase_refuses_one_track_a_midi_track_and_a_window_out_of_range_as_usage() {
+    let e = Env::new("ph1");
+    two_tracks(&e);
+    e.go("midi-track", &["Keys"]);
+    let one = e.t("phase", &["Kick"]);
+    assert_eq!(one.code, 2, "{}", one.all());
+    let midi = e.t("phase", &["Kick", "Keys"]);
+    assert_ne!(midi.code, 0, "{}", midi.all());
+    assert!(midi.err.contains("Keys is a MIDI track"), "{}", midi.all());
+    let wide = e.t("phase", &["Kick", "Snare", "--within", "80"]);
+    assert_eq!(wide.code, 2, "{}", wide.all());
+    assert!(wide.err.starts_with("--within: from 0.1 to 50 ms"), "{}", wide.all());
+    let gone = e.t("phase", &["Kick", "Nope"]);
+    assert_eq!(gone.code, 3, "{}", gone.all());
 }

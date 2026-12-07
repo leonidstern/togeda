@@ -119,7 +119,7 @@ pub fn bounce_song(o: &Open, s: &Song, b: &BounceOpts) -> Result<J> {
         if to <= from { bail!("nothing to bounce: {} isn't after {}", b.to.as_deref().unwrap_or("the end"), b.from.as_deref().unwrap_or("bar 1")); }
         let range = if b.from.as_deref().is_some_and(|x| !x.is_empty()) || b.to.as_deref().is_some_and(|x| !x.is_empty()) { format!(" {}-{}", bar(s, map.tick_at(from)), bar(s, map.tick_at(to))) } else { String::new() };
         let all: Vec<&Track> = s.tracks.iter().chain(s.returns.iter()).collect();
-        let picked: Vec<&Track> = if b.stems { all.clone() } else if let Some(ts) = &b.tracks { ts.iter().map(|x| find_track(s, x)).collect::<Result<_>>()? } else if let Some(t) = &b.track { vec![find_track(s, t)?] } else { vec![] };
+        let picked: Vec<&Track> = if b.stems { all.iter().copied().filter(|t| !togeda_project::silence::no_stem(s, t)).collect() } else if let Some(ts) = &b.tracks { ts.iter().map(|x| find_track(s, x)).collect::<Result<_>>()? } else if let Some(t) = &b.track { vec![find_track(s, t)?] } else { vec![] };
         let stem_dir = match &b.out { Some(out) if picked.len() > 1 => resolve(out), _ => o.dir.join("Bounced Files").join(format!("{}{range} stems", o.out_name())) };
         let mut stem_args: Vec<String> = vec![];
         for t in &picked {

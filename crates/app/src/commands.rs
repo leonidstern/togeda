@@ -90,6 +90,7 @@ actions!(
         /// Cmd+Option+O: the overview above the ruler on or off (per person).
         ShowOverview,
         ShowTempoTrack,
+        ShowTimeSignatures,
         /// Shift+Option+↑: the selection on a take lane plays on its track (Pro Tools' Copy Selection to Target Playlist).
         CopyToMain,
         /// L (Cmd+Shift+L): the selected time becomes the loop, else the loop goes on or off (timeline_loop.rs).
@@ -212,6 +213,8 @@ actions!(
         Panic,
         /// Keypad 7 (Pro Tools), K (Logic): the click on every beat, heard only here (recs 1).
         ClickToggle,
+        /// Cmd+K (Logic's Musical Typing): the letter keys play notes on the armed or selected MIDI track.
+        ComputerMidiKeyboard,
         /// Keypad 8 (Pro Tools), Shift+K (Logic): Record counts in first (recs 2).
         CountoffToggle,
         /// Cmd+Shift+P (Pro Tools' QuickPunch): Record keeps only the punch range, set from the selected time (recs 3).
@@ -612,7 +615,9 @@ table! { $;
     // Pro Tools' Mix/Edit key Cmd+= too; Logic's Option+V and X.
     Command { name: "Session View", menu: "View", place: Place::Editor, keys: [&["tab", "cmd-="], &["tab"], &["alt-v", "x", "tab"]], action: || Box::new(ToggleSessionView), line: false },
     Command { name: "Show or Hide Overview", menu: "View", place: Place::Timeline, keys: same(&["cmd-alt-o"]), action: || Box::new(ShowOverview), line: false },
-    Command { name: "Show or Hide Tempo Track", menu: "View", place: Place::Timeline, keys: same(&[]), action: || Box::new(ShowTempoTrack), line: false },
+    // Tempo on Main (Leo 2026-12-04): Main's Song Tempo lane, and the signature strip under the ruler.
+    Command { name: "Show or Hide Song Tempo", menu: "View", place: Place::Timeline, keys: same(&[]), action: || Box::new(ShowTempoTrack), line: false },
+    Command { name: "Show or Hide Time Signatures", menu: "View", place: Place::Timeline, keys: same(&[]), action: || Box::new(ShowTimeSignatures), line: false },
     Command { name: "Show or Hide Takes", menu: "Track", place: Place::Timeline, keys: [&["u"], &["u"], &["alt-f"]], action: || Box::new(ShowTakes), line: false },
     // Snap and grid (docs/guide/11-shortcuts.md "Narrow Grid / Widen Grid", "Triplet Grid", "Snap On or Off"): Option+1 to 5 in every
     // set; the Live set adds Live's Cmd+1 to 5 (Leo 2026-12-02, Live's small details pick 2), where project tabs keep Control+Tab.
@@ -673,6 +678,7 @@ table! { $;
     Command { name: "Punch In/Out", menu: "Transport", place: Place::Timeline, keys: same(&["cmd-shift-p"]), action: || Box::new(PunchInOut), line: false },
     Command { name: "Panic (All Notes Off)", menu: "Transport", place: Place::Editor, keys: same(&["cmd-shift-."]), action: || Box::new(Panic), line: true },
     Command { name: "Capture MIDI", menu: "Transport", place: Place::Timeline, keys: same(&["cmd-shift-c"]), action: || Box::new(CaptureMidi), line: false },
+    Command { name: "Computer MIDI Keyboard", menu: "Transport", place: Place::Editor, keys: same(&["cmd-k"]), action: || Box::new(ComputerMidiKeyboard), line: false },
     Command { name: "Go to Start", menu: "Transport", place: Place::Timeline, keys: same(&["enter", "home"]), action: || Box::new(GoToStart), line: false },
     Command { name: "Go to End", menu: "Transport", place: Place::Timeline, keys: same(&["alt-enter", "end"]), action: || Box::new(GoToEnd), line: false },
     Command { name: "Back One Bar", menu: "Transport", place: Place::Timeline, keys: [&[",", "num1"], &[",", "num1"], &[","]], action: || Box::new(BackOneBar), line: false },
@@ -1110,6 +1116,16 @@ pub(crate) static PREFS_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The app's tests never read or write this Mac's prefs or app state (`cardView`, `theme`, `uiZoom`, the
+    /// launcher, panel sizes…): every test binary has a data folder of its own (Leo 2026-12-04).
+    #[test]
+    fn a_test_run_never_touches_the_real_prefs() {
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+        let real = home.join("Library/Application Support/DAW Bridge");
+        assert!(editor_core::session::is_test_binary());
+        assert!(!editor_core::session::default_data_dir().starts_with(&real), "{}", editor_core::session::default_data_dir().display());
+    }
     #[test]
     fn a_picked_key_set_is_remembered_and_its_keys_are_the_ones_bound() {
         let _g = PREFS_TEST.lock().unwrap_or_else(|e| e.into_inner());
@@ -1126,7 +1142,10 @@ mod tests {
         assert!(!live_keys(KeySet::Live).contains(&"cmd-alt-b"), "not Pro Tools' Bounce Mix");
         KeySet::Logic.save();
         assert_eq!(KeySet::saved(), KeySet::Logic);
-        KeySet::ProTools.save();
+        // Back to the default: another test writing prefs meanwhile may carry this map on after the folder goes, and
+        // the menu bar test counts by the saved key set.
+        KeySet::Live.save();
+        crate::prefs::flush(); // written behind: on disk before the folder goes
         let _ = std::fs::remove_dir_all(&dir);
     }
 

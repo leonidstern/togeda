@@ -17,8 +17,9 @@ Output and errors
   its code: 2 usage, 3 not_found, 4 locked, 5 busy, 1 failed.
 - G-2: `--json` (anywhere in the line) answers on stdout with one line `{"ok":true,"command":<word>,"result":<r>}`.
   A write command adds `"changes":[<line>…]` (G-9). A read adds no `changes`.
-- G-3: A failure under `--json` answers on stdout `{"ok":false,"command":<word>,"error":<words>,"code":<code>}` and
-  exits with the code's number. `togeda schema error` describes exactly this shape.
+- G-3: A failure under `--json` answers on stdout `{"ok":false,"command":<word>,"error":<words>,"code":<code>,"hint":<what
+  to do next for that code>}` and exits with the code's number. `togeda schema error` describes exactly this shape.
+  Without `--json` the words alone go to stderr, one line.
 - G-4: A panic answers "togeda: internal error" (in the envelope under `--json`, code failed), exit 1.
 - G-5: Usage errors (exit 2): an unknown command (`no command "x": togeda help`), a command without its project
   (`usage: togeda <usage>`), a missing required word, a bad flag value whose message starts with `--flag:`.
@@ -141,7 +142,8 @@ Like: Pro Tools' Create New Session / Logic's New Project; `--from` is Pro Tools
 - NEW-1: `new <folder> [--name <n>]` makes the folder with `Audio Files`, `Bounced Files`, `Backups` and
   `<folder name>.togeda`: 120 BPM, 4/4, one audio track "Audio 1", no returns. Its name is `--name`, else the
   folder's name. It prints `info` (NEW-3). Exit 0.
-- NEW-2: The project gets a new id, meta `madeBy` = the agent, and one commit `<agent>: new <name>`.
+- NEW-2: The project gets a new id, meta `madeBy` = the agent, and one commit `<agent>: new <name>` stamped with its time
+  (the Chat's card says when; Leo 2026-12-03, "weird time" on a card that read "20790 days ago").
 - NEW-3: Plain output is `info` of the new project. With `--json` it is the envelope with the project's `json` as
   result.
 - NEW-4: A folder that already holds a .togeda fails: "<folder> already has a project", exit 1, nothing written.
@@ -196,7 +198,7 @@ point in Version History (name and time only).
 Like: Pro Tools' Undo History window / Logic's Undo History.
 
 - HIST-1: Lists named commits newest first, up to 50: `YYYY-MM-DD HH:MM:SS  <agent>: <what>`; a commit with no time
-  shows `(no time)` (the `new` commit). Each run appears once.
+  shows `(no time)` (a `new` commit from before 2026-12-03). Each run appears once.
 - HIST-2: `--all` adds unnamed edits as `(edit)` (the window's own).
 - HIST-3: No named edits: `no named edits`.
 - HIST-4: `--json` gives `result` as `[{at, name}]` newest first.
@@ -253,6 +255,10 @@ Like: Logic's "Import Alternatives"; Togeda's Combine into One Project.
   (exit 3) and names the known ones.
 - SCH-2: The error schema's `code` enum is usage, not_found, locked, busy, failed with their exit numbers, and its
   words match this product: locked is "bars the person locked from Claude on their sections".
+- SCH-3: `schema commands` prints `{globalFlags, exitCodes, commands}`: every command of `togeda help` with its usage,
+  help, `write` (null outside the op tables), `args` (name, required, repeats), `flags` (name, value, required),
+  literal `words` and `alternatives`; `exitCodes` has each code's exit number and hint. `schema commands <name>` prints
+  that command alone (both lines for `watch`); an unknown name is usage (exit 2).
 
 ## guide
 
@@ -478,6 +484,7 @@ answers files in `.togeda-inbox/` with `<id>.done`.
 | ALT-1..6 | integration | list empty, new, new same name, --alt edit, rename, unknown op, --dry-run |
 | FOLD-1..4 | integration | "Beat" and "Beat v2" (--force) with the same WAV and one more; --dry, --dry-run, real fold; check .Trash, Alternatives, Audio Files |
 | SCH-1, SCH-2 | integration | schema error/plan/none/info; grep "Plan row" absent |
+| SCH-3, G-3 | integration | schema commands lists every op with its flags; trim's --slip; one command; a failure's hint |
 | GUIDE-1..3 | integration | guide, --sections, a known heading word, an unknown word |
 | ABRIEF-1..3 | integration | agent-brief, --full, TOGEDA_BRIEF=full; HOME untouched |
 | BRIEF-1..4 | integration | empty, text, --add, --file, missing file, same text, --dry-run |

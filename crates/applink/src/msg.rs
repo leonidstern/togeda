@@ -1,5 +1,5 @@
 //! Typed messages of the Togeda app's WebSocket: `{"t": "<kind>", ...}` JSON text. The shapes follow
-//! web/src/arrange/bridge/messages.ts (app to client) and the senders in web/src/arrange/bridge/client.ts and
+//! web/src/arrange/bridge/messages.ts (deleted with the web editor) (app to client) and the senders in crates/applink/src/client.rs and
 //! native.ts (client to app); the handlers are in native/services/Bridge.cpp.
 //!
 //! JSON has no NaN: the app writes a plug-in's NaN as `null`, so numbers the app reads from plug-ins use
@@ -44,6 +44,12 @@ pub struct NativeOutInfo {
     /// The device picked in Togeda; "" follows System Settings.
     #[serde(default)]
     pub picked: String,
+    /// The playing device's output channels (Cue Out's pairs: channels / 2). 0 from an older app.
+    #[serde(default)]
+    pub channels: i64,
+    /// The pair Cue Out plays on now (1 = outputs 3/4), 0 when none.
+    #[serde(default)]
+    pub cue_pair: i64,
 }
 
 /// One output device: its Core Audio UID and name.
@@ -418,6 +424,13 @@ pub enum ServerMsg {
         /// Once, when a take ended because the disk filled up (recs 17).
         #[serde(default, rename = "recFull")]
         rec_full: bool,
+        /// The cue bus's peak (Cue Out, after the cue volume), only while something is cued.
+        #[serde(default)]
+        cue: Option<f64>,
+        /// While a take records (motion rec 26): its loudest sample per 20 ms since the last state, 0-255 of full
+        /// scale, oldest first.
+        #[serde(default)]
+        rec: Vec<u8>,
     },
     Error {
         #[serde(default)]
@@ -581,7 +594,7 @@ impl ServerMsg {
     }
 }
 
-/// How a warped clip's render is made in the app (web/src/arrange/warp.ts `RenderSpec`).
+/// How a warped clip's render is made in the app (crates/snapshot/src/warp.rs `RenderSpec`).
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct RenderSpec {
     pub key: String,
@@ -708,7 +721,13 @@ pub enum ClientMsg {
         #[serde(skip_serializing_if = "Option::is_none")]
         req: Option<i64>,
     },
-    Editor { track: String, key: String },
+    /// A plug-in's own window: opens it, or `close` closes it (a second click on what opened it).
+    Editor {
+        track: String,
+        key: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        close: bool,
+    },
 
     // ---- the project's folder ----
     #[serde(rename_all = "camelCase")]
@@ -736,7 +755,7 @@ pub enum ClientMsg {
     /// The app's upload queue -> `uploads {req, items}`; the app also sends it whenever an upload moves.
     SongUploads { req: i64 },
 
-    // ---- the native engine (services/NativeEngine.h; web/src/arrange/native.ts) ----
+    // ---- the native engine (services/NativeEngine.h; web/src/arrange/native.ts (deleted with the web editor)) ----
     NativeOn {
         project: String,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -753,6 +772,9 @@ pub enum ClientMsg {
     NativeBuffer { frames: u32 },
     /// Output Device: an output's UID, "" to follow System Settings; the app answers `nativeOut`.
     NativeDevice { uid: String },
+    /// Cue Out (Leo 2026-12-04, G1 + G3 of the cue options): the output pair the cue bus plays on (1 = outputs 3/4,
+    /// 0 off), and whether previews and the Click go there instead of Main; the app answers `nativeOut`.
+    NativeCue { pair: u32, preview: bool, click: bool },
     /// `snap`: the ESN1 snapshot, base64. `sources`: (engine source id, sha256 or render key). `links`: track id
     /// to engine link (the tracks the window runs plug-ins for).
     NativeSong {
@@ -797,6 +819,8 @@ pub enum ClientMsg {
     MidiOn,
     /// The track whose instrument plays what the controllers play right away (None: none), as `midiThru`.
     MidiThru { track: Option<String> },
+    /// A note heard now on a track's instrument, as a controller's (the piano roll's clicks): note on or off bytes.
+    MidiNote { track: String, d: Vec<u8> },
     /// Takes the controllers for this window (it owns their messages and lights).
     MidiFocus,
     /// A controller used (`dir` "in") or given feedback (`dir` "out"), or not.
@@ -971,6 +995,7 @@ mod hw_tests {
         assert_eq!(ClientMsg::MidiFocus.to_text(), r#"{"t":"midiFocus"}"#);
         assert_eq!(ClientMsg::MidiThru { track: Some("t1".into()) }.to_text(), r#"{"t":"midiThru","track":"t1"}"#);
         assert_eq!(ClientMsg::MidiThru { track: None }.to_text(), r#"{"t":"midiThru","track":null}"#);
+        assert_eq!(ClientMsg::MidiNote { track: "t1".into(), d: vec![0x90, 60, 100] }.to_text(), r#"{"t":"midiNote","track":"t1","d":[144,60,100]}"#);
         let mut m = serde_json::Map::new();
         m.insert("req".into(), 4.into());
         assert_eq!(ClientMsg::ExportRun(m.clone()).to_text(), r#"{"t":"exportRun","req":4}"#);
@@ -987,6 +1012,11 @@ mod hw_tests {
         assert_eq!(ClientMsg::NativePlay { from: 0, bpm: 120.0, num: 4, den: 4, count: None }.to_text(), r#"{"t":"nativePlay","from":0,"bpm":120.0,"num":4,"den":4}"#);
         assert_eq!(ClientMsg::NativePlay { from: 0, bpm: 120.0, num: 4, den: 4, count: Some(2) }.to_text(), r#"{"t":"nativePlay","from":0,"bpm":120.0,"num":4,"den":4,"count":2}"#);
         assert_eq!(ClientMsg::NativeClick { on: true, only_rec: false, gain: 0.5, sound: 1 }.to_text(), r#"{"t":"nativeClick","on":true,"onlyRec":false,"gain":0.5,"sound":1}"#);
+        assert_eq!(ClientMsg::NativeCue { pair: 1, preview: true, click: false }.to_text(), r#"{"t":"nativeCue","pair":1,"preview":true,"click":false}"#);
+        let ServerMsg::NativeOut { out } = ServerMsg::parse(r#"{"t":"nativeOut","out":{"buffer":256,"min":32,"max":4096,"rate":48000,"deviceMs":1,"device":"X","channels":4,"cuePair":1}}"#).unwrap() else { panic!() };
+        assert_eq!((out.channels, out.cue_pair), (4, 1));
+        let ServerMsg::NativeState { cue, .. } = ServerMsg::parse(r#"{"t":"nativeState","playing":true,"pos":0,"peaks":[],"cue":0.5}"#).unwrap() else { panic!() };
+        assert_eq!(cue, Some(0.5));
         assert_eq!(ClientMsg::NativeLowLatency { on: true, max: 240, tracks: vec!["t1".into(), "master".into()] }.to_text(),
                    r#"{"t":"nativeLowLatency","on":true,"max":240,"tracks":["t1","master"]}"#);
         assert_eq!(ServerMsg::parse(r#"{"t":"nativeLowLatency","off":["Delay"]}"#).unwrap(), ServerMsg::NativeLowLatency { off: vec!["Delay".into()] });

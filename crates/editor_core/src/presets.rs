@@ -72,8 +72,7 @@ pub struct Store {
     kept: BTreeMap<String, Vec<u8>>,
 }
 
-/// A settings hash as the project names them (SHA-256, 64 lowercase hex), so safe as a file name.
-fn hash_ok(h: &str) -> bool { h.len() == 64 && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) }
+use crate::media_sync::hash_ok;
 /// Bytes kept or handed on only under their own hash: a project whose bytes don't match never spreads them.
 fn bytes_ok(h: &str, b: &[u8]) -> bool { project::audio::sha256_hex(b) == h }
 

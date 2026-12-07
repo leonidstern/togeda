@@ -31,6 +31,10 @@ shots = ["gpui/test-support", "gpui/bench-support", "gpui_platform/test-support"
 
 [dependencies]
 anyhow = "1"
+# app/zoom.rs passes GPUI's platform calls through: their types.
+futures = "0.3"
+accesskit = "0.24"
+raw-window-handle = "0.6"
 togeda-engine = { path = "../engine", optional = true }
 macshell = { path = "../macshell", package = "togeda-macshell", optional = true }
 serde_json = "1"

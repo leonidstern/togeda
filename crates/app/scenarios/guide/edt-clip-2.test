@@ -1,0 +1,8 @@
+# Option-drag copies a clip; the original stays where it was.
+# covers: EDT-CLIP-2
+open: Demo Song
+expect:clips=7
+drag.alt:@clip:Guitar|name>+0,-64
+expect:clips=8
+click:@clip:Guitar
+expect:selected_clip_starts=48.00

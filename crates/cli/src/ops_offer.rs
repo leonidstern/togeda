@@ -394,9 +394,7 @@ fn fx_options(o: &mut Open, place: &Place, flags: &[(String, Option<String>)], a
     Ok(())
 }
 
-fn strip_ext(n: &str) -> String {
-    match n.rfind('.') { Some(i) if i + 1 < n.len() => n[..i].to_string(), _ => n.to_string() }
-}
+use crate::ops_taste::strip_ext;
 
 /// offers.ts loudDb: the loudest 400 ms (RMS of all channels, dB) of `n` frames from `from`, so a hit and a loop compare alike.
 fn loud_db(chs: &[Vec<f32>], from: f64, n: f64) -> Option<f64> {

@@ -32,6 +32,11 @@ impl DevicePanel {
     /// Asks once where a hardware plug-in's gear is (the app answers `hw`).
     pub(super) fn ask_hw(&mut self, t: &Track, cx: &gpui::App) {
         let Some(live) = self.live.as_ref().and_then(|f| f(cx)) else { return };
+        // Asked once per connection: a reconnect has an empty cache and asks again.
+        if !self.asked_on.as_ref().is_some_and(|w| std::ptr::eq(w.as_ptr(), std::sync::Arc::as_ptr(&live.plug_params))) {
+            self.asked.clear();
+            self.asked_on = Some(std::sync::Arc::downgrade(&live.plug_params));
+        }
         for s in t.fx.iter().filter(|s| hw::is_hardware(&s.plugin)) {
             let k = (t.id.clone(), format!("hw:{}", s.key));
             if self.asked.contains(&k) { continue; }

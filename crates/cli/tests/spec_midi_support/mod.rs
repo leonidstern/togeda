@@ -44,8 +44,8 @@ impl Home {
         o.out
     }
     /// A new project "p" (folder root/p, file root/p/p.togeda).
-    pub fn project(&self) -> Proj { self.project_named("p") }
-    pub fn project_named(&self, name: &str) -> Proj {
+    pub fn project(&self) -> Proj<'_> { self.project_named("p") }
+    pub fn project_named(&self, name: &str) -> Proj<'_> {
         let dir = self.path(name);
         self.good(&["new", &dir, "--name", name]);
         Proj { home: self, dir, name: name.to_string() }

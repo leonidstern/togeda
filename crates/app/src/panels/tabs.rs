@@ -1,4 +1,4 @@
-//! The project tab row above the toolbar (web/src/tabBar.ts, Figma's file tabs): one tab per open project, the Mac's
+//! The project tab row above the toolbar (web/src/tabBar.ts (deleted with the web editor), Figma's file tabs): one tab per open project, the Mac's
 //! window buttons at its left, full names that wrap to two lines (a tab is never narrower than its name in two lines),
 //! × always shown, + opens a new project. A tab that sleeps (plug-ins unloaded) says "Asleep", the playing one has a
 //! green ▶. A right-click opens the tab's menu, a middle click closes it. Drawn as the old app's #tabbar: 32 px, square tabs between black lines, the front one in the toolbar's grey. The root view keeps
@@ -70,8 +70,8 @@ impl Render for TabRow {
             .pl(px(left))
             .bg(theme::c(theme::SUNK))
             .border_b_1()
-            .border_color(theme::c(theme::EDGE))
-            .text_size(px(theme::T_SM))
+            .border_color(crate::kit::line::edge_color())
+            .text_size(px(theme::T_XS))
             .text_color(theme::c(theme::FG_2))
             // More tabs than fit scroll sideways; + and the empty title bar stay in view.
             .child(div().id("tab-list").flex().items_stretch().min_w_0().flex_shrink(1.).overflow_x_scroll().children(self.tabs.iter().enumerate().map(|(i, t)| {
@@ -91,15 +91,15 @@ impl Render for TabRow {
                     .pr(theme::sp(1.))
                     .border_r_1()
                     .when(i == 0, |d| d.border_l_1())
-                    .border_color(theme::c(theme::EDGE))
+                    .border_color(crate::kit::line::edge_color())
                     .when(on, |d| d.bg(theme::c(theme::FILL_2_SOLID)).text_color(theme::c(theme::FG)))
-                    .when(!on, |d| d.hover(|s| s.bg(theme::c(theme::FILL_1))))
+                    .when(!on, |d| d.hover(|s| s.bg(theme::c(theme::FILL_2))))
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(TabEvent::Select(i))))
                     .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |_, ev: &gpui::MouseDownEvent, _, cx| cx.emit(TabEvent::Menu(i, ev.position))))
                     // A middle click closes the tab, as in Safari and Figma.
                     .on_mouse_down(gpui::MouseButton::Middle, cx.listener(move |_, _, _, cx| cx.emit(TabEvent::Close(i))))
-                    .when(t.playing, |d| d.child(crate::kit::icon::glyph(crate::kit::icon::Icon::Play, 16).size(theme::sp(2.5)).text_color(theme::c(theme::LEVEL))))
-                    .child(div().flex_auto().min_w_0().line_height(px(13.)).max_h(px(26.)).overflow_hidden().child(t.name.clone())) // ds-ok: two 13 px lines (web .tab-name)
+                    .when(t.playing, |d| d.child(crate::kit::icon::glyph(crate::kit::icon::Icon::Play, crate::kit::theme::ICON).size(theme::sp(2.5)).text_color(theme::c(theme::LEVEL))))
+                    .child(div().flex_auto().min_w_0().line_height(px(theme::TS_LABEL.lead)).max_h(px(theme::TS_LABEL.lead * 2.0)).overflow_hidden().child(t.name.clone())) // ds-ok: two 13 px lines (web .tab-name)
                     .when(t.asleep, |d| d.child(div().flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child("Asleep")))
                     .when(t.changed, |d| d.child(div().flex_none().size(theme::sp(1.5)).rounded_full().bg(theme::c(theme::ACCENT))))
                     .child(
@@ -128,9 +128,9 @@ impl Render for TabRow {
                     .items_center()
                     .justify_center()
                     .w(px(HEIGHT))
-                    .text_size(px(theme::T_TITLE))
+                    .text_size(px(theme::T_BASE))
                     .text_color(theme::c(theme::FG_2))
-                    .hover(|s| s.bg(theme::c(theme::FILL_1)).text_color(theme::c(theme::FG)))
+                    .hover(|s| s.bg(theme::c(theme::FILL_2)).text_color(theme::c(theme::FG)))
                     .child("+")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(TabEvent::New))),
             )

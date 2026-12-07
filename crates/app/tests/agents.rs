@@ -143,6 +143,7 @@ fn an_edit_knows_its_bars_its_new_tracks_and_plays_them_held_back_while_the_agen
     assert!(places.iter().any(|p| p.track == clip.span.t && p.e > p.s && !p.whole), "{places:?}");
     let (tracks, _) = edit_adds(&doc.edit.ed, &e);
     assert!(tracks.contains(&track), "{tracks:?} vs {track}");
+    assert!(editor_core::agent_places::edit_settings(&doc.edit.ed, &e).is_empty(), "a move sets no mix box");
     let said = editor_core::agent_say::say_edit(&e.what, Some(&doc.song));
     assert!(said.say.contains("volume"), "{}", said.say);
 
@@ -151,6 +152,38 @@ fn an_edit_knows_its_bars_its_new_tracks_and_plays_them_held_back_while_the_agen
     let (heard, _) = doc.heard();
     assert!(heard.tracks.iter().find(|t| t.id == track).unwrap().mute, "the new track plays muted");
     assert!(!doc.song.tracks.iter().find(|t| t.id == track).unwrap().mute, "the project itself is untouched");
+}
+
+#[test]
+fn the_track_an_agent_is_at_work_on_is_named_for_its_header() {
+    use gpui_timeline::panels::Doc;
+    let tmp = tempfile::tempdir().unwrap();
+    let f = fixture::make_project(tmp.path(), "Work").unwrap();
+    let window = EditDoc::open_with(&f.togeda, "me", Env::fixed(1_700_000_000_000.0)).unwrap();
+    let mut doc = Doc::new(window, "me".into());
+    assert!(doc.agent_at_work().is_empty(), "no agent at work: no wait line");
+    let track = doc.song.tracks[1].id.clone();
+    doc.cursor_for_test("Claude", 0.0, &track);
+    let at = doc.agent_at_work();
+    assert_eq!(at.get(&track).map(String::as_str), Some("Claude"), "{at:?}");
+    assert_eq!(at.len(), 1, "only the track it is on");
+}
+
+#[test]
+fn an_agents_mix_change_names_the_box_it_set() {
+    use editor_core::agent_places::edit_settings;
+    use project::edit::agent_edits::agent_edits;
+    let tmp = tempfile::tempdir().unwrap();
+    let f = fixture::make_project(tmp.path(), "Mix").unwrap();
+    let mut window = EditDoc::open_with(&f.togeda, "me", Env::fixed(1_700_000_000_000.0)).unwrap();
+    let mut agent = EditDoc::open_with(&f.togeda, "agent", Env::fixed(1_700_000_001_000.0)).unwrap();
+    let t = agent.song().tracks[0].id.clone();
+    let _name = agent.ed.doc.subscribe_pre_commit(Box::new(|p| { p.modifier.set_message("Claude: mix Drums --volume -3"); true }));
+    agent.ed.tx("Mix", |e| e.set_track(&t, project::edit::TrackFields { name: None, volume_db: Some(-3.0), pan: None, mute: None, color: None }));
+    agent.save().unwrap();
+    assert!(window.bring_in().unwrap());
+    let e = agent_edits(&window.ed.doc).remove(0);
+    assert_eq!(edit_settings(&window.ed, &e), vec![(t, "vol")]);
 }
 
 /// Makes a project with an agent's edits in it for looking at the Chat by hand: `AGENT_SHOT_DIR=… cargo test … -- --ignored`.
@@ -168,3 +201,121 @@ fn make_a_project_with_agent_edits_for_the_screenshot() {
     agent.ed.tx("New track", |e| e.add_track("Pad", None, None));
     agent.save().unwrap();
 }
+
+#[test]
+fn what_an_ask_took_back_and_what_the_person_overwrote_is_not_left() {
+    use project::edit::agent_edits::{agent_edits, what_is_left};
+    use project::edit::TrackFields;
+    let tmp = tempfile::tempdir().unwrap();
+    let f = fixture::make_project(tmp.path(), "Left").unwrap();
+    let mut window = EditDoc::open_with(&f.togeda, "me", Env::fixed(1_700_000_000_000.0)).unwrap();
+    let mut agent = EditDoc::open_with(&f.togeda, "agent", Env::fixed(1_700_000_001_000.0)).unwrap();
+    let t = agent.song().tracks[0].id.clone();
+    let was = agent.song().tracks[0].volume_db;
+    let name = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let n2 = name.clone();
+    let _s = agent.ed.doc.subscribe_pre_commit(Box::new(move |p| { p.modifier.set_message(&n2.lock().unwrap()); true }));
+    let run = |agent: &mut EditDoc, what: &str, f: &dyn Fn(&mut EditDoc)| { *name.lock().unwrap() = format!("Claude: {what}"); f(agent); };
+    run(&mut agent, "mix Bass --volume -6", &|a| a.ed.set_track(&t, TrackFields { volume_db: Some(was - 6.0), ..Default::default() }));
+    run(&mut agent, "mix Bass --volume back", &|a| a.ed.set_track(&t, TrackFields { volume_db: Some(was), ..Default::default() }));
+    run(&mut agent, "mix Bass --volume -3", &|a| a.ed.set_track(&t, TrackFields { volume_db: Some(was - 3.0), ..Default::default() }));
+    run(&mut agent, "track Pad", &|a| { a.ed.add_track("Pad", None, None); });
+    agent.save().unwrap();
+    assert!(window.bring_in().unwrap());
+
+    let es = agent_edits(&window.ed.doc);
+    let left = |es: &[project::edit::agent_edits::AgentEdit], d: &EditDoc| -> Vec<(String, bool)> {
+        es.iter().map(|e| e.what.clone()).zip(what_is_left(&d.ed.doc, es)).collect()
+    };
+    assert_eq!(left(&es, &window), vec![
+        ("track Pad".to_string(), true),
+        ("mix Bass --volume -3".to_string(), true),
+        ("mix Bass --volume back".to_string(), false),
+        ("mix Bass --volume -6".to_string(), false),
+    ]);
+
+    // The person sets the fader themselves: the agent's −3 dB no longer shows.
+    window.ed.set_track(&t, TrackFields { volume_db: Some(was - 2.0), ..Default::default() });
+    let now = left(&es, &window);
+    assert_eq!(now[1], ("mix Bass --volume -3".to_string(), false));
+    assert!(now[0].1, "the new track is still there");
+}
+
+#[test]
+fn the_plug_in_values_an_ask_set_are_listed_with_what_they_were_until_someone_sets_them_again() {
+    use project::edit::agent_edits::{agent_edits, params_left};
+    use project::edit::NewFx;
+    let tmp = tempfile::tempdir().unwrap();
+    let f = fixture::make_project(tmp.path(), "Knobs").unwrap();
+    let mut window = EditDoc::open_with(&f.togeda, "me", Env::fixed(1_700_000_000_000.0)).unwrap();
+    let t = window.song().tracks[0].id.clone();
+    window.ed.add_fx(&t, &NewFx { key: "eq1".into(), plugin: "AU:eq".into(), name: "EQ".into(), vendor: "Apple".into(), format: "AU".into(), inst: false }, true);
+    window.ed.set_fx_param(&t, "eq1", "freq", 0.3, true);
+    window.save().unwrap();
+    let mut agent = EditDoc::open_with(&f.togeda, "agent", Env::fixed(1_700_000_001_000.0)).unwrap();
+    let _s = agent.ed.doc.subscribe_pre_commit(Box::new(|p| { p.modifier.set_message("Claude: fx Bass EQ freq"); true }));
+    agent.ed.set_fx_param(&t, "eq1", "freq", 0.55, true);
+    agent.ed.set_fx_param(&t, "eq1", "gain", 0.6, true);
+    agent.save().unwrap();
+    assert!(window.bring_in().unwrap());
+
+    let es = agent_edits(&window.ed.doc);
+    let got = params_left(&window.ed.doc, &es);
+    assert_eq!(got.get(&("eq1".to_string(), "freq".to_string())), Some(&Some(0.3)));
+    assert_eq!(got.get(&("eq1".to_string(), "gain".to_string())), Some(&None), "a value the ask found unset was nothing");
+
+    // The person turns Freq themselves: it is theirs now.
+    window.ed.set_fx_param(&t, "eq1", "freq", 0.4, true);
+    let got = params_left(&window.ed.doc, &es);
+    assert!(!got.contains_key(&("eq1".to_string(), "freq".to_string())));
+    assert!(got.contains_key(&("eq1".to_string(), "gain".to_string())));
+}
+
+/// A run whose commits sit on both sides of another run's (same name, made twice) is read in the order things were
+/// made: the run that put the volume back between them is what cancels out (CodeRabbit on #690).
+#[test]
+fn runs_are_read_in_the_order_their_commits_were_made() {
+    use project::edit::agent_edits::{agent_edits, what_is_left};
+    use project::edit::TrackFields;
+    let tmp = tempfile::tempdir().unwrap();
+    let f = fixture::make_project(tmp.path(), "Order").unwrap();
+    let mut window = EditDoc::open_with(&f.togeda, "me", Env::fixed(1_700_000_000_000.0)).unwrap();
+    let mut agent = EditDoc::open_with(&f.togeda, "agent", Env::fixed(1_700_000_001_000.0)).unwrap();
+    let t = agent.song().tracks[0].id.clone();
+    let (vol, pan) = (agent.song().tracks[0].volume_db, agent.song().tracks[0].pan);
+    let name = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let n2 = name.clone();
+    let _s = agent.ed.doc.subscribe_pre_commit(Box::new(move |p| { p.modifier.set_message(&n2.lock().unwrap()); true }));
+    let run = |agent: &mut EditDoc, what: &str, f: &dyn Fn(&mut EditDoc)| { *name.lock().unwrap() = format!("Claude: {what}"); f(agent); };
+    run(&mut agent, "mix Bass", &|a| a.ed.set_track(&t, TrackFields { volume_db: Some(vol - 6.0), ..Default::default() }));
+    run(&mut agent, "mix Bass --volume back", &|a| a.ed.set_track(&t, TrackFields { volume_db: Some(vol), ..Default::default() }));
+    run(&mut agent, "mix Bass", &|a| a.ed.set_track(&t, TrackFields { pan: Some(pan + 0.5), ..Default::default() }));
+    agent.save().unwrap();
+    assert!(window.bring_in().unwrap());
+    let es = agent_edits(&window.ed.doc);
+    let left: Vec<(String, bool)> = es.iter().map(|e| e.what.clone()).zip(what_is_left(&window.ed.doc, &es)).collect();
+    assert_eq!(left, vec![("mix Bass".to_string(), true), ("mix Bass --volume back".to_string(), false)]);
+}
+
+/// A track an ask made and deleted again (`delete_track` only marks it) leaves nothing to show (CodeRabbit on #690).
+#[test]
+fn a_track_made_and_deleted_in_one_ask_is_not_left() {
+    use project::edit::agent_edits::{agent_edits, what_is_left};
+    let tmp = tempfile::tempdir().unwrap();
+    let f = fixture::make_project(tmp.path(), "Gone").unwrap();
+    let mut window = EditDoc::open_with(&f.togeda, "me", Env::fixed(1_700_000_000_000.0)).unwrap();
+    let mut agent = EditDoc::open_with(&f.togeda, "agent", Env::fixed(1_700_000_001_000.0)).unwrap();
+    let name = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let n2 = name.clone();
+    let _s = agent.ed.doc.subscribe_pre_commit(Box::new(move |p| { p.modifier.set_message(&n2.lock().unwrap()); true }));
+    *name.lock().unwrap() = "Claude: track Pad (re: comment c1)".into();
+    let id = agent.ed.add_track("Pad", None, None);
+    *name.lock().unwrap() = "Claude: delete Pad (re: comment c1)".into();
+    agent.ed.delete_track(&id);
+    agent.save().unwrap();
+    assert!(window.bring_in().unwrap());
+    let es = agent_edits(&window.ed.doc);
+    assert_eq!(es.len(), 2);
+    assert_eq!(what_is_left(&window.ed.doc, &es), vec![false, false]);
+}
+

@@ -4,6 +4,7 @@
 //! per-person settings. No window, no drawing: it builds and tests on any computer, and `crates/app` (the GPUI
 //! editor) re-exports each module under its old path.
 pub mod alternatives;
+pub mod value_drag;
 pub mod autosave;
 pub mod bringin;
 pub mod browse;
@@ -28,6 +29,7 @@ pub mod offers;
 pub mod looping;
 pub mod menu_verbs;
 pub mod midi;
+pub mod qwerty;
 pub mod movwrite;
 pub mod code_picture;
 pub mod midimap;
@@ -47,12 +49,14 @@ pub mod process;
 pub mod hardware;
 pub mod picture;
 pub mod plugparams;
+pub mod typo;
 pub mod window_settings;
 pub mod sections;
 pub mod surf;
 pub mod tempo_track;
 pub mod picture_row;
 pub mod edit;
+pub mod hit;
 pub mod gain_env;
 pub mod drag_modes;
 pub mod fade_dialog;
