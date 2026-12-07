@@ -51,7 +51,7 @@ fn browse_4_exactly_on_a_beat_starts_at_once() {
 // EDT-BROWSE-4
 #[test]
 fn browse_4_a_preview_on_the_beat_says_so_and_ends_after_its_length() {
-    let p = Playing { key: "k".into(), title: "Kick".into(), at_ms: 1000.0, delay_s: 0.5, secs: 2.0 };
+    let p = Playing { key: "k".into(), title: "Kick".into(), at_ms: 1000.0, delay_s: 0.5, secs: 2.0, from_s: 0.0 };
     assert!(p.on_beat());
     assert_eq!(bar_line(Some(&p), None, true), "Kick · on the beat");
     assert_eq!(p.progress(1000.0), 0.0);
