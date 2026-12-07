@@ -326,8 +326,11 @@ so you always see which clip you're editing.
 - Then pick what to work on: **Gain and Fades**, **Warp** or **Clip FX**.
   Grabbing a fade or the gain line on the waveform picks Gain and Fades;
   grabbing a warp marker picks Warp.
-  - **Gain and Fades**: **Gain** with the −6 to +6 steps, **Fade In**, **Fade
-    Out**, the fade shape and **Loop**. **Loop** makes an audio clip repeat, as
+  - **Gain and Fades**: **Gain** in dB with the −6 to +6 steps, **Fade In**
+    and **Fade Out** in ms, the fade shape and **Loop**. Drag a fade's value up
+    or down and its steps grow with it: a few ms on a short fade, 50 ms on a
+    fade over a second. Hold **Shift** for fine steps, or double-click to type
+    it. **Loop** makes an audio clip repeat, as
     Live's Loop switch: turn it on and drag the clip's right edge past the end
     of its audio, and the clip as it was plays again and again. A small notch
     in the clip's top edge marks each pass. Turn it off and the clip plays

@@ -69,7 +69,7 @@ impl Timeline {
         if self.strip.is_some() { self.strip_close(cx); }
         if self.quant.is_some() { self.quant_close(cx); }
         if self.process_shown() { self.process_hide(cx); }
-        let mk = |ms: f64, cx: &mut Context<Self>| cx.new(|cx| { let mut t = TextField::number(cx); t.set_text(ms_text(ms), cx); t });
+        let mk = |ms: f64, cx: &mut Context<Self>| cx.new(|cx| { let mut t = TextField::number(cx); t.scaled = Some(1.0); t.set_text(ms_text(ms), cx); t });
         let (fin, fout, xf) = (mk(v.fin.ms, cx), mk(v.fout.ms, cx), mk(v.xf.ms, cx));
         let subs = [(fin.clone(), Which::In), (fout.clone(), Which::Out), (xf.clone(), Which::Xf)].into_iter().map(|(e, w)| cx.subscribe(&e, move |t: &mut Self, e, ev: &FieldEvent, cx| {
             let Some(f) = t.fades.as_mut() else { return };

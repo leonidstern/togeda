@@ -1006,7 +1006,13 @@ impl Shooter {
                 };
                 self.drag(from, to, held, k == "drag")?
             }
-            // `scroll:x,y,dx,dy`: a trackpad scroll by points, fractions too.
+            // `scroll:x,y,dx,dy`: a trackpad scroll by points, fractions too; `scroll:<point>>dx,dy` over a named one.
+            "scroll" if v.contains('>') => {
+                let (a, b) = v.split_once('>').unwrap_or_default();
+                let (x, y) = self.point(a)?;
+                let (dx, dy) = b.split_once(',').ok_or_else(|| anyhow::anyhow!("step {step}: write <point>>dx,dy"))?;
+                self.scroll(x, y, dx.trim().parse()?, dy.trim().parse()?)?
+            }
             "scroll" => {
                 let n: Vec<f32> = v.split(',').map(|p| p.trim().parse()).collect::<Result<_, _>>()?;
                 anyhow::ensure!(n.len() == 4, "step {step}: write x,y,dx,dy");
