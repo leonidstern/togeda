@@ -214,6 +214,10 @@ follow, add one line here in the same PR.
 - Shortcuts: Pro Tools first, Live where Pro Tools has none or the browser
   keeps the key. Three key sets: Pro Tools, Live, Logic. Every new key goes into the native command table (`crates/app/src/commands.rs`, whose tests check every key set)
   and `docs/guide/11-shortcuts.md` together.
+- Live's track keys in the Mac app (Leo 2026-12-07, "cmd+t to add a track etc"): Cmd+T is New Audio Track in the Live
+  and Pro Tools sets (Pro Tools keeps Cmd+Option+T too; Logic keeps Cmd+Option+A); in Live's set Cmd+Option+T is New
+  Return Track, Cmd+Option+L the Detail View, Cmd+Option+B the browser (View › Show or Hide Browser), Cmd+U Quantize
+  Audio…. Cmd+Shift+T stays Reopen Closed Tab, so New MIDI Track stays Cmd+Option+Shift+T.
 - The native app's key set picker lists Live first and Live is the default until a person picks (Leo 2026-12-02,
   "live first, default"); the commands' key tables stay Pro Tools, Live, Logic.
 - Pro Tools key set clashes go the Pro Tools way (Leo 2026-10-29): Option+R
