@@ -272,7 +272,7 @@ impl W<'_> {
                 }
             }
             let mut state = String::new();
-            let saved: Option<String> = if s.state_hash.is_some() { s.state_hash.as_ref().and_then(|h| self.o.plugins.get(h)).map(|b| crate::ops_fx::part_state(b)) } else { s.state.clone() };
+            let saved: Option<String> = if s.state_hash.is_some() { s.state_hash.as_ref().and_then(|h| self.o.plugins.get(h).filter(|b| togeda_project::audio::sha256_hex(b) == *h)).map(|b| crate::ops_fx::part_state(b)) } else { s.state.clone() };
             if let Some(saved) = saved.filter(|x| !x.is_empty()) {
                 let Some(raw) = crate::host::b64_decode(&saved) else { bail!("The string to be decoded is not correctly encoded.") };
                 let bytes = match &d.vst { Some(uid) => vst_preset_file(uid, &raw), None => Some(raw) };

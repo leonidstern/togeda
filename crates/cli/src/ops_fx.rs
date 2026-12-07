@@ -173,10 +173,11 @@ pub fn preset_name(b64: Option<&str>) -> Option<String> {
 pub fn stored_state(o: &Open, s: &FxSlot) -> Option<String> {
     s.state.clone().or_else(|| s.state_hash.as_ref().and_then(|h| o.plugins.get(h)).map(|b| part_state(b)))
 }
-/// A plug-in part as settings (base64): the app keeps the bytes themselves, this command kept their base64 text.
+/// A plug-in part as settings (base64).
 pub fn part_state(b: &[u8]) -> String {
-    let text = !b.is_empty() && b.iter().all(|c| c.is_ascii_alphanumeric() || b"+/=\r\n".contains(c));
-    if text { String::from_utf8_lossy(b).to_string() } else { crate::host::base64(b) }
+    // A part holds the plug-in's own bytes: reading the file (`read_parts`) turned older files' base64 text into them,
+    // so the bytes are never guessed at here (settings made only of base64's letters are settings too).
+    crate::host::base64(b)
 }
 /// `slotState`: what a plug-in gets here. A drum kit's `togeda-audio:` sounds need this folder's Audio Files.
 pub fn slot_state(o: &Open, s: &FxSlot) -> Result<Option<String>> {
