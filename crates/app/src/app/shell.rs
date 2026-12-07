@@ -1375,6 +1375,7 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|this, _: &commands::MeasureLoudness, window, cx| this.measure_loudness(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ShowDetailView, _, cx| this.toggle_detail(cx)))
+            .on_action(cx.listener(|this, _: &commands::ShowBrowser, _, cx| { let on = !this.browser_open; this.set_browser(on, cx); }))
             // The Detail View's held edge, until the layer over the window is drawn.
             .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, window, cx| this.detail_moved(ev, window, cx)))
             .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, ev: &gpui::MouseUpEvent, window, cx| this.detail_follow(ev.position.y, true, window, cx)))

@@ -7,8 +7,8 @@ which is its own key, as in Pro Tools.
 
 Togeda's keys follow **Pro Tools** first: **Option+→** to the next hit,
 **Cmd+=** between the timeline and the mixer, **Cmd+]** and **Cmd+[** to zoom, and the
-keypad as Pro Tools' Transport keypad. Where Pro Tools has no key, or the
-browser keeps it (Cmd+H, Cmd+T, Cmd+Shift+N), Togeda uses **Live**'s.
+keypad as Pro Tools' Transport keypad. Where Pro Tools has no key (Cmd+T for
+a new audio track), Togeda uses **Live**'s.
 
 In the Togeda app on a Mac, Play and Stop answer at once, your keys work in
 plug-in windows too, and you can give any menu item a key of your own in
@@ -28,7 +28,8 @@ these change and everything else stays the same:
 |---|---|---|---|
 | Arrangement or Session View | Tab or Cmd+= | Tab | Option+V, X or Tab |
 | Clip View or Track View | click **Clip** or **Track** | Shift+Tab | Option+Shift+D |
-| Show or Hide Detail View | Option+D | Option+D | E or Option+D |
+| Show or Hide Detail View | Option+D | Option+D or Cmd+Option+L | E or Option+D |
+| Show or Hide Browser | none | Cmd+Option+B | none |
 | Play / Stop | Space or Keypad 0 | Space or Keypad 0 | Space, Keypad Enter or Keypad 0 |
 | Back / Forward One Bar | , / . or Keypad 1 / 2 | , / . or Keypad 1 / 2 | , / . |
 | Go to Section 1 to 9 | 1 to 9 | 1 to 9 | 1 to 9 or Keypad 1 to 9 |
@@ -57,7 +58,9 @@ these change and everything else stays the same:
 | Delete | Delete or Cmd+B | Delete or Cmd+B | Delete |
 | Solo Selected Track | Shift+S or S | S or Shift+S | S |
 | Mute Selected Track | Shift+M, M or 0 | M or Shift+M | M |
-| New Audio Track | Cmd+Option+T | Cmd+Option+T | Cmd+Option+A |
+| New Audio Track | Cmd+T or Cmd+Option+T | Cmd+T | Cmd+Option+A |
+| New Return Track | Cmd+Option+R | Cmd+Option+T or Cmd+Option+R | Cmd+Option+R |
+| Quantize Audio… | none | Cmd+U | none |
 | Duplicate Track | Option+Shift+D, or Cmd+D on a selected track | Option+Shift+D, or Cmd+D on a selected track | Cmd+D on a selected track |
 | Narrow Grid / Widen Grid | Option+1 / Option+2 | Cmd+1 / Cmd+2, or Option+1 / Option+2 | Option+1 / Option+2 |
 | Triplet Grid On or Off | Option+3 | Cmd+3 or Option+3 | Option+3 |
@@ -78,8 +81,8 @@ these change and everything else stays the same:
 | Export… | Cmd+Option+B | Cmd+Shift+E | Cmd+B |
 | Keyboard Shortcuts | Cmd+/ | Cmd+/ | Cmd+/ or Option+K |
 
-Some keys from other DAWs can't work in a browser: Cmd+T (Split in Logic)
-opens a new tab, Cmd+R (Repeat in Logic) and Cmd+Shift+R (Export in Live)
+Live's Cmd+Shift+T (Insert MIDI Track) reopens a closed project tab, as in a
+browser; Cmd+Option+Shift+T adds a MIDI track. Some keys from other DAWs can't work in a browser: Cmd+R (Repeat in Logic) and Cmd+Shift+R (Export in Live)
 reload the page, and on Windows Ctrl+Page Up / Page Down switch tabs. Togeda keeps Cmd+E for Split and Cmd+D for
 Duplicate in every set where the DAW's own key can't be used.
 
@@ -166,8 +169,8 @@ Duplicate in every set where the DAW's own key can't be used.
 
 | Action | Keys |
 |---|---|
-| New Audio Track | Cmd+Option+T |
-| New MIDI Track | Cmd+Option+Shift+T |
+| New Audio Track | Cmd+T or Cmd+Option+T |
+| New MIDI Track (Cmd+Shift+T reopens a closed project tab) | Cmd+Option+Shift+T |
 | Duplicate Track | Option+Shift+D, or Cmd+D with only a track selected |
 | Import Audio… (files from the Finder on new tracks at the insert line) | Cmd+Shift+I, every key set |
 | Import Tracks… (from another project, Pro Tools' Import Session Data) | Option+Shift+I (Windows: Alt+Shift+I), every key set |

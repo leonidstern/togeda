@@ -207,7 +207,7 @@ actions!(
         RenderWithPlugin,
         /// Cmd+Option+Shift+T: a new MIDI track after the selected one (the corner's "+ MIDI").
         NewMidiTrack,
-        /// Cmd+Option+R: a return track (at most four).
+        /// Cmd+Option+R (Live: also Cmd+Option+T): a return track (at most four).
         NewReturnTrack,
         /// Cmd+Shift+. (Pro Tools' All MIDI Notes Off): every instrument lets go of every note, plug-in tails cut.
         Panic,
@@ -279,8 +279,10 @@ actions!(
         GoToPosition,
         /// View › Show Clip Launcher (the web's menu item; not a toolbar button).
         ShowClipLauncher,
-        /// Option+D: the Detail View under the tracks, hidden or shown.
+        /// Option+D (Live: also Cmd+Option+L): the Detail View under the tracks, hidden or shown.
         ShowDetailView,
+        /// View › Show or Hide Browser (Live: Cmd+Option+B): the browser on the left, as the toolbar's button.
+        ShowBrowser,
         /// Cmd+Shift+C (Live's): the last phrase played on a controller, kept as a MIDI clip without Record.
         CaptureMidi,
         /// Option+R (Pro Tools): the selection N more times, end to end.
@@ -511,7 +513,7 @@ table! { $;
     Command { name: "Separate Clip on Grid", menu: "Clip", place: Place::Timeline, keys: same(&[]), action: || Box::new(SeparateOnGrid), line: false },
     // Pro Tools' Cmd+U; Logic's Control+X; Live has none.
     Command { name: "Strip Silence…", menu: "Clip", place: Place::Timeline, keys: [&["cmd-u"], &[], &["ctrl-x"]], action: || Box::new(StripSilence), line: false },
-    Command { name: "Quantize Audio…", menu: "Clip", place: Place::Timeline, keys: same(&[]), action: || Box::new(QuantizeAudio), line: false },
+    Command { name: "Quantize Audio…", menu: "Clip", place: Place::Timeline, keys: [&[], &["cmd-u"], &[]], action: || Box::new(QuantizeAudio), line: false },
     Command { name: "Slice to MIDI Track at Transients", menu: "Clip", place: Place::Timeline, keys: same(&[]), action: || Box::new(SliceAtTransients), line: false },
     Command { name: "Slice to MIDI Track on Grid", menu: "Clip", place: Place::Timeline, keys: same(&[]), action: || Box::new(SliceOnGrid), line: false },
     Command { name: "New Drum Kit from Clips", menu: "Clip", place: Place::Timeline, keys: same(&[]), action: || Box::new(DrumKitFromClips), line: false },
@@ -577,9 +579,12 @@ table! { $;
     Command { name: "Set All Tracks to Bars", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(AllTracksBars), line: false },
     Command { name: "Set All Tracks to Time", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(AllTracksTime), line: false },
     Command { name: "Make Inactive", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(MakeInactive), line: false },
-    Command { name: "New Audio Track", menu: "Track", place: Place::Timeline, keys: [&["cmd-alt-t"], &["cmd-alt-t"], &["cmd-alt-a"]], action: || Box::new(NewAudioTrack), line: true },
+    // Live's Cmd+T (Leo 2026-12-07, "cmd+t to add a track"): the Mac app has no browser tab to give it to. Pro Tools has
+    // no key of its own for one audio track, so its set takes Live's too and keeps Cmd+Option+T; in Live's set
+    // Cmd+Option+T is a return track, as in Live. Cmd+Shift+T stays Reopen Closed Tab (Live's Insert MIDI Track).
+    Command { name: "New Audio Track", menu: "Track", place: Place::Timeline, keys: [&["cmd-t", "cmd-alt-t"], &["cmd-t"], &["cmd-alt-a"]], action: || Box::new(NewAudioTrack), line: true },
     Command { name: "New MIDI Track", menu: "Track", place: Place::Timeline, keys: same(&["cmd-alt-shift-t"]), action: || Box::new(NewMidiTrack), line: false },
-    Command { name: "New Return Track", menu: "Track", place: Place::Editor, keys: same(&["cmd-alt-r"]), action: || Box::new(NewReturnTrack), line: false },
+    Command { name: "New Return Track", menu: "Track", place: Place::Editor, keys: [&["cmd-alt-r"], &["cmd-alt-t", "cmd-alt-r"], &["cmd-alt-r"]], action: || Box::new(NewReturnTrack), line: false },
     Command { name: "Group Tracks", menu: "Track", place: Place::Timeline, keys: same(&["cmd-g"]), action: || Box::new(GroupTracks), line: false },
     Command { name: "Ungroup Tracks", menu: "Track", place: Place::Timeline, keys: same(&["cmd-shift-g"]), action: || Box::new(UngroupTracks), line: false },
     // Logic's Option+Shift+D is Clip View or Track View: Duplicate Track has no key there.
@@ -644,7 +649,9 @@ table! { $;
     Command { name: "Reset Waveform Zoom", menu: "View", place: Place::Timeline, keys: same(&[]), action: || Box::new(ResetWaveformZoom), line: false },
     Command { name: "Stop Returns to Play Start", menu: "Transport", place: Place::Timeline, keys: same(&["ctrl-n"]), action: || Box::new(StopReturns), line: false },
     Command { name: "Show Clip Launcher", menu: "View", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowClipLauncher), line: false },
-    Command { name: "Show or Hide Detail View", menu: "View", place: Place::Editor, keys: [&["alt-d"], &["alt-d"], &["e", "alt-d"]], action: || Box::new(ShowDetailView), line: false },
+    // Live's Cmd+Option+B (Pro Tools' Bounce Mix in its set): the toolbar's browser button as a menu item.
+    Command { name: "Show or Hide Browser", menu: "View", place: Place::Editor, keys: [&[], &["cmd-alt-b"], &[]], action: || Box::new(ShowBrowser), line: false },
+    Command { name: "Show or Hide Detail View", menu: "View", place: Place::Editor, keys: [&["alt-d"], &["alt-d", "cmd-alt-l"], &["e", "alt-d"]], action: || Box::new(ShowDetailView), line: false },
     Command { name: "Show Comments", menu: "View", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowComments), line: true },
     Command { name: "Show Notes", menu: "View", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowNotes), line: false },
     Command { name: "Show Version History", menu: "View", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowVersionHistory), line: false },
@@ -1139,7 +1146,7 @@ mod tests {
         assert_eq!(KeySet::saved(), KeySet::ProTools);
         let live_keys = |set: KeySet| COMMANDS.iter().flat_map(|c| c.keys_in(set).iter().copied()).collect::<Vec<_>>();
         assert!(live_keys(KeySet::Live).contains(&"cmd-shift-e"), "Live's Export Audio");
-        assert!(!live_keys(KeySet::Live).contains(&"cmd-alt-b"), "not Pro Tools' Bounce Mix");
+        assert!(!live_keys(KeySet::Live).contains(&"ctrl-e"), "not Pro Tools' Zoom Toggle");
         KeySet::Logic.save();
         assert_eq!(KeySet::saved(), KeySet::Logic);
         // Back to the default: another test writing prefs meanwhile may carry this map on after the folder goes, and
@@ -1299,6 +1306,30 @@ mod tests {
         assert_eq!(key("Render with Plug-in…", KeySet::ProTools), Some("alt-shift-p"));
         assert_eq!(key("Mute Clip", KeySet::Live), Some("0"));
         assert_eq!(key("Heal", KeySet::Live), None, "Cmd+J consolidates in Live");
+    }
+
+    #[test]
+    fn lives_track_and_view_keys_work_in_the_mac_app() {
+        // Leo 2026-12-07, "cmd+t to add a track": Live's keys the browser used to keep.
+        let keys = |n: &str, set: KeySet| COMMANDS.iter().find(|c| c.name == n).unwrap().keys_in(set).to_vec();
+        assert_eq!(keys("New Audio Track", KeySet::Live), vec!["cmd-t"]);
+        assert_eq!(keys("New Audio Track", KeySet::ProTools), vec!["cmd-t", "cmd-alt-t"], "Pro Tools has no key of its own");
+        assert_eq!(keys("New Audio Track", KeySet::Logic), vec!["cmd-alt-a"], "Logic's Cmd+T would be its Split");
+        assert_eq!(keys("New Return Track", KeySet::Live), vec!["cmd-alt-t", "cmd-alt-r"]);
+        assert_eq!(keys("New MIDI Track", KeySet::Live), vec!["cmd-alt-shift-t"], "Cmd+Shift+T stays Reopen Closed Tab");
+        assert!(keys("Show or Hide Detail View", KeySet::Live).contains(&"cmd-alt-l"));
+        assert_eq!(keys("Show or Hide Browser", KeySet::Live), vec!["cmd-alt-b"]);
+        assert!(keys("Show or Hide Browser", KeySet::ProTools).is_empty(), "Cmd+Option+B is Pro Tools' Bounce Mix (Export…)");
+        assert_eq!(keys("Quantize Audio…", KeySet::Live), vec!["cmd-u"]);
+        for (n, k) in [("Group Tracks", "cmd-g"), ("Duplicate", "cmd-d"), ("Split", "cmd-e"), ("Consolidate", "cmd-j"), ("Loop Playback", "cmd-l"), ("Insert Silence", "cmd-i"), ("Trim to Selection", "cmd-shift-j"), ("Rename Clip…", "cmd-r"), ("Session View", "tab")] {
+            assert!(keys(n, KeySet::Live).contains(&k), "{n}: Live's {k}");
+        }
+        // The list and the bar show them.
+        let listed = |set, n: &str| shortcut_sections(set).into_iter().flat_map(|(_, r)| r).find(|r| r.0 == n).map(|r| r.1);
+        assert_eq!(listed(KeySet::Live, "New Audio Track"), Some(vec!["Cmd+T".to_string()]));
+        assert_eq!(listed(KeySet::Live, "New Return Track"), Some(vec!["Cmd+Option+T".to_string(), "Cmd+Option+R".to_string()]));
+        let bar = menus_for(&MenuState { key_set: KeySet::Live, ..Default::default() });
+        assert!(item(&bar, "Track", "New Audio Track").is_some() && item(&bar, "View", "Show or Hide Browser").is_some());
     }
 
     #[test]
