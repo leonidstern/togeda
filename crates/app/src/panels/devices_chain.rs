@@ -17,6 +17,14 @@ impl ChainUi {
 /// shows through, never the page.
 pub const GAP_W: f32 = theme::H_CTL_SM;
 
+/// A gap between cards as part of one rack: the card grey, the head band across its top (holding `head`), `meter` under.
+fn gap_col(head: Option<gpui::AnyElement>, meter: Option<gpui::AnyElement>) -> gpui::AnyElement {
+    div().flex().flex_col().flex_none().items_center().w(px(GAP_W)).h_full().bg(theme::c(theme::FILL_2_TWICE_SOLID))
+        .child(div().flex().flex_none().items_center().justify_center().w_full().h(theme::sp(5.)).bg(theme::c(theme::FILL_2)).children(head))
+        .children(meter.map(|m| div().flex().flex_1().min_h_0().child(m)))
+        .into_any_element()
+}
+
 impl DevicePanel {
     /// Pick 15: the "+" in the gap before `index` of the chain (`t.fx` order; its end: the length), over the meter
     /// there if any. It opens the picker for that place.
@@ -28,18 +36,13 @@ impl DevicePanel {
             .child(crate::kit::icon::glyph(crate::kit::icon::Icon::Plus, theme::ICON).text_color(theme::c(theme::FG_2)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |p, _, w, cx| { cx.stop_propagation(); p.open_picker(Pick::Insert(index), w, cx) }));
-        // The gap itself (Leo 2026-12-07, "stitched with +"): the "+" on top, the meter between the two plug-ins under it.
-        div().flex().flex_col().flex_none().items_center().w(px(GAP_W)).h_full()
-            .child(crate::info::tip(plus, said))
-            .children(meter.map(|m| div().flex().flex_1().min_h_0().child(m)))
-            .into_any_element()
+        // The gap itself (Leo 2026-12-07, "stitched with +", then "still not feels cohesive"): one rack, so the gap is
+        // the cards' own grey with their head band running through it, the "+" in the band and the meter under it.
+        gap_col(Some(crate::info::tip(plus, said).into_any_element()), meter)
     }
 
     /// A gap with no "+" (Review, a Change with Claude chat): the same column, the meter in it.
-    pub(super) fn plain_gap(meter: Option<gpui::AnyElement>) -> gpui::AnyElement {
-        div().flex().flex_col().flex_none().items_center().w(px(GAP_W)).h_full().pt(px(theme::H_CTL_SM))
-            .children(meter.map(|m| div().flex().flex_1().min_h_0().child(m))).into_any_element()
-    }
+    pub(super) fn plain_gap(meter: Option<gpui::AnyElement>) -> gpui::AnyElement { gap_col(None, meter) }
 
     /// Scripts: what Track View shows (Shell::glance).
     pub fn glance(&self, cx: &gpui::App) -> Vec<(&'static str, String)> {

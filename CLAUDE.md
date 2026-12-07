@@ -1741,8 +1741,9 @@ follow, add one line here in the same PR.
   first's output), one after the last (its output); none before an instrument or around a kit or MIDI device
   (`chain_meter`, `metered`). Since Leo 2026-12-07 ("width similar for + and between plugins and meters (show meters
   maybe as well"): a gap between cards is one "+" column wide (`chain::GAP_W`), the "+" on top and the meter under it,
-  shown as an empty well while stopped; Track View is one panel with no page in it ("without white holes"), the
-  panel's grey between the cards.
+  shown as an empty well while stopped; Track View is one panel with no page in it ("without white holes"); the
+  cards read as one rack ("still not feels cohesive"): a gap is the cards' grey with their head band running through it,
+  the "+" in the band, the meter under it as the seam (`chain::gap_col`).
 - A card's head gives the name its room first (Leo 2026-12-04, "Ech…" and "No pre…" on 3-unit cards): the name and the
   preset line under it are measured, "Off" always shows, and Swap, then Search, then A|B, then "approx." go to the ···
   menu when they would cut either (`head_extras`); only a head with nothing left to move ends its preset in "…".
