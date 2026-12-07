@@ -471,6 +471,10 @@ follow, add one line here in the same PR.
   #8cff5a. Selected time is light blue with the grid through it. Hover is a
   very subtle brightness change. Scrollbars 4 px, square.
 - Pop-ups are at least as wide as their button, same font size.
+- A press outside any pop-up only closes it, as in Live and on the Mac (Leo 2026-12-07, a mixer strip's Output
+  drop-down): a click on the button that opened a menu closes it (never closes and opens again), and a click or
+  right-click anywhere else closes it without acting on what is under the pointer (`kit::menu::swallow` in each
+  pop-up's `on_mouse_down_out`, the Audio and MIDI menus' layer occludes; kit/menu.rs's test checks every one).
 - Sheets and confirmations sit in the middle of the window (Leo 2026-12-03, "confirmation modals … should be in central
   screen pls not in top or from where"): every one is `kit::sheet` (Versions' Delete and Restore too), a sheet taller
   than the window keeps its title and scrolls.

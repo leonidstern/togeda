@@ -616,7 +616,7 @@ impl Tabs {
         let items = self.tab_menu_items(&file, cx);
         let me = cx.weak_entity();
         let close = move |_: &mut Window, cx: &mut App| { me.update(cx, |t, cx| { t.menu = None; cx.notify(); }).ok(); };
-        Some(deferred(anchored().position(at).child(div().occlude().child(crate::kit::menu::Menu::new("tab-menu", items).min_w(200.).on_close(close)))).with_priority(crate::kit::theme::Z_POP).into_any_element())
+        Some(deferred(anchored().position(at).child(div().occlude().child(crate::kit::menu::Menu::new("tab-menu", items).right_click().min_w(200.).on_close(close)))).with_priority(crate::kit::theme::Z_POP).into_any_element())
     }
 }
 

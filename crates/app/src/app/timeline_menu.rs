@@ -233,7 +233,7 @@ impl Timeline {
         let close = move |_: &mut Window, cx: &mut App| { me.update(cx, |t, cx| { t.ctx_menu = None; cx.notify(); }).ok(); };
         let menu = match m.drop {
             Some(w) => Menu::new("timeline-drop", items).min_w(w).text_size(crate::kit::theme::T_XS),
-            None => Menu::new("timeline-menu", items).min_w(200.),
+            None => Menu::new("timeline-menu", items).right_click().min_w(200.),
         };
         Some(deferred(anchored().position(m.at).snap_to_window_with_margin(gpui::px(8.)).child(div().occlude().child(menu.on_close(close)))).with_priority(crate::kit::theme::Z_POP).into_any_element())
     }

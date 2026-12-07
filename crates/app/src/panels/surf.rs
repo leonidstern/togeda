@@ -490,7 +490,7 @@ impl DevicePanel {
         let panel = div().id("surf-panel").occlude().flex().flex_col().gap(theme::sp(1.)).p(theme::sp(1.)).w(px(PANEL_W)).rounded(px(theme::R2))
             // A hard surface: the card's knobs showed through fill-2 (Leo 2026-12-03).
             .bg(theme::c(theme::FLOAT)).border_1().border_color(crate::kit::line::edge_color()).text_size(px(theme::T_XS))
-            .on_mouse_down_out(move |_, _, cx| { let _ = this_a.update(cx, |p, cx| p.surf_close(true, cx)); })
+            .on_mouse_down_out(move |_, _, cx| { let _ = this_a.update(cx, |p, cx| p.surf_close(true, cx)); crate::kit::menu::swallow(cx); })
             .child(self.surf.search.clone())
             .when(sources.len() > 1, |d| d.child({
                 let mut sg = Seg::new("surf-source", SharedString::from(o.src.label())).small().fill();
@@ -507,6 +507,7 @@ impl DevicePanel {
                     .child(format!("‹ {}", o.folder.as_deref().map(folder_words).filter(|f| !f.is_empty()).unwrap_or_else(|| "Presets".into()))))
             })
             .child(list);
+        let panel = crate::targets::mark(panel, "popup:surf", "popup");
         Some(deferred(anchored().position(point(px(o.at.0), px(o.at.1 + 14.0))).child(panel)).into_any_element())
     }
 }

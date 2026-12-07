@@ -813,6 +813,12 @@ impl Shooter {
     /// `expect:`'s measuring keys (`w@name`, `h@name`, `dy@a..b`, `overlaps`, `fits@name`); None for any other key.
     fn measure(&mut self, key: &str) -> anyhow::Result<Option<String>> {
         let control = |t: &crate::targets::Target| matches!(t.kind, "control" | "button" | "switch" | "slider" | "meter") && t.w > 0.5 && t.h > 0.5;
+        // The pop-ups open now (menus, drop-downs, the Audio menu, a preset list), by name ("popup:select-menu"), or
+        // "none" (crate::targets kind "popup").
+        if key == "popups" {
+            let open: Vec<String> = self.targets()?.into_iter().filter(|t| t.kind == "popup").map(|t| t.name).collect();
+            return Ok(Some(if open.is_empty() { "none".into() } else { open.join(", ") }));
+        }
         if key == "overlaps" {
             let all: Vec<_> = self.targets()?.into_iter().filter(control).collect();
             let holds = |a: &crate::targets::Target, b: &crate::targets::Target| a.x <= b.x + 0.5 && a.y <= b.y + 0.5 && a.x + a.w >= b.x + b.w - 0.5 && a.y + a.h >= b.y + b.h - 0.5;

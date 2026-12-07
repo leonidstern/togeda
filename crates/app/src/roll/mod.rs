@@ -1518,13 +1518,13 @@ impl Render for RollView {
             let items = self.lane_menu(at, &d, cx);
             let me = cx.entity().downgrade();
             let close = move |_: &mut Window, cx: &mut gpui::App| { let _ = me.update(cx, |t, cx| { t.menu = None; cx.notify(); }); };
-            deferred(anchored().position(point(px(pos.0), px(pos.1))).child(div().occlude().child(Menu::new("roll-lane-menu", items).min_w(180.).on_close(close))))
+            deferred(anchored().position(point(px(pos.0), px(pos.1))).child(div().occlude().child(Menu::new("roll-lane-menu", items).right_click().min_w(180.).on_close(close))))
         });
         let notes_menu = self.notes_menu.map(|pos| {
             let items = self.notes_menu_items(&d, cx);
             let me = cx.entity().downgrade();
             let close = move |_: &mut Window, cx: &mut gpui::App| { let _ = me.update(cx, |t, cx| { t.notes_menu = None; cx.notify(); }); };
-            deferred(anchored().position(point(px(pos.0), px(pos.1))).child(div().occlude().child(Menu::new("roll-notes-menu", items).min_w(200.).on_close(close))))
+            deferred(anchored().position(point(px(pos.0), px(pos.1))).child(div().occlude().child(Menu::new("roll-notes-menu", items).right_click().min_w(200.).on_close(close))))
         });
         let (sel, ghosts) = (self.sel.clone(), vec![]);
         let step_line = self.step_line(cx);

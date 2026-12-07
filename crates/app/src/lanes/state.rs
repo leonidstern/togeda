@@ -726,7 +726,7 @@ impl Lanes {
         let m = self.menu.as_ref()?;
         let items = self.menu_items(this, doc, mix, mode, song, &m.track, fx);
         let close = { let this = this.clone(); move |_: &mut Window, cx: &mut App| { this.update(cx, |l, cx| { l.menu = None; cx.notify(); }); } };
-        Some(deferred(anchored().position(point(px(m.at.0), px(m.at.1))).child(div().occlude().child(Menu::new("lane-menu", items).min_w(m.w).on_close(close)))).into_any_element())
+        Some(deferred(anchored().position(point(px(m.at.0), px(m.at.1))).child(div().occlude().child(Menu::new("lane-menu", items).right_click().min_w(m.w).on_close(close)))).into_any_element())
     }
 }
 

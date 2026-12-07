@@ -513,7 +513,7 @@ guide pictures on the Mac Studio with the Mac's own font and keeps them as its a
 
 Most checks don't need a picture (Leo 2026-12-02, after LoopUI's agent CLI). `state` prints what the window shows as
 words (`Shell::glance` in shell.rs): `view`, `sheet`, `menu`, `audio_menu`, `plugin_picker`, `detail`, `side`,
-`browser`, `panel` (Render with Plug-in, Quantize Audio or Strip Silence open), `menu_items` (the open right-click menu's rows, greyed ones marked), `status` (the message at the bottom), `playing`, `playhead`, `zoom`, `cursor` (the pointer's look), `info` (the info bar's words), `tracks`, `clips`, `selected_track`,
+`browser`, `panel` (Render with Plug-in, Quantize Audio or Strip Silence open), `menu_items` (the open right-click menu's rows, greyed ones marked), `popups` (every pop-up open now by name, `popup:select-menu`, or `none`), `status` (the message at the bottom), `playing`, `playhead`, `zoom`, `cursor` (the pointer's look), `info` (the info bar's words), `tracks`, `clips`, `selected_track`,
 `selected_clips`, `selected_clip_names`, `range`, `insert`, `insert_pulses` (the insert line pulses: there is one and nothing plays), `plays_from` (where Play starts
 while stopped), `last_step`, and the song as words: `track_names`,
 `muted_tracks`, `hidden_tracks`, `group_tracks`, `vca_tracks`, `mix_groups`, `sections` ("Verse@16.00", in beats), `bpm`,

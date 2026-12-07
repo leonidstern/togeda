@@ -1184,7 +1184,7 @@ impl DevicePanel {
             .rounded(px(theme::R2)).border_1()
             .when(!pop, |d| d.bg(theme::c(theme::FILL_2)).border_color(crate::kit::line::clear()))
             .when(pop, |d| d.bg(theme::c(theme::FLOAT)).border_color(crate::kit::line::outline()).shadow(theme::shadow_pop()))
-            .on_mouse_down_out(cx.listener(|p, _, _, cx| { if p.pick.is_some() { p.pick = None; cx.notify(); } }))
+            .on_mouse_down_out(cx.listener(|p, _, _, cx| { if p.pick.is_some() { p.pick = None; cx.notify(); crate::kit::menu::swallow(cx); } }))
             .child(self.search.clone())
             .child(div().id("fx-picker-list").role(gpui::Role::ListBox).aria_label("Plug-ins").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(theme::LINE_W)).children(rows).scroll_bar("fx-picker-list"))
             .when(nk + nr > 0, |d| d.child(div().px(theme::sp(1.5)).text_size(px(theme::T_MICRO)).line_height(px(theme::TS_CAPTION.lead)).text_color(theme::c(theme::FG_3))
