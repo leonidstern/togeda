@@ -1200,7 +1200,10 @@ impl Timeline {
             self.range_down(x, y, true, !snap, cx);
             return;
         }
-        if !matches!(h.zone, Zone::Body) || !shift {
+        // A press on a clip's body keeps the insert line and selected time until it lets go or moves (range_up and
+        // range_move set them, as on an empty lane): cleared here, a click on the selected track's clip blinked the
+        // line off for as long as the button was held (Leo 2026-12-07, "when selecting selected track its flickering").
+        if h.zone != Zone::Body {
             if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| { d.set_range(None, cx); d.set_insert(None, cx); }); }
         }
         if shift {
