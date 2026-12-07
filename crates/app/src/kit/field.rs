@@ -1334,7 +1334,11 @@ impl Render for TextField {
                 None => d.h(px(theme::H_CTL)).px(px(PAD_X)).text_size(px(TEXT)).line_height(px(LINE)),
             })
             .when_some(self.lead.clone(), |d, g| d.gap(px(6.)).child(div().flex_none().text_color(theme::c(theme::FG_3)).child(g)))
-            .when_some(self.lead_icon, |d, i| d.gap(px(6.)).child(super::icon::glyph(i, crate::kit::theme::ICON).text_color(theme::c(theme::FG_2))))
+            // A lead icon sits in a square as tall as the field, as a source icon in its 20 pt button, so the search's
+            // magnifier stands on the same x middle as the icons above it (sasa's bold themes review, comment 6).
+            .when_some(self.lead_icon, |d, i| d.when(self.inline.is_none(), |d| d.pl(px((theme::H_CTL - f32::from(theme::ICON)) / 2.0 - 1.0))).gap(px(4.))
+                .child(crate::targets::mark(div().id("lead-icon").flex_none().flex(), &format!("{} icon", self.placeholder), "words")
+                    .child(super::icon::glyph(i, crate::kit::theme::ICON).text_color(theme::c(theme::FG_2)))))
             .child(TextElement { input: cx.entity() })
             // Hover and pressed: a veil over the well (the words show through it).
             .relative()
