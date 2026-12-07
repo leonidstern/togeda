@@ -50,6 +50,10 @@ pub struct Chains {
     /// collaborator's or an agent's turn) goes to the plug-in as a `set` by id; one that comes with new settings (a
     /// window's read, a preset) is already what the plug-in holds.
     in_params: BTreeMap<(String, String), (String, BTreeMap<String, f64>)>,
+    /// (track, slot key) → the values the last chain sent carried (what a `reload` makes a new copy with).
+    chain_params: BTreeMap<(String, String), BTreeMap<String, f64>>,
+    /// (track, slot key) → kept values (and the laned parameters) waiting for a slot that loads: sent once it runs.
+    waiting: BTreeMap<(String, String), (BTreeMap<String, f64>, BTreeSet<String>)>,
     /// (track, slot key) → the project's settings as of the last `plan` (what a read of the plug-in is judged against).
     expected: BTreeMap<(String, String), String>,
     /// Slots a `setState` went to that the app hasn't answered: a read in that time is from before it (client.ts `pushing`).
@@ -232,6 +236,7 @@ impl Chains {
             let sig = serde_json::to_string(&(t.fx.iter().map(|s| (&s.key, &s.plugin, fx_off(t, s), s.kit.then(|| kit_here(s)), mods_of(t, s))).collect::<Vec<_>>(), fx_automation_held(song, &t.id, &self.held))).unwrap_or_default();
             let again = self.sent.get(&t.id) != Some(&sig);
             if again {
+                for s in &t.fx { self.chain_params.insert((t.id.clone(), s.key.clone()), s.params.clone()); }
                 out.push(ClientMsg::Chain {
                     track: t.id.clone(), track_name: t.name.clone(), project: project.into(), project_name: project_name.into(), rate,
                     slots: slots_of(song, t, states, &self.held),
@@ -261,6 +266,8 @@ impl Chains {
                 self.status.remove(id);
                 self.in_plugin.retain(|k, _| &k.0 != id);
                 self.in_params.retain(|k, _| &k.0 != id);
+                self.chain_params.retain(|k, _| &k.0 != id);
+                self.waiting.retain(|k, _| &k.0 != id);
                 self.expected.retain(|k, _| &k.0 != id);
                 self.pushing.retain(|k| &k.0 != id);
                 self.kits.retain(|k| &k.0 != id);
@@ -302,12 +309,14 @@ impl Chains {
             if !self.in_plugin.contains_key(&k) || self.surfing.contains(&k) { continue; }
             let Some(id) = state_id(s, states) else { continue };
             let pushed = out.iter().any(|m| matches!(m, ClientMsg::SetState { track, key, .. } | ClientMsg::Reload { track, key } if *track == t.id && *key == s.key));
-            let Some((had_id, had)) = self.in_params.get(&k).cloned() else { self.in_params.insert(k, (id, s.params.clone())); continue };
-            if pushed || had_id != id { self.in_params.insert(k, (id, s.params.clone())); continue; }
-            if had == s.params { continue; }
-            // A slot still loading (or stopped) refuses a `set` (`no-slot`): the values wait in the project until it runs.
-            if self.slot(&t.id, &s.key).is_none_or(|x| x.status != "ok") { continue; }
+            let Some((_, had)) = self.in_params.get(&k).cloned() else { self.in_params.insert(k, (id, s.params.clone())); continue };
+            // New settings that went with their values. New settings not sent were read from the plug-in (it holds
+            // them, and `plugin_holds` has its values): a value changed since still goes.
+            if pushed { self.in_params.insert(k.clone(), (id, s.params.clone())); self.waiting.remove(&k); continue; }
             let laned = crate::window_settings::laned_params(song, &t.id, &s.key);
+            if had == s.params { self.in_params.insert(k.clone(), (id, had)); self.waiting.remove(&k); continue; }
+            // A slot still loading (or stopped) refuses a `set` (`no-slot`): the values wait until the app says it runs.
+            if self.slot(&t.id, &s.key).is_none_or(|x| x.status != "ok") { self.waiting.insert(k, (s.params.clone(), laned)); continue; }
             if had.keys().any(|p| !s.params.contains_key(p) && !laned.contains(p)) {
                 // A value the project no longer keeps (Undo of a parameter's first turn): the plug-in goes back to what its
                 // settings say, with the values still kept.
@@ -316,17 +325,44 @@ impl Chains {
                     Some(data) => {
                         self.pushing.insert(k.clone());
                         out.push(ClientMsg::SetState { track: t.id.clone(), key: s.key.clone(), data, params: Some(s.params.clone()) });
+                        self.in_params.insert(k, (id, s.params.clone()));
                     }
-                    None => out.push(ClientMsg::Reload { track: t.id.clone(), key: s.key.clone() }),
+                    None => {
+                        // A new copy is made from the chain the app was last sent: its values, until the copy runs and
+                        // gets the rest (`take_ready`).
+                        out.push(ClientMsg::Reload { track: t.id.clone(), key: s.key.clone() });
+                        self.in_params.insert(k.clone(), (id, self.chain_params.get(&k).cloned().unwrap_or_default()));
+                        if let Some(x) = self.status.get_mut(&t.id).and_then(|v| v.iter_mut().find(|x| x.key == s.key)) { x.status = "loading".into(); }
+                        self.waiting.insert(k, (s.params.clone(), laned));
+                    }
                 }
-            } else {
-                for (p, v) in &s.params {
-                    if laned.contains(p) || had.get(p).is_some_and(|w| (w - v).abs() < 1e-9) { continue; }
-                    out.push(ClientMsg::Set { track: t.id.clone(), key: s.key.clone(), i: None, id: Some(p.clone()), v: *v });
-                }
+                continue;
             }
-            self.in_params.insert(k, (id, s.params.clone()));
+            Self::sets_to(&k, &had, &s.params, &laned, out);
+            self.in_params.insert(k.clone(), (id, s.params.clone()));
+            self.waiting.remove(&k);
         }
+    }
+    /// A `set` by id for each value of `want` the plug-in doesn't hold (`had`), lanes' values left out.
+    fn sets_to(k: &(String, String), had: &BTreeMap<String, f64>, want: &BTreeMap<String, f64>, laned: &BTreeSet<String>, out: &mut Vec<ClientMsg>) {
+        for (p, v) in want {
+            if laned.contains(p) || had.get(p).is_some_and(|w| (w - v).abs() < 1e-9) { continue; }
+            out.push(ClientMsg::Set { track: k.0.clone(), key: k.1.clone(), i: None, id: Some(p.clone()), v: *v });
+        }
+    }
+    /// After a chain answer: the values that waited for slots now running, as `set`s (sent by the caller).
+    pub fn take_ready(&mut self) -> Vec<ClientMsg> {
+        let ready: Vec<(String, String)> = self.waiting.keys().filter(|(t, k)| self.slot(t, k).is_some_and(|x| x.status == "ok")).cloned().collect();
+        let mut out = vec![];
+        for k in ready {
+            let Some((want, laned)) = self.waiting.remove(&k) else { continue };
+            let Some((id, had)) = self.in_params.get(&k).cloned() else { continue };
+            Self::sets_to(&k, &had, &want, &laned, &mut out);
+            let mut now = had;
+            now.extend(want.iter().map(|(p, v)| (p.clone(), *v)));
+            self.in_params.insert(k, (id, now));
+        }
+        out
     }
 
     /// Values read from the plug-in (its window, a surf's Keep) that are about to be kept: it holds them already, so the
@@ -460,6 +496,8 @@ impl Chains {
         self.status.clear();
         self.in_plugin.clear();
         self.in_params.clear();
+        self.chain_params.clear();
+        self.waiting.clear();
         self.expected.clear();
         self.pushing.clear();
     }
@@ -988,7 +1026,8 @@ mod tests {
         set_param(&mut s, "lvl", 0.8);
         assert!(sets(&plan(&mut c, &s)).is_empty(), "still loading");
         running(&mut c, &s);
-        assert_eq!(sets(&plan(&mut c, &s)), vec![("lvl".into(), 0.8)]);
+        assert_eq!(sets(&c.take_ready()), vec![("lvl".into(), 0.8)], "sent once it runs");
+        assert!(plan(&mut c, &s).is_empty() && c.take_ready().is_empty());
         let key = s.tracks.iter().find(|t| t.id == KICK).unwrap().fx[0].key.clone();
         s.tracks.iter_mut().find(|t| t.id == KICK).unwrap().fx[0].bypass = !s.tracks.iter().find(|t| t.id == KICK).unwrap().fx[0].bypass;
         set_param(&mut s, "lvl", 0.3);
@@ -997,8 +1036,47 @@ mod tests {
         assert_eq!(sets(&m), vec![("lvl".into(), 0.3)], "{key}");
     }
 
+    /// A reload's new copy is made from the chain last sent: once it runs, the values kept since go to it.
+    #[test]
+    fn a_reload_copy_gets_the_values_kept_since_the_chain() {
+        let mut s = song();
+        set_param(&mut s, "gain", 0.5);
+        let mut c = Chains::default();
+        plan(&mut c, &s);
+        running(&mut c, &s);
+        set_param(&mut s, "gain", 0.8);
+        plan(&mut c, &s);
+        set_param(&mut s, "pan", 0.1);
+        plan(&mut c, &s);
+        s.tracks.iter_mut().find(|t| t.id == KICK).unwrap().fx[0].params.remove("pan");
+        assert!(matches!(&plan(&mut c, &s)[..], [ClientMsg::Reload { .. }]));
+        assert!(c.take_ready().is_empty(), "the copy still loads");
+        running(&mut c, &s);
+        assert_eq!(sets(&c.take_ready()), vec![("gain".into(), 0.8)]);
+    }
+
+    /// A read of the plug-in's window and a collaborator's change after it, in one plan: the change still goes.
+    #[test]
+    fn a_change_after_a_window_read_in_the_same_plan_still_goes() {
+        let mut s = song();
+        let (a, mut st) = hashed(b"one");
+        let (b, more) = hashed(b"two");
+        st.extend(more);
+        set_state(&mut s, &a);
+        set_param(&mut s, "lvl", 0.5);
+        let mut c = Chains::default();
+        plan_with(&mut c, &s, &st);
+        running(&mut c, &s);
+        let key = s.tracks.iter().find(|t| t.id == KICK).unwrap().fx[0].key.clone();
+        c.on_state(KICK, &key, "dHdv");
+        c.plugin_holds(KICK, &key, &BTreeMap::from([("lvl".to_string(), 0.3)]));
+        set_state(&mut s, &b);
+        set_param(&mut s, "lvl", 0.9);
+        assert_eq!(sets(&plan_with(&mut c, &s, &st)), vec![("lvl".into(), 0.9)]);
+    }
+
     #[derive(Clone, Debug)]
-    enum Press { Turn(u8, u8), Read(u8, u8, bool), Undo, Redo }
+    enum Press { Turn(u8, u8), Read(u8, u8, bool), Collab(u8, u8), ReadThenCollab(u8, u8, u8, u8), Undo, Redo }
 
     /// The plug-in as the app runs it: what each message leaves it holding.
     /// The plug-in as the app runs it: what each message leaves it holding. `saved`: each settings blob's values (what a
@@ -1032,6 +1110,8 @@ mod tests {
         fn the_plug_in_follows_undo_and_redo_of_card_turns(presses in proptest::collection::vec(proptest::prop_oneof![
             4 => (0u8..3, 0u8..=100).prop_map(|(p, v)| Press::Turn(p, v)),
             1 => (0u8..3, 0u8..=100, proptest::bool::ANY).prop_map(|(p, v, new)| Press::Read(p, v, new)),
+            1 => (0u8..3, 0u8..=100).prop_map(|(p, v)| Press::Collab(p, v)),
+            1 => (0u8..3, 0u8..=100, 0u8..3, 0u8..=100).prop_map(|(p, v, q, w)| Press::ReadThenCollab(p, v, q, w)),
             3 => proptest::strategy::Just(Press::Undo),
             2 => proptest::strategy::Just(Press::Redo),
         ], 1..60)) {
@@ -1086,6 +1166,26 @@ mod tests {
                         hist.truncate(at + 1);
                         hist.push(next);
                         at += 1;
+                    }
+                    // Someone else's turn arrives: only the project changes (an edit made here is in its history too).
+                    Press::Collab(i, v) => {
+                        let mut next = hist[at].clone();
+                        next.1.insert(ids[usize::from(*i)].into(), f64::from(*v) / 100.0);
+                        if next == hist[at] { continue; }
+                        hist.truncate(at + 1); hist.push(next); at += 1;
+                    }
+                    // A window read kept, then someone else's turn, both before the next plan.
+                    Press::ReadThenCollab(i, v, j, w) => {
+                        let mut next = hist[at].clone();
+                        plugin.insert(ids[usize::from(*i)].into(), f64::from(*v) / 100.0);
+                        let name = format!("{n}");
+                        saved.insert(name.clone(), plugin.clone());
+                        for (k, x) in next.1.iter_mut() { *x = plugin[k]; }
+                        next.0 = name.clone();
+                        c.on_state(KICK, &key, &base64::engine::general_purpose::STANDARD.encode(&name));
+                        c.plugin_holds(KICK, &key, &next.1);
+                        next.1.insert(ids[usize::from(*j)].into(), f64::from(*w) / 100.0);
+                        hist.truncate(at + 1); hist.push(next); at += 1;
                     }
                     Press::Undo => { if at == 0 { continue; } at -= 1; }
                     Press::Redo => { if at + 1 == hist.len() { continue; } at += 1; }

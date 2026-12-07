@@ -442,6 +442,8 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
                 ServerMsg::Chain { track, slots, .. } => {
                     let mut c = c2.lock().unwrap();
                     let changed = c.on_status(&track, slots);
+                    // Values that waited for a plug-in to load (an Undo while it loaded, a reload's copy) go now.
+                    for m in c.take_ready() { let _ = cl2.send(&m); }
                     if !c.safe {
                         if c.all_loaded() { crate::safe::loaded(&pid); }
                         else if let Some((t, p)) = c.loading() { crate::safe::mark_loading(&pid, Some(t), Some(p)); }
