@@ -15,6 +15,6 @@ expect:pixel@500,650=80d1f0
 # Outside it the well stays grey.
 expect:pixel@600,655=c7c7c7
 # The arrangement's selection over the Bass clip: the same blue.
-expect:pixel@1000,205=80d1f0
-expect:pixel@1100,250=80d1f0
+expect:pixel@1000,193=80d1f0
+expect:pixel@1100,238=80d1f0
 shot:selection

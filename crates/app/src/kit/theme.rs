@@ -376,7 +376,7 @@ pub const H_CTL_XS: f32 = 14.0;
 pub const H_CTL_SM: f32 = 16.0;
 pub const H_CTL: f32 = 20.0;
 pub const H_BAR: f32 = 40.0;
-pub const H_TOOLBAR: f32 = 52.0;
+pub const H_TOOLBAR: f32 = 40.0;
 pub const H_RULER: f32 = 36.0;
 pub const H_TRACK: f32 = 64.0;
 
