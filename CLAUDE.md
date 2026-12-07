@@ -1750,12 +1750,20 @@ follow, add one line here in the same PR.
   maybe as well"): a gap between cards is one "+" column wide (`chain::GAP_W`), the "+" on top and the meter under it,
   shown as an empty well while stopped; Track View is one panel with no page in it ("without white holes"); the
   cards read as one rack ("still not feels cohesive"): a gap is the cards' grey with their head band running through it,
-  the "+" in the band, the meter under it as the seam (`chain::gap_col`).
+  the "+" in the band, the meter under it as the seam (`chain::gap_col`). Then Bitwig's chain (Leo 2026-12-07, "maybe
+  plguins like this?", "ok lets try"): the "+" in the middle of the gap, the meter on its foot (`chain::METER_H` of the
+  height, kept empty with no meter so every "+" sits level); a rack's inside is a chain of its own, its gaps' "+" adding
+  into the rack (`gap_in`, `Pick::Insert(i, Some(rack))`, `Edit::set_fx_rack`).
+- A card's head is Bitwig's side strip (Leo 2026-12-07): `card::side_strip` down the card's left: switch, fold arrow,
+  Show/Hide Plug-In Window, the MIDI dot, the name bottom to top (`fit_line`: whole while the strip's height holds it,
+  "…" past that), "approx." as a second line, then Look, Search and ···; Swap and A|B are in ··· always. The body has
+  the card's full height. A rack keeps its one-row head (macros, devices, preset need its width).
 - A card's head gives the name its room first (Leo 2026-12-04, "Ech…" and "No pre…" on 3-unit cards): the name and the
   preset line under it are measured, "Off" always shows, and Swap, then Search, then A|B, then "approx." go to the ···
-  menu when they would cut either (`head_extras`); only a head with nothing left to move ends its preset in "…".
-- Notes in, sound out (Leo 2026-12-04, pick 13 on the card variants): an instrument card's head says "MIDI" after a dot
-  in the track's color while a note sounds (FG_3 when quiet), its edge meter is the output bar only, and a keyboard strip
+  menu when they would cut either; only a head with nothing left to move ends its preset in "…". Replaced by the side
+  strip (2026-12-07, above): `head_extras` is gone.
+- Notes in, sound out (Leo 2026-12-04, pick 13 on the card variants): an instrument card's head shows a dot (in its side strip since
+  2026-12-07, no "MIDI" word) in the track's color while a note sounds (FG_3 when quiet), its edge meter is the output bar only, and a keyboard strip
   at the body's foot lights the held notes in the track's color (`strip_keys`, C2..C5 widened by octaves; notes from
   `kitpads::lit_pads` while playing, `held_for_picture` in lab shots).
 - Big synths (Leo 2026-12-04, pick 14 on the card variants): an Auto instrument past 16 parameters (`SYNTH_MIN`) with

@@ -1,7 +1,7 @@
 //! A plug-in's card, a folded strip and a rack, drawn as the old app drew them (web arrange/ui/TrackView.tsx Card,
 //! Strip, Rack; guide images track-view.png, rack.png, rack-fold.png): Live's device look. Devices sit edge to edge
-//! with 1 px between them; a card is as wide as its knobs (four across at most, 56 px each); its title bar is 20 px
-//! with the switch, fold arrow, name (two lines), Off and approx. chips, swap and ···; then the sound line, the status
+//! with 1 px between them; a card is as wide as its knobs (four across at most, 56 px each) plus its side strip
+//! (Bitwig's, Leo 2026-12-07: switch, fold arrow, window, the name bottom to top, Look, Search, ···); then the sound line, the status
 //! line, the picture or the knobs (name above, value below), in and out meters while it runs, and a foot with
 //! Plug-in Window and its latency and CPU. A folded device is a strip with its name written bottom to top.
 use crate::kit::glyph::Fit as _;
@@ -38,8 +38,6 @@ pub fn arrow(id: impl Into<SharedString>, g: Icon, turn: f32, label: &str, disab
         .when(!disabled, |d| d.hover(|s| s.bg(theme::c(theme::HOVER))).active(|s| s.bg(theme::c(theme::PRESSED))))
         .child(icon::turned(g, 16, turn).flex_none().text_color(theme::c(theme::FG_2)))
 }
-/// The head's Show/Hide Plug-In Window button and the gap after it (Live's wrench, left in the title bar).
-pub const WINDOW_W: f32 = 24.0; // ds-ok: sp(5) and its sp(1) gap
 /// Show/Hide Plug-In Window (Live 12's name for it): a wrench, lit in the accent while the plug-in's window is open.
 pub fn window_button(unit: &str, name: &str, running: bool, open: bool) -> gpui::Stateful<gpui::Div> {
     let tip = window_words(name, running, open);
@@ -71,19 +69,20 @@ pub fn tiny_said(id: impl Into<SharedString>, label: &str, lit: bool, disabled: 
         .when(disabled, |d| d.opacity(theme::O_DISABLED))
         .child(label.to_string())
 }
-/// "Off", "approx." beside a name.
-/// The head's fixed parts beside the name: switch, fold arrow, ···, the gaps between them and the right pad.
-const HEAD_FIXED: f32 = 20.0 + 16.0 + 20.0 + 3.0 * 4.0 + 2.0; // ds-ok: sp(5) + sp(4) + sp(5), three sp(1) gaps, sp(0.5)
+/// A card's side strip width: one line of name, two with "approx." beside it.
+pub fn side_w(approx: bool) -> f32 { (STRIP_LEAD * if approx { 2.0 } else { 1.0 } + 6.0).max(STRIP_W) } // ds-ok: the name's lines and their pad, as the folded strip
 
-/// Which of the head's extras fit beside the whole name (Leo's no-cut-name rule): given in the order they give way
-/// (Swap, Search, A|B, approx.), each its width with its gap and whether the card has it; an extra that doesn't fit
-/// goes to the ··· menu, so the name keeps its room first.
-pub fn head_extras(width: f32, name_w: f32, extras: &[(f32, bool)]) -> Vec<bool> {
-    let mut room = width - HEAD_FIXED - name_w - extras.iter().filter(|e| e.1).map(|e| e.0).sum::<f32>();
-    extras.iter().map(|&(w, want)| {
-        if !want { return false; }
-        if room >= 0.0 { true } else { room += w; false }
-    }).collect()
+/// A line of words cut to `room` (a side strip's height), ending in "…" when it is longer (design-system rule 7).
+pub fn fit_line(s: &str, room: f32, mut w: impl FnMut(&str) -> f32) -> String {
+    if w(s) <= room { return s.to_string(); }
+    let cs: Vec<char> = s.chars().collect();
+    let mut n = cs.len();
+    while n > 0 {
+        n -= 1;
+        let t = format!("{}…", cs[..n].iter().collect::<String>().trim_end());
+        if w(&t) <= room { return t; }
+    }
+    String::new()
 }
 
 /// Pick 13: the keyboard strip's keys, C2 to C5 (48..84, three octaves so a key stays wide enough to read on a narrow
@@ -116,6 +115,7 @@ pub fn key_strip(held: std::collections::BTreeSet<i64>, tcol: gpui::Hsla) -> imp
 /// A key's place on a piano strip: black keys are C#, D#, F#, G#, A# (the roll's own rule).
 pub use editor_core::roll::layout::is_black;
 
+/// "Off", "approx." beside a name.
 pub fn chip(s: &str) -> impl IntoElement {
     div().flex_none().px(theme::sp(1.)).border_1().border_color(crate::kit::line::clear()).bg(theme::c(theme::FILL_3)).text_size(px(theme::T_MICRO))
         .line_height(px(theme::TS_LABEL.lead)).font_weight(FontWeight::NORMAL).text_color(theme::c(theme::FG_2)).child(s.to_string())
@@ -407,59 +407,38 @@ impl DevicePanel {
         let midi_mark = inst.then(|| {
             let lit = !held.is_empty();
             crate::info::tip(div().id(SharedString::from(format!("fx-midi-{}", s.key))), if lit { format!("MIDI in: {} notes now", held.len()) } else { "MIDI in: the dot lights with each note".to_string() })
-                .flex_none().flex().items_center().gap(px(3.0)) // ds-ok: the dot's gap, as the mockup
-                .text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_2))
-                .child(div().size(theme::sp(1.)).rounded(px(theme::R1)).bg(if lit { tcol } else { theme::c(theme::FG_3) }))
-                .child("MIDI").into_any_element()
+                .role(gpui::Role::Image).aria_label("MIDI in")
+                .flex_none().flex().items_center().justify_center().size(theme::sp(4.))
+                .child(div().size(theme::sp(1.)).rounded(px(theme::R1)).bg(if lit { tcol } else { theme::c(theme::FG_3) })).into_any_element()
         });
-        let midi_w = if inst { crate::kit::toggle::text_w(window, "MIDI", theme::T_MICRO) + 11.0 } else { 0.0 }; // ds-ok: the dot, its gap and the head's gap
-        // The name gets the head's room first: extras that would cut it go to ··· (Swap, then Search, then A|B, then approx.).
         let approx = !inst && look.pic.as_ref().is_some_and(|p| p.approx()); // an instrument draws no effect picture
-        // A|B in every card's head that has room (pick 8); the rest have it in ···.
+        // A|B and Swap live in the ··· menu now that the head is a side strip (Bitwig's, Leo 2026-12-07).
         let wants_ab = !device && !gear && !s.kit && !all.is_empty();
-        // The preset under the name counts too (its words with ‹ ▾ ›), so neither line is cut while an extra could move.
-        let name_w = crate::kit::toggle::text_w(window, &shown_name(s), theme::T_XS);
-        let approx_w = crate::kit::toggle::text_w(window, "approx.", theme::T_MICRO) + 12.0; // ds-ok: the chip's padding and its gap
-        // An off card is grey whole (pick 7), so "Off" is the last extra: the name keeps its room before it.
-        let off_w = crate::kit::toggle::text_w(window, "Off", theme::T_MICRO) + 12.0; // ds-ok: the chip's padding and its gap
-        // The Look menu sits in the head (Bitwig's device toggles; the foot is gone, pick 1). The plug-in's window is
-        // Live's Show/Hide Plug-In Window: always in the head, left beside the fold arrow, never moved to ··· (Leo
-        // 2026-12-07), so its room comes off before the extras share what is left.
-        let looked_head = cl.is_some() || s.kit;
-        let window_w = if gear { 0.0 } else { WINDOW_W };
-        let fits = head_extras(width - midi_w - window_w, name_w, &[(24.0, looked_head), (32.0, wants_ab), (24.0, !thin), (24.0, search && !thin), (approx_w, approx), (off_w, s.bypass)]); // ds-ok: an icon and its gap, A|B and its gap
-        let (look_fits, ab_fits, swap_fits, search_fits, approx_fits, off_fits) = (fits[0], fits[1], fits[2], fits[3], fits[4], fits[5]);
+        if wants_ab { self.ab_menu.insert(s.key.clone()); } else { self.ab_menu.remove(&s.key); }
+        self.thin_search.remove(&s.key);
         let win = (!gear).then(|| (running, self.window_open(&t.id, &s.key, cx)));
-        if wants_ab && !ab_fits { self.ab_menu.insert(s.key.clone()); } else { self.ab_menu.remove(&s.key); }
-        let title = self.title_bar(&t.id, &card, picked, running, approx && approx_fits, swapping, sub, thin, !swap_fits, off_fits, midi_mark, win, cx);
-        // The Look menu (Auto, yours, Edit Look…) as the head's toggle, its name in the info bar.
-        let look_label = match &cl { Some(c) => match self.foot_look(t, s, c) { looks::FootLook::Says(l) => Some(l), _ => None }, None if s.kit => Some("Look: Kit".to_string()), None => None };
-        let title = match look_label.filter(|_| look_fits && !s.kit) {
-            Some(l) => {
-                let (tid, key) = (t.id.clone(), s.key.clone());
-                title.child(arrow(format!("look-menu-{}", s.key), Icon::Look, 0.0, &format!("{l}: click for the Look menu (Auto, yours, Edit Look, Ask Agent for a Look…, Save Look…)"), false)
-                    .on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        p.open_look_menu(&tid, &key, (f32::from(ev.position.x), f32::from(ev.position.y)), cx);
-                    })))
-            }
-            None => title,
-        };
-        // A/B in the head (pick 10): wide cards; a narrow card's is in its ··· menu.
-        let title = if wants_ab && ab_fits {
-            let on_b = self.ab.get(&s.key).is_some_and(|x| x.0);
-            let (tt, ss) = (t.clone(), s.clone());
-            title.child(crate::info::tip(ab_switch(format!("fx-ab-{}", s.key), on_b, false), if on_b { "Compare: B plays. Click for A (both are kept until you close the project)".to_string() } else { "Compare: A plays. Click to try B, a copy you can change".to_string() })
-                .on_mouse_down(MouseButton::Left, cx.listener(move |p, _: &MouseDownEvent, _, cx| { cx.stop_propagation(); p.ab_press(&tt, &ss, cx) })))
-        } else { title };
-        if search && !search_fits { self.thin_search.insert(s.key.clone()); } else { self.thin_search.remove(&s.key); }
-        let title = if search && search_fits {
+        let mut extras: Vec<gpui::AnyElement> = vec![];
+        // The Look menu (Auto, yours, Edit Look…), its name in the info bar.
+        let look_label = match &cl { Some(c) => match self.foot_look(t, s, c) { looks::FootLook::Says(l) => Some(l), _ => None }, None => None };
+        if let Some(l) = look_label.filter(|_| !s.kit) {
             let (tid, key) = (t.id.clone(), s.key.clone());
-            // CF: big plug-ins have search in the title bar (find any parameter, pin it).
-            title.child(arrow(format!("fx-search-{}", s.key), Icon::Search, 0.0, &format!("Search every parameter of {}", shown_name(s)), false)
+            extras.push(arrow(format!("look-menu-{}", s.key), Icon::Look, 0.0, &format!("{l}: click for the Look menu (Auto, yours, Edit Look, Ask Agent for a Look…, Save Look…)"), false)
+                .on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    p.open_look_menu(&tid, &key, (f32::from(ev.position.x), f32::from(ev.position.y)), cx);
+                })).into_any_element());
+        }
+        if search {
+            let (tid, key) = (t.id.clone(), s.key.clone());
+            // CF: big plug-ins have search by their name (find any parameter, pin it).
+            extras.push(arrow(format!("fx-search-{}", s.key), Icon::Search, 0.0, &format!("Search every parameter of {}", shown_name(s)), false)
                 .when(searching, |d| d.bg(theme::c(theme::ACCENT)))
-                .on_click(cx.listener(move |p, _, w, cx| { cx.stop_propagation(); p.open_search(&tid, &key, w, cx) })))
-        } else { title };
+                .on_click(cx.listener(move |p, _, w, cx| { cx.stop_propagation(); p.open_search(&tid, &key, w, cx) })).into_any_element());
+        }
+        let _ = (swapping, sub, thin);
+        let side = self.side_strip(&t.id, &card, picked, running, approx, midi_mark, win, extras, cx);
+        let width = width + side_w(approx);
+        self.row_w += side_w(approx);
         // A status (Loading, Stopped working, Not on this Mac) takes the sound line's place, so no card grows (pick 1).
         let sound = if !text.is_empty() || in_title { None } else if device { Some(self.device_line(t, s, cx)) } else { (!gear && !s.kit).then(|| self.sound_line(t, s, cx)) };
         let (t2, k2) = (t.id.clone(), s.key.clone());
@@ -548,14 +527,16 @@ impl DevicePanel {
             .when(bad, |d| d.border_1().border_color(theme::c(theme::WARNING)))
             // Off (pick 7): the whole card grey, as Pro Tools and Live show a bypassed insert; its body dims too.
             .when(s.bypass, |d| d.opacity(theme::O_DIM))
-            .child(title)
-            .children(sound)
-            .children(badge)
-            .children(said.map(|w| div().px(px(theme::INSET_CARD)).py(theme::sp(0.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::WARNING)).child(w)))
-            .child(inner)
-            .children(keys)
-            .children(ask)
-            .children(foot)
+            .flex_row()
+            .child(side)
+            .child(div().flex().flex_col().flex_1().min_w_0().h_full()
+                .children(sound)
+                .children(badge)
+                .children(said.map(|w| div().px(px(theme::INSET_CARD)).py(theme::sp(0.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::WARNING)).child(w)))
+                .child(inner)
+                .children(keys)
+                .children(ask)
+                .children(foot))
             .into_any_element()
     }
 
@@ -724,54 +705,50 @@ impl DevicePanel {
             })
     }
 
-    /// A card's or rack's title bar: switch, fold arrow, name (two lines), Off and approx. chips, swap and ···.
-    pub(super) fn title_bar(&self, track: &str, card: &Card, picked: bool, running: bool, approx: bool, swapping: bool, sub: Option<gpui::AnyElement>, narrow: bool, no_swap: bool, show_off: bool, mark: Option<gpui::AnyElement>, window: Option<(bool, bool)>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    /// A card's side strip (Bitwig's device strip, Leo 2026-12-07 "maybe plugins like this?"): the switch, the fold
+    /// arrow and Show/Hide Plug-In Window at its top, the name written bottom to top down its middle (with "approx."
+    /// beside it), the Look menu, Search and ··· at its foot. Swap and A|B are in the ··· menu.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn side_strip(&self, track: &str, card: &Card, picked: bool, running: bool, approx: bool, mark: Option<gpui::AnyElement>, window: Option<(bool, bool)>, extras: Vec<gpui::AnyElement>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let unit = card.unit();
         let on = card.on();
         let name = card.name().to_string();
         let drag = FxDrag { track: track.to_string(), unit: unit.clone(), name: name.clone() };
         let (c1, c2, c3, c4) = (card.clone(), card.clone(), unit.clone(), card.clone());
-        let rack = matches!(card, Card::Rack { .. });
-        // A narrow card leaves Swap… to its ··· menu, so its name keeps the room (Swap… is there too).
-        let swap = (!rack && !narrow && !no_swap).then(|| {
-            let u = unit.clone();
-            arrow(format!("fx-swap-{unit}"), Icon::Swap, 0.0, &format!("Swap {name} for another plug-in"), false)
-                .when(swapping, |d| d.bg(theme::c(theme::ACCENT)))
-                .on_click(cx.listener(move |p, _, w, cx| {
-                    cx.stop_propagation();
-                    if p.pick == Some(Pick::Swap(u.clone())) { p.pick = None; cx.notify(); } else { p.configuring = None; p.open_picker(Pick::Swap(u.clone()), w, cx) }
-                }))
-        });
-        let words = if rack { format!("Rack {name}: drag to move it · double-click to fold it · ··· for more") }
-            else { format!("{name}: drag to move it (Option: copy) · double-click to fold it · ··· for more") };
-        crate::info::tip(div().id(SharedString::from(format!("fx-title-{unit}"))), words)
-            .flex().flex_none().items_center().gap(theme::sp(1.)).min_h(theme::sp(5.)).pr(theme::sp(0.5))
-            .bg(if picked { theme::c(theme::ACCENT_PICK) } else if rack { theme::c(theme::FILL_3) } else { theme::c(theme::FILL_2) })
+        let words = format!("{name}: drag to move it (Option: copy) · double-click to fold it · ··· for more");
+        let lines = if approx { 2.0 } else { 1.0 };
+        let w = side_w(approx);
+        let n2 = name.clone();
+        crate::info::tip(div().id(SharedString::from(format!("fx-title-{unit}"))), words).role(gpui::Role::Group).aria_label(SharedString::from(name.clone()))
+            .flex().flex_col().flex_none().items_center().gap(theme::sp(0.5)).w(px(w)).h_full().py(theme::sp(0.5))
+            .bg(if picked { theme::c(theme::ACCENT_PICK) } else { theme::c(theme::FILL_2) })
             .on_drag(drag, |d: &FxDrag, _, _, cx| cx.new(|_| DragGhost(d.name.clone())))
             .on_click(cx.listener(move |p, ev: &gpui::ClickEvent, _, cx| if ev.click_count() == 2 { p.fold(&c4, cx) }))
-            .child(dev_switch(format!("fx-on-{unit}"), on, &name, !running && !rack).on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.toggle(&c1, cx) })))
-            .child(arrow(format!("fx-fold-{unit}"), Icon::Chevron, 0.0, &format!("Fold {name}"), false).w(theme::sp(4.))
+            .child(dev_switch(format!("fx-on-{unit}"), on, &name, !running).on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.toggle(&c1, cx) })))
+            .child(arrow(format!("fx-fold-{unit}"), Icon::Chevron, 0.0, &format!("Fold {name}"), false).h(theme::sp(4.))
                 .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.fold(&c2, cx) })))
-            // Live's Show/Hide Plug-In Window (the wrench by the fold arrow): lit while the window is open, the next
-            // click hides it (Pro Tools' toggle, Leo 2026-12-03); grey until the plug-in runs.
+            // Live's Show/Hide Plug-In Window (the wrench): lit while the window is open, the next click hides it (Pro
+            // Tools' toggle, Leo 2026-12-03); grey until the plug-in runs.
             .children(window.map(|(running, open)| {
                 let (tid, k) = (track.to_string(), unit.clone());
                 window_button(&unit, &name, running, open)
                     .when(running, |d| d.on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.open_window(&tid, &k, cx) })))
             }))
-            // The name keeps one line ending in "…" (design-system rule 7), so the head is one row (pick 1) and stays
-            // that tall when "Off" or "approx." comes into it.
-            .map(|d| match sub {
-                Some(sub) => d.child(div().flex_1().min_w_0().flex().flex_col().py(px(theme::LINE_W))
-                    .child(div().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).font_weight(FontWeight::NORMAL).child(name.clone()))
-                    .child(div().ml(-theme::sp(1.)).child(sub))),
-                None => d.child(div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).font_weight(FontWeight::NORMAL).py(theme::sp(0.5)).child(name.clone())),
-            })
             .children(mark)
-            // "Off" only where it fits beside the whole name: a narrow off card says it by its grey and its power glyph.
-            .when(!on && show_off, |d| d.child(chip("Off")))
-            .when(approx, |d| d.child(chip("approx.")))
-            .children(swap)
+            // The name, bottom to top: the strip's whole height is its room (about three times the head's), and a name
+            // longer still ends in "…" (design-system rule 7). Off says itself by the grey card and the power glyph.
+            .child(gpui::canvas(|_, _, _| (), move |b, _, window, cx| {
+                let room = f32::from(b.size.height);
+                let first = vec![fit_line(&n2, room, |s| text_w(window, s, theme::T_XS))];
+                let col = gpui::Bounds::new(b.origin, gpui::size(px(STRIP_LEAD), b.size.height));
+                glyph::paint_vertical(window, cx, col, &first, theme::T_XS, STRIP_LEAD, theme::c(if on { theme::FG } else { theme::FG_2 }));
+                if approx {
+                    let second = vec![fit_line("approx.", room, |s| text_w(window, s, theme::T_XS))];
+                    let col = gpui::Bounds::new(gpui::point(b.origin.x + px(STRIP_LEAD), b.origin.y), gpui::size(px(STRIP_LEAD), b.size.height));
+                    glyph::paint_vertical(window, cx, col, &second, theme::T_XS, STRIP_LEAD, theme::c(theme::FG_2));
+                }
+            }).w(px(STRIP_LEAD * lines)).flex_1().min_h_0())
+            .children(extras)
             .child(arrow(format!("fx-more-{unit}"), Icon::Dots, 0.0, &format!("More for {name}"), false).on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
                 p.menu = Some((c3.clone(), (f32::from(ev.position.x), f32::from(ev.position.y))));
@@ -902,29 +879,17 @@ fn paint_marks(window: &mut Window, cx: &mut gpui::App, ox: f32, oy: f32, marks:
 mod tests {
     use super::*;
 
-    /// Pick 7 on a narrow card (coordinator, from the built shots: Pro-L 2 off read "Pr…"): the extras go, "Off" first,
-    /// before the name is cut.
+    /// Bitwig's side strip (Leo 2026-12-07): the name runs down the strip's whole height, whole while it fits and
+    /// ending in "…" only past that; "approx." takes a second line, so the strip widens for it.
     #[test]
-    fn a_narrow_off_card_keeps_its_whole_name() {
-        let name_w = 38.0; // "Pro-L 2" at T_XS
-        let width = 132.0; // ds-ok: a narrow card in a test
-        // look, A|B, swap, search, approx, Off (the window button is no extra: its room comes off first)
-        let fits = head_extras(width - WINDOW_W, name_w, &[(24.0, true), (32.0, true), (24.0, true), (24.0, false), (0.0, false), (30.0, true)]);
-        assert!(!fits[5], "no Off chip on a card this narrow");
-        let kept: f32 = [24.0, 32.0, 24.0, 24.0, 0.0, 30.0].iter().zip(&fits).filter(|(_, k)| **k).map(|(w, _)| w).sum();
-        assert!(HEAD_FIXED + WINDOW_W + name_w + kept <= width, "the name keeps its room beside the window button: {fits:?}");
-        // A wide card has room for all of it.
-        assert!(head_extras(400.0 - WINDOW_W, name_w, &[(24.0, true), (32.0, true), (24.0, true), (24.0, false), (0.0, false), (30.0, true)])[5]);
-    }
-    #[test]
-    fn a_long_name_keeps_the_head_and_extras_go_to_the_menu_in_order() {
-        let ex = [(24.0, true), (24.0, true), (32.0, true), (40.0, false)];
-        // A wide card: everything fits beside the name.
-        assert_eq!(head_extras(400.0, 80.0, &ex), vec![true, true, true, false]);
-        // Three units (183 pt) and "ValhallaRoom" (~75 pt): Swap and Search give way, A|B stays.
-        assert_eq!(head_extras(183.0, 75.0, &ex), vec![false, false, true, false]);
-        // No room at all: every extra goes to ···, the name keeps what is left.
-        assert_eq!(head_extras(120.0, 75.0, &ex), vec![false, false, false, false]);
+    fn a_side_strip_keeps_the_whole_name_and_cuts_only_past_its_height() {
+        let w = |s: &str| s.chars().count() as f32 * 6.0; // a 6 pt glyph in a test
+        assert_eq!(fit_line("CLA-2A Compressor / Limiter Stereo", 300.0, w), "CLA-2A Compressor / Limiter Stereo");
+        let cut = fit_line("CLA-2A Compressor / Limiter Stereo", 120.0, w);
+        assert!(cut.ends_with('…') && w(&cut) <= 120.0 && cut.starts_with("CLA-2A Compr"), "{cut}");
+        assert_eq!(fit_line("Pro-L 2", 0.0, w), "");
+        assert!(side_w(true) > side_w(false));
+        assert_eq!(side_w(false), STRIP_W);
     }
 
     /// Leo 2026-12-07 ("where is open plugin window icon"): Live's Show/Hide Plug-In Window is always in the head; the
@@ -934,10 +899,6 @@ mod tests {
         assert_eq!(window_words("H-Delay", true, false), "Show Plug-in Window: open H-Delay's own window");
         assert!(window_words("H-Delay", true, true).starts_with("Hide Plug-in Window"));
         assert!(window_words("H-Delay", false, false).contains("once it runs"));
-        // Its room is kept before the extras share the rest: a card too narrow for any extra still has it.
-        let name_w = 75.0;
-        assert_eq!(head_extras(183.0 - WINDOW_W, name_w, &[(24.0, true), (32.0, true)]), vec![false, false], "Look and A|B go to ···");
-        assert!(HEAD_FIXED + WINDOW_W + name_w <= 183.0);
     }
 
     #[test]
