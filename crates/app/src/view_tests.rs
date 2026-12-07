@@ -1157,3 +1157,121 @@ fn a_right_click_menus_submenu_and_color_row_run(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(view.read_with(cx, |v, _| (v.picked.clone(), v.open)), (Some("color 1".into()), false), "the square ran and closed it");
 }
+
+/// A drop-down (a mixer strip's Output, say) with a button beside it and a place that opens a right-click menu, each
+/// counting what reached it.
+struct Beside { out: String, presses: usize, right_opens: usize, menu: Option<gpui::Point<gpui::Pixels>>, picked: Option<String> }
+impl Render for Beside {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use crate::kit::menu::{Menu, MenuItem};
+        use gpui::{anchored, deferred};
+        let me = cx.entity();
+        let mut s = crate::kit::select::Select::new("out", self.out.clone()).width(120.); // ds-ok: a test's own layout
+        for o in ["Main", "Drums", "Bass", "Keys", "Guitar"] { s = s.option(o, o); }
+        let (m1, m2, m3, m4) = (me.clone(), me.clone(), me.clone(), me.clone());
+        let menu = self.menu.map(|at| deferred(anchored().position(at).child(div().occlude().child(
+            Menu::new("beside-menu", vec![MenuItem::new("Split", move |_, cx| m3.update(cx, |v, cx| { v.picked = Some("Split".into()); cx.notify(); }))])
+                .on_close(move |_, cx| m4.update(cx, |v, cx| { v.menu = None; cx.notify(); }))))));
+        div().size_full().flex().items_start().gap(px(100.)) // ds-ok: a test's own layout
+            .child(s.on_change(move |v, _, cx| { let v = v.to_string(); m1.update(cx, |b, cx| { b.out = v; cx.notify(); }) }))
+            .child(div().id("beside-button").debug_selector(|| "beside-button".into()).w(px(80.)).h(px(40.)) // ds-ok: a test's own layout
+                .on_click(move |_, _, cx| m2.update(cx, |v, cx| { v.presses += 1; cx.notify(); })))
+            .child(div().id("beside-lane").debug_selector(|| "beside-lane".into()).w(px(200.)).h(px(300.)) // ds-ok: a test's own layout
+                .on_mouse_down(gpui::MouseButton::Right, cx.listener(|v, ev: &gpui::MouseDownEvent, _, cx| { v.right_opens += 1; v.menu = Some(ev.position); cx.notify(); })))
+            .children(menu)
+    }
+}
+
+fn beside(cx: &mut TestAppContext) -> (Entity<Beside>, &mut gpui::VisualTestContext) {
+    cx.update(|cx| { crate::kit::init(cx); crate::commands::init(cx); });
+    let (view, cx) = cx.add_window_view(|_, _| Beside { out: "Main".into(), presses: 0, right_opens: 0, menu: None, picked: None });
+    cx.run_until_parked();
+    (view, cx)
+}
+fn click(cx: &mut gpui::VisualTestContext, at: gpui::Point<gpui::Pixels>) { cx.simulate_click(at, Modifiers::default()); cx.run_until_parked(); }
+fn drop_down_open(cx: &mut gpui::VisualTestContext) -> bool { cx.debug_bounds("menu-row-Drums").is_some() }
+
+/// Leo 2026-12-07 (a mixer strip's Output drop-down): as in Live and on the Mac, a click on the button that opened a
+/// drop-down closes it and doesn't open it again; the next click opens it.
+#[gpui::test]
+fn a_click_on_an_open_drop_downs_button_closes_it(cx: &mut TestAppContext) {
+    let (view, cx) = beside(cx);
+    let button = point(px(20.), px(crate::kit::theme::H_CTL / 2.)); // ds-ok: a test's own layout
+    click(cx, button);
+    assert!(drop_down_open(cx), "a click opens it");
+    click(cx, button);
+    assert!(!drop_down_open(cx), "a second click on its button closes it");
+    assert_eq!(view.read_with(cx, |v, _| v.out.clone()), "Main", "closing picks nothing");
+    click(cx, button);
+    assert!(drop_down_open(cx), "the next click opens it again");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!drop_down_open(cx));
+}
+
+/// A click outside an open drop-down or right-click menu closes it and does nothing else: the button under the pointer
+/// isn't pressed and a right-click there opens no menu. The next click acts as usual.
+#[gpui::test]
+fn a_click_outside_an_open_menu_only_closes_it(cx: &mut TestAppContext) {
+    let (view, cx) = beside(cx);
+    let button = point(px(20.), px(crate::kit::theme::H_CTL / 2.)); // ds-ok: a test's own layout
+    let other = cx.debug_bounds("beside-button").expect("the button beside").center();
+    let lane = cx.debug_bounds("beside-lane").expect("the lane").center();
+    click(cx, button);
+    assert!(drop_down_open(cx));
+    click(cx, other);
+    assert!(!drop_down_open(cx), "a click outside closes it");
+    assert_eq!(view.read_with(cx, |v, _| v.presses), 0, "the click that closed it didn't press the button under it");
+    click(cx, other);
+    assert_eq!(view.read_with(cx, |v, _| v.presses), 1, "with nothing open the button presses");
+    // A right-click outside the drop-down closes it and opens no menu where it landed.
+    click(cx, button);
+    cx.simulate_event(gpui::MouseDownEvent { position: lane, button: gpui::MouseButton::Right, modifiers: Modifiers::default(), click_count: 1, first_mouse: false });
+    cx.simulate_event(gpui::MouseUpEvent { position: lane, button: gpui::MouseButton::Right, modifiers: Modifiers::default(), click_count: 1 });
+    cx.run_until_parked();
+    assert!(!drop_down_open(cx), "a right-click outside closes it");
+    assert_eq!(view.read_with(cx, |v, _| v.right_opens), 0, "and opens no right-click menu");
+    // A right-click menu: a left click on the button closes it without pressing it, the drop-down's button closes it
+    // without opening the drop-down.
+    let right = |cx: &mut gpui::VisualTestContext| {
+        cx.simulate_event(gpui::MouseDownEvent { position: lane, button: gpui::MouseButton::Right, modifiers: Modifiers::default(), click_count: 1, first_mouse: false });
+        cx.simulate_event(gpui::MouseUpEvent { position: lane, button: gpui::MouseButton::Right, modifiers: Modifiers::default(), click_count: 1 });
+        cx.run_until_parked();
+    };
+    right(cx);
+    assert!(cx.debug_bounds("menu-row-Split").is_some(), "the right-click menu opened");
+    click(cx, other);
+    assert!(cx.debug_bounds("menu-row-Split").is_none(), "a click outside closes the right-click menu");
+    assert_eq!(view.read_with(cx, |v, _| (v.presses, v.picked.clone())), (1, None), "and presses nothing");
+    right(cx);
+    click(cx, button);
+    assert!(cx.debug_bounds("menu-row-Split").is_none() && !drop_down_open(cx), "the drop-down's button closes the menu and opens nothing");
+    // A right-click outside an open right-click menu closes it and opens no other (as on the Mac).
+    right(cx);
+    let opens = view.read_with(cx, |v, _| v.right_opens);
+    let elsewhere = point(lane.x - px(80.), lane.y - px(120.)); // ds-ok: a test's own layout; above and left of the menu
+    cx.simulate_event(gpui::MouseDownEvent { position: elsewhere, button: gpui::MouseButton::Right, modifiers: Modifiers::default(), click_count: 1, first_mouse: false });
+    cx.simulate_event(gpui::MouseUpEvent { position: elsewhere, button: gpui::MouseButton::Right, modifiers: Modifiers::default(), click_count: 1 });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("menu-row-Split").is_none(), "a second right-click closes it");
+    assert_eq!(view.read_with(cx, |v, _| v.right_opens), opens, "and doesn't open another");
+}
+
+/// Leo 2026-12-07 ("menu here lagging af", Fixed Grid): a submenu opens as soon as the pointer is on its row, with no
+/// wait, and a move down to the next row closes it at once (only a move toward it keeps it a moment, the Mac's
+/// diagonal).
+#[gpui::test]
+fn a_submenu_opens_at_once_and_a_move_down_closes_it_at_once(cx: &mut TestAppContext) {
+    let (_view, cx) = right_click(cx);
+    let fades = cx.debug_bounds("menu-row-Fades").expect("the Fades row").center();
+    let split = cx.debug_bounds("menu-row-Split").expect("the Split row").center();
+    cx.simulate_mouse_move(split, None, gpui::Modifiers::default());
+    cx.run_until_parked();
+    cx.simulate_mouse_move(fades, None, gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("menu-row-Fade In").is_some(), "the submenu opened with no wait");
+    let below = point(fades.x, fades.y + px(crate::kit::seg::SEG_ITEM)); // the color row under it
+    cx.simulate_mouse_move(below, None, gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("menu-row-Fade In").is_none(), "a move down closed it at once");
+}

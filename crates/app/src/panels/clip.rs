@@ -600,7 +600,7 @@ impl ClipPanel {
             crate::kit::MenuItem::new("Set Clip End to Playhead", go(Box::new(move |p, c, cx| p.trim_end(c, playhead - c.span.s, cx)))).disabled(playhead <= c.span.s),
         ];
         let close = move |_: &mut Window, cx: &mut gpui::App| { me.update(cx, |p, cx| { p.menu = None; cx.notify(); }).ok(); };
-        Some(gpui::deferred(gpui::anchored().position(gpui::point(px(pos.0), px(pos.1))).child(div().occlude().child(crate::kit::Menu::new("clip-row-menu", items).min_w(200.).on_close(close)))).into_any_element())
+        Some(gpui::deferred(gpui::anchored().position(gpui::point(px(pos.0), px(pos.1))).child(div().occlude().child(crate::kit::Menu::new("clip-row-menu", items).right_click().min_w(200.).on_close(close)))).into_any_element())
     }
 
     /// Clip FX (web ui/ProcessView.tsx, Pro Tools' AudioSuite): the Version that plays (with Edit Settings…, Delete Version

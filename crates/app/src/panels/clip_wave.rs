@@ -911,7 +911,7 @@ impl Render for WavePane {
             let items = self.context_items(x, y, cx);
             let me = cx.entity().downgrade();
             let close = move |_: &mut Window, cx: &mut gpui::App| { me.update(cx, |p, cx| { p.menu = None; cx.notify(); }).ok(); };
-            gpui::deferred(gpui::anchored().position(at).child(div().occlude().child(menu::Menu::new("wave-menu", items).min_w(200.).on_close(close)))).with_priority(theme::Z_POP)
+            gpui::deferred(gpui::anchored().position(at).child(div().occlude().child(menu::Menu::new("wave-menu", items).right_click().min_w(200.).on_close(close)))).with_priority(theme::Z_POP)
         });
         base
             .track_focus(&self.focus)

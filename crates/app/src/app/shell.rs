@@ -492,15 +492,17 @@ impl Shell {
     fn floating(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let at = || div().absolute().right(theme::sp(2.)).bottom(theme::sp(7.)).occlude();
         if let Some(menu) = self.audio.clone() {
+            // The layer occludes: a press on it only closes the menu (kit::menu::swallow), so the Audio button under
+            // it doesn't open it again and nothing else under it acts (Leo 2026-12-07). Any button closes it.
             return Some(div().absolute().inset_0()
-                .child(div().id("audio-away").absolute().inset_0()
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.toggle_audio(window, cx))))
+                .child(crate::targets::mark(div().id("audio-away").absolute().inset_0().occlude()
+                    .on_any_mouse_down(cx.listener(|this, _, window, cx| this.toggle_audio(window, cx))), "popup:audio-menu", "popup"))
                 .child(at().child(menu)));
         }
         let menu = self.timeline.update(cx, |t, cx| t.midi_menu(cx))?;
         Some(div().absolute().inset_0()
-            .child(div().id("midi-away").absolute().inset_0()
-                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.timeline.update(cx, |t, cx| t.midi_menu_close(cx)))))
+            .child(crate::targets::mark(div().id("midi-away").absolute().inset_0().occlude()
+                .on_any_mouse_down(cx.listener(|this, _, _, cx| this.timeline.update(cx, |t, cx| t.midi_menu_close(cx)))), "popup:midi-menu", "popup"))
             .child(at().child(menu)))
     }
     /// While a version is previewed it is shown read-only: a layer over the timeline takes the mouse (the wheel still

@@ -108,6 +108,50 @@ fn the_header_output_chooser_opens_the_output_menu_and_a_tall_track_shows_input(
     editor_core::track_layout::set_heights(std::slice::from_ref(&id), None, false);
 }
 
+/// Leo 2026-12-07 (a header's "Out Main" with its menu open): a click on the open drop-down's button closes it and doesn't
+/// open it again; a click anywhere else (a lane, a clip) closes it and does nothing there, as in Live and on the Mac.
+/// The same for a right-click menu.
+#[gpui::test]
+fn a_header_output_menu_closes_on_its_button_and_a_click_outside_does_nothing_else(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    let (id, x, y) = first_head(&t, cx);
+    let out = t.read_with(cx, |t, _| t.data.painted.lock().unwrap().get(&id).map(|p| p.io.out)).flatten().expect("a 64 px track shows Output");
+    let (bx, by) = (x + 40.0, y + out + 9.0);
+    let open_menu = |t: &Entity<Timeline>, cx: &mut VisualTestContext| t.read_with(cx, |t, _| t.ctx_menu.as_ref().map(|m| m.what.clone()));
+    click(cx, bx, by, 1);
+    assert!(matches!(open_menu(&t, cx), Some(super::timeline_menu::Ctx::Io { input: false, .. })), "a click opens Output's menu");
+    click(cx, bx, by, 1);
+    assert!(open_menu(&t, cx).is_none(), "a second click on its button closes it, and it doesn't open again");
+    click(cx, bx, by, 1);
+    assert!(open_menu(&t, cx).is_some(), "the next click opens it");
+    // A click on a lane while it is open: it closes, and the insert line, selection and selected track stay.
+    let seen = |t: &Entity<Timeline>, doc: &Entity<Doc>, cx: &mut VisualTestContext| {
+        let tl = t.read_with(cx, |t, _| (t.stopped_at, t.play_from));
+        let d = doc.read_with(cx, |d, _| (d.selected_clips.ids().len(), d.selected_track.clone()));
+        (tl, d)
+    };
+    let before = seen(&t, &doc, cx);
+    let lane = t.read_with(cx, |t, _| { let (ox, oy, w, _) = t.area.get(); (ox + w - 60.0, oy + t.row_top(1) + 30.0) });
+    click(cx, lane.0, lane.1, 1);
+    assert!(open_menu(&t, cx).is_none(), "a click outside closes it");
+    assert_eq!(seen(&t, &doc, cx), before, "and the click did nothing on the lane under it");
+    // A right-click menu on the lane: the drop-down's button closes it without opening the drop-down.
+    let right = |cx: &mut VisualTestContext, at: (f32, f32)| {
+        let position = point(px(at.0), px(at.1));
+        cx.simulate_event(MouseDownEvent { button: MouseButton::Right, position, modifiers: Modifiers::default(), click_count: 1, first_mouse: false });
+        cx.simulate_event(MouseUpEvent { button: MouseButton::Right, position, modifiers: Modifiers::default(), click_count: 1 });
+        cx.run_until_parked();
+    };
+    right(cx, lane);
+    assert!(open_menu(&t, cx).is_some_and(|m| !matches!(m, super::timeline_menu::Ctx::Io { .. })), "a right-click opens the lane's menu");
+    click(cx, bx, by, 1);
+    assert!(open_menu(&t, cx).is_none(), "a click on Output's button only closes the right-click menu");
+    // A right-click elsewhere while one is open only closes it (as on the Mac).
+    right(cx, lane);
+    right(cx, (bx, by));
+    assert!(open_menu(&t, cx).is_none(), "a second right-click closes the menu and opens none");
+}
+
 #[gpui::test]
 fn a_double_click_on_a_track_name_renames_it_with_the_keys(cx: &mut TestAppContext) {
     let (t, doc, cx, _dir) = open(cx);
