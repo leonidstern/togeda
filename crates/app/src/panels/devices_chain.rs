@@ -71,16 +71,17 @@ pub fn rows(t: &Track) -> Vec<Row> {
 }
 
 const LIST_W: f32 = theme::P_CHAIN_LIST;
-/// Every horizontal gap in Track View (Leo 2026-12-07): as wide as the "+" between cards, so the gaps beside the strip and
-/// the inserts list match the "+" and meter columns between plug-ins.
+/// The gap between cards (Leo 2026-12-07): as wide as the "+", which fills it with the meter under it; the panel's grey
+/// shows through, never the page.
 pub const GAP_W: f32 = theme::H_CTL_SM;
 
 fn micro(s: impl Into<SharedString>) -> gpui::Div {
     div().text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_3)).whitespace_nowrap().child(s.into())
 }
 fn column(id: &'static str) -> gpui::Stateful<gpui::Div> {
+    // One panel with the cards (Leo 2026-12-07, "without white holes"): square, parted from the next by one dark hair.
     div().id(id).flex().flex_col().flex_none().w(px(LIST_W)).h_full().p(theme::sp(1.)).gap(px(theme::LINE_W))
-        .rounded(px(theme::R2)).bg(theme::c(theme::FILL_2)).overflow_y_scroll()
+        .bg(theme::c(theme::FILL_2)).border_r_1().border_color(crate::kit::line::edge_color()).overflow_y_scroll()
 }
 fn head(s: &'static str) -> gpui::Div {
     div().flex().flex_none().items_center().h(px(theme::H_CTL_SM)).px(theme::sp(1.)).child(micro(s))

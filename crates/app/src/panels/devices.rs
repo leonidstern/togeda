@@ -1452,15 +1452,12 @@ impl Render for DevicePanel {
             .on_mouse_up_out(MouseButton::Left, cx.listener(|p, _: &gpui::MouseUpEvent, _, cx| { p.knob_end(cx); p.kit_end(cx); p.macro_drag_end(cx); p.look_up(cx) }))
             .flex()
             .items_stretch()
-            // One gap everywhere (Leo 2026-12-07, "width similar for + and between plugins and meters"): the strip, the
-            // inserts list and the chain stand a "+" column apart, the same width as the "+" and its meter between cards.
-            .gap(px(chain::GAP_W))
             .h_full()
             .w_full()
-            // Edge to edge top and bottom (Leo 2026-12-07, "no empty space bottom and top"): the strip, the inserts list
-            // and the cards run from the Detail bar to the info bar as Live's devices do; only the sides keep the page.
-            .px(theme::sp(2.))
-            .bg(theme::c(theme::PAGE))
+            // One panel edge to edge, as Session View (Leo 2026-12-07, "no empty space bottom and top", then "without
+            // white holes"): the strip, the inserts list and the chain touch, parted by one dark hair, and run from the
+            // Detail bar to the info bar; the panel's grey shows between the cards, never the page.
+            .bg(theme::c(theme::FILL_2))
             .text_color(theme::c(theme::FG));
         let Some(t) = track else {
             return base.child(note("Select a track to see its plug-ins.")).into_any_element();
@@ -1551,7 +1548,7 @@ impl Render for DevicePanel {
             .aria_label(if midi { "Add Plug-in or Instrument" } else { "Add Plug-in" })
             // Lighter panels P-b (Leo 2026-12-03): "+ Add Plug-in" as words at the top, no dashed card; the whole column
             // still takes the click and a drop (its edge lights while something is over it).
-            .flex().flex_col().flex_none().items_start().w(px(ADD_W))
+            .flex().flex_col().flex_none().items_start().w(px(ADD_W)).pl(theme::sp(1.))
             .rounded(px(theme::R2)).border_1().border_color(crate::kit::line::clear())
             .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
             .hover(|s| s.text_color(theme::c(theme::FG)))
@@ -1588,7 +1585,7 @@ impl Render for DevicePanel {
         // Picks 2 and 4b: the strip and the inserts list stay put left of the cards, which scroll.
         let strip = self.chain.show_strip.then(|| self.strip_column(&t, window, cx));
         let inserts = self.chain.show_inserts.then(|| self.inserts_column(&t, cx));
-        let chain = div().id("devices-chain").flex().flex_1().min_w_0().h_full().items_stretch().gap(px(chain::GAP_W))
+        let chain = div().id("devices-chain").flex().flex_1().min_w_0().h_full().items_stretch()
             .overflow_x_scroll().track_scroll(&self.scroll).child(crate::targets::scroll_area())
             .when(fitting, |d| d.opacity(0.)) // ds-ok: drawn unseen once to be measured (fit on open)
             .children(banner).children(group)
