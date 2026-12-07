@@ -70,6 +70,7 @@ pub fn reopen_closed(cx: &mut App) {
     let Some(p) = cx.try_global::<OpenProject>().and_then(|o| o.path.clone()).or_else(|| last_project().map(PathBuf::from)) else { return };
     ANSWERED.store(true, Ordering::Relaxed);
     reopen_on(&p);
+    crate::agents::stop_all();
     cx.quit();
 }
 
@@ -253,7 +254,7 @@ pub fn in_app(native: &Native, cx: &mut App) {
     mac::on_should_quit(move || {
         if tx.send(Req::Quit).is_err() {
             editor_core::crash::clean_quit();
-            mac::reply_quit(true);
+            reply_quit(true);
         }
     });
 }
@@ -322,7 +323,7 @@ fn handle(r: Req, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, c
         }
         Req::Restart => close_then(Then::Restart, tx, engine, cx),
         // Sparkle quits Togeda to install the update the person chose to restart for: already asked.
-        Req::Quit if INSTALLING.load(Ordering::Relaxed) => { editor_core::crash::clean_quit(); mac::reply_quit(true) }
+        Req::Quit if INSTALLING.load(Ordering::Relaxed) => { editor_core::crash::clean_quit(); reply_quit(true) }
         Req::Quit => {
             if ANSWERED.load(Ordering::Relaxed) {
                 finish(Then::Quit, engine, cx);
@@ -416,6 +417,14 @@ fn close_then(then: Then, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engi
     });
 }
 
+/// Answers the shell's Quit question. A yes ends the process right after (NSApp's terminate), with no GPUI quit hooks:
+/// agents' runs, with everything they started, end here first (Leo 2026-12-07, "when quit stop running in backgroud
+/// what ever u run"; a run went on after Quit in Togeda Dev while only `on_app_quit` stopped them).
+fn reply_quit(go: bool) {
+    if go { crate::agents::stop_all(); }
+    mac::reply_quit(go)
+}
+
 fn finish(then: Then, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, cx: &mut App) {
     match then {
         Then::Quit => {
@@ -427,7 +436,7 @@ fn finish(then: Then, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, cx: &m
                 } else {
                     editor_core::crash::clean_quit(); // a clean quit: the next launch offers no recovery
                 }
-                mac::reply_quit(go)
+                reply_quit(go)
             });
         }
         Then::Restart => {
@@ -455,6 +464,7 @@ fn finish(then: Then, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, cx: &m
             ANSWERED.store(true, Ordering::Relaxed);
             reopen_on(&path);
             editor_core::crash::clean_quit();
+            crate::agents::stop_all();
             cx.quit();
         }
     }

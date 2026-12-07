@@ -105,8 +105,13 @@ fn before_hears_the_project_without_the_agents_run_and_leaves_the_doc_alone() {
     assert_eq!(doc.edit.timeline().clip_count(), n - 2, "the person's own project is unchanged");
 }
 
+/// The runs going are one list for the whole process (agents::running, stop_all): tests that start runs take turns, else
+/// one test's Quit would stop the other's run.
+static RUNS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn a_run_is_waited_for_stopped_and_timed_out() {
+    let _turn = RUNS.lock().unwrap_or_else(|e| e.into_inner());
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
     let sh = |c: &str| { let mut x = std::process::Command::new("/bin/sh"); x.args(["-c", c]); x };
@@ -119,6 +124,37 @@ fn a_run_is_waited_for_stopped_and_timed_out() {
     let r = agents::run_command(sh("sleep 5"), &stop, Duration::from_secs(5));
     assert!(r.stopped);
     stop.store(false, Ordering::SeqCst);
+}
+
+/// Whether a process is still there (a zombie waiting for its parent counts as gone).
+fn running(pid: i32) -> bool {
+    let out = std::process::Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().unwrap();
+    let st = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    !st.is_empty() && !st.starts_with('Z')
+}
+
+#[test]
+fn quit_ends_a_run_and_everything_it_started() {
+    let _turn = RUNS.lock().unwrap_or_else(|e| e.into_inner());
+    use std::sync::atomic::AtomicBool;
+    use std::time::{Duration, Instant};
+    let tmp = tempfile::tempdir().unwrap();
+    let pids = tmp.path().join("pids");
+    // A run whose shell starts a child of its own (as Claude Code starts `togeda`), each keeping its pid.
+    let mut cmd = std::process::Command::new("/bin/sh");
+    cmd.args(["-c", &format!("sleep 60 & echo $! >> '{p}'; echo $$ >> '{p}'; echo \"$TOGEDA_SERVE_OWNER\" > '{p}.owner'; wait", p = pids.display())]);
+    let run = std::thread::spawn(move || agents::run_command(cmd, &AtomicBool::new(false), Duration::from_secs(60)));
+    let t = Instant::now();
+    while std::fs::read_to_string(&pids).map_or(0, |s| s.lines().count()) < 2 { assert!(t.elapsed() < Duration::from_secs(10), "the run never started"); std::thread::sleep(Duration::from_millis(20)); }
+    assert_eq!(std::fs::read_to_string(tmp.path().join("pids.owner")).unwrap().trim(), std::process::id().to_string(), "a serve it starts knows Togeda as its owner");
+    assert_eq!(agents::running(), 1);
+    agents::stop_all();
+    let ended = run.join().unwrap();
+    assert!(ended.code.is_none() || ended.code != Some(0), "{ended:?}");
+    let all: Vec<i32> = std::fs::read_to_string(&pids).unwrap().lines().map(|l| l.trim().parse().unwrap()).collect();
+    let t = Instant::now();
+    while all.iter().any(|&p| running(p)) { assert!(t.elapsed() < Duration::from_secs(3), "left running after Quit: {all:?}"); std::thread::sleep(Duration::from_millis(20)); }
+    assert_eq!(agents::running(), 0);
 }
 
 #[test]
@@ -319,3 +355,25 @@ fn a_track_made_and_deleted_in_one_ask_is_not_left() {
     assert_eq!(what_is_left(&window.ed.doc, &es), vec![false, false]);
 }
 
+#[test]
+fn a_run_ends_with_term_even_when_togeda_ignores_it() {
+    use std::sync::atomic::AtomicBool;
+    use std::time::{Duration, Instant};
+    let _turn = RUNS.lock().unwrap_or_else(|e| e.into_inner());
+    // As in the app: TERM ignored in this process, which a child keeps through exec unless the run gives it back.
+    let before = unsafe { libc::signal(libc::SIGTERM, libc::SIG_IGN) };
+    let tmp = tempfile::tempdir().unwrap();
+    let pid_file = tmp.path().join("pid");
+    let mut cmd = std::process::Command::new("/bin/sh");
+    cmd.args(["-c", &format!("echo $$ > '{}'; exec sleep 60", pid_file.display())]);
+    let run = std::thread::spawn(move || agents::run_command(cmd, &AtomicBool::new(false), Duration::from_secs(60)));
+    let t = Instant::now();
+    while std::fs::read_to_string(&pid_file).map_or(true, |s| s.trim().is_empty()) { assert!(t.elapsed() < Duration::from_secs(10), "the run never started"); std::thread::sleep(Duration::from_millis(20)); }
+    std::thread::sleep(Duration::from_millis(100));
+    let pid: i32 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
+    unsafe { libc::kill(pid, libc::SIGTERM); }
+    let t = Instant::now();
+    while running(pid) { assert!(t.elapsed() < Duration::from_secs(2), "TERM didn't end the run: it kept the app's ignored TERM"); std::thread::sleep(Duration::from_millis(20)); }
+    run.join().unwrap();
+    unsafe { libc::signal(libc::SIGTERM, before); }
+}
