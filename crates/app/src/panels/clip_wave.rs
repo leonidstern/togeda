@@ -87,6 +87,13 @@ pub struct WavePane {
     menu: Option<(gpui::Point<Pixels>, f32, f32)>,
     /// The mix, whose transport places the playhead while the song plays.
     mix: Entity<crate::mixer::Mix>,
+    /// The view's first beat at the last press: a drag the edge scrolls reads its press point where it is now.
+    press_b0: f64,
+    /// A drag held at the pane's edge scrolls a zoomed view along (as the timeline's): the pointer (window px, past the
+    /// pane too) and its keys, whether the frame steps run, and the last step's time.
+    edge_ptr: Option<(gpui::Point<Pixels>, gpui::Modifiers)>,
+    edge_ticking: bool,
+    edge_at: Option<std::time::Instant>,
 }
 
 /// What a gesture needs of the clip, read once.
@@ -103,7 +110,7 @@ impl WavePane {
             (w.grab, w.draft_gp, w.draft_gain, w.draft_fades, w.gbase) = (None, None, None, None, None);
             (w.drag, w.draft, w.base) = (None, None, None);
         });
-        WavePane { grab: None, draft_gp: None, draft_gain: None, gbase: None, draft_fades: None, pt: None, doc, clip: None, peaks: Arc::default(), focus: cx.focus_handle(), placed: Rc::default(), picked: None, drag: None, draft: None, base: None, over: false, live: None, hits: HashMap::new(), asked: HashSet::new(), view: None, ruler: None, sweep: None, edge: None, menu: None, mix }
+        WavePane { grab: None, draft_gp: None, draft_gain: None, gbase: None, draft_fades: None, pt: None, doc, clip: None, peaks: Arc::default(), focus: cx.focus_handle(), placed: Rc::default(), picked: None, drag: None, draft: None, base: None, over: false, live: None, hits: HashMap::new(), asked: HashSet::new(), view: None, ruler: None, sweep: None, edge: None, menu: None, press_b0: 0.0, edge_ptr: None, edge_ticking: false, edge_at: None, mix }
     }
     pub fn set_live(&mut self, live: crate::panels::audio::LiveOf, cx: &mut Context<Self>) { self.live = Some(live); self.want_hits(cx); }
     /// Asks the app for the shown warped clip's hits once (never blocks; no hits yet draws and snaps as before).
@@ -256,6 +263,7 @@ impl WavePane {
     }
     fn sweep_to(&mut self, c: &Ctx, x: f32, free: bool, cx: &mut Context<Self>) {
         let Some((x0, _)) = self.sweep else { return };
+        let x0 = self.x_now(x0, &self.lay(c).1);
         let (a, b) = (self.tick_at(c, x0, free, cx), self.tick_at(c, x, free, cx));
         let r = (a.min(b) < a.max(b)).then(|| crate::ranges::TimeRange { s: a.min(b), e: a.max(b), tracks: vec![c.clip.span.t.clone()] });
         self.doc.update(cx, |d, cx| d.set_range(r, cx));
@@ -354,6 +362,7 @@ impl WavePane {
         window.focus(&self.focus, cx);
         let Some(c) = self.ctx(cx) else { return };
         let (x, y) = self.local(ev.position);
+        self.press_b0 = self.lay(&c).1.b0;
         if let Some(kind) = self.grab_at(&c, x, y) {
             // A gain point goes with a double-click or an Option-click; otherwise the press starts a gesture.
             if let (Kind::Pt(i), true) = (kind, ev.click_count >= 2 || ev.modifiers.alt) {
@@ -427,8 +436,14 @@ impl WavePane {
         cx.notify();
     }
 
-    fn mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn mouse_move(&mut self, ev: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.grab.is_some() { return self.grab_move(ev, cx); }
+        self.pointer_to(ev, cx);
+        if ev.pressed_button == Some(MouseButton::Left) { self.edge_pointer(ev.position, ev.modifiers, window, cx); }
+    }
+    /// The pointer at `ev` with a flag, a sweep, the bar numbers or a warp marker held (also from the edge's frame steps).
+    fn pointer_to(&mut self, ev: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if self.grab.is_some() { return; }
         if let Some((left, x0, at)) = self.edge {
             let (x, _) = self.local(ev.position);
             if at.is_none() && (x - x0).abs() < 2.0 { return; }
@@ -465,6 +480,7 @@ impl WavePane {
         let wb = c.clip.wb.unwrap_or(c.bpm);
         let map = WarpMap::new(&c.clip.wm, wb, c.rate);
         let g = self.geo(&c, &map);
+        let d = Drag { x0: self.x_now(d.x0, &g), ..d }; // where the press point is after the edge scrolled
         if d.slide {
             // Shift (Live): the audio under the marker slides; the marker keeps its beat.
             let f = g.frame_at(&map, x) - g.frame_at(&map, d.x0) + c.clip.wm[d.i].f;
@@ -476,8 +492,66 @@ impl WavePane {
             let b = wv::clamp_beat(&c.clip.wm, d.i, want, c.bpm, c.rate);
             self.draft = Some(wv::moved(&c.clip.wm, d.i, b));
         }
-        self.drag = Some(Drag { moved: true, ..d });
+        self.drag = Some(Drag { moved: true, x0: self.drag.map_or(d.x0, |o| o.x0), ..d });
         cx.notify();
+    }
+
+    /// Pane x of a point pressed at `x0` (pane px then), after the view scrolled since the press.
+    fn x_now(&self, x0: f32, g: &Geo) -> f32 { x0 - ((g.b0 - self.press_b0) * g.ppb()) as f32 }
+    /// A flag, a sweep or a warp marker is being dragged (past its first px).
+    fn edge_drag(&self) -> bool {
+        self.edge.is_some_and(|e| e.2.is_some()) || self.sweep.is_some_and(|s| s.1) || self.drag.is_some_and(|d| d.moved)
+    }
+    /// The scroll speed now, px a second: at or past the pane's left or right edge with a drag held, while zoomed.
+    fn edge_speed(&self, cx: &gpui::App) -> f32 {
+        let Some((p, _)) = self.edge_ptr.filter(|_| self.edge_drag()) else { return 0.0 };
+        let Some(c) = self.ctx(cx) else { return 0.0 };
+        let (map, g, ..) = self.lay(&c);
+        let whole = self.whole(&c, &map);
+        if g.beats >= whole.beats - 1e-9 { return 0.0; } // the whole file shows: nowhere to go
+        editor_core::edit::edge_scroll_speed(self.local(p).0, 0.0, self.width(), g.b0 > whole.b0 + 1e-9)
+    }
+    fn edge_pointer(&mut self, p: gpui::Point<Pixels>, m: gpui::Modifiers, window: &mut Window, cx: &mut Context<Self>) {
+        self.edge_ptr = Some((p, m));
+        if self.edge_ticking || self.edge_speed(cx) == 0.0 { return; }
+        self.edge_ticking = true;
+        self.edge_at = None;
+        let me = cx.entity().downgrade();
+        window.on_next_frame(move |window, cx| { let _ = me.update(cx, |w, cx| w.edge_frame(window, cx)); });
+    }
+    /// One frame: the zoomed view moves by the speed times this frame's time, the held drag follows, next frame.
+    fn edge_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let v = self.edge_speed(cx);
+        let (Some((p, m)), Some(c)) = (self.edge_ptr, self.ctx(cx)) else { self.edge_ticking = false; return };
+        if v == 0.0 { self.edge_ticking = false; self.edge_at = None; return; }
+        let now = cx.background_executor().now();
+        let dt = self.edge_at.map(|t| now.saturating_duration_since(t).as_secs_f64());
+        self.edge_at = Some(now);
+        let (map, g, ..) = self.lay(&c);
+        let whole = self.whole(&c, &map);
+        let next = wv::scroll_by(&whole, &g, editor_core::edit::edge_scroll_step(v, dt) as f32, self.least(&c));
+        let next = self.fit(&c, &map, &whole, next);
+        self.set_view(&c, next, cx);
+        self.pointer_to(&MouseMoveEvent { position: p, pressed_button: Some(MouseButton::Left), modifiers: m }, cx);
+        let me = cx.entity().downgrade();
+        window.on_next_frame(move |window, cx| { let _ = me.update(cx, |w, cx| w.edge_frame(window, cx)); });
+    }
+    /// While a flag, sweep or marker is held, moves anywhere in the window reach it (the pane's own listener hears
+    /// only moves over it): past the pane's edge the drag goes on and scrolls.
+    fn edge_watch(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        if self.edge.is_none() && self.sweep.is_none() && self.drag.is_none() { return None; }
+        let me = cx.entity().downgrade();
+        let placed = self.placed.clone();
+        Some(canvas(|_, _, _| (), move |_, _, window, _| {
+            let (me, placed) = (me.clone(), placed.clone());
+            window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
+                if phase != gpui::DispatchPhase::Capture || ev.pressed_button != Some(MouseButton::Left) { return; }
+                let (x, y, w, h) = placed.get();
+                let inside = (x..x + w).contains(&f32::from(ev.position.x)) && (y..y + h).contains(&f32::from(ev.position.y));
+                if inside { return; } // the pane's own listener has it
+                let _ = me.update(cx, |p, cx| { p.pointer_to(ev, cx); p.edge_pointer(ev.position, ev.modifiers, window, cx); });
+            });
+        }).absolute().size_0().into_any_element())
     }
 
     /// The resize cursor shows over a marker's line.
@@ -955,6 +1029,66 @@ impl Render for WavePane {
                 .size_full(),
             )
             .children(menu)
+            .children(self.edge_watch(cx))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod edge_tests {
+    //! A sweep or a flag held at a zoomed Clip View's edge scrolls the view along, as the timeline's drags do.
+    use super::*;
+    use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, TestAppContext, VisualTestContext};
+    use std::time::Duration;
+
+    fn frames(cx: &mut VisualTestContext, n: usize) {
+        for _ in 0..n {
+            cx.executor().advance_clock(Duration::from_millis(8));
+            cx.update(|window, cx| { window.simulate_next_frame(cx); });
+            cx.run_until_parked();
+        }
+    }
+
+    #[gpui::test]
+    fn a_sweep_held_past_the_edge_scrolls_a_zoomed_clip_view(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+        cx.update(|cx| { crate::kit::init(cx); crate::info::Info::init(cx); });
+        let doc = cx.new(|_| Doc::new(crate::edit::EditDoc::open(&file, "gpui").unwrap(), "gpui".into()));
+        let mix = cx.new(|_| crate::mixer::Mix::new());
+        let (pane, cx) = cx.add_window_view(|_, cx| WavePane::new(doc.clone(), mix.clone(), cx));
+        // The project's first audio clip, long enough to zoom into, shown zoomed to its first eighth.
+        let id = doc.read_with(cx, |d, _| d.song.clips.iter().filter(|c| !c.midi && c.blob.is_some()).max_by(|a, b| a.span.n.total_cmp(&b.span.n)).map(|c| c.id.clone())).expect("an audio clip");
+        pane.update(cx, |p, cx| p.set_clip(Some(id.clone()), cx));
+        cx.run_until_parked();
+        pane.update(cx, |p, cx| {
+            let c = p.ctx(cx).unwrap();
+            let (_, g, ..) = p.lay(&c);
+            p.view = Some((id.clone(), wv::View { b0: g.b0, beats: g.beats / 8.0 }));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let (x0, y0, w, h) = pane.read_with(cx, |p, _| p.placed.get());
+        assert!(w > 100.0 && h > 60.0, "the pane was laid out: {w} x {h}");
+        let b0 = |cx: &mut VisualTestContext| pane.read_with(cx, |p, _| p.view.as_ref().map(|v| v.1.b0).unwrap());
+        let start = b0(cx);
+        let y = y0 + h - 8.0; // low in the waveform, away from the gain line
+        cx.simulate_event(MouseDownEvent { button: MouseButton::Left, position: point(px(x0 + 40.0), px(y)), modifiers: Modifiers::default(), click_count: 1, first_mouse: false });
+        cx.run_until_parked();
+        assert!(pane.read_with(cx, |p, _| p.sweep.is_some()), "the press began a sweep");
+        let mv = |x: f32, cx: &mut VisualTestContext| { cx.simulate_event(MouseMoveEvent { position: point(px(x), px(y)), pressed_button: Some(MouseButton::Left), modifiers: Modifiers::default() }); cx.run_until_parked(); };
+        mv(x0 + 120.0, cx);
+        frames(cx, 20);
+        assert_eq!(b0(cx), start, "inside the pane the view stays");
+        mv(x0 + w + 40.0, cx); // past the pane's right edge
+        frames(cx, 60);
+        let after = b0(cx);
+        assert!(after > start, "the zoomed view scrolled along: {start} → {after}");
+        let end = doc.read_with(cx, |d, _| d.range.as_ref().map(|r| r.e));
+        assert!(end.is_some(), "the sweep selected time");
+        cx.simulate_event(MouseUpEvent { button: MouseButton::Left, position: point(px(x0 + w + 40.0), px(y)), modifiers: Modifiers::default(), click_count: 1 });
+        cx.run_until_parked();
+        frames(cx, 10);
+        assert_eq!(b0(cx), after, "letting go stops it");
     }
 }
