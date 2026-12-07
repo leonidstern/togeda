@@ -124,7 +124,7 @@ impl ClipPanel {
             // The run of Gain steps ends with the drag or the pick: the next run starts from the gains then.
             if f == F::Gain { subs.push(cx.observe(e, |this: &mut Self, field, cx| if !field.read(cx).stepping() { this.gain_from = None; })); }
         }
-        let wave = cx.new(|cx| super::clip_wave::WavePane::new(doc.clone(), cx));
+        let wave = cx.new(|cx| super::clip_wave::WavePane::new(doc.clone(), mix.clone(), cx));
         subs.push(cx.subscribe(&wave, |this: &mut Self, _, ev: &super::clip_wave::WaveTook, cx| {
             this.set_task(match ev { super::clip_wave::WaveTook::Gain => Task::Gain, super::clip_wave::WaveTook::Warp => Task::Warp }, cx);
         }));
