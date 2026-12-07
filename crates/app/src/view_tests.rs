@@ -1157,3 +1157,33 @@ fn a_right_click_menus_submenu_and_color_row_run(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(view.read_with(cx, |v, _| (v.picked.clone(), v.open)), (Some("color 1".into()), false), "the square ran and closed it");
 }
+
+/// Dragging the lanes' edge far up and back down moves the lanes at once on the way back: the height never goes past
+/// what fits, so there is no dead stretch to drag through first.
+#[gpui::test]
+fn dragging_the_lanes_edge_back_down_moves_them_at_once(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::fixture::make_project(dir.path(), "Lanes").unwrap().togeda;
+    let doc = cx.new(|_| crate::panels::Doc::open(&file, "ben").unwrap());
+    let mut clip = None;
+    doc.update(cx, |d, cx| d.write("Add MIDI Clip", cx, |e| {
+        let track = e.add_midi_track("Keys", None, None);
+        clip = e.add_midi_clip(&track, 0.0, 4.0 * project::PPQ * 4.0, None, &[(60, 0.0, project::PPQ, 90)], None, false);
+    }));
+    let (roll, cx) = cx.add_window_view(|_, cx| crate::roll::RollView::new(doc.clone(), cx));
+    roll.update(cx, |r, cx| r.set_clip(clip.clone(), cx));
+    cx.run_until_parked();
+    let (origin, g) = roll.read_with(cx, |r, _| r.placed_for_tests());
+    assert!(g.lanes > 0, "a lane shows");
+    let (x, y) = (origin.0 + g.kw() + 40.0, origin.1 + g.grid_bottom());
+    cx.simulate_mouse_down(point(px(x), px(y)), gpui::MouseButton::Left, Modifiers::default()); // ds-ok: a test's own layout
+    cx.simulate_mouse_move(point(px(x), px(y - 940.0)), Some(gpui::MouseButton::Left), Modifiers::default()); // ds-ok: a test's own layout
+    cx.run_until_parked();
+    let top = roll.read_with(cx, |r, _| r.placed_for_tests()).1.lane_h;
+    assert!(top > editor_core::roll::layout::LANE_DEFAULT, "the drag up made the lanes taller ({top})");
+    cx.simulate_mouse_move(point(px(x), px(y - 920.0)), Some(gpui::MouseButton::Left), Modifiers::default()); // ds-ok: a test's own layout
+    cx.simulate_mouse_up(point(px(x), px(y - 920.0)), gpui::MouseButton::Left, Modifiers::default()); // ds-ok: a test's own layout
+    cx.run_until_parked();
+    let back = roll.read_with(cx, |r, _| r.placed_for_tests()).1.lane_h;
+    assert!(back < top, "20 px back down shrinks the lanes at once ({top} → {back})");
+}
