@@ -171,12 +171,18 @@ pub fn preset_name(b64: Option<&str>) -> Option<String> {
 
 /// togeda.ts `storedState`: a slot's settings, inline or by hash in the file.
 pub fn stored_state(o: &Open, s: &FxSlot) -> Option<String> {
-    s.state.clone().or_else(|| s.state_hash.as_ref().and_then(|h| o.plugins.get(h)).map(|b| part_state(b)))
+    s.state.clone().or_else(|| s.state_hash.as_ref().and_then(|h| kept_part(&o.plugins, h)).map(part_state))
 }
-/// A plug-in part as settings (base64): the app keeps the bytes themselves, this command kept their base64 text.
+/// The plug-in part named `hash`, only when its bytes are the ones the name promises: a damaged part is never used as
+/// settings (it would be kept inline or under a new, matching hash and pass every later check).
+pub fn kept_part<'a>(plugins: &'a std::collections::BTreeMap<String, Vec<u8>>, hash: &str) -> Option<&'a [u8]> {
+    plugins.get(hash).map(Vec::as_slice).filter(|b| togeda_project::audio::sha256_hex(b) == hash)
+}
+/// A plug-in part as settings (base64).
 pub fn part_state(b: &[u8]) -> String {
-    let text = !b.is_empty() && b.iter().all(|c| c.is_ascii_alphanumeric() || b"+/=\r\n".contains(c));
-    if text { String::from_utf8_lossy(b).to_string() } else { crate::host::base64(b) }
+    // A part holds the plug-in's own bytes: reading the file (`read_parts`) turned older files' base64 text into them,
+    // so the bytes are never guessed at here (settings made only of base64's letters are settings too).
+    crate::host::base64(b)
 }
 /// `slotState`: what a plug-in gets here. A drum kit's `togeda-audio:` sounds need this folder's Audio Files.
 pub fn slot_state(o: &Open, s: &FxSlot) -> Result<Option<String>> {
@@ -677,6 +683,21 @@ pub const OPS_FX: &[Op] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn settings_made_only_of_base64_letters_go_to_the_plug_in_as_they_are() {
+        assert_eq!(part_state(b"QUJD"), "UVVKRA==", "the bytes Q U J D, not the ABC they would decode to");
+        assert_eq!(part_state(b"AAAA"), "QUFBQQ==");
+    }
+    #[test]
+    fn a_damaged_settings_part_is_never_used_as_settings() {
+        let mut plugins = std::collections::BTreeMap::new();
+        let good = b"real settings".to_vec();
+        let h = togeda_project::audio::sha256_hex(&good);
+        plugins.insert(h.clone(), good.clone());
+        assert_eq!(kept_part(&plugins, &h), Some(good.as_slice()));
+        plugins.insert(h.clone(), b"damaged".to_vec());
+        assert_eq!(kept_part(&plugins, &h), None, "bytes that don't match their name are not the plug-in's settings");
+    }
     #[test]
     fn a_value_by_its_name_tries_every_choice_of_a_64_choice_knob() {
         let p = probe_points(64);
