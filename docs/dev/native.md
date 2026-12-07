@@ -522,7 +522,8 @@ while stopped), `last_step`, and the song as words: `track_names`,
 `selected_clip_starts`, `selected_clip_tracks`, `selected_clip_gains`, `selected_clip_fades`, `selected_clip_muted`, `comments`, `draft` (where a menu's Add Comment… or Ask Agent… comments, "(ask)" for the agent), `chat_box` (the Chat box's words), `armed_track`, `comps` (the
 selected track's comp: "16.00-32.00 Take 3"), and `looks`: what looks wrong, "" when nothing does (option 6 of the agentic UI testing
 page: a window part past the edge or squeezed, the feedback trace's words; a control past the edge, two controls
-overlapping, a control under 10 points either way, from `crate::targets::problems`; crates/app/scenarios/looks.test
+overlapping, a control under 10 points either way, from `crate::targets::problems`; words cut at a box's edge or
+run under the next box instead of ending in "…", from `crate::targets::cut_words`; crates/app/scenarios/looks.test
 expects it empty at the smallest window and a big one). `frame` draws one frame the way the app does
 (views that didn't change are replayed) and keeps its cost: `frame.ms`, `frame.quads`, `frame.paths`, `frame.glyphs`,
 `frame.images`, `frame.shadows`. `expect:` checks one of them: `=` equal, `~` contains, `<` and `>` numbers. A failed

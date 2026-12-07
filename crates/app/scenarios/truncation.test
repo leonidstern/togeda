@@ -1,0 +1,31 @@
+# The truncation rules (Leo 2026-12-07, docs/dev/design-system.md rule 7): no words cut at a box's edge or run under
+# the next box, at a big window and the smallest. `looks` names cut words ("cut words in Bank: clipped at both ends…");
+# the hostile project has the long names: sections run together, a 52-track count, clip names, notes, a plug-in card
+# whose Bank knob turns through presets by name ("Sounds From The Next Room"), a file name, numbers with units.
+# project: hostile
+open: Demo Song
+size: 1440x900
+expect:looks=
+click:@clip:Bass  # Clip View: Start reads the picture's timecode
+expect:looks=
+key:escape
+do:ToggleSessionView
+expect:looks=
+do:ToggleSessionView
+# Leo's card: five knobs, the Bank's preset by name, a number with its unit, a file.
+show:Choir
+click:@track:Choir
+click:@Track
+expect:looks=
+# A big synth: its picture, rows of long choices, then the Detailed and Compact views.
+show:Synth Lead MIDI (Velocity Layers, Mod Wheel Swells)
+click:@track:Synth Lead MIDI (Velocity Layers, Mod Wheel Swells)
+expect:looks=
+click:@Detailed
+expect:looks=
+click:@Compact
+expect:looks=
+click:@Graphic
+# The smallest window: the same card squeezed.
+resize:960x600
+expect:looks=

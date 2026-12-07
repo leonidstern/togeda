@@ -23,6 +23,9 @@ const LABEL_W: f32 = crate::kit::theme::P_LABEL;
 const NUM_W: f32 = crate::kit::theme::P_NUM;
 /// The Clip row's value pills hug their words, as the loop fields (50) (Leo 2026-12-04, "smaller pills").
 const ROW_W: f32 = 50.0; // ds-ok: the loop field's width
+/// Clip Start while it reads the picture's timecode ("01:00:41:12"): a number keeps its digits, so the field makes
+/// room for all eleven (the truncation rules, Leo 2026-12-07; it cut to "01:00:4").
+const TC_W: f32 = 74.0; // ds-ok: eleven tabular characters at the field's size and its padding
 const ROW_NUM_W: f32 = 40.0; // ds-ok: a 3-digit number in 11 pt
 
 /// What the Clip FX column shows, from the timeline's Render with Plug-in (app/timeline_process.rs).
@@ -450,7 +453,7 @@ impl Render for ClipPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let base = div()
             .id("clip-view")
-            .overflow_x_scroll()
+            .overflow_x_scroll().child(crate::targets::scroll_area())
             .flex()
             .h_full()
             .w_full()
@@ -532,7 +535,7 @@ impl Render for ClipPanel {
                 if !all.is_empty() { p.write(if on { "Warp On" } else { "Warp Off" }, cx, move |e| for (id, w) in all { e.set_warp(&id, &w, None); }); }
             })));
         let clip_half = div().flex().flex_none().items_center().gap(theme::sp(2.))
-            .child(slot("Start", self.field(F::Start), ROW_W))
+            .child(slot("Start", self.field(F::Start), if editor_core::comment_export::tick_tc(&song, c.span.s).is_some() { TC_W } else { ROW_W }))
             .child(slot("Length", self.field(F::Length), ROW_W))
             .child(sep())
             .child(warp_btn).child(mode_sel)

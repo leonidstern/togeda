@@ -998,7 +998,19 @@ fn paint_sections(window: &mut Window, cx: &mut App, secs: &[super::SectionOv], 
     let sz = theme::T_MICRO;
     let mut out = Vec::with_capacity(secs.len());
     for (i, m) in secs.iter().enumerate() {
-        let p = crate::sections::pill(i, &m.name, m.lock, x_of(m.beat).round(), |t| text_width(window, t, sz));
+        let mut p = crate::sections::pill(i, &m.name, m.lock, x_of(m.beat).round(), |t| text_width(window, t, sz));
+        // The next section's pill starts where this one must end (Live's locators): a name that runs into it ends in
+        // "…" instead of running under it (the truncation rules, Leo 2026-12-07).
+        if let Some(next) = secs.get(i + 1).map(|n| x_of(n.beat).round()) {
+            let most = next - p.x - 2.0;
+            if p.w > most && !p.name.is_empty() {
+                let room = (most - 12.0 - p.lock_w - p.num_w).max(0.0);
+                p.name = crate::kit::glyph::ellipsize(&p.name, room, |t| text_width(window, t, sz));
+                // Not one letter fits: the number alone says which section it is (its name is in the info bar).
+                if p.name == "\u{2026}" { p.name.clear(); }
+                p.w = p.lock_w + p.num_w + text_width(window, &p.name, sz) + 12.0;
+            }
+        }
         if p.x <= ax + aw && p.x + p.w >= ax {
             let (bg, ink) = match m.color { Some(c) => (hex(c), theme::LABEL), None => (hex(theme::FILL_2_TWICE_SOLID), theme::FG) };
             window.paint_quad(quad(rect(p.x + 1.0, oy + 2.0, p.w, 14.0), Corners::all(px(theme::R2)), bg, Edges::default(), transparent_black(), BorderStyle::default()));
@@ -1028,16 +1040,19 @@ fn paint_brace(window: &mut Window, l: &crate::looping::Loop, picked: bool, a: f
 /// The loop brace's height: below the bar numbers' glyphs, inside the row's foot where a drag draws a new loop.
 pub(crate) const LOOP_STRIP_H: f32 = 4.0;
 use crate::kit::toggle::tri;
-/// `s` in lines of at most `w` px, broken between words, at most `most` lines (the last takes the rest; a single word
-/// wider than `w` stays whole and the clip's edge cuts it). Never no line: an empty name is one empty line.
+/// `s` in lines of at most `w` px, broken between words, at most `most` lines; a line still too wide (the last, which
+/// takes the rest, or one long word) ends in "…" (the truncation rules: never cut by the clip's edge). Never no line:
+/// an empty name is one empty line.
 pub(super) fn wrap_lines(window: &mut Window, s: &str, size: f32, w: f32, most: usize) -> Vec<String> {
     let lines = crate::kit::glyph::wrap(s, w, most, false, |t| text_width(window, t, size));
-    if lines.is_empty() { vec![String::new()] } else { lines }
+    if lines.is_empty() { return vec![String::new()]; }
+    lines.into_iter().map(|l| crate::kit::glyph::ellipsize(&l, w.max(0.0), |t| text_width(window, t, size))).collect()
 }
 
-/// A name in at most two lines of `w` px, broken between words (no "…": Leo).
+/// A name in at most two lines of `w` px, broken between words; a second line still too wide ends in "…".
 fn wrap2(window: &mut Window, s: &str, size: f32, w: f32) -> Vec<String> {
-    crate::kit::glyph::wrap_two(s, w, false, |t| text_width(window, t, size))
+    let lines = crate::kit::glyph::wrap_two(s, w, false, |t| text_width(window, t, size));
+    lines.into_iter().map(|l| crate::kit::glyph::ellipsize(&l, w.max(0.0), |t| text_width(window, t, size))).collect()
 }
 
 /// A clip's start edge: one dark hair on the side before it (the lane's or the clip before's), none where a lane bar

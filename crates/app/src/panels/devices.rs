@@ -1579,7 +1579,7 @@ impl Render for DevicePanel {
         let strip = self.chain.show_strip.then(|| self.strip_column(&t, window, cx));
         let inserts = self.chain.show_inserts.then(|| self.inserts_column(&t, cx));
         let chain = div().id("devices-chain").flex().flex_1().min_w_0().h_full().items_stretch().gap(theme::sp(2.))
-            .overflow_x_scroll().track_scroll(&self.scroll)
+            .overflow_x_scroll().track_scroll(&self.scroll).child(crate::targets::scroll_area())
             .when(fitting, |d| d.opacity(0.)) // ds-ok: drawn unseen once to be measured (fit on open)
             .children(banner).children(group)
             .child(match picker { Some(p) => p, None => add.into_any_element() });

@@ -24,7 +24,9 @@ pub(in crate::app) fn paint_corner(window: &mut Window, cx: &mut App, tracks: us
     for (i, (a, label, _)) in inserts::ADD.iter().enumerate() {
         let r = inserts::add_rect(ox, oy, RULER_H, i);
         if *a == Add::Video && video {
+            // A count keeps its digits: "52 tracks", else "52" where the box is too narrow (the truncation rules).
             let n = format!("{tracks} track{}", if tracks == 1 { "" } else { "s" });
+            let n = crate::kit::glyph::fit_value(&n, r.2 - 4.0, |t| text_width(window, t, T_XS));
             text(window, cx, &n, r.0 + 4.0, r.1 + (r.3 - T_XS - 4.0) / 2.0, T_XS, hex(theme::FG_3));
             continue;
         }

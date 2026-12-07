@@ -4,6 +4,7 @@
 //! with the switch, fold arrow, name (two lines), Off and approx. chips, swap and ···; then the sound line, the status
 //! line, the picture or the knobs (name above, value below), in and out meters while it runs, and a foot with
 //! Plug-in Window and its latency and CPU. A folded device is a strip with its name written bottom to top.
+use crate::kit::glyph::Fit as _;
 use super::*;
 use crate::kit::glyph;
 use crate::kit::icon::{self, Icon};
@@ -240,7 +241,7 @@ impl DevicePanel {
         // A long name in a unit is a size smaller (a 56 pt cell holds about 10 letters at 10 pt).
         let small = !row && !large && label.chars().count() > 8;
         let name = div().w_full().text_size(px(if small { theme::T_MICRO } else { theme::T_XS })).line_height(px(crate::panels::devices::LEAD_XS)).text_color(theme::c(theme::FG_2)).text_center()
-            .map(|d| if row { d.line_clamp(2) } else { d.whitespace_nowrap().overflow_hidden() }).child(label);
+            .map(|d| if row { d.name_lines(2) } else { d.name_line() }).child(label);
         // Pick 14: a large knob at the token size, not twice the small one.
         let (kbox, kface) = if large { (theme::P_KNOB_LG + KNOB_BOX - KNOB_SIZE, theme::P_KNOB_LG) } else { (KNOB_BOX, KNOB_SIZE) };
         let cell = div().relative().flex().flex_col().items_center().map(|d| if row { d.gap(theme::sp(0.5)).w(px(KNOB_W)) } else { d.gap(px(theme::LINE_W)).w_full() }).child(name);
@@ -282,8 +283,15 @@ impl DevicePanel {
                         p.knob_down(&tid, &slot2, &k2, f32::from(ev.position.y), crate::kit::value_press(ev.click_count, ev.modifiers.alt) == crate::kit::ValuePress::Reset, cx)
                     }))))
                 // Values white, blue only while held (C3, Leo 2026-12-04).
-                .child(div().w_full().text_size(px(if large { theme::T_BASE } else { theme::T_XS })).line_height(px(crate::panels::devices::LEAD_XS)).text_color(if turning.is_some() { theme::c(theme::ACCENT) } else { ink.unwrap_or(theme::c(theme::WHITE)) }).text_center()
-                    .map(|d| if row { d.line_clamp(2) } else { d.whitespace_nowrap().overflow_hidden() }).child(text))
+                // The truncation rules: a choice's name ends in "…" ("Sounds From…", never cut at both sides), a number
+                // keeps its digits (its unit goes first), in a row's two lines too.
+                .child({
+                    let ink = if turning.is_some() { theme::c(theme::ACCENT) } else { ink.unwrap_or(theme::c(theme::WHITE)) };
+                    let size = if large { theme::T_BASE } else { theme::T_XS };
+                    if crate::kit::glyph::is_number(&text) || (!row && crate::kit::glyph::is_file(&text)) { crate::kit::glyph::line(text, size, crate::panels::devices::LEAD_XS, ink, true) }
+                    else { div().w_full().text_size(px(size)).line_height(px(crate::panels::devices::LEAD_XS)).text_color(ink).text_center()
+                        .map(|d| if row { d.name_lines(2) } else { d.name_line() }).child(text).into_any_element() }
+                })
         };
         let cell = cell.when(claude.is_some(), |d| d
             .child(div().absolute().top_0().right_0().w(px(super::looks::CORNER)).h(px(theme::LINE_W)).bg(theme::c(theme::WHITE)))

@@ -20,6 +20,7 @@ mod pin;
 pub use editor_core::roll::prefs;
 pub use editor_core::roll::view;
 
+use crate::kit::glyph::Fit as _;
 use crate::kit::ScrollBar;
 use crate::kit::{theme, Checkbox, Menu, MenuItem, Push, Select, Seg, Tone};
 use crate::kit::field::{FieldEvent, TextField};
@@ -1115,7 +1116,7 @@ impl RollView {
         let ends = self.bar.clone().map(|b| b.update(cx, |b, cx| b.ends(window, cx)));
         let (left_end, right_end) = match ends { Some(e) => (Some(e.left), Some(e.right)), None => (None, None) };
         bar = bar.children(left_end);
-        if self.bar.is_none() { bar = bar.child(div().flex_none().max_w(px(LABEL_W * 2.0)).overflow_x_hidden().whitespace_nowrap().text_color(theme::c(theme::FG)).child(d.name.clone())); }
+        if self.bar.is_none() { bar = bar.child(div().flex_none().max_w(px(LABEL_W * 2.0)).name_line().text_color(theme::c(theme::FG)).child(d.name.clone())); }
         let Some(c) = find_clip(&song, &d.id) else { return bar.children(right_end) };
         let Some(map) = song.tempo.clone() else { return bar.children(right_end) };
         let t = crate::clipprops::texts(&song, &c, None);
@@ -1140,7 +1141,7 @@ impl RollView {
             self.cshown = Some((c.id.clone(), texts));
         }
         let field = |f: CF| div().w(px(SLOT_BOX)).flex_none().child(self.cfields.iter().find(|x| x.0 == f).unwrap().1.clone());
-        let label = |s: &'static str| div().flex_1().min_w_0().whitespace_nowrap().text_color(theme::c(theme::FG_3)).child(s);
+        let label = |s: &'static str| div().flex_1().name_line().text_color(theme::c(theme::FG_3)).child(s);
         let slot = |s: &'static str, f: CF| div().w(px(SLOT_W)).flex_none().flex().items_center().gap(theme::sp(1.)).child(label(s)).child(field(f));
         let sep = || div().flex_none().w(px(theme::LINE_W)).h(px(theme::H_CTL_XS)).bg(theme::c(theme::FILL_3));
         let me = cx.entity().downgrade();
