@@ -636,8 +636,8 @@ plug-in's first Collection, a section's color), blue while it's selected.
   Filters work in a collection too. Pick **Format** to use another format of
   a plug-in.
 - **Devices:** the effects and sounds Claude built for you are in the list
-  by name, and **New Device…** is on top of the whole list (with a filter
-  picked, click **All** to see it). Double-click it, or drag
+  by name, and **New Device…** is on top of the whole list (clear the search
+  and click **All** in each filter you picked to see it). Double-click it, or drag
   it onto a track, to start a new one. See
   [Devices you describe](08-mixing.md#devices-you-describe).
 - **Details:** select a plug-in to see its maker, kind, categories and
