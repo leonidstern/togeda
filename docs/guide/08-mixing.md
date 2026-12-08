@@ -495,9 +495,9 @@ To change a device with Claude:
 - A device that came in with someone's project can go in your own library:
   **Save to My Devices** in its card's **···** menu. A newer version you
   already keep is never replaced by an older one.
-- Devices you keep go in **My Devices** (Music/Togeda/Devices), listed under
-  **Devices** in the browser's **Plug-ins** with the maker you or Claude gave
-  them. Drag one onto a track like any plug-in.
+- Devices you keep go in **My Devices** (Music/Togeda/Devices), listed by name
+  among the browser's **Plug-ins** (or search for the name), with the maker you
+  or Claude gave them. Drag one onto a track like any plug-in.
 - A device can't open files, reach the network or play louder than +12 dBFS,
   so a device someone sends you is safe to try.
 - Ask for a sound and Claude builds an **instrument** device: it goes first
