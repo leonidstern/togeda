@@ -969,8 +969,12 @@ int main() {
             run();
             float tp[96];
             const int n = p->taps(tp, 96);
-            check(n == 1 + 2 + 1 + 2 * 2 + 2 && tp[0] == 2 && std::fabs(tp[1] - 0.5f) < 1e-6f && std::fabs(tp[2] - 0.25f) < 1e-4f, "taps: each block's peak");
+            check(n >= 1 + 2 + 1 + 2 * 2 + 2 && tp[0] == 2 && std::fabs(tp[1] - 0.5f) < 1e-6f && std::fabs(tp[2] - 0.25f) < 1e-4f, "taps: each block's peak");
             check(tp[3] == 2 && std::fabs(tp[4] - 0.5f) < 1e-6f && std::fabs(tp[6] + 6.0206f) < 1e-4f && std::fabs(tp[9] - 0.25f) < 1e-4f, "taps: the picked block's inputs and output");
+            check(n == 19 && tp[10] == 2 && tp[11] == 2 && std::fabs(tp[12] - 0.5f) < 1e-6f && std::fabs(tp[13] - 0.5f) < 1e-6f && tp[14] == 0,
+                  "taps: each block's output and inputs now (the first)");
+            check(tp[15] == 2 && std::fabs(tp[16] - 0.25f) < 1e-4f && std::fabs(tp[17] - 0.5f) < 1e-6f && std::fabs(tp[18] + 6.0206f) < 1e-4f,
+                  "taps: each block's output and inputs now (the second)");
             p->setInside(-1, -1, -1, -1, false);
             check(p->taps(tp, 96) == 0, "no taps once the window closes");
             check(std::fabs(run() - 0.25f) < 1e-4f, "and it plays as written again");

@@ -1087,7 +1087,7 @@ public:
     // highest…, the output's lowest and highest] (NaN for a pick that didn't run). Returns the floats written.
     int takeTaps(float* out, int max) DAW_NONBLOCKING {
         const int n = int(prog->nodes.size()), k = nPickIn_;
-        if (max < n + 4 + 2 * k) return 0;
+        if (max < n + 5 + 2 * k) return 0;
         int w = 0;
         out[w++] = float(n);
         for (int i = 0; i < n; ++i) { out[w++] = tapPeak_[i]; tapPeak_[i] = 0; }
@@ -1097,6 +1097,21 @@ public:
         out[w++] = ran ? pickOut_[0] : NAN, out[w++] = ran ? pickOut_[1] : NAN;
         pickOut_[0] = INFINITY, pickOut_[1] = -INFINITY;
         nPickIn_ = 0;
+        // Then each block's values as they are now, for the numbers beside its math and its picture: [blocks m, then
+        // per block: inputs k, its output, each input…] (NaN for a block that didn't run since the last call). As
+        // many blocks as fit.
+        const int mAt = w++;
+        int m = 0;
+        for (int i = 0; i < n; ++i) {
+            const int ki = tapK_[i];
+            if (w + 2 + ki > max) break;
+            out[w++] = float(ki);
+            out[w++] = tapRan_[i] ? tapVal_[i][0] : NAN;
+            for (int j = 0; j < ki; ++j) out[w++] = tapRan_[i] ? tapVal_[i][1 + j] : NAN;
+            tapRan_[i] = false;
+            ++m;
+        }
+        out[mAt] = float(m);
         return w;
     }
     int takeMods(float* out, int nMods, int maxSteps) DAW_NONBLOCKING {
@@ -1396,6 +1411,9 @@ private:
     float shown_[8][2] = {{INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY},
                           {INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY}};
     float tapPeak_[kMaxNodes] = {};
+    float tapVal_[kMaxNodes][kMaxSlots + 1] = {};  // each block's output and inputs, last sample (Inside's numbers)
+    uint8_t tapK_[kMaxNodes] = {};
+    bool tapRan_[kMaxNodes] = {};
     float pickIn_[kMaxSlots][2] = {{INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY},
                                    {INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY}};
     float pickOut_[2] = {INFINITY, -INFINITY};
@@ -1453,6 +1471,8 @@ private:
                 }
                 if (inside.tap) {
                     tapPeak_[n] = std::max(tapPeak_[n], float(std::max(std::fabs(out[n][0]), std::fabs(out[n][1]))));
+                    tapK_[n] = uint8_t(k), tapRan_[n] = true, tapVal_[n][0] = float(out[n][0]);
+                    for (int j = 0; j < k; ++j) tapVal_[n][1 + j] = float(inv[j][0]);
                     if (int(n) == inside.pick) {
                         nPickIn_ = k;
                         for (int j = 0; j < k; ++j) { pickIn_[j][0] = std::min(pickIn_[j][0], float(inv[j][0])); pickIn_[j][1] = std::max(pickIn_[j][1], float(inv[j][0])); }

@@ -8,10 +8,20 @@
 //! (the engine taps them while the window is open: inside_taps.rs, DeviceHost.cpp `takeTaps`). A block's right-click
 //! has Listen Here (hear the device as if it ended there) and Bypass Block, for this person only (nothing is written;
 //! prints and exports never hear them), and Ask Claude about it, Change with Claude with that block named.
+//!
+//! Controls (Leo 2026-12-08, "looks minimalistic can u add controls and bells and whistles", then "do recs" = 1-4):
+//! the knobs down the left turn the device as the card's do (the same drag, one Undo step, the card follows) and
+//! light the blocks that read them while held; while playing, each input's math shows what it works out to now;
+//! LFOs, followers, envelopes, delays, saturate, filters and mixes draw a small picture (devices_inside_pics.rs);
+//! and the picked block's foot has Listen Here, Bypass Block and Ask Claude as buttons.
+
+#[path = "devices_inside_pics.rs"]
+mod pics;
 
 use super::DevicePanel;
 use crate::kit::menu::{Menu, MenuItem};
 use crate::kit::theme::{self, UiType};
+use crate::kit::{Push, Tone};
 use editor_core::inside_taps::{self, Ask, Taps};
 use gpui::{anchored, canvas, deferred, div, point, prelude::*, px, size, Bounds, Context, MouseButton, MouseDownEvent, PathBuilder, Pixels, SharedString, WeakEntity, Window};
 use std::rc::Rc;
@@ -38,7 +48,25 @@ const SCOPE_H: f32 = theme::H_BAR;
 /// Where each part of the inside is drawn, in the graph's own points.
 struct Layout { boxes: Vec<Bounds<Pixels>>, sources: Vec<Bounds<Pixels>>, sinks: Vec<Bounds<Pixels>>, size: (f32, f32) }
 
-fn node_h(n: &model::Node) -> f32 { HEAD_H + LINE_H * n.lines.len() as f32 + theme::SPACE_TIGHT }
+fn node_h(n: &model::Node) -> f32 { HEAD_H + LINE_H * n.lines.len() as f32 + if pics::has(&n.kind) { pics::PIC_H } else { 0.0 } + theme::SPACE_TIGHT }
+
+/// The unit an input's number is in, by its name (the kinds' own words: `togeda device blocks`).
+fn unit_of(slot: &str) -> &'static str {
+    match slot {
+        "time" | "attack" | "decay" | "release" | "ms" | "hold" => "ms",
+        "cutoff" | "rate" | "freq" => "Hz",
+        "db" | "drive" | "threshold" | "makeup" => "dB",
+        _ => "",
+    }
+}
+
+/// An input's value now, as the window writes it beside the math: "1840 ms", "−6.0 dB", "0.42".
+fn fmt_live(v: f32, unit: &str) -> String {
+    let a = v.abs();
+    let n = if a >= 100.0 { format!("{v:.0}") } else if a >= 10.0 { format!("{v:.1}") } else { format!("{v:.2}") };
+    let n = super::true_minus(n);
+    if unit.is_empty() { n } else { format!("{n} {unit}") }
+}
 
 fn layout(i: &Inside) -> Layout {
     // Rows are as tall as their tallest block, so a cord across a row runs level.
@@ -76,6 +104,9 @@ pub struct InsideView {
     menu: Option<(usize, (f32, f32))>,
     taps: Option<Taps>,
     scroll: gpui::ScrollHandle,
+    /// A knob held in the left column: its id, where the press was and whether it moved (a still click lights or
+    /// unlights its readers).
+    drag: Option<(String, bool, bool)>,
 }
 
 impl InsideView {
@@ -87,7 +118,7 @@ impl InsideView {
             if this.update(cx, |v, cx| v.poll(cx)).is_err() { break; }
         }).detach();
         if let Some(d) = &doc { cx.observe(d, |_, _, cx| cx.notify()).detach(); }
-        let mut me = InsideView { panel, doc, live, track, key, shown: None, pick: None, knob: None, ask: Ask::default(), menu: None, taps: None, scroll: gpui::ScrollHandle::new() };
+        let me = InsideView { panel, doc, live, track, key, shown: None, pick: None, knob: None, ask: Ask::default(), menu: None, taps: None, scroll: gpui::ScrollHandle::new(), drag: None };
         me.send(cx);
         me
     }
@@ -95,7 +126,7 @@ impl InsideView {
     /// A picture of the window with no project or app (shots' `--inside`): this inside, these taps, this block picked.
     pub fn picture(inside: Inside, taps: Option<Taps>, pick: Option<usize>, listen: Option<usize>) -> Self {
         let ask = Ask { listen, bypass: None, pick };
-        InsideView { panel: WeakEntity::new_invalid(), doc: None, live: None, track: String::new(), key: String::new(), shown: Some((0, Rc::new(inside))), pick, knob: None, ask, menu: None, taps, scroll: gpui::ScrollHandle::new() }
+        InsideView { panel: WeakEntity::new_invalid(), doc: None, live: None, track: String::new(), key: String::new(), shown: Some((0, Rc::new(inside))), pick, knob: None, ask, menu: None, taps, scroll: gpui::ScrollHandle::new(), drag: None }
     }
 
     fn live(&self, cx: &gpui::App) -> Option<std::sync::Arc<editor_core::session::Live>> { self.live.as_ref().and_then(|f| f(cx)) }
@@ -152,6 +183,32 @@ impl InsideView {
     fn bypass(&mut self, n: usize, through: Option<usize>, cx: &mut Context<Self>) {
         self.ask.bypass = if self.ask.bypass.map(|b| b.0) == Some(n) { None } else { Some((n, through)) };
         self.send(cx);
+        cx.notify();
+    }
+
+    /// A knob in the left column pressed: it lights its readers and turns as the card's does (Option-click: its
+    /// default).
+    fn knob_down(&mut self, id: String, y: f32, alt: bool, cx: &mut Context<Self>) {
+        let was = self.knob.as_deref() == Some(id.as_str());
+        self.knob = Some(id.clone());
+        let (t, k, i2) = (self.track.clone(), self.key.clone(), id.clone());
+        let _ = self.panel.update(cx, |p, cx| p.inside_knob_down(&t, &k, &i2, y, alt, cx));
+        if !alt { self.drag = Some((id, false, was)); }
+        cx.notify();
+    }
+
+    fn knob_move(&mut self, y: f32, shift: bool, cx: &mut Context<Self>) {
+        let Some(d) = self.drag.as_mut() else { return };
+        d.1 = true;
+        let _ = self.panel.update(cx, |p, cx| p.inside_knob_move(y, shift, cx));
+        cx.notify();
+    }
+
+    /// The knob let go: one Undo step, as on the card. A still click on the lit knob puts its readers' light out.
+    fn knob_up(&mut self, cx: &mut Context<Self>) {
+        let Some((_, moved, was)) = self.drag.take() else { return };
+        let _ = self.panel.update(cx, |p, cx| p.inside_knob_end(cx));
+        if !moved && was { self.knob = None; }
         cx.notify();
     }
 
@@ -254,6 +311,17 @@ pub fn picture_taps(inside: &Inside, pick: Option<usize>) -> Taps {
         for j in 0..k { let a = (j + 1) as f32 * 0.3; let v = a * (ph * (j + 1) as f32).sin(); raw.extend([Some(v - 0.05), Some(v + 0.05)]); }
         let v = 0.5 * (ph * 2.0).sin();
         raw.extend([Some(v - 0.1), Some(v + 0.1)]);
+        // Each block's values now: a moving output, its inputs at numbers like a playing device's.
+        raw.push(Some(inside.nodes.len() as f32));
+        for (i, n) in inside.nodes.iter().enumerate() {
+            let names = model::input_names(&n.kind);
+            raw.push(Some(names.len() as f32));
+            raw.push(Some(if n.sound { 0.5 } else { 0.8 * (ph + i as f32).sin() }));
+            raw.extend(names.iter().map(|x| Some(match *x {
+                "time" => 1840.0, "feedback" => 0.42, "drive" => 6.0, "cutoff" => 1200.0, "q" => 0.9, "rate" => 0.3, "attack" => 8.0,
+                "decay" => 160.0, "sustain" => 0.6, "release" => 120.0, "db" => -4.5, "dry" => 0.5, "wet" => 0.22, _ => 0.35,
+            })));
+        }
         t.take_block(&raw);
     }
     t
@@ -329,10 +397,18 @@ impl Render for InsideView {
             let picked = self.pick == Some(n);
             let title = if node.option.is_empty() { node.kind.clone() } else { format!("{} {}", node.kind, node.option) };
             let state = if heard { " · Listening" } else if off { " · Bypassed" } else { "" };
-            let words = format!("{} ({title}{}): {} · click to see its signals, right-click for Listen Here, Bypass Block and Ask Claude", node.name, if node.post { ", after the voices" } else { "" }, node.about);
-            let lines = node.lines.iter().map(|l| div().flex().gap(px(theme::SPACE_TIGHT)).h(px(LINE_H)).items_center().whitespace_nowrap().overflow_hidden()
-                .child(div().flex_none().text_color(theme::c(theme::FG_3)).child(l.slot.clone()))
-                .child(div().min_w_0().overflow_hidden().text_ellipsis().text_color(theme::c(theme::FG_2)).child(l.text.clone())));
+            let words = format!("{} ({title}{}): {} · click to see its signals and buttons, right-click for Listen Here, Bypass Block and Ask Claude{}", node.name, if node.post { ", after the voices" } else { "" }, node.about,
+                if playing { " · the white numbers are each input now" } else { "" });
+            let now = taps.as_ref().and_then(|t| t.now.get(n).cloned());
+            let names = model::input_names(&node.kind);
+            let lines = node.lines.iter().map(|l| {
+                let live_v = playing.then(|| names.iter().position(|x| *x == l.slot).and_then(|j| now.as_ref()?.ins.get(j).copied().flatten())).flatten();
+                div().flex().gap(px(theme::SPACE_TIGHT)).h(px(LINE_H)).items_center().whitespace_nowrap().overflow_hidden()
+                    .child(div().flex_none().text_color(theme::c(theme::FG_3)).child(l.slot.clone()))
+                    .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().text_color(theme::c(theme::FG_2)).child(l.text.clone()))
+                    .children(live_v.map(|v| div().flex_none().text_color(theme::c(theme::FG)).child(fmt_live(v, unit_of(&l.slot)))))
+            }).collect::<Vec<_>>();
+            let pic = pics::picture(&node.kind, &node.option, now.clone(), playing);
             graph = graph.child(crate::info::tip(div().id(SharedString::from(format!("inside-block-{n}"))), words).role(gpui::Role::Button).aria_label(SharedString::from(node.name.clone()))
                 .absolute().left(b.left()).top(b.top()).w(b.size.width).h(b.size.height).flex().flex_col().px(px(theme::SPACE_TIGHT))
                 .rounded(px(theme::R2)).bg(theme::c(theme::FILL_2_TWICE_SOLID)).border_1().border_color(crate::kit::line::clear())
@@ -348,27 +424,44 @@ impl Render for InsideView {
                     .child(div().flex_none().child(node.name.clone()))
                     .child(div().min_w_0().overflow_hidden().text_ellipsis().text_color(theme::c(theme::FG_3)).child(format!("{title}{state}")))
                     .when(heard, |d| d.text_color(theme::c(theme::ACCENT))))
-                .children(lines));
+                .children(lines)
+                .children(pic));
         }
 
-        // The knobs down the left: picking one lights the blocks that read it.
+        // The knobs down the left: they turn the device as the card's do, and light the blocks that read them.
+        let views = self.panel.upgrade().map(|p| p.read(cx).inside_knob_views(&self.track, &self.key, cx)).unwrap_or_default();
+        let held = self.panel.upgrade().and_then(|p| p.read(cx).inside_held(&self.track, &self.key, cx));
         let knobs = div().id("inside-knobs").flex().flex_col().flex_none().w(px(KNOBS_W)).gap(px(theme::SPACE_INLINE)).p(px(theme::SPACE_GAP)).bg(theme::c(theme::FILL_2)).overflow_y_scroll()
             .child(div().h(px(HEAD_H)).flex().items_center().text_color(theme::c(theme::FG_2)).child("Knobs"))
             .when(inside.knobs.is_empty(), |d| d.child(div().text_color(theme::c(theme::FG_3)).child("None")))
             .children(inside.knobs.iter().map(|k| {
-                let (id, on) = (k.id.clone(), self.knob.as_deref() == Some(k.id.as_str()));
+                let (id, lit_on) = (k.id.clone(), self.knob.as_deref() == Some(k.id.as_str()));
+                let view = views.iter().find(|v| v.id == k.id);
+                let hold = held.as_ref().filter(|h| h.0 == k.id);
+                let p = &k.param;
+                let v = hold.map(|h| h.1).or(view.map(|v| v.v)).unwrap_or(p.norm(p.default) as f32);
+                let text = hold.and_then(|h| h.2.clone()).or(view.map(|v| v.text.clone()).filter(|t| !t.is_empty())).unwrap_or_else(|| super::true_minus(p.text(p.plain(v as f64))));
+                let zero = if p.min < 0.0 && p.max > 0.0 { p.norm(0.0) as f32 } else { 0.0 };
+                let col = if hold.is_some() { theme::c(theme::ACCENT) } else { theme::c(theme::FG_2) };
                 let readers = inside.readers(&k.id).iter().map(|&n| inside.nodes[n].name.clone()).collect::<Vec<_>>().join(", ");
-                let words = if readers.is_empty() { format!("{}: no block reads it", k.label) } else { format!("{}: read by {readers} · click to light them", k.label) };
-                crate::info::tip(div().id(SharedString::from(format!("inside-knob-{}", k.id))), words).role(gpui::Role::Button).aria_label(SharedString::from(k.label.clone()))
-                    .h(px(HEAD_H)).flex().items_center().px(px(theme::SPACE_TIGHT)).rounded(px(theme::R2))
-                    .bg(theme::c(if on { theme::ACCENT_WASH } else { theme::FILL_3 })).whitespace_nowrap().overflow_hidden().text_ellipsis()
-                    .on_click(cx.listener(move |v, _, _, cx| { v.knob = if v.knob.as_deref() == Some(id.as_str()) { None } else { Some(id.clone()) }; cx.notify() }))
-                    .child(k.label.clone())
+                let mut words = format!("{} {text}: drag up or down (Shift: fine) · Option-click: its default", k.label);
+                words.push_str(&if readers.is_empty() { " · no block reads it".to_string() } else { format!(" · read by {readers}") });
+                let i2 = id.clone();
+                crate::info::tip(div().id(SharedString::from(format!("inside-knob-{}", k.id))), words).role(gpui::Role::Slider).aria_label(SharedString::from(k.label.clone()))
+                    .h(px(HEAD_H)).flex().items_center().gap(px(theme::SPACE_TIGHT)).px(px(theme::SPACE_TIGHT)).rounded(px(theme::R2))
+                    .bg(theme::c(if lit_on { theme::ACCENT_WASH } else { theme::FILL_3 })).whitespace_nowrap().overflow_hidden()
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |v, ev: &MouseDownEvent, _, cx| { cx.stop_propagation(); v.knob_down(i2.clone(), f32::from(ev.position.y), ev.modifiers.alt, cx) }))
+                    .child(canvas(|_, _, _| (), move |b, _, window, _| crate::kit::knob::paint_lit(window, b, v, zero, false, col)).flex_none().size(px(theme::H_CTL_SM)))
+                    .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().child(k.label.clone()))
+                    .child(div().flex_none().text_size(px(theme::T_MICRO)).text_color(theme::c(if hold.is_some() { theme::FG } else { theme::FG_2 })).child(text))
             }));
 
         // The picked block's signals at the foot: each input's scope and its output's.
         let foot = self.pick.and_then(|n| inside.nodes.get(n).map(|node| (n, node))).map(|(n, node)| {
             let t = taps.clone().unwrap_or_default();
+            let me = cx.entity().downgrade();
+            let (listening, bypassed, through) = (self.ask.listen == Some(n), self.ask.bypass.map(|b| b.0) == Some(n), node.through);
+            let about = format!("{} ({}): ", node.name, node.kind);
             let mut scopes: Vec<gpui::AnyElement> = vec![];
             for (j, q) in t.ins.iter().enumerate() {
                 let name = model::input_names(&node.kind).get(j).map_or_else(|| format!("Input {}", j + 1), |n| capital(n));
@@ -377,7 +470,17 @@ impl Render for InsideView {
             scopes.push(scope(format!("inside-scope-{n}-out"), "Output".into(), t.out.iter().copied().collect(), playing));
             div().flex_none().flex().flex_col().gap(px(theme::SPACE_TIGHT)).p(px(theme::SPACE_GAP)).bg(theme::c(theme::FILL_2)).border_t_1().border_color(crate::kit::line::clear())
                 .child(crate::kit::line::edge(crate::kit::line::Side::Top))
-                .child(div().text_color(theme::c(theme::FG_2)).child(format!("{} · {}", node.name, node.about)))
+                .child(div().flex().items_center().gap(px(theme::SPACE_TIGHT))
+                    .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(format!("{} · {}", node.name, node.about)))
+                    .child({ let me = me.clone(); Push::new("inside-listen", "Listen Here").small().tone(if listening { Tone::Lit } else { Tone::Plain }).disabled(!node.sound)
+                        .info(if node.sound { "Hear the device as if it ended at this block: only you, never in exports" } else { "This block moves others: there's no sound to hear at it" })
+                        .on_click(move |_, _, cx| { let _ = me.update(cx, |v, cx| v.listen(n, cx)); }) })
+                    .child({ let me = me.clone(); Push::new("inside-bypass", "Bypass Block").small().tone(if bypassed { Tone::Lit } else { Tone::Plain })
+                        .info("Play the device without this block (its input passes through): only you, never in exports")
+                        .on_click(move |_, _, cx| { let _ = me.update(cx, |v, cx| v.bypass(n, through, cx)); }) })
+                    .child({ let me = me.clone(); let about = about.clone(); Push::new("inside-ask", format!("Ask Claude about {}…", node.name)).small()
+                        .info("Change with Claude, with this block named")
+                        .on_click(move |_, w, cx| { let a = about.clone(); let _ = me.update(cx, |v, cx| v.ask_claude(a, w, cx)); }) }))
                 .child(div().id("inside-scopes").flex().gap(px(theme::SPACE_GAP)).overflow_x_scroll().children(scopes))
         });
 
@@ -390,7 +493,10 @@ impl Render for InsideView {
             })
         });
         let _ = window;
-        root.child(div().flex().flex_1().min_h_0()
+        root.on_mouse_move(cx.listener(|v, ev: &gpui::MouseMoveEvent, _, cx| if v.drag.is_some() { v.knob_move(f32::from(ev.position.y), ev.modifiers.shift, cx) }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|v, _, _, cx| v.knob_up(cx)))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|v, _, _, cx| v.knob_up(cx)))
+            .child(div().flex().flex_1().min_h_0()
                 .child(knobs)
                 .child(div().id("inside-graph").flex_1().min_w_0().overflow_scroll().track_scroll(&self.scroll).p(px(theme::SPACE_SECTION)).child(graph)))
             .children(foot)
@@ -400,6 +506,30 @@ impl Render for InsideView {
 }
 
 impl DevicePanel {
+    /// The slot's knobs as the card has them (values and words), for the Inside window's column.
+    pub(super) fn inside_knob_views(&self, track: &str, key: &str, cx: &gpui::App) -> Vec<super::KnobView> {
+        self.slot_of(track, key, cx).map(|(_, s)| self.knobs_of_all(track, &s, cx).0).unwrap_or_default()
+    }
+    /// The knob held now on this slot (by the card or the Inside window): its id, value and words.
+    pub(super) fn inside_held(&self, track: &str, key: &str, cx: &gpui::App) -> Option<(String, f32, Option<String>)> {
+        let d = self.knob.as_ref().filter(|d| d.track == track && d.key == key)?;
+        let text = self.slot_of(track, key, cx).and_then(|(t, _)| self.knob_text(&t, key, d.i, cx));
+        Some((d.id.clone(), d.v, text))
+    }
+    /// A press on a knob in the Inside window: what a press on the card's does.
+    pub(super) fn inside_knob_down(&mut self, track: &str, key: &str, id: &str, y: f32, alt: bool, cx: &mut Context<Self>) {
+        let Some((_, s)) = self.slot_of(track, key, cx) else { return };
+        let Some(k) = self.knobs_of_all(track, &s, cx).0.into_iter().find(|k| k.id == id) else { return };
+        self.knob_down(track, &s, &k, y, alt, cx);
+    }
+    pub(super) fn inside_knob_move(&mut self, y: f32, shift: bool, cx: &mut Context<Self>) {
+        let Some(d) = &self.knob else { return };
+        if d.held { return; }
+        let v = crate::kit::knob::drag(d.v0, d.y0 - y, shift);
+        self.knob_to(v, cx);
+    }
+    pub(super) fn inside_knob_end(&mut self, cx: &mut Context<Self>) { self.knob_end(cx); }
+
     /// Whether the slot is a device made with Claude (its Show Plug-In Window opens the Inside window).
     pub(super) fn is_device_slot(&self, track: &str, key: &str, cx: &gpui::App) -> bool {
         let d = self.doc.read(cx);

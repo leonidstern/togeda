@@ -1014,7 +1014,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
                 l.gr = gr;
                 l.corr = NAN;
                 l.nShown = uint8_t(std::clamp(s->plugin->shown(l.shown, 16), 0, 16));
-                l.nTaps = uint8_t(std::clamp(s->plugin->taps(l.taps, 96), 0, 96));
+                l.nTaps = uint8_t(std::clamp(s->plugin->taps(l.taps, 240), 0, 240));
                 if (s->stereoOn.load(std::memory_order_relaxed)) {
                     double lr = 0, ll = 0, rr = 0;
                     for (int n = 0; n < h.frames; n++) { lr += left[n] * right[n]; ll += left[n] * left[n]; rr += right[n] * right[n]; }

@@ -524,18 +524,25 @@ To change a device with Claude:
 **Show Plug-In Window** (the wrench) opens its **Inside** window instead.
 Its blocks stand left to right in the order they run, joined by cords, and
 each block's inputs are written out as math you can read ("Time × (1 +
-Wobble × 0.02 × lfo)"). A dashed cord is feedback through a delay. Nothing
-in the window changes the device: ask Claude for that.
+Wobble × 0.02 × lfo)"). A dashed cord is feedback through a delay. The
+knobs turn the device right there; to change its blocks, ask Claude.
 
 ![The Inside window of a ducking delay while playing, its delay picked](images/device-inside.png)
 
-- Click a knob on the left to light every block that reads it.
-- While the project plays, cords thicken with the level going through them.
-  Click a block to see its inputs and its output as scopes at the window's
-  foot.
-- Right-click a block for **Listen Here** (hear the device as if it ended
-  at that block) and **Bypass Block** (it passes its input on, or goes
-  silent when it has none). Only you hear these, only while the window is
+- The knobs on the left are the device's own: drag one up or down (Shift
+  for fine steps, Option-click for its default), and the card turns with it.
+  Each drag is one Undo step. The blocks that read the knob light up.
+- While the project plays, cords thicken with the level going through them,
+  and each input shows what its math works out to right now ("1840 ms").
+- LFOs, followers, envelopes, delays, saturate, filters and mixes draw a
+  small picture: the LFO's wave with a dot where it is, the delay's echoes
+  fading by the feedback, saturate's curve, the filter's response at its
+  cutoff, how much of a mix is dry and wet.
+- Click a block to see its inputs and its output as scopes at the window's
+  foot, with **Listen Here** (hear the device as if it ended at that block),
+  **Bypass Block** (it passes its input on, or goes silent when it has
+  none) and **Ask Claude about …**. They're in the block's right-click menu
+  too. Only you hear Listen Here and Bypass Block, only while the window is
   open, and exports and Commit Track never do. Blocks that only move others,
   such as an LFO, can't be heard alone.
 - **Ask Claude about …** on a block opens **Change with Claude** beside the

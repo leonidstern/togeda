@@ -1732,6 +1732,10 @@ follow, add one line here in the same PR.
   message, levels' `k`, DeviceHost `takeTaps`): cords thicken with level, the picked block's inputs and output as scopes.
   Listen Here and Bypass Block are this person's, on the playing slot only (prints never hear them; not on control
   blocks); Ask Claude about a block is Change with Claude with the block named.
+  Controls (Leo 2026-12-08, "looks minimalistic can u add controls and bells and whistles", "do recs" 1-4; not 5 cord
+  levels, 6 scope tools, 7 zoom): the knob column turns the device as the card does (same drag, one Undo step), each
+  input shows its value now while playing (taps' per-block values), LFO/follower/env/delay/saturate/filter/mix blocks
+  draw a picture (devices_inside_pics.rs), and the picked block's foot has Listen Here, Bypass Block, Ask Claude.
 - Plug-in card system (Leo 2026-12-03, "do recs and look presets" on the lab page "Plug-in card system"): CF/CD/CE/AA/AD/AE.
   A card's body is a look on a unit grid (a knob cell, 56 pt; 3 units tall, 1-6 wide, ¼-unit snap) with kit controls only;
   layers: this person's try, Mine (~/Music/Togeda/Looks/<plug-in key>.toml), Device (`[look]`), Auto;

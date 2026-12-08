@@ -65,7 +65,8 @@ pub struct Node {
 pub struct Sink { pub name: String, pub col: usize, pub row: usize }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Knob { pub id: String, pub label: String }
+pub struct Knob { pub id: String, pub label: String, /// Its range, unit and choices (the Inside window turns it).
+    pub param: crate::Param }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Inside {
@@ -227,7 +228,7 @@ impl Inside {
         sources.sort_by_key(|s| order.iter().position(|o| o == s));
         Inside {
             name: d.name.clone(), kind: d.kind.clone(),
-            knobs: d.params.iter().map(|p| Knob { id: p.id.clone(), label: p.label.clone() }).collect(),
+            knobs: d.params.iter().map(|p| Knob { id: p.id.clone(), label: p.label.clone(), param: p.clone() }).collect(),
             sources, nodes, sinks, edges, cols,
         }
     }

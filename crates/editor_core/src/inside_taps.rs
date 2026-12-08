@@ -39,12 +39,20 @@ pub struct Taps {
     pub peaks: Vec<f32>,
     pub ins: Vec<VecDeque<Option<(f32, f32)>>>,
     pub out: VecDeque<Option<(f32, f32)>>,
+    /// Each block's values now (the numbers beside its math, its picture); empty from an older engine.
+    pub now: Vec<Now>,
     /// Bumped on every block taken, for redraws.
     pub tick: u64,
 }
 
+/// One block's output and inputs at the end of the engine's last block, with its output the block before (which
+/// way an LFO's dot runs). None: it didn't run since (a voice that's quiet).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Now { pub out: Option<f32>, pub was: Option<f32>, pub ins: Vec<Option<f32>> }
+
 impl Taps {
-    /// One block's taps as DeviceHost writes them: [n, peaks…, k, (lo, hi)…, out lo, out hi] (null for NaN).
+    /// One block's taps as DeviceHost writes them: [n, peaks…, k, (lo, hi)…, out lo, out hi, m, then per block: k,
+    /// out, inputs…] (null for NaN).
     pub fn take_block(&mut self, raw: &[Option<f32>]) {
         let at = |i: usize| raw.get(i).copied().flatten();
         let Some(n) = at(0).map(|v| v.max(0.0) as usize) else { return };
@@ -58,6 +66,17 @@ impl Taps {
         if self.ins.len() != k { self.ins = vec![VecDeque::new(); k]; }
         for (j, q) in self.ins.iter_mut().enumerate() { push(q, pair(2 + n + 2 * j)); }
         push(&mut self.out, pair(2 + n + 2 * k));
+        let mut i = 4 + n + 2 * k;
+        if let Some(m) = at(i).map(|v| v.max(0.0) as usize) {
+            i += 1;
+            if self.now.len() != m { self.now.resize(m, Now::default()); }
+            for b in self.now.iter_mut() {
+                let ki = at(i).map_or(0, |v| v.max(0.0) as usize);
+                let was = b.out;
+                *b = Now { out: at(i + 1), was, ins: (0..ki).map(|j| at(i + 2 + j)).collect() };
+                i += 2 + ki;
+            }
+        }
         self.tick += 1;
     }
 }
@@ -114,6 +133,19 @@ mod tests {
         assert_eq!(t.ins[1].back(), Some(&Some((-6.0, -6.0))));
         assert_eq!(t.out.back(), Some(&Some((-0.25, 0.25))));
         assert_eq!(t.tick, 1);
+    }
+
+    #[test]
+    fn each_blocks_values_now_follow_the_scopes() {
+        let mut t = Taps::default();
+        let mut raw = vec![Some(2.0), Some(0.5), Some(0.25), Some(0.0), Some(0.0), Some(0.0)];
+        raw.extend([Some(2.0), Some(2.0), Some(0.5), Some(0.5), Some(0.0), Some(0.0), None]);
+        t.take_block(&raw);
+        assert_eq!(t.now, vec![Now { out: Some(0.5), was: None, ins: vec![Some(0.5), Some(0.0)] }, Now { out: None, was: None, ins: vec![] }]);
+        raw[8] = Some(0.4);
+        t.take_block(&raw);
+        assert_eq!(t.now[0].was, Some(0.5));
+        assert_eq!(t.now[0].out, Some(0.4));
     }
 
     #[test]
