@@ -80,6 +80,7 @@ pub mod fixture;
 pub mod demo;
 pub mod import;
 pub mod inserts;
+pub mod inside_taps;
 pub mod missing;
 pub mod kitpads;
 pub mod lock;

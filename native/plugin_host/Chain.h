@@ -73,6 +73,8 @@ struct Slot {
         int8_t bandsIn[Spectrum::kBands], bandsOut[Spectrum::kBands];
         uint8_t nShown = 0;      // a device's displays (DEV-19): lowest and highest of each
         float shown[16];
+        uint8_t nTaps = 0;       // a device's Inside window: Plugin::taps
+        float taps[240];
     };
     std::atomic<bool> metered{false};
     // With the spectrum too (EQ pictures). The analyser is made on the main

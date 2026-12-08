@@ -1220,6 +1220,44 @@ impl Shooter {
 }
 
 /// The `shots` binary.
+/// A device's Inside window as a picture, with no project or app (Leo 2026-12-08, the look-inside page):
+/// `shots --inside <file.togeda-device> <out.png> [playing] [pick:<block>] [listen:<block>] [size:WxH]`. `playing` draws
+/// made-up levels and scopes, as the engine's taps would show them.
+fn inside_shot(args: &[String]) -> anyhow::Result<()> {
+    use crate::panels::devices::inside::{picture_taps, window_size, InsideView};
+    let (file, out) = match args { [f, o, ..] => (f, PathBuf::from(o)), _ => anyhow::bail!("shots --inside <file.togeda-device> <out.png> [playing] [pick:<block>] [listen:<block>] [size:WxH]") };
+    let src = std::fs::read_to_string(file)?;
+    let inside = editor_core::devices::inside_of_source(&src).ok_or_else(|| anyhow::anyhow!("{file}: not a device file this build reads"))?;
+    let (w0, h0) = window_size(&inside);
+    let (mut w, mut h, mut playing, mut pick, mut listen) = (w0, h0, false, None, None);
+    let block = |n: &str| inside.nodes.iter().position(|b| b.name == n).ok_or_else(|| anyhow::anyhow!("no block {n}"));
+    for a in &args[2..] {
+        match a.split_once(':') {
+            None if a == "playing" => playing = true,
+            Some(("pick", n)) => pick = Some(block(n)?),
+            Some(("listen", n)) => listen = Some(block(n)?),
+            Some(("size", v)) => if let Some((a, b)) = v.split_once('x') { w = a.parse()?; h = b.parse()?; },
+            _ => anyhow::bail!("unknown: {a}"),
+        }
+    }
+    let taps = playing.then(|| picture_taps(&inside, pick));
+    let text = gpui_platform::current_platform(true).text_system();
+    let mut cx = HeadlessAppContext::with_platform(text, Arc::new(kit::icon::Assets), gpui_platform::current_headless_renderer);
+    let win = cx.open_window(size(px(w), px(h)), move |_, cx| {
+        kit::init(cx);
+        crate::info::Info::init(cx);
+        cx.new(|_| InsideView::picture(inside, taps, pick, listen))
+    })?;
+    cx.run_until_parked();
+    cx.simulate_window_scale_factor_change(win.into(), 2.0);
+    cx.update_window(win.into(), |_, window, cx| { window.refresh(); window.draw(cx).clear(cx); })?;
+    let img = cx.capture_screenshot(win.into())?;
+    if let Some(d) = out.parent() { std::fs::create_dir_all(d)?; }
+    img.save(&out)?;
+    println!("{}", out.display());
+    Ok(())
+}
+
 pub fn shots() -> anyhow::Result<()> {
     // A project's picture is drawn, not decoded (no AVFoundation offscreen): 2 minutes of 1080p at 23.976, as the
     // hostile project's picture says. SAFETY: before any other thread starts.
@@ -1248,6 +1286,9 @@ pub fn shots() -> anyhow::Result<()> {
         return name_script(args.get(1).ok_or_else(|| anyhow::anyhow!("--name a.test"))?);
     }
     // `--make-bench DIR N`: a project with N comments to time clicks on (guide_shots.rs make_bench).
+    if args.first().map(String::as_str) == Some("--inside") {
+        return inside_shot(&args[1..]);
+    }
     if args.first().map(String::as_str) == Some("--make-bench") {
         let dir = PathBuf::from(args.get(1).ok_or_else(|| anyhow::anyhow!("--make-bench DIR N"))?);
         let n = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(200);

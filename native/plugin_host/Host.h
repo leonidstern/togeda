@@ -142,6 +142,10 @@ public:
     // Audio thread, while metered: what a device's card shows besides knobs (DEV-19), two floats a display (its
     // lowest and highest this block); the floats written.
     virtual int shown(float* out, int max) { (void)out, (void)max; return 0; }
+    // A device's Inside window (DeviceHost.cpp Runtime::Inside): main thread sets it, the audio thread reads `taps`
+    // while metered (block peaks and the picked block's inputs and output); the floats written.
+    virtual void setInside(int listen, int bypass, int through, int pick, bool tap) { (void)listen, (void)bypass, (void)through, (void)pick, (void)tap; }
+    virtual int taps(float* out, int max) { (void)out, (void)max; return 0; }
     // Main thread: the presets the plug-in offers (its own, then files), and
     // loading one of them by its place in that list. False when it can't.
     virtual std::vector<PresetInfo> presets() { return {}; }

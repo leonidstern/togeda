@@ -74,6 +74,19 @@ impl DevicePanel {
         Ok(())
     }
 
+    /// Ask Claude about a block or knob in the Inside window: Change with Claude beside the device, its box starting
+    /// with the block's name so the ask is about it.
+    pub fn change_device_about(&mut self, track: &str, key: &str, about: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        self.change_device(track, key, cx)?;
+        if let Some(b) = self.blank.as_mut() {
+            b.focus = true;
+            let (f, words) = (b.field.clone(), about.to_string());
+            f.update(cx, |f, cx| f.set_text(words, cx));
+        }
+        cx.notify();
+        Ok(())
+    }
+
     fn open_chat(&mut self, t: &project::types::Track, change: Option<Change>, ph: &str, cx: &mut Context<Self>) {
         let field = cx.new(|cx| TextField::new(ph, cx).light());
         self._subs.push(cx.subscribe(&field, |this: &mut Self, _, ev: &FieldEvent, cx| match ev {

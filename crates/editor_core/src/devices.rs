@@ -8,6 +8,7 @@ use project::edit::FxParam;
 /// Ids of My Devices in the browser: `Togeda:Device:<file name>`; the slot itself keeps `Togeda:Device`.
 pub const MINE: &str = "Togeda:Device:";
 pub use togeda_device::PLUGIN_ID;
+pub use togeda_device::inside;
 /// The browser's New Device… line (Leo 2026-12-03, recs 1 and 2 of the device onboarding page): not a file, a blank
 /// card on the track that asks Claude to build one.
 pub const NEW: &str = "Togeda:NewDevice";
@@ -141,6 +142,19 @@ pub fn info_of_state(state: &str) -> Option<SlotInfo> {
     Some(SlotInfo { outputs: d.mods.iter().map(|m| m.0.clone()).collect(), displays, side: d.hears_sidechain(), name: d.name, by: d.by, version: d.version, about: d.about, source })
 }
 
+/// A device slot's inside (the card's Inside window, Leo 2026-12-08), from the slot's settings: None when its
+/// program carries no source to read.
+pub fn inside_of_state(state: &str) -> Option<device::inside::Inside> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(state.trim()).ok()?;
+    let program = String::from_utf8(bytes).ok().filter(|p| p.starts_with("TDV1\n"))?;
+    let d = device::read(device::source_of(&program)?).ok()?;
+    Some(device::inside::Inside::of(&d))
+}
+
+/// A device file's inside, from its source (lab pictures and tests).
+pub fn inside_of_source(src: &str) -> Option<device::inside::Inside> { device::read(src).ok().map(|d| device::inside::Inside::of(&d)) }
+
 /// A project's device into My Devices (the card's Save to My Devices), from the slot's settings (base64 of the
 /// program, so its samples go back beside it as WAV files): what to tell the person.
 pub fn save_to_library(state: &str) -> Result<String, String> {
@@ -182,6 +196,11 @@ mod tests {
         let info = info_of_state(&state).unwrap();
         assert_eq!((info.name.as_str(), info.by.as_str(), info.version), ("Wide", "Claude", 1));
         assert!(info_of_state("not base64!").is_none());
+        // The Inside window reads the same settings: its one block, the knob it reads, the math in words.
+        let inside = inside_of_state(&state).unwrap();
+        assert_eq!(inside.nodes.len(), 1);
+        assert_eq!(inside.nodes[0].knobs, vec!["width".to_string()]);
+        assert!(inside_of_state("not base64!").is_none());
         assert!(of_entry(tmp.path(), "Togeda:Device:../x").is_none());
         // A file past the format's size is left out without being read whole.
         std::fs::write(tmp.path().join("Huge.togeda-device"), "#".repeat(togeda_device::MAX_FILE + 10)).unwrap();

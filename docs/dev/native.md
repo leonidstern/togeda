@@ -717,6 +717,12 @@ itself is checked (`expect:pixel@…`).
 perf.json: opening the file, one edit (write, read, timeline, save), a tempo change, and the window offscreen (open,
 a frame's work, a frame to pixels).
 
+
+A device's Inside window (crates/app/src/panels/devices_inside.rs) opens in its own window, which the steps above
+don't reach: `shots --inside <file.togeda-device> <out.png> [playing] [pick:<block>] [listen:<block>] [size:WxH]` draws
+it alone, `playing` with made-up levels and scopes. The guide's `images/device-inside.png` is
+`shots --inside` of the Ducking Delay (crates/device's test `DUCK`) with `playing pick:dly`.
+
 ## Design judge
 
 **Pictures read against the rules.** `crates/app/scenarios/design-judge/design-judge.mjs` opens the editor's main
