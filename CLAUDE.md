@@ -2178,6 +2178,9 @@ auto-numbered split names, and pencil waveform repair.
   (`TOGEDA_SERVE_OWNER`), and `togeda tui` quits, with its player, when its terminal closes. A new background process
   follows the same rule.
 - Never stretch or scan plug-ins on a real-time or main thread.
+- AppKit calls that spin the run loop while they wait (NSWorkspace Reveal, runModal) go through Shell.swift's `later`
+  (2026-12-08, Togeda Edge crashed on Reveal in Finder): run inside a GPUI update they let GPUI's tasks find the app
+  borrowed and abort; crates/macshell/tests/runloop.rs fails a bare one.
 - Code rules from Vercel's UI SDK (Leo 2026-12-02, G1 and G2 of the Vercel UI page HU5BLoKhwHvfSMhevBEU1P): a fix comes with
   a test that fails without it (one behavior per test, titled as a sentence, waiting on real conditions, never a
   sleep; view tests or `shots --test`); nothing allocates on hot UI paths (pointer move, scroll, drag, each frame: no
