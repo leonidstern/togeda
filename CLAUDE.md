@@ -1275,7 +1275,7 @@ follow, add one line here in the same PR.
   edge fills the room and back; the height is the person's, per project (prefs `detailH:<project>`, the last one
   for a new project), clamped to 140 px and the window less 280 (editor_core/detail.rs `clamp_height`).
 - No Kind filter (Leo 2026-12-08, "remove kind"): the plug-in browser's filter column is Category, Maker and Format;
-  New Device… is always the first line of the whole Plug-ins list and My Devices sit among the plug-ins by name (this
+  New Device… is the first line of the whole Plug-ins list (no filter picked, no search) and My Devices sit among the plug-ins by name (this
   replaces Kind › Devices in the browser layout and device onboarding lines below).
 - Plug-ins are picked in the browser, as in Bitwig (Leo 2026-12-07, "chose or add plugins can be like in bitwig, from
   browser panel not dropdown", "do recs" 1-3): every "+", Add Plug-in and Swap… (headers, Track View's gaps, Session
