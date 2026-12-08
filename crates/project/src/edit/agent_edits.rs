@@ -32,7 +32,7 @@ fn named(msg: &str) -> Option<(&str, &str)> {
     (ok && !what.is_empty()).then_some((by, what))
 }
 /// The thread an asked agent's commits answer, at the end of the name.
-fn thread_of(what: &str) -> (&str, Option<String>) {
+pub fn thread_of(what: &str) -> (&str, Option<String>) {
     if let Some(i) = what.rfind(" (re: comment ") {
         let id = &what[i + 14..];
         if let Some(id) = id.strip_suffix(')') {

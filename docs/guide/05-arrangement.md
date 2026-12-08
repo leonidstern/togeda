@@ -1264,7 +1264,8 @@ and nothing reloads. While it plays, the edit waits for the next bar line,
 so it lands on the beat. One that moves things (tempo, signature, sections,
 tracks, or where clips sit) waits for the start of the next section. The info
 bar says what's coming and from where, such as **Claude: Bass −6 dB, from
-bar 17**. When the project is stopped, the edit comes in at once.
+bar 17**. When the project is stopped, the edit comes in at once. Once it's in, a short line says what
+changed, such as **Claude: New MIDI clip Chords on Keys at bar 1, 22 bars.**: never the commands behind it.
 
 Your project is safe from a bad file. If the project file in its folder
 can't be read, or is another project's, Togeda leaves it as it is, says so,

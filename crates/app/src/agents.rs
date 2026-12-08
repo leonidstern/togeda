@@ -110,7 +110,7 @@ async fn take_edit(cx: &mut AsyncApp, hooks: &Hooks, doc: &WeakEntity<Doc>, file
     // agent still holds the file's lock until it has the answer).
     match doc.update(cx, |d, cx| d.bring_in_parts(&parts, cx)) {
         Ok(Ok(_)) => {
-            if let Some(n) = news { cx.update(|cx| (hooks.said)(cx, format!("Brought in {} from the project's folder.", n.label))); }
+            if let Some(n) = news { cx.update(|cx| (hooks.said)(cx, fe::brought_line(&n.label))); }
             "ok".into()
         }
         Ok(Err(e)) => format!("the window couldn't take it: {e}"),
@@ -187,7 +187,7 @@ pub fn attach(doc: &Entity<Doc>, cx: &mut App, hooks: Hooks) {
                 None => doc.update(cx, |d, cx| d.bring_in(cx)),
             };
             match r {
-                Ok(Ok(true)) => cx.update(|cx| (hooks.said)(cx, format!("Brought in {} from the project's folder.", news.map_or_else(|| "an agent's edits".to_string(), |(n, _)| n.label)))),
+                Ok(Ok(true)) => cx.update(|cx| (hooks.said)(cx, news.map_or_else(|| "Brought in an agent's edits from the project's folder.".to_string(), |(n, _)| fe::brought_line(&n.label)))),
                 Ok(Ok(false)) => {}
                 Ok(Err(e)) => cx.update(|cx| (hooks.said)(cx, format!("Couldn't read the file: {e}"))),
                 Err(_) => break,
