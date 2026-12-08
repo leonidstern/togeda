@@ -78,8 +78,8 @@ on the ruler, so it always says where you are.
 
 Selected time is light blue, as in Live: a range lights the time it covers
 on each track, whole clips and empty space alike, with the grid showing
-through and a thin blue line at each end. A selected clip turns a step
-lighter.
+through and a thin blue line at each end. A selected clip keeps its color
+and waveform; its track's lane lights up a step, as in Live.
 
 **Click to edit, not to jump.** Only these rows, and a picture track's
 filmstrip, move the playhead. A click on the tracks selects instead. It

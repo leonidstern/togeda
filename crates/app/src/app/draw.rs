@@ -38,17 +38,10 @@ fn mix(a: u32, b: u32, t: f32) -> Hsla {
     hex((r << 16) | (g << 8) | bl)
 }
 
-/// A selected clip's color: a step toward white (Leo 2026-12-02, S2 on the lab's clip selection options), as far as
-/// the theme's `track-use` picked says; in a light theme a step toward black, a deeper color (states audit 3a, Leo
-/// 2026-12-05: toward white on Paper's light page read as a faded, muted clip).
-/// The step starts from the color the theme shows for `c` (`track_now`): a saved track color is the palette's, and
-/// stepped as saved it no longer matched the theme's swap, so the clip went a dull brown or pale.
-fn picked_color(c: u32) -> u32 { picked_step(theme::track_now(c), theme::track_picked(), theme::theme().light) }
-fn picked_step(c: u32, t: f32, light: bool) -> u32 {
-    let to = if light { 0.0 } else { 255.0 };
-    let ch = |s: u32| { let v = ((c >> s) & 255) as f32; (v + (to - v) * t).round() as u32 };
-    (ch(16) << 16) | (ch(8) << 8) | ch(0)
-}
+/// A clip's fill and its waveform/notes ink. Selecting a clip changes neither: the selection shows on its track's lane
+/// and header, a step lighter as in Live (Leo 2026-12-08, "dont change clip color change only track timeline color
+/// lightly like live does"; was the whole clip a `picked` step, S2).
+fn clip_colors(color: u32, _selected: bool) -> (u32, Hsla) { (color, mix(color, theme::track_ink_to(), wave_ink())) }
 
 /// A debossed line in a 1 pt slot (Leo 2026-12-02, D1-D8 on the lab): a dark device pixel, then a light one below
 /// (`hgroove`); a line down (`vgroove`) is the dark pixel alone, drawn before the lines across it.
@@ -249,7 +242,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                         let (e0, e1) = (ex(c.start_beats), ex(c.start_beats + c.len_beats));
                         if e1 - e0 < 0.5 { continue; }
                         let (x0, x1) = (e0.max(ax as f64 - 8.0) as f32, e1.min((ax + aw) as f64 + 8.0) as f32);
-                        paint_clip(data, &peaks, m.color, m.midi, c, x0, y, x1 - x0, th(i), ax, aw, v.ppb, left, &glines, true, true, quiet(&m.id), None, window, cx);
+                        paint_clip(data, &peaks, m.color, false, m.midi, c, x0, y, x1 - x0, th(i), ax, aw, v.ppb, left, &glines, true, true, quiet(&m.id), None, window, cx);
                         clip_start(window, e0, y, th(i), ax, dpr_px, None);
                     }
                 }
@@ -267,7 +260,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                     continue;
                 }
                 let (x0, x1) = (e0.max(ax as f64 - 8.0) as f32, e1.min((ax + aw) as f64 + 8.0) as f32);
-                paint_clip(data, &peaks, if ov.sel.contains(&c.id) { picked_color(t.color) } else { t.color }, t.midi, c, x0, y, x1 - x0, th(i), ax, aw, v.ppb, left, &glines, false, false, quiet(&t.id), sel_on(i), window, cx);
+                paint_clip(data, &peaks, t.color, ov.sel.contains(&c.id), t.midi, c, x0, y, x1 - x0, th(i), ax, aw, v.ppb, left, &glines, false, false, quiet(&t.id), sel_on(i), window, cx);
                 // The grid's own line over clips at the clip's start and along its bottom, so clips and rows read as one
                 // grid (Leo 2026-12-03, "like between clips can be shared?", then "shared line in too and bottom too?").
                 let joined = (from + k).checked_sub(1).is_some_and(|p| (t.clips[p].start_beats + t.clips[p].len_beats - c.start_beats).abs() < 1e-6);
@@ -318,7 +311,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                     // A take the track plays from shows its "Used" tags instead of its name (canvas.ts).
                     let unnamed;
                     let shown = if used.is_empty() { c } else { unnamed = project::Clip { name: String::new(), ..c.clone() }; &unnamed };
-                    paint_clip(data, &peaks, t.color, t.midi, shown, x0, cy, x1 - x0, ch, ax, aw, v.ppb, left, &glines, true, false, quiet(&t.id), None, window, cx);
+                    paint_clip(data, &peaks, t.color, false, t.midi, shown, x0, cy, x1 - x0, ch, ax, aw, v.ppb, left, &glines, true, false, quiet(&t.id), None, window, cx);
                     let color = c.color.unwrap_or(t.color);
                     // The take's fades and their corner handles (a take edits like a clip: a corner drag fades it).
                     {
@@ -352,7 +345,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 if e1 - e0 < 0.5 { continue; }
                 let (x0, x1) = (e0.max(ax as f64 - 8.0) as f32, e1.min((ax + aw) as f64 + 8.0) as f32);
                 let c = project::Clip { id: k.key.clone(), name: k.name.clone(), start_beats: k.start_beats, len_beats: k.len_beats, hash: take.hash.clone(), notes: vec![], vel: vec![], repeats: vec![], color: take.color, mute: take.mute, lock: false, fades: None, gain: vec![] };
-                paint_clip(data, &peaks, if ov.sel.contains(&c.id) { picked_color(t.color) } else { t.color }, t.midi, &c, x0, y, x1 - x0, th(i), ax, aw, v.ppb, left, &glines, false, false, quiet(&t.id), sel_on(i), window, cx);
+                paint_clip(data, &peaks, t.color, ov.sel.contains(&c.id), t.midi, &c, x0, y, x1 - x0, th(i), ax, aw, v.ppb, left, &glines, false, false, quiet(&t.id), sel_on(i), window, cx);
             }
         }
         // Tracks a launched clip plays over: their arrangement clips grey out until Back to Arrangement.
@@ -428,7 +421,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             if rows.hidden(i) { continue; }
             row_line(window, ax, aw, top(i) + th(i));
         }
-        // A selected clip is drawn a step lighter (S2), no outline; the drag's ghosts.
+        // A selected clip keeps its colors; its track's lane is lit (above); the drag's ghosts.
         let accent = hex(theme::ACCENT);
         for &(ti, start, len) in &ov.ghosts {
             if ti >= tracks.len() {
@@ -1069,6 +1062,9 @@ fn paint_clip(
     data: &Data,
     peaks: &std::collections::HashMap<String, project::Peaks>,
     color: u32,
+    // A selected clip: its colors stay as they are (clip_colors); its track's lane shows the selection (Leo
+    // 2026-12-08, "dont change clip color change only track timeline color lightly like live does").
+    picked: bool,
     midi: bool,
     c: &project::Clip,
     x0: f32,
@@ -1094,6 +1090,7 @@ fn paint_clip(
     cx: &mut App,
 ) {
     let color = c.color.unwrap_or(color); // Clip Color, else the track's
+    let (color, wave_dark) = clip_colors(color, picked);
     // The clip on whole device pixels, as its waveform (samples::Grid): body, name and waves move in the same steps.
     let dpr = window.scale_factor().max(1.0);
     let snap = |v: f32| (v * dpr).round() / dpr;
@@ -1130,14 +1127,10 @@ fn paint_clip(
         transparent_black(),
         BorderStyle::default(),
     ));
-    // The thread (pick 11): the clip the Detail View shows has its name bar inside out, near-black with its name in the
-    // clip's color, so you see which clip the row below is about; nothing else changes.
-    let open = !dim && data.open.lock().unwrap().as_deref() == Some(c.id.as_str());
-    // Pick A (Leo 2026-12-04, "why its selected white?"): the open clip's name bar is its own color a step darker,
-    // its name in the accent's white, in every theme.
-    // Leo 2026-12-04 (pin 75): the whole open clip a step darker, name bar and body alike, its words unchanged.
+    // The open clip (the Detail View's) keeps its color too: clicking a clip opens it, and Leo 2026-12-08 ("dont change
+    // clip color change only track timeline color lightly like live does") wants no clip recolored; its track's lane
+    // is lit instead. Was a step darker (pin 75, 2026-12-04).
     if !dim || folded { window.paint_quad(fill(rect(x0, y0, cw, head), hex(color))); }
-    if open { window.paint_quad(fill(clip, Hsla { a: 0.22, ..hex(theme::EDGE) })); }
     // The clip fills its stretch of the grid edge to edge, square, with no line round it (Leo 2026-12-03, "fit
     // perfectly in the grid", "clip also has some lines around can we remove them").
     if vx1 <= vx0 || cw < COLOR_ONLY {
@@ -1212,7 +1205,7 @@ fn paint_clip(
         let by = y0 + head;
         let bh = ch - head;
         let mid = by + bh * 0.5;
-        let dark = if dim { Hsla { a: 0.8, ..hex(color) } } else { mix(color, theme::track_ink_to(), wave_ink()) };
+        let dark = if dim { Hsla { a: 0.8, ..hex(color) } } else { wave_dark };
         // canvas.ts: a dotted line with a notch at the top and bottom where a loop starts over (a MIDI clip's, also
         // over a stretch with no notes, or a looping audio clip's).
         let x_at = |beat: f64| ax as f64 + (c.start_beats + beat - left) * ppb64;
@@ -1557,7 +1550,7 @@ pub fn paint_lab_clip(c: &project::Clip, color: u32, midi: bool, peaks: Option<p
     // As draw_all: a pixel's gap at the clip's start, so touching clips read apart.
     let (x0, x1) = (ax + 1.0, ax + aw);
     let peaks = data.peaks.lock().unwrap().clone();
-    paint_clip(&data, &peaks, color, midi, c, x0, y, x1 - x0, h, ax, aw, ppb, c.start_beats, &crate::grid::Grid::default().lines(&crate::ruler::Bars::steady(BEATS_PER_BAR), ppb, c.start_beats, c.start_beats + c.len_beats), take, folded, false, None, window, cx);
+    paint_clip(&data, &peaks, color, false, midi, c, x0, y, x1 - x0, h, ax, aw, ppb, c.start_beats, &crate::grid::Grid::default().lines(&crate::ruler::Bars::steady(BEATS_PER_BAR), ppb, c.start_beats, c.start_beats + c.len_beats), take, folded, false, None, window, cx);
     let head = data.heads.lock().unwrap().get(&c.id).copied().unwrap_or(NAME_H);
     if !c.gain.is_empty() {
         let pts: Vec<(f32, f64)> = c.gain.iter().map(|(b, db)| (ax + (*b * ppb) as f32, *db)).collect();
@@ -1695,28 +1688,13 @@ mod line_tests {
 
 #[cfg(test)]
 mod picked_tests {
-    use super::picked_step;
-
-    /// 3a: a selected clip goes deeper on a light theme (every channel down), lighter on a dark one.
+    /// Leo 2026-12-08: selecting a clip changes neither its color nor its waveform's ink.
     #[test]
-    fn a_selected_clip_deepens_on_a_light_theme() {
+    fn selecting_a_clip_keeps_its_colors() {
         let c = 0xd0_60_40;
-        let ch = |c: u32, s: u32| (c >> s) & 255;
-        let light = picked_step(c, 0.25, true);
-        let dark = picked_step(c, 0.25, false);
-        for s in [16, 8, 0] {
-            assert!(ch(light, s) < ch(c, s), "light theme: toward black");
-            assert!(ch(dark, s) > ch(c, s), "dark theme: toward white");
-        }
-    }
-
-    /// 3a: the step starts from the theme's shown color, not the saved one (Paper swaps a saved track color for its own).
-    #[test]
-    fn a_selected_clip_steps_from_the_shown_color() {
-        crate::kit::theme::set_theme("paper");
-        let (saved, shown) = crate::kit::theme::theme().tracks[1];
-        assert_ne!(saved, shown);
-        assert_eq!(super::picked_color(saved), picked_step(shown, crate::kit::theme::track_picked(), true));
+        let (a, b) = (super::clip_colors(c, false), super::clip_colors(c, true));
+        assert_eq!(a.0, b.0);
+        assert_eq!(a.1, b.1);
     }
 
     /// 4a: a ghost is its clip's color at half strength, not the accent.
