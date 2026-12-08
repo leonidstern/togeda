@@ -1530,7 +1530,9 @@ impl Timeline {
             ov.heads = all().map(|t| (t.id.clone(), self.head_of(&t.id, cx))).collect();
             let at_work = doc.read(cx).agent_at_work();
             for (id, by) in at_work.into_iter().chain(self.shot_at_work.iter().cloned()) { if let Some(h) = ov.heads.get_mut(&id) { h.at_work = Some(by); } }
-            for id in self.lit_tracks(cx) { if let Some(h) = ov.heads.get_mut(&id) { h.sel = true; } }
+            for id in doc.read(cx).selected_tracks() { if let Some(h) = ov.heads.get_mut(&id) { h.sel = true; } }
+            // Tracks holding a selected clip light up too (lit_tracks), marked in place: nothing new allocated per frame.
+            for t in &self.data.project.tracks { if self.holds_selected_clip(t) { if let Some(h) = ov.heads.get_mut(&t.id) { h.sel = true; } } }
             ov.mix = all().map(|t| (t.id.clone(), (m.volume(&song, &t.id), m.pan(&song, &t.id)))).collect();
             ov.mix.insert(mixer::MAIN_ID.into(), (m.volume(&song, mixer::MAIN_ID), 0.0));
             ov.meters = all().filter(|t| m.meters.contains_key(&t.id)).map(|t| (t.id.clone(), m.levels(&t.id))).collect();

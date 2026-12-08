@@ -440,6 +440,28 @@ fn the_selected_track_is_lit_and_only_it(cx: &mut TestAppContext) {
     assert_eq!(lit.iter().filter(|x| **x).count(), 1, "{lit:?}");
 }
 
+/// A selected clip keeps its colors, so the tracks holding selected clips light up instead, every one of them (Leo
+/// 2026-12-08, "dont change clip color change only track timeline color lightly like live does").
+#[gpui::test]
+fn tracks_holding_selected_clips_are_lit_and_only_they(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    let (ids, with_clips): (Vec<String>, Vec<usize>) = t.read_with(cx, |t, _| {
+        let tr = &t.data.project.tracks;
+        (tr.iter().map(|x| x.id.clone()).collect(), tr.iter().enumerate().filter(|(_, x)| !x.clips.is_empty()).map(|(i, _)| i).collect())
+    });
+    assert!(with_clips.len() >= 3, "the test project has clips on three tracks: {with_clips:?}");
+    let (a, b, left) = (with_clips[0], with_clips[2], with_clips[1]);
+    doc.update(cx, |d, cx| d.select_track(Some(ids[a].clone()), cx));
+    t.update(cx, |t, _| {
+        let pick: Vec<String> = [a, b].iter().map(|&i| t.data.project.tracks[i].clips[0].id.clone()).collect();
+        t.sel.replace(pick);
+    });
+    cx.run_until_parked();
+    let lit: Vec<bool> = t.read_with(cx, |t, cx| { let ov = t.overlay(cx); ids.iter().map(|id| ov.heads[id].sel).collect() });
+    assert!(lit[a] && lit[b], "both tracks with a selected clip: {lit:?}");
+    assert!(!lit[left], "a track with no selected clip stays unlit: {lit:?}");
+}
+
 #[gpui::test]
 fn the_chat_button_opens_the_chat_with_its_box_typing_and_a_second_press_closes_it(cx: &mut TestAppContext) {
     let (shell, _t, _doc, cx, _dir) = open_shell(cx);

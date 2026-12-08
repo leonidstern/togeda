@@ -70,10 +70,12 @@ impl Timeline {
     pub(in crate::app) fn lit_tracks(&self, cx: &App) -> Vec<String> {
         let mut lit = self.doc.as_ref().map_or(Vec::new(), |d| d.read(cx).selected_tracks());
         for t in &self.data.project.tracks {
-            if !lit.contains(&t.id) && t.clips.iter().any(|c| self.sel.contains(&c.id)) { lit.push(t.id.clone()); }
+            if !lit.contains(&t.id) && self.holds_selected_clip(t) { lit.push(t.id.clone()); }
         }
         lit
     }
+
+    pub(in crate::app) fn holds_selected_clip(&self, t: &project::Track) -> bool { t.clips.iter().any(|c| self.sel.contains(&c.id)) }
 
     pub(in crate::app) fn head_of(&self, id: &str, cx: &App) -> Head {
         let Some(doc) = &self.doc else { return Head::default() };
