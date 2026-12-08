@@ -43,9 +43,11 @@ fn mix(a: u32, b: u32, t: f32) -> Hsla {
 /// 2026-12-05: toward white on Paper's light page read as a faded, muted clip).
 /// The step starts from the color the theme shows for `c` (`track_now`): a saved track color is the palette's, and
 /// stepped as saved it no longer matched the theme's swap, so the clip went a dull brown or pale.
-/// A clip's name bar: its color, or the picked step while the clip is selected. Only the name bar shows the
-/// selection, as Live's title bar does; the body and waveform stay as they are (Leo 2026-12-08).
-fn head_color(c: u32, picked: bool) -> u32 { if picked { picked_color(c) } else { c } }
+/// A clip's fill: its color, or the picked step while the clip is selected (Leo 2026-12-08).
+fn fill_color(c: u32, picked: bool) -> u32 { if picked { picked_color(c) } else { c } }
+/// A clip's waveform and notes ink, from its own color whether it's selected or not (Leo 2026-12-08, "dont change
+/// waveform color on selecting it on timeline").
+fn wave_ink_of(c: u32) -> Hsla { mix(c, theme::track_ink_to(), wave_ink()) }
 fn picked_color(c: u32) -> u32 { picked_step(theme::track_now(c), theme::track_picked(), theme::theme().light) }
 fn picked_step(c: u32, t: f32, light: bool) -> u32 {
     let to = if light { 0.0 } else { 255.0 };
@@ -445,7 +447,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             if rows.hidden(i) { continue; }
             row_line(window, ax, aw, top(i) + th(i));
         }
-        // A selected clip shows on its name bar only (head_color); the drag's ghosts.
+        // A selected clip's fill takes the picked step (fill_color), its waveform not; the drag's ghosts.
         let accent = hex(theme::ACCENT);
         for &(ti, start, len) in &ov.ghosts {
             if ti >= tracks.len() {
@@ -1119,6 +1121,9 @@ fn paint_clip(
     cx: &mut App,
 ) {
     let color = c.color.unwrap_or(color); // Clip Color, else the track's
+    // A selected clip's color takes the picked step; its waveform and notes keep the ink of its own color (Leo
+    // 2026-12-08, "just use track color selection dont do it on waveform any").
+    let (color, ink_base) = (fill_color(color, picked && !dim), color);
     // The clip on whole device pixels, as its waveform (samples::Grid): body, name and waves move in the same steps.
     let dpr = window.scale_factor().max(1.0);
     let snap = |v: f32| (v * dpr).round() / dpr;
@@ -1161,10 +1166,8 @@ fn paint_clip(
     // Pick A (Leo 2026-12-04, "why its selected white?"): the open clip's name bar is its own color a step darker,
     // its name in the accent's white, in every theme.
     // Leo 2026-12-04 (pin 75): the whole open clip a step darker, name bar and body alike, its words unchanged.
-    if !dim || folded { window.paint_quad(fill(rect(x0, y0, cw, head), hex(head_color(color, picked && !dim)))); }
-    // Leo 2026-12-08 ("dont change waveform color on selecting it on timeline"): clicking a clip opens it too, so the
-    // open clip's step darker is on its name bar only; the body and waveform keep their colors.
-    if open && (!dim || folded) { window.paint_quad(fill(rect(x0, y0, cw, head), Hsla { a: 0.22, ..hex(theme::EDGE) })); }
+    if !dim || folded { window.paint_quad(fill(rect(x0, y0, cw, head), hex(color))); }
+    if open { window.paint_quad(fill(clip, Hsla { a: 0.22, ..hex(theme::EDGE) })); }
     // The clip fills its stretch of the grid edge to edge, square, with no line round it (Leo 2026-12-03, "fit
     // perfectly in the grid", "clip also has some lines around can we remove them").
     if vx1 <= vx0 || cw < COLOR_ONLY {
@@ -1255,7 +1258,7 @@ fn paint_clip(
         let by = y0 + head;
         let bh = ch - head;
         let mid = by + bh * 0.5;
-        let dark = if dim { Hsla { a: 0.8, ..hex(color) } } else { mix(color, theme::track_ink_to(), wave_ink()) };
+        let dark = if dim { Hsla { a: 0.8, ..hex(color) } } else { wave_ink_of(ink_base) };
         // canvas.ts: a dotted line with a notch at the top and bottom where a loop starts over (a MIDI clip's, also
         // over a stretch with no notes, or a looping audio clip's).
         let x_at = |beat: f64| ax as f64 + (c.start_beats + beat - left) * ppb64;
@@ -1762,12 +1765,13 @@ mod picked_tests {
         assert_eq!(super::picked_color(saved), picked_step(shown, crate::kit::theme::track_picked(), true));
     }
 
-    /// Leo 2026-12-08: selecting a clip leaves its body and waveform colors alone; only the name bar steps.
+    /// Leo 2026-12-08: a selected clip's fill steps, its waveform ink stays the one of its own color.
     #[test]
-    fn selecting_a_clip_changes_only_its_name_bar() {
+    fn selecting_a_clip_steps_its_fill_not_its_waveform() {
         let c = 0xd0_60_40;
-        assert_eq!(super::head_color(c, false), c);
-        assert_ne!(super::head_color(c, true), c, "the name bar shows the selection");
+        assert_eq!(super::fill_color(c, false), c);
+        assert_ne!(super::fill_color(c, true), c, "the fill shows the selection");
+        assert_ne!(super::wave_ink_of(super::fill_color(c, true)), super::wave_ink_of(c));
     }
 
     /// 4a: a ghost is its clip's color at half strength, not the accent.

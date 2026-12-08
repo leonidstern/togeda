@@ -346,7 +346,7 @@ follow, add one line here in the same PR.
   refused toolbar value keeps its box open (red edge, reason in the info bar via `info::refused`); every kit control is
   a Tab stop while a sheet is open; Tab commits a typed number field.
 - States audit (Leo 2026-12-05, "do recs" on the states audit, picks 1a 2a 3a 4a 5a 6a 6b 7a 8a 9a): painted boxes
-  (headers, strips, knobs, faders, roll keys) hover and hold through kit/hot.rs; a selected clip's name bar deepens on a light theme (only the name bar since 2026-12-08);
+  (headers, strips, knobs, faders, roll keys) hover and hold through kit/hot.rs; a selected clip deepens on a light theme (its waveform's ink doesn't, 2026-12-08);
   a ghost is its clip's color at half with a 1 px accent outline; Session View's selected head and empty-slot hover show;
   Solo | Cue picks grey; a pressed row is a step past a picked one. Rules: docs/dev/design-system.md (States).
 - Paper only (Leo 2026-12-05, "keep only paper theme for now"): Paper is the app's one theme and its default; tokens.json
@@ -523,7 +523,7 @@ follow, add one line here in the same PR.
   on the lab): out no further than the whole project, the view never past half a screen before its end, and a pointer
   past the clips zooms round the project's end (nav::limit, anchor_on_project). The grid shows faintly over clips too
   (Live, Logic), bar lines debossed, the line between tracks a half-strength device pixel, the playhead's triangle 7 x 5
-  (T2) and the playhead drawn last, one white line over everything from the ruler down through Main (Leo 2026-12-03, "timeline white thing should be over everything"), a clip's loop mark ∞ or its count ×N (LC6), a selected clip's name bar a step deeper, its body and waveform unchanged (Leo 2026-12-08, "dont change waveform color on selecting it on timeline"; was the whole clip, S2), no outline, the piano roll
+  (T2) and the playhead drawn last, one white line over everything from the ruler down through Main (Leo 2026-12-03, "timeline white thing should be over everything"), a clip's loop mark ∞ or its count ×N (LC6), a selected clip a step deeper in its color (S2, no outline) with its waveform and notes in their own ink, unchanged (Leo 2026-12-08, "just use track color selection dont do it on waveform any"), the piano roll
   zebra'd too; debossed dividers (`hgroove`/`vgroove`) under track headers, between headers and lanes, under the toolbar,
   on Main's top and the roll's key column, while the ruler's foot, the Detail View's top and the browser's edge stay
   solid (D1-D8); the overview shows what you see by darkening the rest, no blue box (O5) (Leo 2026-12-02).
@@ -1252,8 +1252,8 @@ follow, add one line here in the same PR.
   color by velocity (45 % floor), overlapping notes on a row each their own part (the latest-starting note owns a stretch, its name only in its own part, a seam where it starts; Leo 2026-12-04), selected in the track color at full strength with LABEL words (`track-use` note, every theme; Leo 2026-12-04, a fixed white came out black in Paper), the rest 70 %; the lane bar on the roll's foot (dots on lanes with data,
   none on Velocity, which every note has: pin 100; the value at its right end), lanes in the track's color; Fold a word in the corner; scale rows lighter; under 220 px the
   lane closes; the loop a 4 px brace strip, the well dimmed outside it. The thread: a 2 px track-color spine on the row
-  and the open clip's name bar a step darker on the timeline, its words unchanged (Leo 2026-12-04, pick A
-  and pin 75; was the name bar inside out; `Data::open`; body and waveform untouched since Leo 2026-12-08). In the roll the bar and beat lines run through the row lines, the C
+  and the open clip a step darker on the timeline, name bar and body alike, its words unchanged (Leo 2026-12-04, pick A
+  and pin 75; was the name bar inside out; `Data::open`). In the roll the bar and beat lines run through the row lines, the C
   rows' lines over them (pin 109: the stronger line wins a crossing). Audio Clip View: waveform full width, a task
   Choice (Gain and Fades · Warp · Clip FX; grabbing a fade/gain or a marker picks it), Warp's state always in the row.
   Drum tracks (`project::music::is_drum_track`) show pad names on 76 px keys and only their rows. With a picture Start is
