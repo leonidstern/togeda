@@ -89,7 +89,7 @@ pub const FOCUSES: &[Focus] = &[
     Focus { name: "detail", setup: &["show:clip:Lead Vox 1", "click:@clip:Lead Vox 1", "do:ShowDetailView"], back: None, words: &["Detail View edge", "Clip View", "Track View", "Gain", "Warp", "Loop", "Start", "End", "Transpose", "Plug-in", "card"] },
     Focus { name: "plugins", setup: &["click:@track:Bass", "do:ClipOrTrackView"], back: None, words: &["Plug-in", "plug-in", "Bypass", "Rack", "rack", "Macro", "knob", "Preset", "Look", "card"] },
     Focus { name: "chat", setup: &["do:ShowComments"], back: Some(("side", "chat")), words: &["Comment", "comment", "Chat", "chat", "Pin", "pin", "Reply", "Resolve", "Notes"] },
-    Focus { name: "browser", setup: &[], back: None, words: &["Projects", "Sections", "My Library", "Plug-ins", "Collection", "browser", "Kind", "Category", "Format", "Maker", "Search"] },
+    Focus { name: "browser", setup: &[], back: None, words: &["Projects", "Sections", "My Library", "Plug-ins", "Collection", "browser", "Category", "Format", "Maker", "Search"] },
     Focus { name: "keys", setup: &[], back: None, words: &[] },
 ];
 

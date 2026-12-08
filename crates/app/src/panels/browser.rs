@@ -392,7 +392,7 @@ pub struct BrowserPanel {
     seeking: bool,
     /// Signed in to the account (Projects' Sign Out), once the app has said.
     signed_in: bool,
-    /// The plug-in filters (Kind, Vendor, Category, Format).
+    /// The plug-in filters (Vendor, Category, Format; the column shows no Kind).
     filters: Filters,
     /// The plug-in whose sounds the list shows instead (by id), and from which source.
     inside: Option<(String, Src)>,
@@ -697,8 +697,9 @@ impl BrowserPanel {
             let mut v = if let Some(i) = self.coll { self.collection_rows(i, lib) } else if self.section == Section::Plugins {
                 let kept: Vec<applink::msg::PluginDesc> = pf::share_tags(&lib.plugins).into_iter().filter(|p| self.filters.keeps(p)).collect();
                 let mut v = plugin_rows(&kept, &editor_core::presets::Store::load().entries, !self.filters.any());
-                // Devices: New Device… first (Live's blank Max Audio Effect), then My Devices.
-                if self.filters.kind == Some(pf::Kind::Device) { v.insert(0, item("new-device", "New Device…", What::NewDevice)); }
+                // New Device… first on the whole list (Live's blank Max Audio Effect); My Devices sit among the plug-ins
+                // by name. No Kind filter (Leo 2026-12-08, "remove kind").
+                if !self.filters.any() { v.insert(0, item("new-device", "New Device…", What::NewDevice)); }
                 v
             } else {
                 items(self.section, &doc.song, doc.name(), lib, now)
@@ -1037,17 +1038,18 @@ impl BrowserPanel {
         self.renaming = Some((i, f));
         cx.notify();
     }
-    /// Bitwig's filter column beside a plug-in list (Leo 2026-12-03, the Bitwig sketch): Kind, Category, Maker and
-    /// Format, each with All and its choices counted (a filter with nothing to choose is left out). A click narrows the
+    /// Bitwig's filter column beside a plug-in list (Leo 2026-12-03, the Bitwig sketch): Category, Maker and Format
+    /// (no Kind: Leo 2026-12-08, "remove kind"), each with All and its choices counted (a filter with nothing to choose is left out). A click narrows the
     /// list to that choice, a click on it again (or All) shows all.
-    fn filter_column(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let plugins = self.filterable(cx);
-        // Each heading is the list's head line's box, so "Kind" sits on the row of "Plug-ins 19" beside it (Leo 2026-12-04,
+    fn filter_column(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let groups = self.column_groups(&self.filterable(cx));
+        if groups.is_empty() { return None; }
+        // Each heading is the list's head line's box, so the first sits on the row of "Plug-ins 19" beside it (Leo 2026-12-04,
         // board pin 148: "align it maybe same row").
         let label = |t: &'static str| div().px(theme::sp(1.)).min_h(px(theme::H_CTL_SM)).flex().items_center().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(t);
         let mut col = div().id("filter-column").w(px(W_SIDEBAR)).flex_none().h_full().overflow_y_scroll().pt(theme::sp(0.5)).pb(theme::sp(1.)) /* level with the list's head line and rows (pin 148) */.px(theme::sp(0.5)).relative()
             .child(div().absolute().top_0().bottom_0().right_0().child(crate::kit::line::edge(crate::kit::line::Side::Right)));
-        for (g, (w, word, opts)) in self.column_groups(&plugins).into_iter().enumerate() {
+        for (g, (w, word, opts)) in groups.into_iter().enumerate() {
             let now = self.filters.shown(w);
             // 8 px after a group's last choice before the next heading (sasa's bold themes review, comment 5).
             col = col.child(label(word).when(g > 0, |d| d.mt(px(theme::SPACE_GAP))));
@@ -1073,16 +1075,15 @@ impl BrowserPanel {
                 col = col.child(crate::kit::focus::control(el, &fh, window, cx, Some(press)));
             }
         }
-        col.into_any_element()
+        Some(col.into_any_element())
     }
     /// The filter column's groups: each filter with its choices counted. One choice and nothing picked is nothing to
     /// narrow (left out); a pick that nothing here has stays, counted 0, so All clears it.
     fn column_groups(&self, plugins: &[applink::msg::PluginDesc]) -> Vec<(Which, &'static str, Vec<(String, usize)>)> {
-        [(Which::Kind, "Kind"), (Which::Category, "Category"), (Which::Vendor, "Maker"), (Which::Format, "Format")].into_iter().filter_map(|(w, word)| {
+        [(Which::Category, "Category"), (Which::Vendor, "Maker"), (Which::Format, "Format")].into_iter().filter_map(|(w, word)| {
             let mut opts = self.filters.options(plugins, w);
             let now = self.filters.shown(w);
-            // Kind always shows (Devices stays reachable at 0); the others only when they offer a choice.
-            if w != Which::Kind && now.is_none() && opts.len() < 2 { return None; }
+            if now.is_none() && opts.len() < 2 { return None; }
             if let Some(v) = now.filter(|v| !opts.iter().any(|o| &o.0 == v)) { opts.push((v, 0)); }
             Some((w, word, opts))
         }).collect()
@@ -1333,12 +1334,7 @@ impl Render for BrowserPanel {
                 (self.colls.name(i), coll_counts.get(i).map(|c| c.1).filter(|&n| n > 0).map(|n| n.to_string()).unwrap_or_default())
             } else {
                 let c = song_counts.iter().find(|c| c.0 == self.section).map(|c| c.2.clone()).unwrap_or_default();
-                if self.section == Section::Plugins && self.filters.kind == Some(pf::Kind::Device) {
-                    let n = rows.iter().filter(|r| matches!(r.what, What::Plugin(_))).count();
-                    ("Devices".to_string(), if n > 0 { n.to_string() } else { String::new() })
-                } else {
-                    (self.section.name().to_string(), if self.section == Section::Plugins && scanning && !c.is_empty() { format!("{c}…") } else { c })
-                }
+                (self.section.name().to_string(), if self.section == Section::Plugins && scanning && !c.is_empty() { format!("{c}…") } else { c })
             };
             let field = self.coll.and_then(|i| self.renaming.as_ref().filter(|r| r.0 == i)).map(|r| r.1.clone());
             div().flex().items_center().gap(theme::sp(2.)).min_h(px(theme::H_CTL_SM)).px(theme::sp(3.)).flex_none()
@@ -1351,10 +1347,9 @@ impl Render for BrowserPanel {
                 })
                 .when(!searching && self.coll.is_none() && matches!(self.section, Section::Library | Section::Projects), |d| d.child(self.head_buttons(cx)))
         });
-        // Always there on a plug-in list: Kind keeps Devices (and New Device…) in reach with no plug-ins scanned.
-        let filters = plugin_list.then(|| self.filter_column(window, cx));
-        // Devices with none kept yet: one sentence over New Device… (rec 1 of the device onboarding page).
-        let devices_hint = (plugin_list && self.filters.kind == Some(pf::Kind::Device) && !rows.iter().any(|r| matches!(r.what, What::Plugin(_))))
+        let filters = plugin_list.then(|| self.filter_column(window, cx)).flatten();
+        // No device kept yet: one sentence over New Device… (rec 1 of the device onboarding page).
+        let devices_hint = (plugin_list && rows.first().is_some_and(|r| matches!(r.what, What::NewDevice)) && !self.lib.read(cx).plugins.iter().any(pf::is_device))
             .then(|| div().px(theme::sp(3.)).pb(theme::sp(1.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(DEVICES_EMPTY));
         // The selected plug-in's details keep their two lines on any list of plug-ins, empty while no plug-in is
         // picked, so picking one (or a rack, a header) never shortens the list under the pointer.
@@ -1766,15 +1761,15 @@ mod tests {
         view.update(cx, |b, _| b.filters.set(Which::Category, Some("EQ")));
         assert_eq!(plugins(cx), vec!["Pro-Q 4"]);
         view.update(cx, |b, _| b.filters = Filters::default());
-        let kinds = view.update(cx, |b, cx| {
+        let cats = view.update(cx, |b, cx| {
             b.colls = Default::default();
             b.colls.toggle("Maker", "Pro-Q 4", Some(0));
             b.coll = Some(0);
-            let kinds = b.filters.options(&b.filterable(cx), Which::Kind);
+            let cats = b.filters.options(&b.filterable(cx), Which::Category);
             b.coll = None;
-            kinds
+            cats
         });
-        assert_eq!(kinds, vec![("Audio Effects".to_string(), 1), ("Devices".to_string(), 0)], "in a collection the filters count only its plug-ins; Devices always shows");
+        assert_eq!(cats, vec![("EQ".to_string(), 1)], "in a collection the filters count only its plug-ins");
         view.update(cx, |b, cx| {
             b.files.insert("q".into(), std::rc::Rc::new(vec![pf::PresetFile { name: "Vocal Air".into(), folder: "Mix".into(), path: "/x".into(), builtin: false }]));
             b.open_inside("q", cx);
@@ -1788,10 +1783,11 @@ mod tests {
         assert_eq!(plugins(cx), vec!["Diva", "Pro-Q 4"], "‹ Plug-ins goes back to the list");
     }
 
-    /// Rec 1 of the device onboarding page (Leo 2026-12-03): Devices is always in Kind, it lists My Devices under
-    /// New Device…, and New Device… asks for a blank device.
+    /// Rec 1 of the device onboarding page (Leo 2026-12-03), with no Kind filter (Leo 2026-12-08, "remove kind"):
+    /// New Device… tops the plug-in list, My Devices sit among the plug-ins by name, and New Device… asks for a blank
+    /// device.
     #[gpui::test]
-    fn devices_in_kind_list_my_devices_under_new_device(cx: &mut gpui::TestAppContext) {
+    fn new_device_tops_the_plugin_list_and_my_devices_sit_by_name(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let file = editor_core::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
         let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
@@ -1802,22 +1798,21 @@ mod tests {
         let s = seen.clone();
         let _sub = cx.update(|_, cx| cx.subscribe(&view, move |_, ev: &BrowserEvent, _| s.borrow_mut().push(ev.clone())));
         view.update(cx, |b, cx| b.set_section(Section::Plugins, cx));
-        let kinds = view.update(cx, |b, cx| b.filters.options(&b.filterable(cx), Which::Kind));
-        assert_eq!(kinds, vec![("Audio Effects".to_string(), 1), ("Devices".to_string(), 0)], "Devices shows with none kept");
-        view.update(cx, |b, cx| b.set_filter(Which::Kind, Some("Devices"), cx));
-        let rows = view.update(cx, |b, cx| b.rows(cx));
-        assert_eq!(rows.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), vec!["New Device…"], "none kept: only New Device… (the sentence sits over it)");
+        let titles = |cx: &mut gpui::VisualTestContext| view.update(cx, |b, cx| b.rows(cx).iter().map(|r| r.title.clone()).collect::<Vec<_>>());
+        assert_eq!(titles(cx), vec!["New Device…", "Pro-Q 4"]);
         lib.update(cx, |l, cx| { l.plugins.push(pd("Togeda:Device:wobble", "Tape Wobble", "Togeda", "Claude")); cx.notify() });
+        assert_eq!(titles(cx), vec!["New Device…", "Pro-Q 4", "Tape Wobble"]);
+        let groups = view.update(cx, |b, cx| b.column_groups(&b.filterable(cx)));
+        assert!(groups.iter().all(|g| g.1 != "Kind"), "no Kind in the filter column");
         let rows = view.update(cx, |b, cx| b.rows(cx));
-        assert_eq!(rows.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), vec!["New Device…", "Tape Wobble"]);
         view.update(cx, |b, cx| b.activate(&rows[0], cx));
         cx.run_until_parked();
         assert_eq!(*seen.borrow(), vec![BrowserEvent::AddPlugin(editor_core::devices::NEW.into())]);
     }
 
-    /// With no plug-ins scanned the Kind column still offers Devices, so New Device… is in reach.
+    /// With no plug-ins scanned New Device… is still on the list, and the empty filter column isn't drawn.
     #[gpui::test]
-    fn kind_stays_with_no_plugins_so_devices_are_in_reach(cx: &mut gpui::TestAppContext) {
+    fn new_device_stays_with_no_plugins(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let file = editor_core::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
         let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
@@ -1825,8 +1820,9 @@ mod tests {
         let (view, cx) = cx.add_window_view(|_, cx| BrowserPanel::new(doc.clone(), lib, cx));
         view.update(cx, |b, cx| b.set_section(Section::Plugins, cx));
         let groups = view.update(cx, |b, cx| b.column_groups(&b.filterable(cx)));
-        assert_eq!(groups.iter().map(|g| g.1).collect::<Vec<_>>(), vec!["Kind"], "only Kind: the others offer no choice");
-        assert!(groups[0].2.iter().any(|o| o.0 == "Devices"));
+        assert!(groups.is_empty(), "nothing to choose: no groups");
+        let rows = view.update(cx, |b, cx| b.rows(cx));
+        assert_eq!(rows.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), vec!["New Device…"]);
     }
 
     /// Leo 2026-12-03 (the Bitwig sketch): one line a plug-in by name with its maker on the right; the filter
@@ -1839,7 +1835,7 @@ mod tests {
         let pd = |id: &str, name: &str, vendor: &str, format: &str, tags: Option<&str>| applink::msg::PluginDesc { id: id.into(), format: format.into(), name: name.into(), vendor: vendor.into(), version: "1".into(), category: "Effect".into(), tags: tags.map(str::to_string) };
         let lib = cx.new(|_| Library { plugins: vec![pd("a", "Efx", "Arturia", "au", None), pd("e1", "UltraTap", "Eventide", "au", None), pd("e1v", "UltraTap", "Eventide", "vst3", Some("Fx|Delay")), pd("e2", "Emote", "Eventide", "au", None)], app: true, ..Default::default() });
         let (view, cx) = cx.add_window_view(|_, cx| BrowserPanel::new(doc.clone(), lib, cx));
-        let shown = |cx: &mut gpui::VisualTestContext| view.update(cx, |b, cx| b.rows(cx).iter().map(|r| format!("{} {}", r.title, r.right.clone().unwrap_or_default())).collect::<Vec<_>>());
+        let shown = |cx: &mut gpui::VisualTestContext| view.update(cx, |b, cx| b.rows(cx).iter().filter(|r| matches!(r.what, What::Plugin(_))).map(|r| format!("{} {}", r.title, r.right.clone().unwrap_or_default())).collect::<Vec<_>>());
         assert_eq!(shown(cx), vec!["Efx Arturia", "Emote Eventide", "UltraTap Eventide"]);
         view.update(cx, |b, cx| b.set_filter(Which::Vendor, Some("Eventide"), cx));
         assert_eq!(shown(cx), vec!["Emote Eventide", "UltraTap Eventide"]);

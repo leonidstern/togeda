@@ -3,6 +3,4 @@
 open: Demo Song
 size: 1440x900
 plugins:60
-expect:dy@Kind: show all..Kind: Instruments=16.0
-expect:dy@Kind: Devices..Category: show all=40.0
 expect:dy@Category: Synth..Maker: show all=40.0

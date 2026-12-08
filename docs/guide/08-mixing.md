@@ -466,8 +466,9 @@ plug-in, and you turn its knobs on its card.
 
 To build a device:
 
-1. In the browser's **Plug-ins**, pick **Devices** under **Kind**.
-2. Double-click **New Device…**, or drag it onto a track. A blank **New
+1. In the browser's **Plug-ins**, find **New Device…** at the top of the list (clear the search and click
+   **All** in each filter you picked first).
+2. Double-click it, or drag it onto a track. A blank **New
    Device** card goes at the end of the track's chain.
 3. The card is a chat with Claude. Claude asks what the device should do:
    type it and press **Send** (or Return). Your message and Claude's
@@ -496,9 +497,9 @@ To change a device with Claude:
 - A device that came in with someone's project can go in your own library:
   **Save to My Devices** in its card's **···** menu. A newer version you
   already keep is never replaced by an older one.
-- Devices you keep go in **My Devices** (Music/Togeda/Devices), listed under
-  **Devices** in the browser's **Plug-ins** with the maker you or Claude gave
-  them. Drag one onto a track like any plug-in.
+- Devices you keep go in **My Devices** (Music/Togeda/Devices), listed by name
+  among the browser's **Plug-ins** (or search for the name), with the maker you
+  or Claude gave them. Drag one onto a track like any plug-in.
 - A device can't open files, reach the network or play louder than +12 dBFS,
   so a device someone sends you is safe to try.
 - Ask for a sound and Claude builds an **instrument** device: it goes first
