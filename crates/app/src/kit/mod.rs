@@ -20,6 +20,7 @@ pub mod sheet;
 pub mod states;
 pub mod fader;
 pub mod theme;
+pub mod theme_derive;
 pub mod theme_live;
 pub mod value;
 pub mod wait;

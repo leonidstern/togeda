@@ -327,6 +327,8 @@ so you always see which clip you're editing.
   it.
 - **Warp**, its mode and **Seg. BPM** always show, so you see at a glance how
   the clip plays.
+- The waveform sits on the same grid as the piano roll: every other bar a
+  shade lighter, bar and beat lines, in every theme.
 - Then pick what to work on: **Gain and Fades**, **Warp** or **Clip FX**.
   Grabbing a fade or the gain line on the waveform picks Gain and Fades;
   grabbing a warp marker picks Warp.
