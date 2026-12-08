@@ -527,9 +527,10 @@ choose **Quit Togeda**.
 ## Settings
 
 **Set it up your way.** On a Mac, choose **Togeda › Settings…** (**Cmd+,**).
-One window, two tabs:
+One window, three tabs:
 
 - **General:** **Open at Login**, **Zoom**, the version and **Check for Updates…**.
+- **Theme:** **Paper**, or **Custom**: your own theme, tuned right there.
 - **Plug-ins:** which formats the browser's **Plug-ins** list shows (AU, VST3, CLAP),
   **Keep plug-in windows in front** (on by default), and how many were found,
   with **Rescan**. A project still plays a plug-in in a format you hide.
@@ -538,9 +539,28 @@ One window, two tabs:
 
 ### Themes
 
-**Paper, for now.** Togeda draws in one theme, Paper: light and warm, with
-its own deeper track colors. Blue is on or selected, your tracks keep their
-colors, and meters and problems stand out.
+**Paper, or your own.** Togeda draws in Paper: light and warm, with its own
+deeper track colors. Blue is on or selected, your tracks keep their colors,
+and meters and problems stand out.
+
+**Make it yours.** Pick **Custom** in **Settings › Theme** and tune it while
+you watch: every window follows each move at once.
+
+To make your own theme:
+
+1. Choose **Togeda › Settings…** and click **Theme**.
+2. Choose **Custom** from the **Theme** menu. It starts as the theme you had.
+3. Choose a theme to start from in **Start from**, and **Dark** or **Light**
+   in **Mode**.
+4. Hold a value, such as **Hue**, **Page L** or **Accent L**, and move up or
+   down. Hold **Shift** for finer steps.
+5. To change the track colors, choose a palette in **Track colors**, then
+   move each color's **L** (lightness), **C** (colorfulness) and **H** (hue).
+
+Your theme is kept on this Mac. Choose **Paper** to go back, and **Custom** to
+come back to yours.
+
+![Togeda Settings, the Theme tab with Custom picked](images/togeda-settings-theme.png)
 
 Pages in a browser keep their own darker look.
 

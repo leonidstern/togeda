@@ -766,14 +766,17 @@ https://claude.ai/artifact/KJYcENhZrb2SuFivcCpWZ1).
 
 ### Theme tuner
 
-The lab's Theme tuner page is the quick way to try a theme: hold a seed's value (hue, tint, page and float lightness,
-fill steps, the three text strengths, accent, selection, track lightness and chroma, label) and move up or down, Shift
-finer. Each move writes `design/themes.live.json` (git-ignored; `TOGEDA_LIVE_THEME` for another file), and the lab and
-a running app with Settings › General › Theme › Live file (or `TOGEDA_THEME=live`) redraw in it within a second, with
-no build. Under the seeds: every kept track color on a head and a clip, and the WCAG contrast of text on each surface
-and of a clip's name and waveform on each track color, low pairs marked. Save as Theme puts the seeds into
-design/tokens.json `themes`; the next build ships it. `node design/tokens.mjs --theme FILE` prints the theme a seeds
-file makes, the same derivation the shipped themes come from.
+Togeda Settings › Theme › Custom and the lab's Theme tuner page are the quick way to try a theme
+(panels/theme_tuner.rs draws the controls for both): pick a theme to start from, hold a seed's value (hue, tint, page
+and float lightness, fill steps, the three text strengths, accent, selection, track lightness and chroma, label) and
+move up or down, Shift finer; each track color's L, C and H too. Each move writes the custom theme,
+`custom-theme.json` in the app's data folder (`TOGEDA_LIVE_THEME` for another file), reads it at once and redraws every
+window; a write by hand or from another process is picked up within a second (`TOGEDA_THEME=live` starts in it). The
+seeds become colors in the app (kit/theme_derive.rs: design/tokens.mjs's `themeCols`/`themeData` and oklch.mjs in Rust,
+with design/tokens.json built in), so no repository or Node is needed; tests hold it to THEMES and, where Node is
+there, every start to tokens.mjs. The lab adds every kept track color on a head and a clip, and the WCAG contrast of
+text on each surface and of a clip's name and waveform on each track color, low pairs marked. Its Save as Theme puts
+the seeds into design/tokens.json `themes` (`node design/tokens.mjs --save FILE`); the next build ships it.
 
 ## Guide pictures
 

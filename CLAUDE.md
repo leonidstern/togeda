@@ -352,9 +352,15 @@ follow, add one line here in the same PR.
 - Paper only (Leo 2026-12-05, "keep only paper theme for now"): Paper is the app's one theme and its default; tokens.json
   `themes` holds Paper alone, the rest (Graphite, Mid Grey, Daylight, High Contrast, Paper · Live, the d3 and bold demos)
   moved to `theme-starts`, which only the lab's Theme tuner reads (Start from, track palettes). A kept pick or
-  `TOGEDA_THEME` naming a removed theme reads as Paper (theme.rs `a_removed_theme_reads_as_paper`); Settings › General
-  shows Theme only while the tuner's live file exists. The web pages keep the base tokens (Graphite's colors). The lines
+  `TOGEDA_THEME` naming a removed theme reads as Paper (theme.rs `a_removed_theme_reads_as_paper`); Settings' Theme tab
+  picks Paper or Custom (below). The web pages keep the base tokens (Graphite's colors). The lines
   below on Themes, Token trim and Paper · Live are how it was until then.
+- Settings › Theme (Leo 2026-12-08, "add this to theme in settings"): Togeda Settings has a Theme tab: Paper or Custom;
+  Custom shows the tuner's controls (Start from, Mode, seeds, track palette) and writes this Mac's
+  custom-theme.json in the app's data folder (`TOGEDA_LIVE_THEME` first), derived in Rust (kit/theme_derive.rs, a test
+  holds it to tokens.mjs for every theme and start), no Node or repo. The lab's Theme tuner shares the controls
+  (panels/theme_tuner.rs). The audio Clip View's grid is the piano roll's (Leo 2026-12-08, "match clip midi and audio
+  grid colors", "on other themes too"): page grey, zebra, bar and beat lines from the same tokens.
 - Themes (Leo 2026-12-04, "just build a theme thing and then show me real results as demos", after the themes page): a
   theme is seeds in design/tokens.json `themes` (mode, neutral hue and tint, page/float/well lightness, fill steps, text
   strengths, accent, selected time, track lightness/chroma); tokens.mjs derives every color token and the kept track colors

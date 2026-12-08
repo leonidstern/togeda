@@ -780,7 +780,7 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
     // The ticks on show: the clip's, or the zoomed part of it.
     let tick = |b: f64| f.clip.span.s + (b - whole.b0) / whole.beats * (f.clip.end_tick - f.clip.span.s);
     let marks = f.tempo.as_ref().map(|m| wv::bar_marks(m, tick(g.b0), tick(g.b0 + g.beats), w, 40.0)).unwrap_or_default();
-    for (x, bar) in marks {
+    for &(x, bar) in &marks {
         // The roll's ticks and numbers: a hairline from 40 % down, the number small and grey.
         let d = window.scale_factor().max(1.0);
         let xs = ((x + ox) * d).round() / d - ox;
@@ -788,23 +788,33 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
         toggle::text(window, cx, &bar.to_string(), ox + xs + 3.0, oy + (RULER - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, theme::c(theme::FG_3), TextAlign::Left);
     }
     let (top, bottom) = (RULER + 4.0, h - 4.0);
-    // The near-black well with the waveform in the track's color as its ink (roll pick 3, the cards' well).
-    quad(window, 0.0, RULER, w, h - RULER, theme::c(theme::WELL));
+    // The piano roll's grid (Leo 2026-12-08, "maybe match clip midi and audio grid colors?"): the lane grey with every
+    // other bar a step lighter (the zebra, in groups of the bars the ruler numbers), bar and beat hairlines in the
+    // arrangement's grid tokens, so MIDI and audio clips show one grid in every theme. Was the near-black well.
+    quad(window, 0.0, RULER, w, h - RULER, theme::c(theme::PAGE));
+    let bars = wv_bar_lines(&marks, w);
+    for &(a, b) in &bars.zebra { quad(window, a, RULER, b - a, h - RULER, theme::c(theme::ZEBRA)); }
     // The selected time on this clip as the arrangement draws it (Leo 2026-12-07, "maybe same selection?"): solid
     // light blue under the waveform, the beat lines dark through it, its ends a 1 px accent line (drawn last, below).
     let sel = f.range.map(|(a, b)| (a.clamp(0.0, w), b.clamp(0.0, w))).filter(|(a, b)| b > a);
     if let Some((a, b)) = sel { quad(window, a, RULER, b - a, h - RULER, theme::c(theme::SEL_TIME)); }
-    // Beat lines, once they are at least a few px apart.
+    // Beat lines once they are at least a few px apart, bar lines at the ruler's numbers: hairlines, as the roll's.
+    let d = window.scale_factor().max(1.0);
+    let line_at = |window: &mut Window, x: f32, kind: crate::kit::line::Grid| {
+        let xs = ((x + ox) * d).round() / d - ox;
+        let inside = sel.is_some_and(|(a, b)| xs > a + 1.0 && xs < b);
+        let c = if inside { gpui::Hsla { a: 0.14, ..theme::c(theme::PAGE) } } else { kind.color() };
+        quad(window, xs - hair, RULER, hair, h - RULER, c);
+    };
     if g.ppb() >= 12.0 {
         let mut beat = g.b0.ceil();
         while g.x_of_beat(beat) < w {
             let x = g.x_of_beat(beat);
-            let inside = sel.is_some_and(|(a, b)| x > a + 1.0 && x < b);
-            let c = if inside { gpui::Hsla { a: 0.14, ..theme::c(theme::PAGE) } } else { crate::kit::line::Grid::Well.color() };
-            quad(window, x, RULER, 1.0, h - RULER, c);
+            if !bars.lines.iter().any(|&b| (b - x).abs() < 0.5) { line_at(window, x, crate::kit::line::Grid::Beat); }
             beat += 1.0;
         }
     }
+    for &x in &bars.lines { line_at(window, x, crate::kit::line::Grid::Bar); }
     let mid = (top + bottom) * 0.5;
     let amp = (bottom - top) * 0.5;
     let peaks = f.peaks.lock().unwrap();
@@ -1093,5 +1103,45 @@ mod edge_tests {
         cx.run_until_parked();
         frames(cx, 10);
         assert_eq!(b0(cx), after, "letting go stops it");
+    }
+}
+
+/// Where the audio Clip View's grid goes: bar lines at the ruler's numbered bars and the zebra's lighter stretches,
+/// every other group of them (the ruler numbers every bar, or every 2, 4 … zoomed out), as the piano roll's.
+pub struct BarLines { pub lines: Vec<f32>, pub zebra: Vec<(f32, f32)> }
+pub fn wv_bar_lines(marks: &[(f32, i64)], w: f32) -> BarLines {
+    let lines = marks.iter().map(|m| m.0).filter(|x| *x > 0.0 && *x < w).collect();
+    let Some(&(_, first)) = marks.first() else { return BarLines { lines, zebra: vec![] } };
+    let step = marks.get(1).map_or(1, |m| (m.1 - first).max(1));
+    // A group's number (bar 1 starts group 0); odd groups are the lighter ones.
+    let lit = |bar: i64| ((bar - 1).div_euclid(step)).rem_euclid(2) == 1;
+    let mut zebra = vec![];
+    if lit(first - step) && marks[0].0 > 0.0 { zebra.push((0.0, marks[0].0.min(w))); }
+    for (i, &(x, bar)) in marks.iter().enumerate() {
+        let end = marks.get(i + 1).map_or(w, |m| m.0).min(w);
+        if lit(bar) && end > x.max(0.0) { zebra.push((x.max(0.0), end)); }
+    }
+    BarLines { lines, zebra }
+}
+
+#[cfg(test)]
+mod grid_tests {
+    use super::*;
+    /// The audio Clip View's zebra lights every other bar, as the piano roll and the arrangement do.
+    #[test]
+    fn every_other_bar_is_lighter_as_in_the_piano_roll() {
+        let marks = [(10.0, 1), (60.0, 2), (110.0, 3), (160.0, 4)];
+        let g = wv_bar_lines(&marks, 200.0);
+        assert_eq!(g.lines, vec![10.0, 60.0, 110.0, 160.0]);
+        // Bars 2 and 4 lit, and the stretch before bar 1 (bar 0's) too, so the stripes keep alternating.
+        assert_eq!(g.zebra, vec![(0.0, 10.0), (60.0, 110.0), (160.0, 200.0)]);
+    }
+    /// Zoomed out the ruler numbers every 2 bars: the zebra goes by those groups, so it never turns to stripes.
+    #[test]
+    fn zoomed_out_the_zebra_goes_by_the_ruler_groups() {
+        let marks = [(20.0, 3), (40.0, 5), (60.0, 7)];
+        let g = wv_bar_lines(&marks, 80.0);
+        // Bars 1-2 group 0, 3-4 group 1 (lit), 5-6 group 2, 7-8 group 3 (lit).
+        assert_eq!(g.zebra, vec![(20.0, 40.0), (60.0, 80.0)]);
     }
 }
