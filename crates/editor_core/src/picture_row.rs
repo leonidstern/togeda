@@ -89,6 +89,30 @@ pub fn offset_text(frames: f64) -> String {
 /// picture's first frame. `x_of` turns seconds of the project into x; `first_x`/`last_x` are the picture's ends and
 /// `left`/`right` the lanes' edges. Each tile gets the picture's frame at its left edge, whole frames so scrolling
 /// reuses them: (x, frame).
+/// Zoomed in so far that one frame is wider than a tile (`x_of_frame` gives a frame's left edge), every frame starts its
+/// own tiles at its own place and repeats until the next one, so a frame's picture lines up with its time and the
+/// ruler, as Pro Tools' frame view does; the next frame's first tile covers what the last one ran past.
+pub fn frame_tiles(start_x: f32, end_x: f32, left: f32, right: f32, tile_w: f32, frame_at_x: impl Fn(f32) -> i64, x_of_frame: impl Fn(i64) -> f32) -> Vec<(f32, i64)> {
+    let tw = tile_w.max(16.0);
+    let mid = frame_at_x(((left + right) / 2.0).clamp(start_x, end_x)).max(0);
+    if x_of_frame(mid + 1) - x_of_frame(mid) < tw {
+        return tiles(start_x, end_x, left, right, tile_w, frame_at_x);
+    }
+    let mut out = Vec::new();
+    let mut f = frame_at_x(left.max(start_x) + 0.5).max(0);
+    loop {
+        let (fs, fe) = (x_of_frame(f), x_of_frame(f + 1).min(end_x));
+        if fs > right.min(end_x) || out.len() > 400 { break; }
+        let mut x = fs;
+        while x < fe && x <= right {
+            if x + tw >= left { out.push((x, f)); }
+            x += tw;
+        }
+        f += 1;
+    }
+    out
+}
+
 pub fn tiles(start_x: f32, end_x: f32, left: f32, right: f32, tile_w: f32, frame_at_x: impl Fn(f32) -> i64) -> Vec<(f32, i64)> {
     let tw = tile_w.max(16.0);
     let mut out = Vec::new();
@@ -189,6 +213,20 @@ mod tests {
         // Scrolled: the first tile is the one at the left edge, on the same grid.
         let t = tiles(-1000.0, 1000.0, 0.0, 100.0, 50.0, |_| 1);
         assert_eq!(t.first().map(|t| t.0), Some(0.0));
+    }
+
+    #[test]
+    fn zoomed_past_a_frame_each_frame_starts_at_its_own_time() {
+        // Frames 130 wide, tiles 50: frame 0 at 0, 50, 100; frame 1 at 130, 180, 230; frame 2 at 260 …
+        let t = frame_tiles(0.0, 10_000.0, 0.0, 300.0, 50.0, |x| (x / 130.0).floor() as i64, |f| f as f32 * 130.0);
+        assert_eq!(t, vec![(0.0, 0), (50.0, 0), (100.0, 0), (130.0, 1), (180.0, 1), (230.0, 1), (260.0, 2)]);
+        // Scrolled into frame 3 (390..520): its tile that reaches the left edge, then on.
+        let t = frame_tiles(0.0, 10_000.0, 450.0, 600.0, 50.0, |x| (x / 130.0).floor() as i64, |f| f as f32 * 130.0);
+        assert_eq!(t.first(), Some(&(440.0, 3)));
+        assert_eq!(t.iter().find(|t| t.1 == 4).map(|t| t.0), Some(520.0));
+        // Frames narrower than a tile: the plain strip, a tile every 50.
+        let t = frame_tiles(0.0, 10_000.0, 0.0, 200.0, 50.0, |x| (x / 10.0) as i64, |f| f as f32 * 10.0);
+        assert_eq!(t.iter().map(|t| t.0).collect::<Vec<_>>(), vec![0.0, 50.0, 100.0, 150.0, 200.0]);
     }
 
     #[test]

@@ -173,7 +173,8 @@ impl Timeline {
                     let frame = |x: f32| ((pm::secs_of_beat(song, x_beats + (x - lx) as f64 / ppb) - f.at) * fps + 1e-3).floor() as i64;
                     // Half a tile's span in seconds: how far a picture may be from its tile's frame.
                     let tol = (tile_w as f64 / ppb) * 0.5 * 60.0 / song.bpm.max(1.0);
-                    pr::tiles(s_x, e_x, left, right, tile_w, frame).into_iter().map(move |(x, fr)| (x, fr, tol)).collect::<Vec<_>>()
+                    let x_of_frame = |fr: i64| x_of(pm::beat_of_secs(song, f.at + fr as f64 / fps));
+                    pr::frame_tiles(s_x, e_x, left, right, tile_w, frame, x_of_frame).into_iter().map(move |(x, fr)| (x, fr, tol)).collect::<Vec<_>>()
                 };
                 let shown = strip_at(self.view.x_beats, self.view.ppb, lx, right);
                 let span = shown.windows(2).map(|w| w[1].1 - w[0].1).max().unwrap_or(1).max(1);
@@ -194,10 +195,12 @@ impl Timeline {
                         let zin = self.key_zoom(crate::nav::ZOOM_KEY);
                         let zout = self.key_zoom(1.0 / crate::nav::ZOOM_KEY);
                         let near = |v: &[(f32, i64, f64)]| { let mut v: Vec<_> = v.iter().map(|&(x, fr, tol)| ((x + tile_w / 2.0 - mid).abs(), (s.key(fr, dw, dh), tol))).collect(); v.sort_by(|a, b| a.0.total_cmp(&b.0)); v.into_iter().map(|p| p.1) };
-                        let ahead: Vec<_> = near(&strip_at(zin.x_beats, zin.ppb, lx, right)).chain(near(&strip_at(zout.x_beats, zout.ppb, lx, right)))
-                            .chain(strip_at(self.view.x_beats, self.view.ppb, right, right + wide).into_iter().map(|(_, fr, tol)| (s.key(fr, dw, dh), tol)))
-                            .chain(strip_at(self.view.x_beats, self.view.ppb, lx - wide, lx).into_iter().rev().map(|(_, fr, tol)| (s.key(fr, dw, dh), tol)))
-                            .collect();
+                        let next_page = strip_at(self.view.x_beats, self.view.ppb, right, right + wide).into_iter().map(|(_, fr, tol)| (s.key(fr, dw, dh), tol));
+                        let page_before = strip_at(self.view.x_beats, self.view.ppb, lx - wide, lx).into_iter().rev().map(|(_, fr, tol)| (s.key(fr, dw, dh), tol));
+                        let zooms = near(&strip_at(zin.x_beats, zin.ppb, lx, right)).chain(near(&strip_at(zout.x_beats, zout.ppb, lx, right)));
+                        // While playing the view turns to the next page: that one first, so it isn't grey when it
+                        // comes (Leo 2026-12-08, "when played and super zoomed picture track is bad"); else zooms first.
+                        let ahead: Vec<_> = if self.want_playing { next_page.chain(zooms).chain(page_before).collect() } else { zooms.chain(next_page).chain(page_before).collect() };
                         s.ask(first.into_iter().map(|p| p.1).collect(), ahead);
                     }
                 }
