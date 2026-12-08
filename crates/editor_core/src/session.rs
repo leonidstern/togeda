@@ -233,6 +233,8 @@ pub struct Live {
     levels: Mutex<HashMap<(String, Option<i32>), Arc<Vec<f32>>>>,
     /// What the MIDI controllers played lately and the take being recorded (midi.rs).
     pub midi: Arc<Mutex<crate::midi::MidiIn>>,
+    /// Open Inside windows' taps of devices (inside_taps.rs), from the engine's levels.
+    pub insides: Arc<Mutex<crate::inside_taps::Store>>,
 }
 
 /// Whether silent plug-ins sleep (the Audio panel; on unless turned off, `daw-plugin-sleep` in the web).
@@ -394,6 +396,8 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
     let pp2 = plug_params.clone();
     let windows = Arc::new(Mutex::new(crate::window_settings::Windows::default()));
     let w2 = windows.clone();
+    let insides = Arc::new(Mutex::new(crate::inside_taps::Store::default()));
+    let in2 = insides.clone();
     tokio::spawn(async move {
         while let Ok(msg) = rx.recv().await {
             a2.lock().unwrap().take(&msg);
@@ -408,6 +412,7 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
                 _ => {}
             }
             match msg {
+                ServerMsg::Levels { track, slots } => in2.lock().unwrap().take(&track, &slots),
                 ServerMsg::NativeState { peaks, loud, .. } => {
                     *m2.lock().unwrap() = peaks;
                     if let Some(l) = loud { let mut g = lo2.lock().unwrap(); for (i, v) in l.iter().take(4).enumerate() { g[i] = v.unwrap_or(f64::NEG_INFINITY); } }
@@ -517,6 +522,7 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
         found: Mutex::new(HashMap::new()),
         levels: Mutex::new(HashMap::new()),
         midi,
+        insides,
     })
 }
 
@@ -526,6 +532,16 @@ impl Live {
     pub fn toggle_editor(&self, track: &str, key: &str) {
         let close = self.windows.lock().unwrap().is_open(track, key);
         let _ = self.client.send(&applink::msg::ClientMsg::Editor { track: track.into(), key: key.into(), close });
+    }
+    /// A device's Inside window asks the engine to hear one block, bypass one, tap the picked one (`open`), or puts the
+    /// slot back as written (`open` false: the window closed; its taps go).
+    pub fn set_inside(&self, track: &str, key: &str, ask: &crate::inside_taps::Ask, open: bool) {
+        if !open { self.insides.lock().unwrap().forget(track, key); }
+        let _ = self.client.send(&ask.msg(track, key, open));
+    }
+    /// The slot's taps while its Inside window is open (a copy: the window draws from it).
+    pub fn inside_taps(&self, track: &str, key: &str) -> Option<crate::inside_taps::Taps> {
+        self.insides.lock().unwrap().get(track, key).cloned()
     }
     /// Run `f` on the connection's runtime (the editor's executor is not tokio; applink's futures need it).
     pub async fn on_runtime<T: Send + 'static>(&self, f: impl std::future::Future<Output = T> + Send + 'static) -> Result<T> {

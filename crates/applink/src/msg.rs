@@ -319,6 +319,13 @@ pub enum ServerMsg {
         latency: Option<f64>,
     },
     Editor { track: String, key: String, open: bool },
+    /// Each metered slot's levels since the last flush (Bridge::flushLevels); a device's Inside window reads its
+    /// taps (`k`) from here. Slots are kept raw: their fields come and go with what the slot shows.
+    Levels {
+        track: String,
+        #[serde(default)]
+        slots: Vec<Value>,
+    },
     Places {
         list: Vec<Place>,
         #[serde(default, rename = "canAdd")]
@@ -720,6 +727,18 @@ pub enum ClientMsg {
         i: i64,
         #[serde(skip_serializing_if = "Option::is_none")]
         req: Option<i64>,
+    },
+    /// A device's Inside window (Leo 2026-12-08): the block heard alone (`listen`), the one bypassed with the input
+    /// it passes (`bypass`, `through`), the picked one whose inputs are tapped (`pick`); block indices, -1 none.
+    /// `tap` sends each block's peak with the slot's levels while the window is open. Only the playing slot.
+    Inside {
+        track: String,
+        key: String,
+        listen: i64,
+        bypass: i64,
+        through: i64,
+        pick: i64,
+        tap: bool,
     },
     /// A plug-in's own window: opens it, or `close` closes it (a second click on what opened it).
     Editor {
