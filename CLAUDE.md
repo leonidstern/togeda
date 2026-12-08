@@ -178,6 +178,10 @@ follow, add one line here in the same PR.
 - Code map for agents (Leo 2026-12-07, "yes" to writing the map down for agents): docs/dev/map.md lists every part of the
   code map with its folders and files; a PR that adds, moves or deletes a folder or a part's main file changes its line,
   and `node .github/map-check.mjs` (CI's `changes` job) fails a path that doesn't exist.
+- Build disk (Leo 2026-12-08, "do recs" on the agent tools page: cargo-gc and a sweep; not twig, semguard, spock, blaze):
+  run Cargo as `cargo gc build|test|clippy` where cargo-gc is installed (the Macs), `[gc]` in .cargo/config.toml; `cargo
+  xtask sweep` (weekly LaunchAgent via `--install`) deletes target/ of merged or 7-day idle worktrees (docs/dev/native.md
+  "Chores").
 - Performance numbers live in local-tests' `perf.json` (nightly and `--perf`,
   `web/test-results/<date>/`, compared night to night in `perf.txt`); a perf
   PR quotes its before and after from it (Leo 2026-10-29).
