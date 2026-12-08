@@ -72,6 +72,36 @@ pub fn sound_dirs(folder: &Path) -> Vec<PathBuf> {
     v
 }
 
+/// Sounds the song plays that the engine wasn't given (`have`) and that weren't looked for yet (`tried`): files an
+/// agent's edit brought into Audio Files after the window opened (Leo 2026-12-08, "audio from freesounds not loading":
+/// its clips stayed "Loading audio…", because the window only read Audio Files when it connected). Sorted, each once.
+pub fn new_sounds(song: &Song, have: impl Fn(&str) -> bool, tried: &std::collections::HashSet<String>) -> Vec<String> {
+    let mut out: Vec<String> = song.clips.iter().filter_map(|c| c.blob.clone())
+        .chain(song.session.clips.iter().filter_map(|c| c.blob.clone()))
+        .chain(crate::offers::files_of(song))
+        .filter(|h| h.len() == 64 && !have(h) && !tried.contains(h)).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Where `hashes` are in the project's Audio Files (`sound_dirs`): the newest files are read first and the search
+/// stops once every one is found, so a big folder isn't hashed whole for an agent's one new file.
+pub fn find_sounds(folder: &Path, hashes: &[String]) -> Vec<(String, PathBuf)> {
+    let mut files: Vec<(std::time::SystemTime, PathBuf)> = sound_dirs(folder).iter().filter_map(|d| std::fs::read_dir(d).ok()).flatten()
+        .filter_map(|e| e.ok().map(|e| e.path())).filter(|p| is_sound(p))
+        .map(|p| (std::fs::metadata(&p).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), p)).collect();
+    files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let mut left: std::collections::HashSet<&str> = hashes.iter().map(String::as_str).collect();
+    let mut out = vec![];
+    for (_, p) in files {
+        if left.is_empty() { break; }
+        let Ok((h, _)) = project::audio::sha256_file(&p) else { continue };
+        if left.remove(h.as_str()) { out.push((h, p)); }
+    }
+    out
+}
+
 pub fn open(p: &Path) -> Result<Opened> {
     let path = find_togeda(p)?;
     let song = project::open_song(&path)?;
@@ -1322,5 +1352,38 @@ mod sound_dir_tests {
         assert_eq!(super::sound_dirs(&main), vec![main.join("Audio Files")]);
         std::fs::create_dir_all(alt.join("Audio Files")).unwrap();
         assert_eq!(super::sound_dirs(&alt), vec![alt.join("Audio Files"), main.join("Audio Files")]);
+    }
+}
+
+#[cfg(test)]
+mod new_sound_tests {
+    use loro::LoroDoc;
+    use project::edit::{Editor, Env, NewClip};
+    /// A clip an agent placed after the window opened names a file the engine wasn't given: it is found in Audio Files
+    /// by its hash, once, and a file nothing plays is left alone.
+    #[test]
+    fn an_agents_new_file_is_found_in_audio_files() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("Audio Files");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (old, new, unused) = (b"RIFF old".to_vec(), b"RIFF new click".to_vec(), b"RIFF nothing plays it".to_vec());
+        for (n, b) in [("Old.wav", &old), ("UI Click.wav", &new), ("Spare.wav", &unused)] { std::fs::write(dir.join(n), b).unwrap(); }
+        let (h_old, h_new) = (project::audio::sha256_hex(&old), project::audio::sha256_hex(&new));
+        let doc = LoroDoc::new();
+        doc.get_map("meta").insert("bpm", 120).unwrap();
+        doc.get_map("meta").insert("rate", 48000).unwrap();
+        doc.commit();
+        let mut ed = Editor::new(doc, None, "agent:claude", Env::fixed(0.0));
+        let t = ed.add_track("UI Sounds", None, None);
+        ed.add_clip(NewClip::audio(&t, 0.0, &h_old, 48000.0, "Old"), true);
+        ed.add_clip(NewClip::audio(&t, 3840.0, &h_new, 48000.0, "UI Click"), true);
+        let song = ed.song();
+        let have: std::collections::HashSet<String> = [h_old.clone()].into();
+        let mut tried = std::collections::HashSet::new();
+        let want = super::new_sounds(&song, |h| have.contains(h), &tried);
+        assert_eq!(want, vec![h_new.clone()], "only the file the engine wasn't given");
+        assert_eq!(super::find_sounds(d.path(), &want), vec![(h_new.clone(), dir.join("UI Click.wav"))]);
+        tried.extend(want);
+        assert!(super::new_sounds(&song, |h| have.contains(h), &tried).is_empty(), "looked for once, not after every edit");
     }
 }

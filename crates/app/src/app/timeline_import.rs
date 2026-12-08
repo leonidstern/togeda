@@ -319,6 +319,32 @@ impl Timeline {
         self.refresh(cx);
     }
 
+    /// Files that came into Audio Files after the window connected, such as an agent's import (Leo 2026-12-08, "audio
+    /// from freesounds not loading": the clips stayed "Loading audio…"): the engine gets them and their peaks are
+    /// drawn, as for a dropped file. Each file the song plays is looked for once (`sounds_tried`).
+    pub(in crate::app) fn take_new_sounds(&mut self, song: &project::Song, cx: &mut Context<Self>) {
+        let (Some(live), Some(doc)) = (self.live(), self.doc.clone()) else { return };
+        let want = {
+            let frames = live.frames.lock().unwrap();
+            session::new_sounds(song, |h| frames.contains_key(h), &self.sounds_tried)
+        };
+        if want.is_empty() { return; }
+        self.sounds_tried.extend(want.iter().cloned());
+        let folder = doc.read(cx).folder();
+        let rate = if song.rate > 0.0 { song.rate } else { 48000.0 };
+        cx.spawn(async move |this, cx| {
+            let found = cx.background_executor().spawn(async move { session::find_sounds(&folder, &want) }).await;
+            let mut got = vec![];
+            for (_, p) in found {
+                let at = p.clone();
+                let Ok(bytes) = cx.background_executor().spawn(async move { std::fs::read(at) }).await else { continue };
+                let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                if let Ok((h, _, pk)) = live.clone().import(name, bytes, rate).await { got.push((h, pk)); }
+            }
+            if !got.is_empty() { let _ = this.update(cx, |t, cx| t.took_files(got, cx)); }
+        }).detach();
+    }
+
     /// Reads and keeps the files, then places them (`place_sounds`).
     pub(in crate::app) fn import_audio(&mut self, paths: Vec<PathBuf>, w: Where, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };

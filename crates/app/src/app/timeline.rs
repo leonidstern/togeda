@@ -284,6 +284,8 @@ pub(super) struct Timeline {
     /// closed (tidy, Combine into Kit) starts folded the first time; after that, opening it is the person's own.
     pub(super) closed_groups: HashSet<String>,
     pub(super) seen_closed: HashSet<String>,
+    /// Files the song plays that were looked for in Audio Files after connecting (`take_new_sounds`): each once.
+    pub(super) sounds_tried: HashSet<String>,
     /// Selected time on one take lane, and the press that makes it (timeline_takes.rs).
     pub(super) lane_sel: Option<timeline_takes::LaneSel>,
     pub(super) lane_drag: Option<timeline_takes::LaneDrag>,
@@ -899,6 +901,7 @@ impl Timeline {
             let splice = self.tempo_held();
             self.behind.send = Some(SendJob { live, song: (*hsong).clone(), tl: htl, patch: self.patch.clone(), turn: self.shared.sends.next(), splice });
         }
+        self.take_new_sounds(&song, cx);
         if save.is_some() { self.behind.save = save; }
         self.behind.what = what.clone();
         self.takes_shown.retain(|id| tl.tracks.iter().any(|t| &t.id == id && !t.lanes.is_empty()));
