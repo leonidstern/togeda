@@ -829,6 +829,14 @@ the engine's and the editor's every night against a baseline: [nightly.md](night
 | `cargo xtask licenses` | `cargo deny check licenses bans` with `deny.toml`, for the app workspace and `services/` |
 | `cargo xtask bundle [--dev]` | `crates/app/macos/bundle.sh` (macOS only) |
 | `cargo xtask ci` | what CI's `editor` job runs: tests of the default members |
+| `cargo xtask sweep [--days N] [--dry-run]` | deletes `target/` (and `services/target/`) in this repo's worktrees whose HEAD is in origin/main and unbuilt for a day, or unbuilt for N days (7); the main checkout goes only by the N days |
+| `cargo xtask sweep --install` | macOS: a LaunchAgent (`app.togeda.sweep`) runs the sweep every Monday at 04:00 from the main checkout, log in `~/Library/Logs/togeda-sweep.log` |
+
+Builds go through [cargo-gc](https://github.com/leostera/cargo-gc) where it is installed (`cargo install cargo-gc --locked`):
+`cargo gc build`, `cargo gc test`, `cargo gc clippy`. After the command it drops what no recent Cargo.lock or toolchain
+used; `.cargo/config.toml`'s `[gc]` keeps 2 generations and caps a profile folder at 20G. Measured on 13 builds of
+togeda-cli + editor-core across a Cargo.lock change: 9.05 GB with plain cargo, 6.7 GB at one generation, same build
+times. It never goes under one clean build, so the weekly sweep is what clears idle worktrees.
 
 `deny.toml` allows permissive licenses only and bans Zed's GPL crates (`ui`, `theme`, `settings`, `editor`, `rope`,
 `text`, ...) coming from the zed repository. Our own crates are `LicenseRef-Proprietary` with `publish = false`.
