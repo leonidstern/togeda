@@ -23,7 +23,7 @@ pub enum Icon {
     // A device's on/off (Track View pick 7, Leo 2026-12-05) and its Look menu in its head (Bitwig's device toggles).
     Power, Look,
     // Live's Show/Hide Plug-In Window on a card's head (Leo 2026-12-07).
-    Wrench,
+    Wrench, Send,
 }
 
 impl Icon {
@@ -37,7 +37,7 @@ impl Icon {
             Icon::ViewSession => "viewSession", Icon::UpDown => "updown", Icon::Chevron => "chevron", Icon::Headphones => "headphones",
             Icon::Projects => "projects", Icon::Wave => "wave", Icon::Mic => "mic", Icon::Plug => "plug", Icon::Section => "section",
             Icon::Library => "library", Icon::Folder => "folder", Icon::Close => "close", Icon::Dots => "dots", Icon::Pin => "pin",
-            Icon::Search => "search", Icon::PlaySm => "playSm", Icon::StopSm => "stopSm", Icon::Sparkle => "sparkle", Icon::Swap => "swap", Icon::Info => "info", Icon::Save => "save", Icon::Plus => "plus", Icon::Power => "power", Icon::Look => "look", Icon::Wrench => "wrench",
+            Icon::Search => "search", Icon::PlaySm => "playSm", Icon::StopSm => "stopSm", Icon::Sparkle => "sparkle", Icon::Swap => "swap", Icon::Info => "info", Icon::Save => "save", Icon::Plus => "plus", Icon::Power => "power", Icon::Look => "look", Icon::Wrench => "wrench", Icon::Send => "send",
         }
     }
 }

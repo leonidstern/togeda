@@ -11,8 +11,8 @@
 //! 1): the device card's Change with Claude opens it beside that device, its messages on the device in the Chat; Claude
 //! writes the next version and answers, and the chat stays open for the next change until × or Esc.
 use super::DevicePanel;
-use crate::kit::{theme, FieldEvent, Push, TextField};
-use gpui::{div, prelude::*, px, Context, Entity, FontWeight, SharedString, Window};
+use crate::kit::{theme, FieldEvent, TextField};
+use gpui::{div, prelude::*, px, Context, Entity, SharedString, Window};
 
 const BLANK_W: f32 = crate::kit::theme::P_PANEL_SM;
 
@@ -243,23 +243,44 @@ impl DevicePanel {
             None => ("New Device".to_string(), "New Device: a chat with Claude, who builds the device on this track".to_string(),
                 "Send: Claude builds this device on the track (the messages are in the Chat too)".to_string(), "Building it…"),
         };
-        let title = crate::info::tip(div().id("blank-title"), tip)
-            .flex().flex_none().items_center().gap(theme::sp(1.)).min_h(theme::sp(5.)).pl(theme::sp(1.5)).pr(theme::sp(0.5)).bg(theme::c(theme::FILL_2))
-            .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().text_size(px(theme::T_XS)).line_height(px(crate::kit::theme::TS_LABEL.lead)).font_weight(FontWeight::NORMAL).child(head))
-            .child(close);
-        let send = Push::new("blank-build", "Send").small().tone(crate::kit::button::Tone::Main).disabled(running || empty)
-            .info(send_tip)
-            .on_click(cx.listener(|p, _, _, cx| p.build_blank(cx)));
+        // The plug-in card's design (Leo 2026-12-08, "adapt it to new plugins design"): Bitwig's side strip down the
+        // left with Close at its top and the name written bottom to top, the body beside it; the box at the foot holds
+        // Send inside it as the Chat's does (an arrow, lit once there are words).
+        let strip_name = head.clone();
+        let strip = crate::info::tip(div().id("blank-title"), tip)
+            .flex().flex_col().flex_none().items_center().gap(theme::sp(0.5)).w(px(super::card::STRIP_W)).h_full().py(theme::sp(0.5))
+            .bg(theme::c(theme::FILL_2))
+            .child(close)
+            .child(gpui::canvas(|_, _, _| (), move |b, _, window, cx| {
+                let room = f32::from(b.size.height);
+                let lead = theme::TS_BODY.lead;
+                let first = vec![super::card::fit_line(&strip_name, room, |s| crate::kit::toggle::text_w(window, s, theme::T_XS))];
+                let col = gpui::Bounds::new(b.origin, gpui::size(px(lead), b.size.height));
+                crate::kit::glyph::paint_vertical(window, cx, col, &first, theme::T_XS, lead, theme::c(theme::FG));
+            }).w(px(theme::TS_BODY.lead)).flex_1().min_h_0())
+            // Claude's mark at the foot where a device's ··· is, so the name ends where theirs do (Leo 2026-12-08, "align it").
+            .child(div().flex_none().size(px(theme::H_CTL_SM)).flex().items_center().justify_center()
+                .child(crate::kit::icon::glyph(crate::kit::icon::Icon::Sparkle, theme::ICON).text_color(theme::c(theme::FG_2))));
+        let off = running || empty;
+        let send = crate::info::tip(div().id("blank-build"), send_tip)
+            .flex().flex_none().items_center().justify_center().size(px(theme::H_CTL_SM)).rounded(px(theme::R1))
+            .bg(theme::c(if off { theme::FILL_2 } else { theme::FG })) // the Chat's arrow (labit's): dark once ready
+            .when(!off, |d| d.cursor_pointer())
+            .child(crate::kit::icon::glyph(crate::kit::icon::Icon::Send, theme::ICON).text_color(theme::c(if off { theme::FG_3 } else { theme::PAGE })))
+            .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); if !off { p.build_blank(cx) } }));
         let msgs = div().id("blank-msgs").flex().flex_col().flex_1().min_h_0().gap(theme::sp(1.5)).p(theme::sp(1.5)).overflow_y_scroll().track_scroll(&scroll)
             .children(lines.iter().enumerate().map(|(i, l)| bubble(i, l)))
             .when(running, |d| d.child(div().self_start().px(theme::sp(2.)).py(theme::sp(1.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
                 .text_color(theme::c(theme::FG_2)).child(words(working.into()))))
             .children(said.map(|w| div().self_start().text_color(theme::c(theme::WARNING)).child(words(w.into()))));
-        let foot = div().flex().flex_none().items_center().gap(theme::sp(1.)).p(theme::sp(1.5)).border_t_1().border_color(crate::kit::line::clear()).relative().child(crate::kit::line::edge(crate::kit::line::Side::Top))
-            .child(div().flex_1().min_w_0().overflow_hidden().child(field))
-            .child(send);
-        Some(div().id("fx-blank").debug_selector(|| "fx-blank".into()).flex().flex_col().flex_none().w(px(BLANK_W)).h_full().overflow_hidden().bg(theme::c(theme::FILL_2))
-            .child(title).child(msgs).child(foot).into_any_element())
+        // On the same line as a device's "Change with Claude…" row beside it: its insets, its foot.
+        let foot = div().flex().flex_none().px(theme::sp(1.5)).pt(theme::sp(1.)).pb(theme::sp(1.))
+            .child(div().flex().flex_1().min_w_0().h(px(theme::H_CTL)).items_center().gap(theme::sp(1.)).pl(theme::sp(1.5)).pr(theme::sp(1.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_3))
+                .child(div().flex_1().min_w_0().overflow_hidden().child(field))
+                .child(send));
+        Some(div().id("fx-blank").debug_selector(|| "fx-blank".into()).flex().flex_row().flex_none().w(px(BLANK_W + super::card::STRIP_W)).h_full().overflow_hidden().bg(theme::c(theme::FILL_2_TWICE_SOLID))
+            .child(strip)
+            .child(div().flex().flex_col().flex_1().min_w_0().h_full().child(msgs).child(foot)).into_any_element())
     }
 }
 

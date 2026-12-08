@@ -1333,7 +1333,7 @@ up). The agent hears what is in Audio Files: sounds not yet copied there
 audit; MCP was not taken, the CLI stays). Ask Agent and `togeda tui`'s `a`
 start Claude Code sealed: `--setting-sources ''` (none of the person's
 allow rules, permission mode, hooks or plug-ins), `--strict-mcp-config` (no
-MCP servers), `--tools Bash,Read`, `--allowedTools 'Bash(togeda:*)'
+MCP servers), `--tools Bash,Read,Agent` (Agent: workers per track, sealed the same), `--allowedTools 'Bash(togeda:*)'
 'Bash(togeda *)' 'Read(./**)'` and `--permission-mode dontAsk`: anything
 else, a pipe, `;`, `&&`, a redirect, `$(…)` or an env prefix on togeda
 included, is refused without asking (checked with Claude Code 2.1.332).

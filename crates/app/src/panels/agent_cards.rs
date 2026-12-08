@@ -2,11 +2,11 @@
 //! terminal agent's runs until the person writes, in time order with the other messages. It says what changed in one
 //! line (only what still shows: runs the ask took back are left out), the bars it changed (a click shows them), and
 //! Listen, Before / After and Revert. No Keep: an edit stays unless you revert it. Revert turns the message into
-//! "Reverted" in place. Show Steps (the command lines behind it) is in the message's ··· and right-click menu.
+//! "Reverted" in place. No ··· menu and no command lines (Leo 2026-12-08: "no need details", "remove it").
 use super::agent_state::EditGroup;
-use super::side::{author_name, chat_clock, place_of};
+use super::side::{author_name, chat_clock, place_of, track_color};
 use super::state::{Doc, DocEvent};
-use crate::kit::{theme, MenuItem, Push};
+use crate::kit::{theme, Push};
 use editor_core::agent_say::say_edit;
 use gpui::{App, Entity, FontWeight, SharedString, div, prelude::*, px};
 
@@ -33,13 +33,6 @@ pub fn phrases(d: &Doc, g: &EditGroup) -> Vec<String> {
     rows
 }
 
-/// The message's ··· and right-click menu: Show Steps (or Hide Steps).
-pub fn menu_items(doc: &Entity<Doc>, key: &str, cx: &App) -> Vec<MenuItem> {
-    let open = doc.read(cx).agent.steps_open.contains(key);
-    let (doc, key) = (doc.clone(), key.to_string());
-    vec![MenuItem::new(if open { "Hide Steps" } else { "Show Steps" }, move |_, cx| doc.update(cx, |d, cx| d.toggle_steps(&key, cx)))]
-}
-
 /// What a message's Revert takes back: every run of the ask not reverted before (newest first), so a value it changed
 /// twice goes back to what the ask found; values the person changed since stay.
 pub fn revert_ids(d: &Doc, g: &EditGroup) -> Vec<String> {
@@ -47,28 +40,33 @@ pub fn revert_ids(d: &Doc, g: &EditGroup) -> Vec<String> {
 }
 
 fn card(doc: &Entity<Doc>, g: &EditGroup, cx: &App) -> gpui::AnyElement {
-    use crate::kit::icon::{button, Icon};
     let d = doc.read(cx);
     let key = g.key.clone();
     let ids: Vec<String> = g.edits.iter().map(|e| e.id.clone()).collect();
     let mut rows = phrases(d, g);
     let more = rows.len().saturating_sub(MAX);
     rows.truncate(MAX);
+    // One sentence: the phrases after the first start in lower case ("Added the Pad track, set Bass to −3 dB.").
+    // Only a leading verb goes lower case: a phrase that starts with a name (a track, a plug-in) keeps it.
+    const VERBS: [&str; 15] = ["Added", "Set", "Panned", "Removed", "Moved", "Deleted", "Renamed", "Cleared", "Turned", "Bypassed", "Made", "Inserted", "Duplicated", "Copied", "Changed"];
+    let rows: Vec<String> = rows.into_iter().enumerate().map(|(i, r)| match VERBS.iter().find(|v| r.starts_with(&format!("{v} "))) {
+        Some(v) if i > 0 => format!("{}{}", v.to_lowercase(), &r[v.len()..]),
+        _ => r,
+    }).collect();
     let line = format!("{}{}", rows.join(", "), if more > 0 { format!(", and {more} more.") } else { ".".into() });
-    let steps: Vec<String> = g.edits.iter().flat_map(|e| say_edit(&e.what, Some(&d.song)).steps).collect();
-    let open = d.agent.steps_open.contains(&key);
     let before = d.hear_before.as_deref() == Some(key.as_str());
     // Where it changed notes or clips (a track's own settings have no bars to point at).
-    let places: Vec<(String, f64)> = if g.reverted { vec![] } else {
+    let places: Vec<(String, f64, Option<u32>)> = if g.reverted { vec![] } else {
         g.edits.iter().zip(&g.left).filter(|(_, l)| **l).flat_map(|(e, _)| d.agent_places_cached(&e.id)).filter(|p| !p.whole).map(|p| {
-            let (txt, _) = place_of(&d.song, &serde_json::json!({ "k": "time", "s": p.s, "e": p.e, "track": p.track }));
-            (txt.unwrap_or_default(), p.s)
+            let at = serde_json::json!({ "k": "time", "s": p.s, "e": p.e, "track": p.track });
+            let (txt, _) = place_of(&d.song, &at);
+            (txt.unwrap_or_default(), p.s, track_color(&d.song, &at))
         }).take(6).collect()
     };
-    let (doc_l, doc_b, doc_r, doc_m, doc_rc) = (doc.clone(), doc.clone(), doc.clone(), doc.clone(), doc.clone());
+    let (doc_l, doc_b, doc_r) = (doc.clone(), doc.clone(), doc.clone());
     let ids_r = revert_ids(d, g);
     let ids_l = ids.clone();
-    let (key_b, key_m, key_rc) = (key.clone(), key.clone(), key.clone());
+    let key_b = key.clone();
     div()
         .id(SharedString::from(format!("edit-{key}")))
         .flex()
@@ -80,31 +78,22 @@ fn card(doc: &Entity<Doc>, g: &EditGroup, cx: &App) -> gpui::AnyElement {
         .px(theme::sp(2.))
         .py(theme::sp(1.5))
         .rounded(px(theme::R2))
-        .bg(theme::c(theme::FILL_2))
-        .on_mouse_down(gpui::MouseButton::Right, move |ev: &gpui::MouseDownEvent, _, cx| {
-            cx.stop_propagation();
-            doc_rc.update(cx, |d, cx| { d.agent.menu = Some((key_rc.clone(), f32::from(ev.position.x), f32::from(ev.position.y))); cx.notify(); });
-        })
+        .bg(super::side::bubble(&format!("agent:{}", g.edits[0].by.to_lowercase().trim_start_matches("agent:")))) // its author's light color, as its other messages (Leo 2026-12-08)
         .child(
             div().flex().items_center().gap(theme::sp(1.5)).min_h(theme::sp(4.))
                 .child(div().min_w_0().font_weight(FontWeight::NORMAL).child(author_name(&g.edits[0].by)))
                 // A run whose commits carry no time (older `togeda new`) says nothing rather than "20790 days ago".
-                .when(g.at > 0.0, |d| d.child(div().flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(chat_clock(g.at))))
-                .child(div().flex_1())
-                .child(button(SharedString::from(format!("edit-more-{key}")), Icon::Dots, "More for this change", false, false)
-                    .on_mouse_down(gpui::MouseButton::Left, move |ev: &gpui::MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        doc_m.update(cx, |d, cx| { d.agent.menu = Some((key_m.clone(), f32::from(ev.position.x), f32::from(ev.position.y))); cx.notify(); });
-                    })),
+                .when(g.at > 0.0, |d| d.child(div().flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(chat_clock(g.at)))),
         )
         .child(div().text_size(px(theme::T_BASE)).when(g.reverted, |d| d.text_color(theme::c(theme::FG_3))).child(line))
-        .children(places.into_iter().enumerate().map(|(i, (txt, tick))| {
+        .children(places.into_iter().enumerate().map(|(i, (txt, tick, col))| {
             let doc = doc.clone();
-            div().id(SharedString::from(format!("edit-{key}-at{i}"))).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).cursor_pointer()
+            // The track's color as a small square before the place (Leo 2026-12-08, "accents on bar or instrument").
+            div().id(SharedString::from(format!("edit-{key}-at{i}"))).flex().items_center().gap(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).cursor_pointer()
+                .when_some(col, |d, c| d.child(div().flex_none().size(theme::sp(3.)).bg(theme::c(c))))
                 .child(format!("{txt} ›"))
                 .on_click(move |_, _, cx| doc.update(cx, |_, cx| cx.emit(DocEvent::Show { tick })))
         }))
-        .when(open, |d| d.children(steps.into_iter().map(|s| div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(s))))
         .when(g.reverted, |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("Reverted")))
         .when(!g.reverted, |d| d.child(
             div().flex().items_center().gap(theme::sp(1.5)).pt(theme::sp(0.5))

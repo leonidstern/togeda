@@ -485,8 +485,8 @@ once you've opened it in the Togeda app on this Mac: the window asks once
 before it brings the agent's edits in, and then they go online like yours.
 
 **Ask an agent from a comment.** With Claude Code installed on your Mac,
-type in the Comments panel's **Chat** and press Return or **Ask Agent** (the
-Chat is your chat with agents), or write a comment on bars or a clip and choose **Ask Agent** instead
+type in the Comments panel's **Chat** and press Return or the arrow in the box (the
+Chat is your chat with agents; **Cmd+Shift+K** opens it on the selected track), or write a comment on bars or a clip and choose **Ask Agent** instead
 of **Comment**. Togeda starts Claude on that project: it
 listens to the bars, makes its edits and answers in the thread. The comment
 shows a line by its name meanwhile, with **Stop**. To ask again, write a
@@ -497,10 +497,18 @@ To ask about one piece, right-click it (some notes, a track, a plug-in, an
 automation lane) and choose **Ask Agent…**: the agent works on just that.
 Words in the Chat can be copied: drag over them, double-click a word or
 triple-click a whole message, then press Cmd+C (Cmd+A takes the whole message).
-What it changes for one ask is one message under your ask, in one line, with
-**Listen**, **Before** and **After**, **Revert**, and a link to each pin it left
-on the tracks. While it works, one quiet line under your ask says what it's on
-("Claude is working · bouncing the verse") and becomes that message when it's done.
+What it changes for one ask is one message under your ask, in plain words
+("Added the Pad track, set Bass to −3 dB"), with **Listen**, **Before** and
+**After**, **Revert**, and a link to each pin it left on the tracks. While it
+works, Claude's message under your ask says what it's on ("Working: bouncing
+the verse…") with **Stop**, and becomes its answer when it's done.
+
+**Ask more while it works.** Asks wait their turn only where they would
+clash: a second ask on the same track, or one on the whole project, waits
+under Claude's working message ("Waiting: next, once the Bass is free"), with
+**Stop** to take it back; asks on other tracks run at the same time. A big ask
+("drums, bass and a pad") gets one worker per track, side by side, and one
+answer at the end.
 When it needs you to decide, it offers two to six choices with its
 recommendation: tap one and it goes on. A finished ask closes the comment.
 It can also leave suggestions on bars ("Bar 5: the hats are all one

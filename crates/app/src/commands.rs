@@ -135,6 +135,8 @@ actions!(
         PreviousComment,
         /// C (Shift+C with Logic keys): Pick a Spot, then click a moment or drag bars to comment there.
         AddComment,
+        /// Cmd+Shift+K: the Chat's box asks the agent, about the selected track when one is (Leo 2026-12-08, "shortcut?").
+        AskAgent,
         /// The Comments panel's Export Comments: the open comments as a spreadsheet or as markers, into Bounced Files.
         ExportCommentsCsv,
         ExportCommentsMidi,
@@ -719,6 +721,7 @@ table! { $;
     // Pro Tools' memory-location recall (Leo 2026-10-29): Control+Option on a Mac, the same in every key set.
     Command { name: "Go to Next Comment", menu: "Transport", place: Place::Editor, keys: same(&["ctrl-alt-."]), action: || Box::new(NextComment), line: true },
     Command { name: "Add Comment", menu: "Transport", place: Place::Editor, keys: [&["c"], &["c"], &["shift-c"]], action: || Box::new(AddComment), line: false },
+    Command { name: "Ask Agent", menu: "Transport", place: Place::Editor, keys: [&["cmd-shift-k"], &["cmd-shift-k"], &["cmd-shift-k"]], action: || Box::new(AskAgent), line: false },
     Command { name: "Export Comments as Spreadsheet (.csv)", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(ExportCommentsCsv), line: false },
     Command { name: "Export Comments as Markers (.mid)", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(ExportCommentsMidi), line: false },
     Command { name: "Go to Previous Comment", menu: "Transport", place: Place::Editor, keys: same(&["ctrl-alt-,"]), action: || Box::new(PreviousComment), line: false },

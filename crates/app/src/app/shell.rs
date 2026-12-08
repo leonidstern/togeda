@@ -354,7 +354,7 @@ impl Shell {
     #[cfg(test)]
     pub(in crate::app) fn chat_box_focused(&self, window: &Window, cx: &App) -> bool { self.panels.as_ref().is_some_and(|p| p.2.read(cx).box_focused(window, cx)) }
     /// The side panel on a tab, as View › Show Notes does.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "shots"))]
     pub(in crate::app) fn show_tab(&mut self, tab: &str, cx: &mut Context<Self>) { self.show_side(tab, cx) }
     #[cfg(feature = "shots")]
     pub(in crate::app) fn devices(&self) -> Option<Entity<DevicePanel>> { self.panels.as_ref().map(|p| p.1.clone()) }
@@ -1478,6 +1478,11 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::SendForReview, window, cx| this.open_review(window, cx)))
             // The Comments panel's buttons and C (Pick a Spot): the timeline owns the pins and the place.
             .on_action(cx.listener(|this, _: &commands::AddComment, _, cx| this.timeline.update(cx, |t, cx| t.new_comment(editor_core::chat::Where::PickSpot, cx))))
+            // Ask Agent: the Chat narrowed to the selected track (its box asks about it), else the whole Chat's box.
+            .on_action(cx.listener(|this, _: &commands::AskAgent, _, cx| {
+                let track = this.doc.as_ref().and_then(|d| d.read(cx).selected_tracks().into_iter().next());
+                match track { Some(id) => this.timeline.update(cx, |t, cx| t.chat_for(&id, cx)), None => this.show_side("chat", cx) }
+            }))
             .on_action(cx.listener(|this, _: &commands::NextComment, _, cx| this.timeline.update(cx, |t, cx| t.step_comment(true, cx))))
             .on_action(cx.listener(|this, _: &commands::PreviousComment, _, cx| this.timeline.update(cx, |t, cx| t.step_comment(false, cx))))
             .on_action(cx.listener(|this, _: &commands::ExportCommentsCsv, _, cx| this.timeline.update(cx, |t, cx| t.export_comments(false, cx))))
