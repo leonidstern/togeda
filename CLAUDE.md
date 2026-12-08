@@ -500,6 +500,9 @@ follow, add one line here in the same PR.
   The timeline's right-click menus (clip, range, lane) end with Live's grid section (Leo 2026-12-03, "we need grid
   settings"): Snap to Grid, Adaptive Grid ▸, Fixed Grid ▸ (8/4/2 Bars, `Div::Bars`, outside Narrow/Widen's walk), Narrow,
   Widen, Triplet.
+- The grid you see is the grid you snap to (Leo 2026-12-08, "it lands but grid is on zoom level invisible"): lanes, clips,
+  the returns, Main and the ruler's notches (above the loop brace) draw the toolbar grid's lines at every zoom, Snap off
+  too (`grid::Grid::lines`, `grid::snap_in`, EDT-GRID-10); the loop's drags and I/O land on them.
 - Drop marks are 1 px of the accent color. Fade handles are Live-size, lime
   #8cff5a. Selected time is light blue with the grid through it. Hover is a
   very subtle brightness change. Scrollbars 4 px, square.
