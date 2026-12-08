@@ -127,7 +127,7 @@ In the editor (`crates/app/src/picture.rs`, `picture_mount.rs`), as the guide's 
   the picture in the Detail View right of the clip or track (at most 45 % of it), or first in the picture's own Track
   View, with Float. The burn-in reads the project's picture timecode (`picture::burn_in`, D4: the picture's `tc` and
   the project's rate), as the toolbar does, not the file's own count. Nothing the window says moves its layout (Leo 2026-12-05, pin "be sure out of sync message wont
-  jump"): the sync chip is a fixed slot (`P_SYNC_CHIP`, one line, "…"), and Pin's hint, a failing 2-pop and the last
+  jump"): the sync chip is a slot as wide as "Out of Sync by 9999 Frames" (`P_SYNC_CHIP`, one line, never cut: longer words grow it), and Pin's hint, a failing 2-pop and the last
   play's late frames are one-line boxes over the picture at fixed spots (top, top, foot), never rows that push it
   (scenarios/picture-track.test keeps `picture_frame` while Pin's hint shows). The place, width and dock are
   this person's (`Person::win`, `dock`); the View menu's sizes set the width. Moving or trimming a clip shows the frame
