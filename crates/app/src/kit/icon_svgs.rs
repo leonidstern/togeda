@@ -2,6 +2,9 @@
 //! centred in its 16 or 20 px box with its optical nudge, a 1 px line (`line`) or filled. Served to GPUI's `svg()` by
 //! `kit::icon::Assets` as `icons/<name>-<size>.svg`. Generated once; edit the drawings here.
 pub const SVGS: &[(&str, &str)] = &[
+    // Send: an arrow up, the Chat box's button inside the box (Leo 2026-12-08, "send inside input, like on labit").
+    ("send-16", r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><g fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3.5M4 7.5l4-4 4 4" /></g></svg>"##),
+    ("send-20", r##"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20"><g fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 16V4.5M5 9.5l5-5 5 5" /></g></svg>"##),
     ("play-16", r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><g transform="translate(2.71 2)" fill="#000"><path d="M1.5 1.2c0-.6.6-.9 1.1-.6l7.6 4.8c.5.3.5.9 0 1.2L2.6 11.4c-.5.3-1.1 0-1.1-.6z" /></g></svg>"##),
     ("play-20", r##"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20"><g transform="translate(4.71 4)" fill="#000"><path d="M1.5 1.2c0-.6.6-.9 1.1-.6l7.6 4.8c.5.3.5.9 0 1.2L2.6 11.4c-.5.3-1.1 0-1.1-.6z" /></g></svg>"##),
     ("playSm-16", r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><g transform="translate(4 3.5)" fill="#000"><path d="M1.5 0.8l6 3.7-6 3.7z" /></g></svg>"##),

@@ -256,7 +256,7 @@ impl Timeline {
         let song = doc.read(cx).song.clone();
         let comment = |label: &str, anchor: serde_json::Value, place: String| -> Vec<MenuItem> {
             let ask = |a: bool| { let (doc, anchor, place) = (doc.clone(), anchor.clone(), place.clone()); move |_: &mut Window, cx: &mut App| doc.update(cx, |d, cx| d.compose(Draft { anchor: anchor.clone(), place: place.clone(), ask: a }, cx)) };
-            vec![MenuItem::new(label.to_string(), ask(false)), MenuItem::new("Ask Agent…", ask(true))]
+            vec![MenuItem::new(label.to_string(), ask(false)), MenuItem::new("Ask Agent…", ask(true)).command_key("Ask Agent")]
         };
         let at = |t: f64| song.tempo.as_ref().map_or_else(|| format!("{:.0}", t / PPQ), |m| timefmt::pos(m, t));
         let bars = |s: f64, e: Option<f64>| match e {

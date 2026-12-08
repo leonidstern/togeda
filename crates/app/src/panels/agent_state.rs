@@ -20,6 +20,9 @@ pub struct AgentState {
     pub working: BTreeMap<String, Arc<AtomicBool>>,
     /// A thread's last run that failed: why.
     pub failed: BTreeMap<String, String>,
+    /// Asks waiting for their turn, in order (Leo 2026-12-08, "go" on the queue rec): an ask waits while a run works
+    /// on its track (or on the whole project, or the ask is on the whole project), and starts when that run ends.
+    pub queue: Vec<(String, String)>,
     sessions: Option<Sessions>,
     busy: Busy,
     /// Edits already seen (a new one means an agent's run came in).
@@ -28,10 +31,6 @@ pub struct AgentState {
     adds: BTreeMap<String, (Vec<String>, Vec<String>)>,
     /// Plays muted or bypassed for this person while an agent builds it.
     pub held: Held,
-    /// Messages whose command lines are open (Show Steps in their ··· menu).
-    pub steps_open: BTreeSet<String>,
-    /// A message's ··· menu asked for: its key and where (window coordinates).
-    pub menu: Option<(String, f32, f32)>,
     /// What of each run still shows, per message (its runs' ids), read while the runs stay the same.
     left: BTreeMap<String, Vec<bool>>,
     /// What each message's runs did, read from the history once (it never changes): an edit only checks it against
@@ -60,6 +59,14 @@ pub struct AgentState {
     pub on: bool,
 }
 
+/// The track an anchor is on: a track's own, or its clip's; None for the whole project or a section.
+pub fn anchor_track(song: &Song, anchor: &serde_json::Value) -> Option<String> {
+    match anchor.get("k").and_then(|v| v.as_str()) {
+        Some("clip") => { let c = anchor.get("clip").and_then(|v| v.as_str())?; song.clips.iter().find(|x| x.id == c).map(|x| x.span.t.clone()) }
+        _ => anchor.get("track").and_then(|v| v.as_str()).map(String::from),
+    }
+}
+
 pub type ClaudeParams = std::collections::HashMap<(String, String), Option<f64>>;
 
 pub fn now_ms() -> f64 { super::now_ms() }
@@ -85,7 +92,8 @@ struct GroupStamp { frontiers: loro::Frontiers, threads: usize, kept: usize }
 impl Doc {
     /// The Chat's Ask Agent: whether this window can run one (a project folder, no version being previewed).
     pub fn can_ask_agent(&self) -> bool { self.preview.is_none() && !self.folder().as_os_str().is_empty() }
-    pub fn agent_working(&self, thread: &str) -> bool { self.agent.working.contains_key(thread) }
+    /// Running, or waiting its turn in the queue.
+    pub fn agent_working(&self, thread: &str) -> bool { self.agent.working.contains_key(thread) || self.queued_at(thread).is_some() }
     /// The thread the Chat's box answers (the agent's answer is the newest message, under 20 minutes old).
     pub fn answering(&self) -> Option<String> {
         agent_ask::answering(&self.own_threads(), now_ms()).map(|t| t.id.clone())
@@ -113,11 +121,45 @@ impl Doc {
     }
     /// Sends the comment (already posted in `thread`) to the person's Claude Code: headless, sealed, one run per ask;
     /// the thread's next ask goes on in the same session.
+    /// An ask that can't start yet (its thread or its track busy, or an earlier ask on it waiting) waits in the queue.
     pub fn ask_agent(&mut self, thread: &str, text: &str, cx: &mut Context<Self>) -> Result<(), String> {
         if !agent_ask::thread_ok(thread) { return Err("No comment to ask about.".into()); }
-        if self.agent_working(thread) { return Err("The agent is still working on this comment.".into()); }
         self.agents_on(cx);
         if !self.can_ask_agent() { return Err("The project has no folder here yet.".into()); }
+        let ahead: Vec<String> = self.agent.working.keys().cloned().chain(self.agent.queue.iter().map(|q| q.0.clone())).collect();
+        if ahead.iter().any(|o| self.asks_clash(o, thread)) {
+            editor_core::trace::log("agent", format!("queued {thread}"));
+            self.agent.queue.push((thread.to_string(), text.to_string()));
+            self.agent.failed.remove(thread);
+            cx.notify();
+            return Ok(());
+        }
+        self.start_ask(thread, text, cx);
+        Ok(())
+    }
+    /// The track an ask is on (its comment's track, or its clip's), None for the whole project or a section.
+    pub fn ask_track(&self, thread: &str) -> Option<String> {
+        let t = self.edit.ed.threads().into_iter().find(|t| t.id == thread)?;
+        anchor_track(&self.song, &t.anchor)
+    }
+    /// Two asks that must not run at once: the same thread, the same track, or either on the whole project.
+    fn asks_clash(&self, a: &str, b: &str) -> bool {
+        a == b || match (self.ask_track(a), self.ask_track(b)) { (Some(x), Some(y)) => x == y, _ => true }
+    }
+    /// An ask's place in the queue (0: next), None when it isn't waiting.
+    pub fn queued_at(&self, thread: &str) -> Option<usize> { self.agent.queue.iter().position(|q| q.0 == thread) }
+    /// Starts every waiting ask that no running or earlier waiting ask clashes with, in order.
+    fn start_queued(&mut self, cx: &mut Context<Self>) {
+        let mut i = 0;
+        while i < self.agent.queue.len() {
+            let t = self.agent.queue[i].0.clone();
+            let before: Vec<String> = self.agent.working.keys().cloned().chain(self.agent.queue[..i].iter().map(|q| q.0.clone())).collect();
+            if before.iter().any(|o| self.asks_clash(o, &t)) { i += 1; continue; }
+            let (t, text) = self.agent.queue.remove(i);
+            self.start_ask(&t, &text, cx);
+        }
+    }
+    fn start_ask(&mut self, thread: &str, text: &str, cx: &mut Context<Self>) {
         // The agent reads the file: write what's here first.
         let _ = self.edit.save();
         let resume = self.sessions().get(thread).map(str::to_string);
@@ -136,10 +178,11 @@ impl Doc {
         .detach();
         self.held_refresh(cx);
         cx.notify();
-        Ok(())
     }
+    /// Stop: ends a run, or takes a waiting ask out of the queue.
     pub fn stop_agent(&mut self, thread: &str) {
         if let Some(c) = self.agent.working.get(thread) { c.store(true, Ordering::SeqCst); }
+        self.agent.queue.retain(|q| q.0 != thread);
     }
     fn agent_done(&mut self, thread: &str, done: Done, cx: &mut Context<Self>) {
         self.agent.working.remove(thread);
@@ -150,6 +193,7 @@ impl Doc {
             self.agent.failed.insert(thread.to_string(), why);
         }
         let _ = self.bring_in(cx); // its last edits and its reply, now
+        self.start_queued(cx); // what waited on it
         self.held_refresh(cx);
         cx.notify();
     }
@@ -332,10 +376,6 @@ impl Doc {
         self.last_step = Some(line.clone());
         self.changed(cx);
         Some(line)
-    }
-    pub fn toggle_steps(&mut self, key: &str, cx: &mut Context<Self>) {
-        if !self.agent.steps_open.remove(key) { self.agent.steps_open.insert(key.to_string()); }
-        cx.notify();
     }
 
     // ---------- an agent's run came in ----------

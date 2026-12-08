@@ -130,6 +130,14 @@ pub fn save_theme(key: &str) {
     set_theme(key);
     editor_core::prefs::set("theme", key.into());
 }
+/// A track color most of the way to the page's light end (toward white on a light theme, black on a dark one): a
+/// person's messages in the Chat (Leo 2026-12-08, "light track colors"), dark words on it.
+pub fn track_light(rgb: u32) -> Hsla {
+    let c = track_now(rgb);
+    let (to, t) = if theme().light { (255.0, 0.72) } else { (0.0, 0.6) };
+    let ch = |s: u32| { let v = ((c >> s) & 255) as f32; (v + (to - v) * t).round() as u32 };
+    to_hsla((ch(16) << 16) | (ch(8) << 8) | ch(0), None, 1.0)
+}
 /// A track color (`project::PALETTE`) as the theme in use draws it.
 pub fn track_now(rgb: u32) -> u32 {
     theme().tracks.iter().find(|t| t.0 == rgb).map_or(rgb, |t| t.1)
@@ -356,9 +364,9 @@ pub const OKLCH: &[(&str, &str, &str)] = &[
 ];
 // The app uses four sizes (Leo 2026-12-04, "text size a)"): 8 for a name inside a drawn piano-roll note, the
 // strips' In/Out (Leo 2026-12-04, board pin 140, "go t2"; the browser's lists went back to 10 the same day: "way to
-// small"), 10 small words, 11 everything else, 13 titles and the big displays; Regular only (Leo 2026-12-04, "no
-// bold": emphasis is a color step). sm, title and display stay only for the web pages (listen, review, waitlist);
-// the app never reads them (ds-check).
+// small", and to 11 on 2026-12-08, "1pt bigger"), 10 small words, 11 everything else, 13 titles and the big
+// displays; Regular only (Leo 2026-12-04, "no bold": emphasis is a color step). sm, title and display stay only for
+// the web pages (listen, review, waitlist); the app never reads them (ds-check).
 pub const T_NANO: f32 = 8.0;
 pub const T_MICRO: f32 = 10.0;
 pub const T_XS: f32 = 11.0;

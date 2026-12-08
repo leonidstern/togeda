@@ -1678,6 +1678,14 @@ follow, add one line here in the same PR.
   into "Reverted" in place; runs that cancel out don't show and a message with nothing left is hidden
   (`agent_edits::what_is_left`); the working line is one muted line under the ask that becomes the message; Show Steps
   is in the message's ··· and right-click menu. Not taken: folding older changes (4), changes only in History (6).
+- Agent chat board (Leo 2026-12-08, pins on the labit board "Agent chat"): the Chat's box is labit's, one line with the
+  words and an arrow inside it (grey while empty, FG once there are words; not the accent), "/" picks where it's pinned
+  (no pin button), no help text; Claude's working, waiting and stopped are its own message with Stop; messages take
+  their author's track color lightened (`theme::track_light`), a message on a track has that track's color down its
+  edge; no Show Steps or ··· menu on Claude's messages, plainer change words ("Added the Pad track, set Bass to −3 dB");
+  Ask Agent is Cmd+Shift+K in every key set; the plug-in chat card has the side strip. Queue recs 1-3: asks on the same
+  track (or the whole project) wait in the Chat (`AgentState::queue`), others run side by side; Claude gets the Agent
+  tool for one worker per track; parts are written whole in one command. The browser's words are 11.
 - Agents read on demand (Leo 2026-12-05, "agent read only when user activate any agent features first not before"): the
   window walks the history for agents' runs only once the person uses an agent feature (Ask Agent, the Chat, Review,
   Revert Last Agent Edit) or an agent's run comes in (`AgentState::on`, `Doc::agents_on`); before that the Claude marks,

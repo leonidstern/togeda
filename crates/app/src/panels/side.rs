@@ -7,7 +7,7 @@
 //! Agent edits show as cards (agent_cards.rs) and Ask Agent runs the person's Claude Code (agent_state.rs). Not yet here: voice notes.
 use crate::kit::ScrollBar;
 use super::state::{Doc, DocEvent};
-use crate::kit::{theme, FieldEvent, MenuItem, Push, Seg, TextField, Tone};
+use crate::kit::{theme, FieldEvent, MenuItem, Push, Seg, TextField};
 use gpui::{App, Context, Entity, Focusable, FontWeight, SharedString, Subscription, Window, div, prelude::*, px};
 use project::types::Thread;
 use project::Song;
@@ -40,6 +40,22 @@ pub struct Msg {
     pub answered: bool,
     /// Someone else's, and newer than the thread's read time: the New line goes over the first of these.
     pub new: bool,
+    /// The color of the track it points at (a bar range or a clip on a track): the message's edge and its place's
+    /// mark take it (Leo 2026-12-08, "accents on bar or instrument with colors").
+    pub color: Option<u32>,
+}
+
+/// A message's fill (Leo 2026-12-08, "lighter, more color like labit's chat", "in togeda theme, light track colors"):
+/// its author's color (people take the track colors, `pins::person_color`) most of the way to white, so each voice
+/// in the Chat has its own light tint and the words stay dark on it.
+pub fn bubble(author: &str) -> gpui::Hsla {
+    theme::track_light(project::PALETTE[crate::pins::person_color(author)])
+}
+
+/// The color of the track a comment's anchor points at, if it points at one.
+pub fn track_color(song: &Song, anchor: &Value) -> Option<u32> {
+    let id = super::agent_state::anchor_track(song, anchor)?;
+    song.tracks.iter().chain(song.returns.iter()).find(|t| t.id == id).map(|t| project::PALETTE[t.color.rem_euclid(12) as usize])
 }
 
 /// "Claude" for `agent:claude`, else the author as stored.
@@ -110,9 +126,10 @@ pub fn chat(song: &Song, threads: &[Thread], me: &str, reads: &editor_core::chat
         };
         let resolved = t.resolved.is_some();
         let seen = reads.seen(&t.id);
+        let color = track_color(song, &t.anchor);
         v.push(Msg {
             thread: t.id.clone(), author: t.author.clone(), at: t.at, body: t.body.clone(), place: place.clone(), tick, mine: project::comments::is_me(&t.author, me), resolved, quote: None,
-            id: t.id.clone(), mentions: t.mentions.clone(), answered: project::comments::is_me(&t.author, me) && answered(t, t.at, me), new: !project::comments::is_me(&t.author, me) && t.at > seen,
+            id: t.id.clone(), mentions: t.mentions.clone(), answered: project::comments::is_me(&t.author, me) && answered(t, t.at, me), new: !project::comments::is_me(&t.author, me) && t.at > seen, color,
         });
         for r in &t.replies {
             let (who, said) = editor_core::chat::answers(t, r.at, &r.author, &r.id);
@@ -121,7 +138,7 @@ pub fn chat(song: &Song, threads: &[Thread], me: &str, reads: &editor_core::chat
                 thread: t.id.clone(), author: r.author.clone(), at: r.at, body: r.body.clone(), place: place.clone(), tick,
                 // Your own words quoted say "You", never your account's id (Leo 2026-12-07: a long id ran out of the card).
                 mine: project::comments::is_me(&r.author, me), resolved, quote: Some((if project::comments::is_me(who, me) { "You".into() } else { author_name(who) }, said)),
-                id: r.id.clone(), mentions: r.mentions.clone(), answered: project::comments::is_me(&r.author, me) && answered(t, r.at, me), new: !project::comments::is_me(&r.author, me) && r.at > seen,
+                id: r.id.clone(), mentions: r.mentions.clone(), answered: project::comments::is_me(&r.author, me) && answered(t, r.at, me), new: !project::comments::is_me(&r.author, me) && r.at > seen, color,
             });
         }
     }
@@ -165,14 +182,17 @@ pub fn message_sel(id: impl Into<gpui::ElementId>, m: &Msg, me: &str, sel: Optio
         .px(theme::sp(2.))
         .py(theme::sp(1.5))
         .rounded(px(theme::R2))
-        .bg(theme::c(if m.mine { theme::FILL_3 } else { theme::FILL_2 }))
+        // Lighter and in color, as labit's chat (Leo 2026-12-08): yours green, Claude's in its own warm color.
+        .bg(bubble(&m.author))
         .when(m.mine, |d| d.self_end())
         .when(!m.mine, |d| d.self_start())
         .when(m.resolved, |d| d.opacity(theme::O_QUIET))
-        // A pin's messages say where it is; a click opens its card on the track.
+        // On a track: its color down the message's left edge (Leo 2026-12-08, "accents on bar or instrument").
+        .when_some(m.color, |d, col| d.relative().child(div().absolute().left_0().top_0().bottom_0().w(theme::sp(1.)).bg(theme::c(col))))
+        // A pin's messages say where it is; a click opens its card on the track. The pin takes the track's color.
         .when_some(m.place.clone().filter(|_| m.tick.is_some()), |d, p| d.child(
             div().flex().items_start().gap(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
-                .child(glyph(Icon::Pin, crate::kit::theme::ICON).text_color(theme::c(theme::FG_2)))
+                .child(glyph(Icon::Pin, crate::kit::theme::ICON).text_color(m.color.map_or(theme::c(theme::FG_2), theme::c)))
                 .child(div().flex_1().min_w_0().child(if m.resolved { format!("{p} · Resolved") } else { p })),
         ))
         .child(
@@ -273,6 +293,14 @@ impl SidePanel {
                     FieldEvent::Submit(_) => this.submit(cx),
                     // Esc in the box closes the ··· and Pin… lists over it.
                     FieldEvent::Cancel if this.more.is_some() || this.picker => { this.more = None; this.picker = false; cx.notify(); }
+                    // "/" alone in the box opens where to pin it (Leo 2026-12-08, "maybe as / command to pick
+                    // destination"): the box's pin button went for it.
+                    FieldEvent::Changed(t) if t == "/" => {
+                        this.picker = true;
+                        let f = this.field.clone();
+                        cx.defer(move |cx| f.update(cx, |f, cx| f.set_text("", cx)));
+                        cx.notify();
+                    }
                     _ => {}
                 }
             }),
@@ -376,7 +404,7 @@ impl SidePanel {
         let (range, clips) = { let d = self.doc.read(cx); (d.range.clone(), d.selected_clips.ids().to_vec()) };
         let here = Here { range: range.as_ref(), clips: &clips, track: None, playhead: 0.0 };
         div().id("new-comment").flex().flex_col().gap(theme::sp(0.5)).px(theme::sp(2.)).pt(theme::sp(2.)).flex_none()
-            .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("New Comment"))
+            .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("Pin it to"))
             .children(Where::ALL.iter().map(|w| {
                 let w = *w;
                 let on = available(w, &here);
@@ -420,15 +448,37 @@ impl SidePanel {
                 .when_some(stop, move |d, t| d.child(Push::new(SharedString::from(format!("stop-{t}")), "Stop").small().on_click(move |_, _, cx| doc.update(cx, |d, _| d.stop_agent(&t)))))
                 .into_any_element()
         };
+        // Working and stopped as the agent's own message (Leo 2026-12-08, "better chat window design"): its name, then
+        // what it is on (or why it stopped) in the words' size, Stop under it; the reply takes its place when it comes.
+        let said = |id: String, who: String, text: String, stop: Option<String>, bad: bool| {
+            let doc = self.doc.clone();
+            div().id(SharedString::from(id)).flex().flex_col().gap(theme::sp(0.5)).max_w(gpui::relative(0.88)).min_w_0().self_start()
+                .px(theme::sp(2.)).py(theme::sp(1.5)).rounded(px(theme::R2)).bg(bubble("agent:claude"))
+                .child(div().min_h(theme::sp(4.)).flex().items_center().font_weight(FontWeight::NORMAL).child(who))
+                .child(div().text_size(px(theme::T_BASE)).text_color(theme::c(if bad { theme::DANGER } else { theme::FG_2 })).child(text))
+                .when_some(stop, move |d, t| d.child(div().flex().pt(theme::sp(0.5)).child(Push::new(SharedString::from(format!("stop-{t}")), "Stop").small().on_click(move |_, _, cx| doc.update(cx, |d, _| d.stop_agent(&t))))))
+                .into_any_element()
+        };
         let threads = d.own_threads();
         for t in d.agent.working.keys() {
             let progress = threads.iter().find(|x| &x.id == t).and_then(|x| x.progress.as_ref()).and_then(|p| {
                 Some((author_name(&format!("agent:{}", p.get("by")?.as_str()?.trim_start_matches("agent:"))), p.get("text")?.as_str()?.to_string()))
             });
-            let text = match progress { Some((who, what)) => format!("{who} is working · {what}"), None => "Claude is working…".into() };
-            out.push((Some(t.clone()), line(format!("run-{t}"), text, Some(t.clone()))));
+            let (who, text) = match progress { Some((who, what)) => (who, format!("Working: {what}…")), None => ("Claude".into(), "Working…".into()) };
+            out.push((Some(t.clone()), said(format!("run-{t}"), who, text, Some(t.clone()), false)));
         }
-        for (t, why) in &d.agent.failed { if !d.agent.working.contains_key(t) { out.push((Some(t.clone()), line(format!("failed-{t}"), format!("The agent stopped: {why}"), None))); } }
+        // Waiting asks (the queue): which run they wait on, in their words, with Stop to take them out.
+        for (i, (t, _)) in d.agent.queue.iter().enumerate() {
+            let on = d.ask_track(t).and_then(|id| d.song.tracks.iter().find(|x| x.id == id).map(|x| x.name.clone()));
+            let n = d.agent.queue.len();
+            let text = match (i, on) {
+                (0, Some(n)) => format!("Waiting: next, once the {n} is free."),
+                (0, None) => "Waiting: next, once the run before it ends.".into(),
+                (i, _) => format!("Waiting: {} of {n} in line.", i + 1),
+            };
+            out.push((Some(t.clone()), said(format!("wait-{t}"), "Claude".into(), text, Some(t.clone()), false)));
+        }
+        for (t, why) in &d.agent.failed { if !d.agent.working.contains_key(t) { out.push((Some(t.clone()), said(format!("failed-{t}"), "Claude".into(), format!("Stopped: {why}"), None, true))); } }
         if let Some(h) = d.held_line() { out.push((None, line("held".into(), h, None))); }
         out
     }
@@ -442,7 +492,7 @@ impl SidePanel {
         let groups = d.agent_groups_kept();
         let status = self.agent_status(cx);
         if msgs.is_empty() && groups.is_empty() && status.is_empty() {
-            return hint(match &d.narrow { Some((_, n)) => format!("Nothing on {n} yet. Write one below: it goes on {n}."), None => "No comments yet. Write one below.".into() }).into_any_element();
+            return hint(match &d.narrow { Some((_, n)) => format!("Nothing on {n} yet. Write one below: it goes on {n}."), None if d.can_ask_agent() => "Ask Claude to change this project: the mix, a part, a sound. What it changes comes in here, to Listen to or Revert.".into(), None => "No comments yet. Write one below.".into() }).into_any_element();
         }
         let doc = self.doc.clone();
         // Following: at the bottom (within a line) when the last frame was drawn, or a new message is mine (an agent's
@@ -667,7 +717,7 @@ impl SidePanel {
     /// The Chat's box at the panel's foot (web ChatBox): the words wrap in a two-line box (its empty words on one line), a pin button for Pin a
     /// Comment…, then Send and Ask Agent (Answer Claude while the agent's answer is the newest message).
     fn composer(&self, ask_label: Option<String>, review_ask: Option<String>, review_note: Option<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
-        use crate::kit::icon::{button_said, Icon};
+        use crate::kit::icon::Icon;
         let empty = self.field.read(cx).text().is_empty();
         let focused = self.field.read(cx).focus_handle_is(window, cx);
         let answer = review_ask.as_ref().or(ask_label.as_ref().filter(|l| l.starts_with("Answer ")));
@@ -684,24 +734,40 @@ impl SidePanel {
         div().id("chat-box").flex().flex_col().gap(theme::sp(1.5)).p(px(theme::INSET_PANEL)).flex_none().border_t_1().border_color(crate::kit::line::clear())
             .child(crate::kit::line::edge(crate::kit::line::Side::Top))
             .when_some(review_note, |d, n| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::DANGER)).child(n)))
-            .child(div().id("chat-field").relative().min_h(theme::sp(12.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_3)).border_1()
+            // Send inside the box, as labit's (Leo 2026-12-08, "send inside input, like on labit"). What it does (Ask
+            // Agent, Answer Claude, answer a reviewer, or Send where no agent can be asked) is its tip; Return does it too.
+            // labit's box (Leo 2026-12-08, "send button rework it too pls make it similar to labit behaviour"): one
+            // line, the words and the arrow side by side, the arrow on the words' last line; grey while empty, dark
+            // (FG, not the accent: blue means on or selected) once there are words.
+            .child(div().id("chat-field").relative().flex().flex_row().items_end().gap(theme::sp(1.)).py(theme::sp(1.)).pl(theme::sp(1.)).pr(theme::sp(1.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_3)).border_1()
                 .border_color(if focused { theme::c(theme::ACCENT) } else { crate::kit::line::clear() })
                 .cursor_text()
                 .on_click(move |_, window, cx| { let h = field.read(cx).focus_handle(cx); window.focus(&h, cx); })
-                .child(self.field.clone())
-                // The box's words while it is empty, on one line cut with "…": a long track name never makes them a
-                // second line (Leo 2026-12-03, "same here"). Set as the typed words are (size, line, inset), so
-                // nothing jumps on the first key (inputs audit 16a, Leo 2026-12-05: the hint was 13 px over 11 px).
-                .when(empty, |d| d.child(crate::kit::field::hint(div().min_w_0().truncate().child(words)))))
-            .child(div().flex().items_center().gap(theme::sp(1.5)).min_w_0()
-                .child(button_said("pin", Icon::Pin, "Pin a Comment…", self.picker, false, "Pin a Comment…: on the selection, a clip or the playhead")
-                    .on_click(cx.listener(|this, _, _, cx| { this.picker = !this.picker; cx.notify(); })))
-                .child(div().flex_1())
-                // No Send beside Ask Agent: the Chat is a chat with agents (Leo 2026-12-07, "its only with agents chat"), so a
-                // message there always asks one. Send stays only where no agent can be asked (no project folder here).
-                .when(ask_label.is_none(), |d| d.child(Push::new("send", "Send").small().info("Send: posts it in the Chat (Return)").tone(if review_ask.is_some() { Tone::Plain } else { Tone::Main }).disabled(empty).on_click(cx.listener(|this, _, _, cx| this.send(false, cx)))))
-                .when_some(ask_label, |d, l| d.child(Push::new("ask-agent", l.clone()).small().shrink().info(if l.starts_with("Answer") { format!("{l}: sends it to the agent, who goes on where it was (Return)") } else { "Ask Agent: sends it and starts Claude Code on this project to answer (Return; its edits come in here, to Revert or Keep)".into() }).tone(if review_ask.is_some() { Tone::Plain } else { Tone::Main }).disabled(empty).on_click(cx.listener(|this, _, _, cx| this.send(true, cx)))))
-                .when_some(review_ask, |d, l| d.child(Push::new("answer-review", l).small().shrink().tone(Tone::Main).disabled(empty || self.review_sending()).on_click(cx.listener(|this, _, _, cx| this.answer_review(cx))))))
+                .child(div().relative().flex_1().min_w_0()
+                    .child(self.field.clone())
+                    // The box's words while it is empty, on one line cut with "…": a long track name never makes them a
+                    // second line (Leo 2026-12-03, "same here"). Set as the typed words are (size, line, inset), so
+                    // nothing jumps on the first key (inputs audit 16a, Leo 2026-12-05: the hint was 13 px over 11 px).
+                    .when(empty, |d| d.child(crate::kit::field::hint(div().min_w_0().truncate().child(words)))))
+                .child({
+                        let (tip, what) = match (&review_ask, &ask_label) {
+                            (Some(l), _) => (format!("{l} (Return)"), 2u8),
+                            (None, Some(l)) if l.starts_with("Answer") => (format!("{l}: sends it to the agent, who goes on where it was (Return)"), 1),
+                            (None, Some(l)) => (format!("{l}: sends it and starts Claude Code on this project to answer (Return; its edits come in here, to Listen or Revert)"), 1),
+                            (None, None) => ("Send: posts it in the Chat (Return)".to_string(), 0),
+                        };
+                        let off = empty || (what == 2 && self.review_sending());
+                        crate::info::tip(div().id(if what == 1 { "ask-agent" } else if what == 2 { "answer-review" } else { "send" }), tip)
+                            .flex().flex_none().items_center().justify_center().size(px(theme::H_CTL)).rounded(px(theme::R1))
+                            .bg(theme::c(if off { theme::FILL_2 } else { theme::FG }))
+                            .when(!off, |d| d.cursor_pointer())
+                            .child(crate::kit::icon::glyph(Icon::Send, theme::ICON).text_color(theme::c(if off { theme::FG_3 } else { theme::PAGE })))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                if off { return; }
+                                match what { 2 => this.answer_review(cx), 1 => this.send(true, cx), _ => this.send(false, cx) }
+                            }))
+                    }))
             .into_any_element()
     }
 }
@@ -784,16 +850,6 @@ impl Render for SidePanel {
             Tab::Versions => self.versions.clone().into_any_element(),
             Tab::Undo => self.undo(cx),
         };
-        // An agent message's ··· / right-click menu (Show Steps).
-        let edit_menu = self.doc.read(cx).agent.menu.clone().map(|(key, x, y)| (super::agent_cards::menu_items(&self.doc, &key, cx), x, y));
-        let edit_menu = match edit_menu {
-            Some((items, x, y)) => {
-                let doc = self.doc.clone();
-                let close = move |_: &mut Window, cx: &mut App| doc.update(cx, |d, cx| { d.agent.menu = None; cx.notify(); });
-                Some(gpui::deferred(gpui::anchored().position(gpui::point(px(x), px(y))).child(div().occlude().child(crate::kit::Menu::new("edit-menu", items).on_close(close)))))
-            }
-            None => None,
-        };
         let more = self.more.map(|at| {
             let items = self.more_items(cx);
             let this = cx.entity().downgrade();
@@ -833,7 +889,6 @@ impl Render for SidePanel {
             })
             .children(composer)
             .children(more)
-            .children(edit_menu)
     }
 }
 
@@ -1018,7 +1073,7 @@ mod tests {
     }
 
     /// Return in the box while the agent's answer is the newest message: the words go to the agent (here it is still
-    /// busy on that thread, so no Claude Code starts in a test, and the step says it was asked).
+    /// busy on that thread, so the ask waits in the queue and no Claude Code starts in a test).
     #[gpui::test]
     fn return_in_the_chat_box_asks_the_agent(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
@@ -1043,7 +1098,9 @@ mod tests {
             d.last_step.clone(),
         ));
         assert_eq!(replies, Some(vec!["Done, +2 dB.".to_string(), "sup".to_string()]), "Return answers Claude in its thread");
-        assert_eq!(step.as_deref(), Some("Couldn't ask the agent: The agent is still working on this comment."), "and asks the agent, not only the project");
+        // Claude still works on that thread: the ask waits its turn in the queue (Leo 2026-12-08), no Claude Code starts.
+        assert_eq!(step.as_deref(), Some("Reply"));
+        assert_eq!(doc.read_with(cx, |d, _| d.queued_at(&id)), Some(0), "and asks the agent: it waits for the run on its thread");
     }
 
     /// The Chat's words copy (Leo 2026-12-07, "make it copyable"): selected words go to the clipboard on Cmd+C, Cmd+A
