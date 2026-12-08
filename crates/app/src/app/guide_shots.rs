@@ -454,13 +454,13 @@ fn some_plugins(sh: &mut Shooter) -> Result<()> {
 }
 fn browser_plugins(sh: &mut Shooter, _: &Ids) -> Result<()> {
     some_plugins(sh)?;
-    // Audio Effects picked in the filter column, Pro-Q 4 selected (its details at the foot).
+    // EQ picked in the filter column, Pro-Q 4 selected (its details at the foot).
     sh.with_browser(|b, cx| {
-        b.show_for_picture(Some((editor_core::plugin_filters::Which::Kind, "Audio Effects")), None, cx);
+        b.show_for_picture(Some((editor_core::plugin_filters::Which::Category, "EQ")), None, cx);
         b.select_for_picture("Pro-Q 4", cx);
     })
 }
-/// New Device… (rec 1 and 2 of the device onboarding page): Devices picked in Kind with two kept, a blank card on the
+/// New Device… (rec 1 and 2 of the device onboarding page): the plug-in list with New Device… on top and two kept, a blank card on the
 /// Bass with what it should do typed in.
 fn device_new(sh: &mut Shooter, _: &Ids) -> Result<()> {
     some_plugins(sh)?;
@@ -470,7 +470,7 @@ fn device_new(sh: &mut Shooter, _: &Ids) -> Result<()> {
     };
     sh.with_browser(|b, cx| {
         b.library().update(cx, |l, cx| { l.plugins.extend([dev("tape-wobble", "Tape Wobble", "Claude", "Effect"), dev("glass-pad", "Glass Pad", "Claude", "Instrument")]); cx.notify(); });
-        b.show_for_picture(Some((editor_core::plugin_filters::Which::Kind, "Devices")), None, cx);
+        b.show_for_picture(None, None, cx);
     })?;
     sh.with_devices(|d, cx| d.new_device(cx).map_err(anyhow::Error::msg))??;
     sh.settle(50);
@@ -844,7 +844,7 @@ fn shots() -> Vec<Shot> {
         shot("real-session", "Leo's window: eleven Omnisphere tracks in Session View", None, &["do:ToggleSessionView", "move:1300,1200"]).setup(leo_setup).size(2560.0, 1313.0).after(|sh, _| some_plugins(sh)),
         shot("real-audio-arrangement", "Leo's window with Drums and Bass audio above the eleven Omnisphere tracks", None, &["move:1300,1200"]).setup(leo_audio_setup).size(2560.0, 1313.0).after(|sh, _| some_plugins(sh)),
         shot("real-audio-session", "The same in Session View", None, &["do:ToggleSessionView", "move:1300,1200"]).setup(leo_audio_setup).size(2560.0, 1313.0).after(|sh, _| some_plugins(sh)),
-        shot("browser-plugins", "The browser's plug-ins, Audio Effects picked in Kind", Some((0.0, 52.0)), &["move:700,820"]).crop(560, 1300).after(browser_plugins),
+        shot("browser-plugins", "The browser's plug-ins, EQ picked in Category", Some((0.0, 52.0)), &["move:700,820"]).crop(560, 1300).after(browser_plugins),
         shot("device-new", "Devices in the browser and a blank New Device on the Bass, its words typed", None, &["click:310,240", "move:700,820"]).after(device_new),
         shot("device-change", "A device on the Bass with Change with Claude's chat beside it, the change typed", None, &["click:310,240", "move:700,820"]).after(device_change),
         shot("collections-browser", "The Favorites collection in the browser", Some((0.0, 52.0)), &["move:700,820"]).crop(560, 900).after(collections_browser),

@@ -624,19 +624,19 @@ what it shows. Each item takes one short line, so you see a lot at once. The
 selected line is lighter, and a thin bar on its left shows its color (a
 plug-in's first Collection, a section's color), blue while it's selected.
 
-![The browser's plug-ins with Audio Effects picked in Kind](images/browser-plugins.png)
+![The browser's plug-ins with EQ picked in Category](images/browser-plugins.png)
 
 - **Plug-ins by name:** each plug-in takes one line, with its maker on the
   right. A plug-in you have as AU and VST3 shows once, as its AU (else VST3,
   else CLAP).
-- **Filter column:** a column beside the plug-ins narrows them by **Kind**
-  (Instruments, Audio Effects or Devices), **Category** (EQ, Reverb, Synth and so on),
+- **Filter column:** a column beside the plug-ins narrows them by
+  **Category** (EQ, Reverb, Synth and so on),
   **Maker** and **Format**. Each choice says how many plug-ins it shows. Click
   one to see only those, then click it again (or **All**) to see them all.
   Filters work in a collection too. Pick **Format** to use another format of
   a plug-in.
-- **Devices:** pick **Devices** under **Kind** for the effects and sounds
-  Claude built for you, with **New Device…** on top. Double-click it, or drag
+- **Devices:** the effects and sounds Claude built for you are in the list
+  by name, and **New Device…** is always on top. Double-click it, or drag
   it onto a track, to start a new one. See
   [Devices you describe](08-mixing.md#devices-you-describe).
 - **Details:** select a plug-in to see its maker, kind, categories and

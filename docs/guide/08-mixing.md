@@ -464,8 +464,8 @@ plug-in, and you turn its knobs on its card.
 
 To build a device:
 
-1. In the browser's **Plug-ins**, pick **Devices** under **Kind**.
-2. Double-click **New Device…**, or drag it onto a track. A blank **New
+1. In the browser's **Plug-ins**, find **New Device…** at the top of the list.
+2. Double-click it, or drag it onto a track. A blank **New
    Device** card goes at the end of the track's chain.
 3. The card is a chat with Claude. Claude asks what the device should do:
    type it and press **Send** (or Return). Your message and Claude's
