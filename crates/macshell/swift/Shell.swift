@@ -14,6 +14,12 @@ public typealias TGString = @convention(c) (TGCtx, UnsafePointer<CChar>?) -> Voi
 
 private func str(_ p: UnsafePointer<CChar>?) -> String { p.map { String(cString: $0) } ?? "" }
 
+/// Runs `f` on the main queue after the caller returns. AppKit calls that spin the run loop while they wait
+/// (Reveal in Finder's NSWorkspace service, a modal alert) must never run inside a GPUI update: the nested loop runs
+/// GPUI's own main-thread tasks, and their first touch of the app (already borrowed by the update) aborts Togeda
+/// (2026-12-08, Togeda Edge crashed on Reveal in Finder). Every such call goes through here; tests/runloop.rs checks.
+private func later(_ f: @escaping () -> Void) { DispatchQueue.main.async(execute: f) }
+
 // MARK: - Launch
 
 private final class Shell {
@@ -153,7 +159,7 @@ public func togeda_shell_confirm(_ title: UnsafePointer<CChar>?, _ text: UnsafeP
     if let w = NSApp.keyWindow ?? NSApp.mainWindow, w.isVisible {
         a.beginSheetModal(for: w, completionHandler: answer)
     } else {
-        answer(a.runModal())
+        later { answer(a.runModal()) }
     }
 }
 
@@ -175,7 +181,7 @@ public func togeda_shell_ask_save(_ name: UnsafePointer<CChar>?, _ ctx: TGCtx, _
     if let w = NSApp.keyWindow ?? NSApp.mainWindow, w.isVisible {
         a.beginSheetModal(for: w, completionHandler: answer)
     } else {
-        answer(a.runModal())
+        later { answer(a.runModal()) }
     }
 }
 
@@ -231,7 +237,8 @@ public func togeda_shell_open_panel(_ ctx: TGCtx, _ done: TGString?) {
 
 @_cdecl("togeda_shell_reveal")
 public func togeda_shell_reveal(_ path: UnsafePointer<CChar>?) {
-    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: str(path))])
+    let url = URL(fileURLWithPath: str(path))
+    later { NSWorkspace.shared.activateFileViewerSelecting([url]) }
 }
 
 // MARK: - Window place
