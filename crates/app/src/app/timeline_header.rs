@@ -65,6 +65,16 @@ impl Timeline {
         self.doc.as_ref().and_then(|d| d.read(cx).song.tracks.iter().find(|t| t.id == id).map(|t| t.name.clone())).unwrap_or_else(|| "The track".into())
     }
     /// What the header of track `id` shows besides its name.
+    /// The tracks whose header and lane are lit: the picked tracks and, as in Live, every track holding a selected clip
+    /// (a selected clip keeps its own colors, so Select All or Shift-clicks across tracks show on their lanes).
+    pub(in crate::app) fn lit_tracks(&self, cx: &App) -> Vec<String> {
+        let mut lit = self.doc.as_ref().map_or(Vec::new(), |d| d.read(cx).selected_tracks());
+        for t in &self.data.project.tracks {
+            if !lit.contains(&t.id) && t.clips.iter().any(|c| self.sel.contains(&c.id)) { lit.push(t.id.clone()); }
+        }
+        lit
+    }
+
     pub(in crate::app) fn head_of(&self, id: &str, cx: &App) -> Head {
         let Some(doc) = &self.doc else { return Head::default() };
         let song = &doc.read(cx).song;

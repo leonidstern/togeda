@@ -1842,6 +1842,8 @@ impl Shell {
             g.push(("picture_frame", tl.picture.as_ref().map_or(String::new(), |p| p.read(cx).frame_words())));
             g.push(("burn_in", tl.picture.as_ref().map_or(String::new(), |p| p.read(cx).burn_in_now())));
             g.push(("selected_tracks", d.selected_tracks().iter().map(|i| track(i)).collect::<Vec<_>>().join(", ")));
+            // Tracks lit on the timeline: the picked ones and those holding a selected clip (the clip keeps its colors).
+            g.push(("lit_tracks", tl.lit_tracks(cx).iter().map(|i| track(i)).collect::<Vec<_>>().join(", ")));
             // Where the next Shift-click on a header spans from (a plain click on a picked track moves only this).
             g.push(("track_anchor", tl.track_anchor.as_deref().map_or(String::new(), track)));
             g.push(("selected_clips", d.selected_clips.len().to_string()));
