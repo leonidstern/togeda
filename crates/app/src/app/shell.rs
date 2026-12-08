@@ -1798,6 +1798,8 @@ impl Shell {
             // The timeline's scroll: beats from the left edge and pixels from the top.
             ("scroll_x", format!("{:.2}", tl.view.x_beats)),
             ("scroll_y", format!("{:.0}", tl.view.y_px)),
+            // Follow Playback: off (the default), on, or paused by a scroll or zoom while playing.
+            ("follow", (if !tl.tb.follow { "off" } else if tl.tb.follow_paused { "paused" } else { "on" }).to_string()),
             // Redraw work that should happen once, not on every redraw (ui-speed.test).
             ("fx_plans", tl.fx_copies.borrow().1.to_string()),
             ("overview_pictures", tl.ov_pic.borrow().made.to_string()),

@@ -22,8 +22,13 @@ pub enum Field { Position, Bpm, Sig, LoopStart, LoopLen }
 pub struct Tb {
     pub grid: Grid,
     pub nudge: Nudge,
-    /// Follow Playback: the page turns when the playhead leaves the window.
+    /// Follow Playback: the page turns when the playhead leaves the window. Off until the person turns it on (Leo
+    /// 2026-12-08, "by default not follow"; prefs `followPlayback`, a new key so an old `follow` doesn't turn it on).
     pub follow: bool,
+    /// The view (scroll, zoom) as Follow Playback last left it while playing; None until the first frame after Play.
+    pub follow_at: Option<(f64, f64)>,
+    /// Paused as in Live: the person scrolled or zoomed while playing, so the view stays theirs until Play again.
+    pub follow_paused: bool,
     pub hist: nav::History,
     /// Zoom Toggle's way back.
     pub toggled: Option<Zoom>,
@@ -57,13 +62,18 @@ pub struct Tb {
 
 impl Default for Tb { fn default() -> Tb { Tb::load() } }
 
+/// Follow Playback's pref (this Mac, off when never set).
+pub const FOLLOW_PREF: &str = "followPlayback";
+
 impl Tb {
     /// This person's choices from last time (Snap and grid, Nudge, Follow Playback).
     pub fn load() -> Tb {
         Tb {
             grid: crate::prefs::get("snap").map(|v| Grid::from_json(&v)).unwrap_or_default(),
             nudge: crate::prefs::get("nudge").and_then(|v| v.as_str().and_then(Nudge::from_id)).unwrap_or_default(),
-            follow: crate::prefs::get_bool("follow").unwrap_or(true),
+            follow: crate::prefs::get_bool(FOLLOW_PREF).unwrap_or(false),
+            follow_at: None,
+            follow_paused: false,
             hist: Default::default(),
             toggled: None,
             edit: None,
@@ -180,7 +190,8 @@ impl Timeline {
     }
     pub(super) fn follow_toggle(&mut self, cx: &mut Context<Self>) {
         self.tb.follow = !self.tb.follow;
-        crate::prefs::set("follow", self.tb.follow.into());
+        crate::prefs::set(FOLLOW_PREF, self.tb.follow.into());
+        (self.tb.follow_at, self.tb.follow_paused) = (None, false);
         self.status(if self.tb.follow { "Follow Playback on" } else { "Follow Playback off" });
         cx.notify();
     }
@@ -192,11 +203,19 @@ impl Timeline {
         self.sync_menus(cx);
         cx.notify();
     }
-    /// While playing, the page turns when the playhead leaves the window (unless Follow Playback is off).
+    /// While playing, the page turns when the playhead leaves the window (unless Follow Playback is off). A scroll or
+    /// zoom by the person while playing pauses it until the next Play (Live: "Follow will pause if you … scroll the view").
     pub(crate) fn follow_playhead(&mut self) {
-        if !self.tb.follow { return; }
+        if !self.tb.follow || self.tb.follow_paused { return; }
+        let now = (self.view.x_beats, self.view.ppb);
+        if self.tb.follow_at.is_some_and(|at| nav::view_moved(at, now)) {
+            self.tb.follow_paused = true;
+            self.status("Follow Playback paused until you play again");
+            return;
+        }
         let span = self.lanes_width() / self.view.ppb;
         if let Some(x) = nav::page_follow(self.view.x_beats, span, self.view.playhead) { self.view.x_beats = x; }
+        self.tb.follow_at = Some((self.view.x_beats, self.view.ppb));
     }
 
     // ---------- Going places ----------

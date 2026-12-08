@@ -541,6 +541,9 @@ follow, add one line here in the same PR.
   two rows (Leo 2026-12-03, "make top ruler same size as time ruler", one 18 px row): sections, then the bar numbers
   with the loop brace as a thin filled strip under them (Leo 2026-12-03, "loop slightly below", "smaller and filled": 4 px along the row's foot, grabbed and drawn in its bottom 6 px, `looping::LOOP_BAND`; the numbers above are the playhead's), the
   punch range, dropouts and a picture's timecode; no play strip.
+- Follow Playback is off by default (Leo 2026-12-08, "do not follow trackhead while playing on zoom", "by default not
+  follow"; prefs `followPlayback`, the old `follow` key and the web's `daw.follow` are not read): on, the page turns as in
+  Live and Bitwig's default, and a scroll or zoom while playing pauses it until the next Play (Live's pause).
 - The overview strip is as tall as the ruler's two rows, sections and bar numbers (Leo 2026-12-08, "timeline+ intro
   line"; `overview::H` = `looping::BARS_END`, 36 pt, was 38).
 - Returns and Main are pinned to the foot of Arrangement View as in Live (Leo 2026-12-04, A1 + B1 + B2 on the

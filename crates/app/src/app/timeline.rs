@@ -805,6 +805,7 @@ impl Timeline {
             self.counting = (count > 0).then(|| std::time::Instant::now() + std::time::Duration::from_secs_f64(count as f64 * BEATS_PER_BAR * 60.0 / bpm));
             self.stopped_at = from;
             self.tb.nav.play_start = Some(from);
+            (self.tb.follow_at, self.tb.follow_paused) = (None, false); // Play again: Follow Playback resumes (Live)
             self.want_playing = true;
             editor_core::trace::log("play", format!("start at beat {from:.2}{}", if count > 0 { format!(" after {count} bars of Countoff") } else { String::new() }));
             true
