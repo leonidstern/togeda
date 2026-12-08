@@ -264,12 +264,16 @@ impl Shooter {
         let mv = |p: (f32, f32), b: Option<MouseButton>| PlatformInput::MouseMove(MouseMoveEvent { position: point(px(p.0), px(p.1)), modifiers: Modifiers::default(), pressed_button: b });
         // Where the playhead starts: a beat before the page's right edge, so the page turns early in the run.
         let mut beat = 0.0;
+        let mut follow_was = None;
         if kind == "play" {
             beat = self.with_timeline(|t, cx| {
                 let start = t.view.x_beats + t.lanes_width() / t.view.ppb - 1.0;
                 t.shot_playing = true;
                 t.want_playing = true;
                 t.view.playhead = start;
+                // The run measures the page turns: Follow Playback on for it alone, as it was after (off by default).
+                follow_was = Some(std::mem::replace(&mut t.tb.follow, true));
+                (t.tb.follow_at, t.tb.follow_paused) = (None, false);
                 cx.notify();
                 start
             })?;
@@ -366,7 +370,11 @@ impl Shooter {
             "drag" => { let p = drag_from; self.input(PlatformInput::MouseUp(MouseUpEvent { position: point(px(p.0), px(p.1)), modifiers: Modifiers::default(), button: held, click_count: 1 }))?; }
             "detail" => { let p = detail_from.unwrap_or_default(); self.input(PlatformInput::MouseUp(MouseUpEvent { position: point(px(p.0), px(p.1)), modifiers: Modifiers::default(), button: held, click_count: 1 }))?; }
             "browser" | "headers" => { let p = split_from.unwrap_or_default(); self.input(PlatformInput::MouseUp(MouseUpEvent { position: point(px(p.0), px(p.1)), modifiers: Modifiers::default(), button: held, click_count: 1 }))?; }
-            "play" => self.with_timeline(|t, cx| { t.want_playing = false; t.mix.update(cx, |m, _| m.transport.playing = false); })?,
+            "play" => self.with_timeline(move |t, cx| {
+                t.want_playing = false;
+                t.mix.update(cx, |m, _| m.transport.playing = false);
+                if let Some(f) = follow_was { t.tb.follow = f; }
+            })?,
             _ => {}
         }
         let mut s = ms.clone();

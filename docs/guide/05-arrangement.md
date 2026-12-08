@@ -1328,9 +1328,11 @@ Click the **Position** display in the toolbar to type where to go, in bars
 (`17.2.3`) or time (`1:23.5`). Right-click it to show **Bars and Beats** or
 **Minutes and Seconds**.
 
-While the project plays, the view pages along with the playhead. **Follow
-Playback** in the ruler's right-click menu can keep the playhead in the
-middle instead, or turn following off. **Cmd+Shift+F** turns it on and off.
+**The view stays where you put it.** While the project plays, the view
+doesn't move: zoom in on a clip and it stays on screen. To have the view
+page along with the playhead, turn on **View › Follow Playback**
+(**Cmd+Shift+F**). Scroll or zoom while it plays and following pauses, so
+the view is yours again; it picks up the next time you press Play.
 When the playhead is off screen, a **Playhead** tag at the window's edge
 brings it back into view.
 
