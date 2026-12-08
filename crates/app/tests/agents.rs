@@ -181,7 +181,7 @@ fn an_edit_knows_its_bars_its_new_tracks_and_plays_them_held_back_while_the_agen
     assert!(tracks.contains(&track), "{tracks:?} vs {track}");
     assert!(editor_core::agent_places::edit_settings(&doc.edit.ed, &e).is_empty(), "a move sets no mix box");
     let said = editor_core::agent_say::say_edit(&e.what, Some(&doc.song));
-    assert!(said.say.contains("volume"), "{}", said.say);
+    assert!(said.say.contains("dB"), "{}", said.say); // "Set Drums to −3 dB" (plainer words, Leo 2026-12-08)
 
     // Held: new things play muted for this person only, while the agent's runs keep coming.
     doc.held_for_test("Claude");
