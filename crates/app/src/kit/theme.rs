@@ -459,7 +459,7 @@ pub const P_SCROLLBAR: f32 = 4.0;
 pub const P_METER: f32 = 9.0;
 pub const P_STRIP: f32 = 22.0;
 pub const P_HIT: f32 = 16.0;
-pub const P_SYNC_CHIP: f32 = 140.0;
+pub const P_SYNC_CHIP: f32 = 180.0;
 
 // Durations in ms (S10, Leo 2026-12-04; trimmed to four the same day): waits show after fast and stay slow, a
 // launching clip blinks at base, an agent's edit and a wait's sweep at pulse. GPUI: theme::M_*.

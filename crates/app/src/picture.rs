@@ -502,12 +502,13 @@ impl Render for PictureView {
             Some(0) => (theme::LEVEL, self.sync_words()),
             _ => (theme::WARNING, self.sync_words()),
         };
-        // A fixed slot as wide as its longest words ("Out of Sync by 12 Frames"), so a change of words never moves the
-        // bar's Tools or wraps it (pin "be sure out of sync message wont jump"); the dot says how it is.
-        let chip = div().flex().flex_none().items_center().gap(px(theme::SPACE_TIGHT)).w(px(theme::P_SYNC_CHIP)).h(px(theme::H_CTL_XS)).px(px(theme::SPACE_TIGHT)).rounded(px(theme::R1))
-            .bg(theme::c(theme::FILL_3_SOLID)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_2)).overflow_hidden()
+        // A slot as wide as its longest words ("Out of Sync by 9999 Frames"), so a change of words never moves the
+        // bar's Tools or wraps it (pin "be sure out of sync message wont jump"); the dot says how it is. The words are
+        // never cut (Leo 2026-12-08, "Out of Sync by 71 Fra…"): past four digits the chip grows instead.
+        let chip = div().flex().flex_none().items_center().gap(px(theme::SPACE_TIGHT)).min_w(px(theme::P_SYNC_CHIP)).h(px(theme::H_CTL_XS)).px(px(theme::SPACE_TIGHT)).rounded(px(theme::R1))
+            .bg(theme::c(theme::FILL_3_SOLID)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_2))
             .child(div().flex_none().size(theme::sp(2.)).rounded(theme::round(8.0)).bg(theme::c(dot)))
-            .child(div().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().child(SharedString::from(chip_words)));
+            .child(div().flex_none().whitespace_nowrap().child(SharedString::from(chip_words)));
         let grab = div().id("picture-title").flex().flex_1().min_w(theme::sp(30.)).items_center().gap(px(theme::SPACE_GAP)).h(px(theme::H_CTL)).cursor_grab()
             .on_mouse_down(MouseButton::Left, cx.listener(|_, ev: &MouseDownEvent, _, cx| { cx.stop_propagation(); cx.emit(PictureEvent::Grab { at: ev.position, clicks: ev.click_count }); }))
             .child(div().text_color(theme::c(theme::FG)).child("Picture"))

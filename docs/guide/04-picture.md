@@ -165,7 +165,9 @@ Under the header:
   Sync by N Frames**, or **Before the Picture** / **After the Picture** when
   the playhead is outside the video. There the picture window and the
   pop-out go black, with one line in the middle, such as **After the picture ·
-  it ends at 01:00:24:12**.
+  it ends at 01:00:24:12**. **Out of Sync** means frames are drawn late while
+  your Mac is busy; the picture's place doesn't move, and it catches up by
+  itself.
 
 ## Cuts of the picture
 
