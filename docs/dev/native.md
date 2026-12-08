@@ -834,7 +834,7 @@ the engine's and the editor's every night against a baseline: [nightly.md](night
 
 Builds go through [cargo-gc](https://github.com/leostera/cargo-gc) where it is installed (`cargo install cargo-gc --locked`):
 `cargo gc build`, `cargo gc test`, `cargo gc clippy`. After the command it drops what no recent Cargo.lock or toolchain
-used; `.cargo/config.toml`'s `[gc]` keeps 2 generations and caps a profile folder at 20G. Measured on 13 builds of
+used; `.cargo/config.toml`'s `[gc]` keeps 2 generations and drops older ones once a profile folder passes 20G (the newest stays even when it alone is bigger). Measured on 13 builds of
 togeda-cli + editor-core across a Cargo.lock change: 9.05 GB with plain cargo, 6.7 GB at one generation, same build
 times. It never goes under one clean build, so the weekly sweep is what clears idle worktrees.
 
