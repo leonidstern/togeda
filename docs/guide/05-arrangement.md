@@ -278,6 +278,9 @@ signature changes along.
   turns Snap on or off and **Option+5** switches between the adaptive grid
   and the last fixed one. The **Snap** pop-up in the toolbar has every grid,
   adaptive and triplets too. With Live keys these are **Cmd+1** to **Cmd+5**.
+  The lines you see are the grid you snap to, at every zoom: down the
+  tracks, through clips and as small notches on the ruler above the loop, so
+  a loop or an edit always lands on a line you can see.
   As in Live, the right-click menu of a clip, a range or an empty lane ends
   with the grid: **Snap to Grid**, **Adaptive Grid**, **Fixed Grid** (8, 4
   and 2 Bars, 1 Bar, then 1/2 to 1/32), **Narrow Grid**, **Widen Grid** and
