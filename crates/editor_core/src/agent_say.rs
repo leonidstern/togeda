@@ -197,7 +197,11 @@ pub fn say_edit(what: &str, song: Option<&Song>) -> Said {
                 };
                 put(format!("notes:{tn}:{step}"), line);
             }
-            "midi" => put(format!("midi:{step}"), format!("New MIDI clip on {tn}{}", flag("at").map(|a| format!(" at bar {a}")).unwrap_or_default())),
+            "midi" => {
+                let name = flag("name").filter(|n| !n.is_empty()).map(|n| format!(" {n}")).unwrap_or_default();
+                let bars = flag("bars").filter(|b| is_num(b)).map(|b| format!(", {b} bar{}", if b == "1" { "" } else { "s" })).unwrap_or_default();
+                put(format!("midi:{step}"), format!("New MIDI clip{name} on {tn}{}{bars}", flag("at").map(|a| format!(" at bar {a}")).unwrap_or_default()))
+            }
             "track" | "midi-track" => put(format!("track:{step}"), format!("New {}track {}", if cmd == "midi-track" { "MIDI " } else { "" }, pos.join(" "))),
             "return" => put(format!("return:{step}"), "New return track".into()),
             "rename" => put(format!("rename:{t}"), format!("Renamed {} to {}", if t.starts_with('#') { tn.clone() } else { t.to_string() }, pos.get(1..).map(|x| x.join(" ")).unwrap_or_default())),
@@ -235,7 +239,11 @@ pub fn say_edit(what: &str, song: Option<&Song>) -> Said {
                     else if clips == 1 { std::iter::once(cx.name(pos.iter().find(|x| x.starts_with('#')).unwrap())).chain(named).collect() } else { named };
                 put(format!("{c}:{step}"), format!("{}{}", verb(c).unwrap(), if what2.is_empty() { String::new() } else { format!(" {}", list(&what2, 3)) }));
             }
-            _ => put(format!("line:{step}"), step.clone()),
+            // A command with no words here: its name and what it worked on, never flags, values or notes.
+            _ => {
+                let on: Vec<String> = rest.iter().take_while(|x| !x.starts_with("--")).filter(|x| !x.starts_with(['[', '{']) && !is_num(x)).map(|x| cx.name(x)).collect();
+                put(format!("line:{step}"), format!("{cmd}{}", if on.is_empty() { String::new() } else { format!(" {}", list(&on, 3)) }));
+            }
         }
     }
     let phrases: Vec<String> = said.iter().map(|(_, v)| cap(v)).collect();
