@@ -26,6 +26,7 @@ pub mod presets;
 pub mod review;
 pub mod review_back;
 pub mod surf;
+pub mod theme_tuner;
 pub mod settings;
 pub mod shortcuts;
 pub mod share;

@@ -154,9 +154,10 @@ offscreen shots, Linux). Keep wide colors for signals that should glow; track co
       lightness, fill steps, text strengths, accent, selected time, track lightness and chroma, and optionally its own
       track `palette`); tokens.mjs derives every color per theme into theme.rs (`THEMES`, `Col::now`, `track_now`).
       One for now: Paper (light, warm, its own track palette; Leo 2026-12-05, "keep only paper theme for now"). The base
-      tokens (Graphite's colors) stay the web's. The others' seeds are in tokens.json `theme-starts`, read only by the
-      lab's Theme tuner; a removed theme's key reads as Paper. `TOGEDA_THEME` and shots `--theme` pick one; Settings ›
-      General shows Theme only while the tuner's live file exists.
+      tokens (Graphite's colors) stay the web's. The others' seeds are in tokens.json `theme-starts`, the starts of the
+      Theme tuner (Settings › Theme › Custom and the lab); a removed theme's key reads as Paper. `TOGEDA_THEME` and shots
+      `--theme` pick one. The app derives a custom theme itself (kit/theme_derive.rs, tokens.mjs's derivation in Rust,
+      held to THEMES and to tokens.mjs by tests).
       Words on track colors are `LABEL`, on the accent `ON_ACCENT`, never PAGE or WHITE.
     - **Type and panels** (Leo 2026-12-04, "text size a)", "do recs"): the app's text is `T_NANO` 8 (inside a
       piano-roll note, In/Out, the browser), `T_MICRO` 10, `T_XS` 11 and `T_BASE` 13; `T_SM`, `T_TITLE` and `T_DISPLAY` are the web pages'

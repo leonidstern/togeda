@@ -263,6 +263,7 @@ pub fn guide_shots() -> Result<()> {
     if list {
         for s in &shots { println!("{}.png  {}", s.name, s.what); }
         println!("togeda-settings.png  Togeda Settings on its Plug-ins tab (its own window)");
+        println!("togeda-settings-theme.png  Togeda Settings on its Theme tab, Custom picked");
         return Ok(());
     }
     let w = Work::new("guide")?;
@@ -314,6 +315,33 @@ fn settings_picture(out: &Path) -> Result<()> {
     let img = cx.capture_screenshot(any)?;
     save_png(&img, &out.join("togeda-settings.png"))?;
     println!("togeda-settings.png {}x{} {} ms", img.width(), img.height(), t0.elapsed().as_millis());
+    settings_theme_picture(out)
+}
+
+/// Togeda › Settings… on its Theme tab with Custom picked (a custom theme from Paper, in a file of the picture's own).
+fn settings_theme_picture(out: &Path) -> Result<()> {
+    use crate::panels::app_settings::{AppSettings, Tab};
+    let t0 = Instant::now();
+    let file = std::env::temp_dir().join(format!("togeda-guide-theme-{}.json", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    // SAFETY: guide-shots draws one picture at a time; nothing else reads the environment meanwhile.
+    unsafe { std::env::set_var("TOGEDA_LIVE_THEME", &file) };
+    let was = crate::kit::theme::theme_key();
+    crate::kit::theme::set_theme("paper");
+    let text = gpui_platform::current_platform(true).text_system();
+    let mut cx = gpui::HeadlessAppContext::with_platform(text, std::sync::Arc::new(crate::kit::icon::Assets), gpui_platform::current_headless_renderer);
+    let win = cx.open_window(gpui::size(gpui::px(460.), gpui::px(400.)), move |_, cx| { // ds-ok: the Settings window's size (shell.rs)
+        crate::kit::init(cx);
+        cx.new(|cx| { let mut s = AppSettings::picture(mac_status(), Tab::Theme, cx); s.use_custom(cx); s })
+    })?;
+    cx.run_until_parked();
+    let any: gpui::AnyWindowHandle = win.into();
+    cx.update_window(any, |_, window, cx| { window.refresh(); window.draw(cx).clear(cx); })?;
+    let img = cx.capture_screenshot(any)?;
+    save_png(&img, &out.join("togeda-settings-theme.png"))?;
+    println!("togeda-settings-theme.png {}x{} {} ms", img.width(), img.height(), t0.elapsed().as_millis());
+    crate::kit::theme::set_theme(was);
+    let _ = std::fs::remove_file(&file);
     Ok(())
 }
 

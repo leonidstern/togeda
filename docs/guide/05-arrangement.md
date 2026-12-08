@@ -278,6 +278,9 @@ signature changes along.
   turns Snap on or off and **Option+5** switches between the adaptive grid
   and the last fixed one. The **Snap** pop-up in the toolbar has every grid,
   adaptive and triplets too. With Live keys these are **Cmd+1** to **Cmd+5**.
+  The lines you see are the grid you snap to, at every zoom: down the
+  tracks, through clips and as small notches on the ruler above the loop, so
+  a loop or an edit always lands on a line you can see.
   As in Live, the right-click menu of a clip, a range or an empty lane ends
   with the grid: **Snap to Grid**, **Adaptive Grid**, **Fixed Grid** (8, 4
   and 2 Bars, 1 Bar, then 1/2 to 1/32), **Narrow Grid**, **Widen Grid** and
@@ -327,6 +330,8 @@ so you always see which clip you're editing.
   it.
 - **Warp**, its mode and **Seg. BPM** always show, so you see at a glance how
   the clip plays.
+- The waveform sits on the same grid as the piano roll: every other bar a
+  shade lighter, bar and beat lines, in every theme.
 - Then pick what to work on: **Gain and Fades**, **Warp** or **Clip FX**.
   Grabbing a fade or the gain line on the waveform picks Gain and Fades;
   grabbing a warp marker picks Warp.
@@ -1264,7 +1269,8 @@ and nothing reloads. While it plays, the edit waits for the next bar line,
 so it lands on the beat. One that moves things (tempo, signature, sections,
 tracks, or where clips sit) waits for the start of the next section. The info
 bar says what's coming and from where, such as **Claude: Bass −6 dB, from
-bar 17**. When the project is stopped, the edit comes in at once.
+bar 17**. When the project is stopped, the edit comes in at once. Once it's in, a short line says what
+changed, such as **Claude: New MIDI clip Chords on Keys at bar 1, 22 bars.**: never the commands behind it.
 
 Your project is safe from a bad file. If the project file in its folder
 can't be read, or is another project's, Togeda leaves it as it is, says so,

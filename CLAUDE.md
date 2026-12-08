@@ -352,9 +352,15 @@ follow, add one line here in the same PR.
 - Paper only (Leo 2026-12-05, "keep only paper theme for now"): Paper is the app's one theme and its default; tokens.json
   `themes` holds Paper alone, the rest (Graphite, Mid Grey, Daylight, High Contrast, Paper · Live, the d3 and bold demos)
   moved to `theme-starts`, which only the lab's Theme tuner reads (Start from, track palettes). A kept pick or
-  `TOGEDA_THEME` naming a removed theme reads as Paper (theme.rs `a_removed_theme_reads_as_paper`); Settings › General
-  shows Theme only while the tuner's live file exists. The web pages keep the base tokens (Graphite's colors). The lines
+  `TOGEDA_THEME` naming a removed theme reads as Paper (theme.rs `a_removed_theme_reads_as_paper`); Settings' Theme tab
+  picks Paper or Custom (below). The web pages keep the base tokens (Graphite's colors). The lines
   below on Themes, Token trim and Paper · Live are how it was until then.
+- Settings › Theme (Leo 2026-12-08, "add this to theme in settings"): Togeda Settings has a Theme tab: Paper or Custom;
+  Custom shows the tuner's controls (Start from, Mode, seeds, track palette) and writes this Mac's
+  custom-theme.json in the app's data folder (`TOGEDA_LIVE_THEME` first), derived in Rust (kit/theme_derive.rs, a test
+  holds it to tokens.mjs for every theme and start), no Node or repo. The lab's Theme tuner shares the controls
+  (panels/theme_tuner.rs). The audio Clip View's grid is the piano roll's (Leo 2026-12-08, "match clip midi and audio
+  grid colors", "on other themes too"): page grey, zebra, bar and beat lines from the same tokens.
 - Themes (Leo 2026-12-04, "just build a theme thing and then show me real results as demos", after the themes page): a
   theme is seeds in design/tokens.json `themes` (mode, neutral hue and tint, page/float/well lightness, fill steps, text
   strengths, accent, selected time, track lightness/chroma); tokens.mjs derives every color token and the kept track colors
@@ -494,6 +500,9 @@ follow, add one line here in the same PR.
   The timeline's right-click menus (clip, range, lane) end with Live's grid section (Leo 2026-12-03, "we need grid
   settings"): Snap to Grid, Adaptive Grid ▸, Fixed Grid ▸ (8/4/2 Bars, `Div::Bars`, outside Narrow/Widen's walk), Narrow,
   Widen, Triplet.
+- The grid you see is the grid you snap to (Leo 2026-12-08, "it lands but grid is on zoom level invisible"): lanes, clips,
+  the returns, Main and the ruler's notches (above the loop brace) draw the toolbar grid's lines at every zoom, Snap off
+  too (`grid::Grid::lines`, `grid::snap_in`, EDT-GRID-10); the loop's drags and I/O land on them.
 - Drop marks are 1 px of the accent color. Fade handles are Live-size, lime
   #8cff5a. Selected time is light blue with the grid through it. Hover is a
   very subtle brightness change. Scrollbars 4 px, square.
@@ -532,6 +541,8 @@ follow, add one line here in the same PR.
   two rows (Leo 2026-12-03, "make top ruler same size as time ruler", one 18 px row): sections, then the bar numbers
   with the loop brace as a thin filled strip under them (Leo 2026-12-03, "loop slightly below", "smaller and filled": 4 px along the row's foot, grabbed and drawn in its bottom 6 px, `looping::LOOP_BAND`; the numbers above are the playhead's), the
   punch range, dropouts and a picture's timecode; no play strip.
+- The overview strip is as tall as the ruler's two rows, sections and bar numbers (Leo 2026-12-08, "timeline+ intro
+  line"; `overview::H` = `looping::BARS_END`, 36 pt, was 38).
 - Returns and Main are pinned to the foot of Arrangement View as in Live (Leo 2026-12-04, A1 + B1 + B2 on the
   Arrangement recs; was "Main under the last track while they fit", 2026-10-28): the return tracks (letter A-D in the
   number box) right above Main and its automation lanes, whatever the track count; the tracks scroll above them

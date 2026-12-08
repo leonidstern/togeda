@@ -1485,7 +1485,7 @@ impl Timeline {
     /// A fade diamond double-clicked: straight again.
     fn straighten_fade(&mut self, id: &str, fade_in: bool, cx: &mut Context<Self>) { self.set_fade_shape(id, fade_in, project::Shape::Lin, cx) }
     pub(super) fn overlay(&self, cx: &App) -> Overlay {
-        let mut ov = Overlay { sel: self.sel.set(), looped: self.looped, brace: self.brace_picked, punch: self.punch_ov(), sections: self.sections_ov(cx), pills: self.pills.clone(), tempo: self.tempo_ov(cx), notes: self.notes_ov(cx), ..Default::default() };
+        let mut ov = Overlay { sel: self.sel.set(), looped: self.looped, grid: self.tb.grid, brace: self.brace_picked, punch: self.punch_ov(), sections: self.sections_ov(cx), pills: self.pills.clone(), tempo: self.tempo_ov(cx), notes: self.notes_ov(cx), ..Default::default() };
         (ov.range, ov.insert) = self.marks_ov(cx);
         ov.song = self.doc.as_ref().map(|d| d.read(cx).song.clone());
         ov.insert_alpha = self.insert_alpha(cx.reduce_motion());
@@ -2118,7 +2118,7 @@ impl Render for Timeline {
                             }
                             if this.in_play_strip(x, y) {
                                 // The play strip: the loop brace's ends, the loop itself, a new loop, or play from here.
-                                this.loop_down(x);
+                                this.loop_down(x, cx);
                                 window.focus(&this.focus, cx);
                                 cx.notify();
                                 return;
