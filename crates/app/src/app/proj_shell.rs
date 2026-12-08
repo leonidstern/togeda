@@ -114,6 +114,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             takes_shown: HashSet::new(),
             closed_groups: made_closed.clone(),
             seen_closed: made_closed,
+            sounds_tried: HashSet::new(),
             lane_sel: None,
             lane_drag: None,
             curve_click: None,
