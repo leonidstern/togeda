@@ -1087,6 +1087,23 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
         return;
     }
 
+    if (t == "inside") {
+        // A device's Inside window (Leo 2026-12-08): Listen Here, Bypass Block and the taps it draws, on the playing
+        // slot only (an export's or Commit's copies never hear it). Block indices; -1 none. Quiet when the slot has gone.
+        auto it = s.tracks.find(track);
+        if (it == s.tracks.end() || !it->second.chain) return;
+        const std::string key = str(msg, "key", 100);
+        const auto idx = [&](const char* k) { return msg.contains(k) && msg[k].is_number_integer() ? int(std::clamp<int64_t>(msg[k].get<int64_t>(), -1, 255)) : -1; };
+        const bool tap = flag(msg, "tap");
+        for (auto& x : it->second.chain->slots()) {
+            if (x->key != key || !x->plugin) continue;
+            x->plugin->setInside(idx("listen"), idx("bypass"), idx("through"), idx("pick"), tap);
+            // Its taps ride the levels: metered while the window is open (the card's meters, if shown, keep theirs).
+            if (tap) x->metered = true;
+        }
+        return;
+    }
+
     // Commands on one slot.
     auto ts = s.tracks.find(track);
     if (ts == s.tracks.end() || !ts->second.chain) return fail("no-chain");
@@ -4043,8 +4060,8 @@ void Bridge::flushLevels() {
             if (!ts.chain) continue;
             json slots = json::array();
             for (auto& [slot, levels] : ts.chain->takeLevels()) {
-                json w = json::array(), sp = json::array(), c = json::array(), d = json::array();
-                bool shows = false;
+                json w = json::array(), sp = json::array(), c = json::array(), d = json::array(), k_ = json::array();
+                bool shows = false, tapped = false;
                 for (const auto& l : levels) {
                     const float gr = std::isnan(l.gr) ? NAN : slot->plugin->meterDb(l.gr);
                     json g = std::isnan(gr) ? json(nullptr) : json(std::round(-std::fabs(gr) * 10.0) / 10.0);
@@ -4062,11 +4079,16 @@ void Bridge::flushLevels() {
                         one.push_back(std::isnan(l.shown[k]) ? json(nullptr) : json::array({l.shown[k], l.shown[k + 1]}));
                     shows = shows || l.nShown > 0;
                     d.push_back(one);
+                    // A device's Inside window taps (DeviceHost.cpp takeTaps), null for none this block.
+                    if (l.nTaps > 0) { json tp = json::array(); for (int k = 0; k < l.nTaps; ++k) tp.push_back(std::isnan(l.taps[k]) ? json(nullptr) : json(l.taps[k])); k_.push_back(tp); }
+                    else k_.push_back(nullptr);
+                    tapped = tapped || l.nTaps > 0;
                 }
                 json item = {{"key", slot->key}, {"w", w}};
                 if (slot->spectrumOn) item["s"] = sp;
                 if (slot->stereoOn) item["c"] = c;
                 if (shows) item["d"] = d;
+                if (tapped) item["k"] = k_;
                 slots.push_back(item);
             }
             if (!slots.empty()) send(*sp, {{"t", "levels"}, {"track", track}, {"slots", slots}});

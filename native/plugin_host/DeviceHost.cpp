@@ -868,6 +868,11 @@ public:
     }
     std::shared_ptr<const Program> prog;
     std::array<std::atomic<float>, kMaxParams> vals{};  // normalised, set by the main thread
+    // The card's Inside window (Leo 2026-12-08, recs 1-4 after Bitwig's The Grid), for the person only and never a
+    // print's: hear the device as it is at one block (`listen`), pass one block's input through (`bypass`, its input
+    // `through`, else silence), and with `tap` each block's peak and the picked block's inputs and output. Node
+    // indices; -1 none. The plug-in sets it before each block (audio thread).
+    struct Inside { int listen = -1, bypass = -1, through = -1, pick = -1; bool tap = false; } inside;
 
     void reset() {
         for (size_t v = 0; v < st_.size(); ++v) clearVoice(v);
@@ -967,8 +972,9 @@ public:
                     v.press = chPress_[size_t(lastCh_)];
                     v.slide = chSlide_[size_t(lastCh_)];
                 }
-                const auto& o = step(p, v, st_[0], out_[0], 0, p.nodes.size(), p.output);  // a modulator has no output block: `o` isn't its
-                if (p.modulator) {
+                const int heard = inside.listen >= 0 && size_t(inside.listen) < p.nodes.size() ? inside.listen : p.output;
+                const auto& o = step(p, v, st_[0], out_[0], 0, p.nodes.size(), heard);  // a modulator has no output block: `o` isn't its
+                if (p.modulator && heard < 0) {
                     l = v.in[0], r = v.in[1];
                 } else {
                     // A state gone past numbers (a filter pushed too far): start its blocks again, not stay silent.
@@ -995,7 +1001,9 @@ public:
             } else {
                 ++clock_;
                 const size_t voiceEnd = p.post >= 0 ? size_t(p.post) : p.nodes.size();
-                const int voiceOut = p.post >= 0 ? p.voiceOut : p.output;
+                // Listen Here on a voice block: the voices play it and the post stage is left out.
+                const bool voiceHeard = inside.listen >= 0 && size_t(inside.listen) < voiceEnd;
+                const int voiceOut = voiceHeard ? inside.listen : p.post >= 0 ? p.voiceOut : p.output;
                 int on = 0;
                 for (const Voice& x : vox_) on += x.on;
                 v.voices = on;
@@ -1032,11 +1040,12 @@ public:
                 if (std::fabs(steal_[0]) + std::fabs(steal_[1]) < 1e-7) steal_[0] = steal_[1] = 0;
             }
             // The post stage: once, on the voices' sum (its `in`), after them; it rings on when every voice is free.
-            if (p.post >= 0) {
+            if (p.post >= 0 && !(inside.listen >= 0 && inside.listen < p.post)) {
                 v.in[0] = std::isfinite(l) ? l : 0.0;
                 v.in[1] = std::isfinite(r) ? r : 0.0;
                 v.nodes = postOut_.data();
-                const auto& o = step(p, v, postSt_, postOut_, size_t(p.post), p.nodes.size(), p.output);
+                const int heard = inside.listen >= p.post && size_t(inside.listen) < p.nodes.size() ? inside.listen : p.output;
+                const auto& o = step(p, v, postSt_, postOut_, size_t(p.post), p.nodes.size(), heard);
                 if (!std::isfinite(o[0]) || !std::isfinite(o[1])) { clearState(postSt_, postOut_); l = r = 0; }
                 else l = o[0], r = o[1];
             }
@@ -1073,6 +1082,22 @@ public:
             shown_[d][0] = INFINITY, shown_[d][1] = -INFINITY;
         }
         return 2 * n;
+    }
+    // The Inside window's taps since the last call: [blocks n, each block's peak…, inputs k, each input's lowest and
+    // highest…, the output's lowest and highest] (NaN for a pick that didn't run). Returns the floats written.
+    int takeTaps(float* out, int max) DAW_NONBLOCKING {
+        const int n = int(prog->nodes.size()), k = nPickIn_;
+        if (max < n + 4 + 2 * k) return 0;
+        int w = 0;
+        out[w++] = float(n);
+        for (int i = 0; i < n; ++i) { out[w++] = tapPeak_[i]; tapPeak_[i] = 0; }
+        out[w++] = float(k);
+        const bool ran = pickOut_[0] <= pickOut_[1];
+        for (int j = 0; j < k; ++j) { out[w++] = ran ? pickIn_[j][0] : NAN; out[w++] = ran ? pickIn_[j][1] : NAN; pickIn_[j][0] = INFINITY, pickIn_[j][1] = -INFINITY; }
+        out[w++] = ran ? pickOut_[0] : NAN, out[w++] = ran ? pickOut_[1] : NAN;
+        pickOut_[0] = INFINITY, pickOut_[1] = -INFINITY;
+        nPickIn_ = 0;
+        return w;
     }
     int takeMods(float* out, int nMods, int maxSteps) DAW_NONBLOCKING {
         const int n = std::min(nStep_, maxSteps), nm = std::min(nMods, int(prog->mods.size()));
@@ -1370,6 +1395,11 @@ private:
     float modVals_[kMaxMods][kModSteps] = {};
     float shown_[8][2] = {{INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY},
                           {INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY}};
+    float tapPeak_[kMaxNodes] = {};
+    float pickIn_[kMaxSlots][2] = {{INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY},
+                                   {INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY}};
+    float pickOut_[2] = {INFINITY, -INFINITY};
+    int nPickIn_ = 0;
     int nStep_ = 0;
     bool sustain_ = false;
     double bend_ = 0;  // semitones, ±2
@@ -1398,6 +1428,7 @@ private:
         // A delay plays what it was given before: its output comes first, so blocks may feed back through it.
         for (size_t n = from; n < nn; ++n) {
             NodeState& ns = st[n];
+            if (int(n) == inside.bypass) continue;  // bypassed: what read it hears last sample's input, not its delay
             if (p.nodes[n].kind == kDelay) for (int c = 0; c < 2; ++c) out[n][c] = read(ns, c, ns.last[c]);
             if (p.nodes[n].kind == kHistory) out[n] = {ns.last[0], ns.last[1]};
         }
@@ -1416,6 +1447,18 @@ private:
                     }
                 }
                 run(nd, st[n], inv, out[n]);
+                if (int(n) == inside.bypass) {
+                    const int th = inside.through;
+                    out[n] = th >= 0 && th < k ? std::array<double, 2>{inv[th][0], inv[th][1]} : std::array<double, 2>{0.0, 0.0};
+                }
+                if (inside.tap) {
+                    tapPeak_[n] = std::max(tapPeak_[n], float(std::max(std::fabs(out[n][0]), std::fabs(out[n][1]))));
+                    if (int(n) == inside.pick) {
+                        nPickIn_ = k;
+                        for (int j = 0; j < k; ++j) { pickIn_[j][0] = std::min(pickIn_[j][0], float(inv[j][0])); pickIn_[j][1] = std::max(pickIn_[j][1], float(inv[j][0])); }
+                        pickOut_[0] = std::min(pickOut_[0], float(out[n][0])), pickOut_[1] = std::max(pickOut_[1], float(out[n][0]));
+                    }
+                }
             }
         }
         return output >= 0 && size_t(output) < out.size() ? out[size_t(output)] : kNoBlock;
@@ -2226,6 +2269,10 @@ public:
     }
     int modOut(float* out, int nMods, int maxSteps) DAW_NONBLOCKING override { return cur_->takeMods(out, nMods, maxSteps); }
     int shown(float* out, int max) DAW_NONBLOCKING override { return cur_->takeShown(out, max); }
+    int taps(float* out, int max) DAW_NONBLOCKING override { return inTap_.load(std::memory_order_relaxed) ? cur_->takeTaps(out, max) : 0; }
+    void setInside(int listen, int bypass, int through, int pick, bool tap) override {
+        inListen_.store(listen), inBypass_.store(bypass), inThrough_.store(through), inPick_.store(pick), inTap_.store(tap);
+    }
     double tailSeconds() override { return latest_->prog->tail; }
     void reset() override {
         cur_->reset();
@@ -2246,6 +2293,10 @@ public:
         }
         int clipped = 0;
         const int len = std::max(1, int(rate_ * 0.02));
+        // The Inside window's settings go to whichever program plays (a fading one keeps none: it's on its way out).
+        cur_->inside = {inListen_.load(std::memory_order_relaxed), inBypass_.load(std::memory_order_relaxed), inThrough_.load(std::memory_order_relaxed),
+                        inPick_.load(std::memory_order_relaxed), inTap_.load(std::memory_order_relaxed)};
+        if (old_) old_->inside = {};
         // Faded out but not handed off yet (the main thread hasn't freed the last one): it no longer plays.
         if (old_ && fade_ >= len && retire(old_)) old_ = nullptr;
         if (old_ && fade_ < len) {
@@ -2349,6 +2400,8 @@ private:
     std::atomic<Runtime*> pending_{nullptr};
     std::atomic<Runtime*> dead_{nullptr};
     std::atomic<int> clipped_{0};
+    std::atomic<int> inListen_{-1}, inBypass_{-1}, inThrough_{-1}, inPick_{-1};  // the Inside window's (Runtime::Inside)
+    std::atomic<bool> inTap_{false};
     std::atomic<bool> instrument_{false};  // read by the chain's thread too
     std::atomic<bool> midi_{false};
     std::atomic<int> mods_{0};
