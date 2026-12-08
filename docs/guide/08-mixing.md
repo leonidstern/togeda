@@ -518,6 +518,31 @@ To change a device with Claude:
   some of the time. It sits first on a MIDI track; turn it off and the notes
   pass as you played them.
 
+#### Look inside a device
+
+**See how it works.** A device has no window of its own: its card's
+**Show Plug-In Window** (the wrench) opens its **Inside** window instead.
+Its blocks stand left to right in the order they run, joined by cords, and
+each block's inputs are written out as math you can read ("Time × (1 +
+Wobble × 0.02 × lfo)"). A dashed cord is feedback through a delay. Nothing
+in the window changes the device: ask Claude for that.
+
+![The Inside window of a ducking delay while playing, its delay picked](images/device-inside.png)
+
+- Click a knob on the left to light every block that reads it.
+- While the project plays, cords thicken with the level going through them.
+  Click a block to see its inputs and its output as scopes at the window's
+  foot.
+- Right-click a block for **Listen Here** (hear the device as if it ended
+  at that block) and **Bypass Block** (it passes its input on, or goes
+  silent when it has none). Only you hear these, only while the window is
+  open, and exports and Commit Track never do. Blocks that only move others,
+  such as an LFO, can't be heard alone.
+- **Ask Claude about …** on a block opens **Change with Claude** beside the
+  device, its box starting with that block's name.
+- The window shows the version that plays: when Claude writes the next one,
+  it draws itself again.
+
 ### Commit Track
 
 **Share the sound, not the plug-ins.** **Commit Track** in a track's

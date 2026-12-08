@@ -56,7 +56,7 @@ impl Taps {
         let k = at(1 + n).map_or(0, |v| v.max(0.0) as usize);
         let pair = |i: usize| match (at(i), at(i + 1)) { (Some(a), Some(b)) => Some((a, b)), _ => None };
         if self.ins.len() != k { self.ins = vec![VecDeque::new(); k]; }
-        for j in 0..k { push(&mut self.ins[j], pair(2 + n + 2 * j)); }
+        for (j, q) in self.ins.iter_mut().enumerate() { push(q, pair(2 + n + 2 * j)); }
         push(&mut self.out, pair(2 + n + 2 * k));
         self.tick += 1;
     }

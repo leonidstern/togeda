@@ -83,6 +83,11 @@ pub struct Inside {
 }
 
 /// What a source is called on the drawing.
+/// A kind's inputs by name, in the order the engine runs them (the taps' order for a picked block).
+pub fn input_names(kind: &str) -> Vec<&'static str> {
+    KINDS.iter().find(|k| k.name == kind).map(|k| k.inputs.iter().map(|(n, _)| *n).collect()).unwrap_or_default()
+}
+
 pub fn source_label(s: &str) -> &str {
     match s { "in" => "Input", "sidechain" => "Sidechain", "notes" => "Notes", other => other }
 }
