@@ -776,7 +776,9 @@ pub fn build_plan(project: &El, have: &dyn Fn(&str) -> bool, read: &dyn Fn(&str)
         if nested && !t.audio.is_empty() { skipped.push(format!("{name}: {} on a group track", plural(t.audio.len(), "clip"))); }
         let content = el.a("contentType").unwrap_or("");
         // A track of notes is a MIDI track with its clips and its instrument plug-in.
-        let is_midi = !is_return && !is_group && audio_clips.is_empty() && !slots_of.contains_key(&i) && (t.notes > 0 || (!content.is_empty() && !content.contains("audio")));
+        // A track whose scene slots are all MIDI clips is a MIDI track too.
+        let audio_slots = slots_of.get(&i).is_some_and(|s| s.iter().any(|x| x.midi.is_none()));
+        let is_midi = !is_return && !is_group && audio_clips.is_empty() && !audio_slots && (slots_of.contains_key(&i) || t.notes > 0 || (!content.is_empty() && !content.contains("audio")));
         let midi_clips = if is_midi { t.midi.clone() } else { vec![] };
         if is_midi && t.notes > 0 && midi_clips.is_empty() { midi.push(format!("{name} ({})", plural(t.notes, "note"))); }
         if is_return && returns >= MAX_RETURNS { skipped.push(format!("{name}: return track (up to {MAX_RETURNS} returns)")); continue; }

@@ -9,6 +9,7 @@ use super::standins;
 use crate::dawproject::read::{PlanLoop, Plan, PlanAuto, PlanClip, PlanFx, PlanMidi, PlanNote, PlanSend, PlanSlot, PlanTrack, Tempo, MAX_RETURNS};
 use base64::Engine as _;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use project::edit::notes::NOTES_PER_CLIP_MAX;
 
 pub(crate) type N<'a, 'i> = roxmltree::Node<'a, 'i>;
 
@@ -138,10 +139,12 @@ fn clip_notes(clip: N) -> Vec<PlanNote> {
     out
 }
 /// The notes that start inside the pieces, moved to beats from the clip's start and cut at their piece's end.
-fn notes_in(notes: &[PlanNote], pieces: &[Piece], start: f64) -> Vec<PlanNote> {
+/// At most a clip's worth of notes (`NOTES_PER_CLIP_MAX`, the earliest passes first); the rest only counted in `left`.
+fn notes_in(notes: &[PlanNote], pieces: &[Piece], start: f64, left: &mut usize) -> Vec<PlanNote> {
     let mut out = vec![];
     for pc in pieces {
         for n in notes.iter().filter(|n| n.t >= pc.c0 - 1e-9 && n.t < pc.c1 - 1e-9) {
+            if out.len() >= NOTES_PER_CLIP_MAX { *left += 1; continue; }
             out.push(PlanNote { t: n.t - pc.c0 + pc.a - start, d: n.d.min(pc.c1 - n.t), ..n.clone() });
         }
     }
@@ -154,7 +157,7 @@ struct Reader<'f> {
     tempo: Tempo, bpm: f64, finder: &'f mut Finder,
     changed: Vec<String>, skipped: Vec<String>,
     /// Live's own devices left out, per track; parameters' automation that has no lane here.
-    live: Vec<(String, Vec<String>)>, stands: Vec<(String, String)>, utility: usize, auto_left: BTreeSet<&'static str>, clip_auto: usize, cc_lanes: usize, transposed: usize,
+    live: Vec<(String, Vec<String>)>, stands: Vec<(String, String)>, utility: usize, auto_left: BTreeSet<&'static str>, clip_auto: usize, cc_lanes: usize, transposed: usize, notes_left: usize,
     key_n: usize, stamp: u64,
 }
 
@@ -271,7 +274,7 @@ impl<'f> Reader<'f> {
             self.changed.push(format!("A MIDI clip at bar {} loops more than {MAX_PASSES} times: its notes stop after that.", (start / 4.0).floor() as i64 + 1));
         }
         self.count_cc(clip);
-        PlanMidi { name: val(clip, "Name").unwrap_or("").chars().take(64).collect(), start: self.sec(start), beats: len, notes: notes_in(&clip_notes(clip), &pieces, start),
+        PlanMidi { name: val(clip, "Name").unwrap_or("").chars().take(64).collect(), start: self.sec(start), beats: len, notes: notes_in(&clip_notes(clip), &pieces, start, &mut self.notes_left),
             lane: None, mute: flag(clip, "Disabled").unwrap_or(false) }
     }
     fn count_cc(&mut self, clip: N) { self.cc_lanes += at(clip, "Envelopes/Envelopes").into_iter().flat_map(kids).count(); }
@@ -505,10 +508,11 @@ impl<'f> Reader<'f> {
                         flag(*b, "MixerDevice/Speaker/Manual") == Some(false));
                     let (mut bfx, mut bracks) = (vec![], vec![]);
                     self.chain_list(&devs[..i], &bname, &mut bfx, &mut bracks, &mut targets, &mut left, &mut bmix, false);
+                    let pre: Vec<String> = bfx.iter().map(|f| f.key.clone()).collect();
                     let inner: Vec<N> = rack_chain(*b).into_iter().flat_map(kids).collect();
                     self.chain_list(&inner, &bname, &mut bfx, &mut bracks, &mut targets, &mut left, &mut bmix, false);
                     let range = |p: &str, lo: i64| (num(*b, &format!("ZoneSettings/{p}/Min")).map_or(lo, |x| x as i64), num(*b, &format!("ZoneSettings/{p}/Max")).map_or(127, |x| x as i64));
-                    split_into.push(Branch { name: bname, fx: bfx, racks: bracks, mix: bmix, keys: range("KeyRange", 0), vels: range("VelocityRange", 1) });
+                    split_into.push(Branch { name: bname, pre, fx: bfx, racks: bracks, mix: bmix, keys: range("KeyRange", 0), vels: range("VelocityRange", 1) });
                 }
                 self.changed.push(format!("{name}: {rack_name} has {} chains side by side; each plays as its own track in the group {name}.", used.len()));
                 self.chain_list(&devs[i + 1..], &name, &mut fx, &mut racks, &mut targets, &mut left, &mut mix, false);
@@ -563,7 +567,7 @@ impl<'f> Reader<'f> {
                     let beats = (le - c0).max(0.0);
                     if beats <= 0.0 { continue; }
                     self.count_cc(c);
-                    let notes = notes_in(&clip_notes(c), &[Piece { c0, c1: le, a: 0.0 }], 0.0);
+                    let notes = notes_in(&clip_notes(c), &[Piece { c0, c1: le, a: 0.0 }], 0.0, &mut self.notes_left);
                     let name = val(c, "Name").unwrap_or("").chars().take(64).collect();
                     t.slots.push(PlanSlot { scene, looped, len: 0.0, midi: Some(PlanMidi { name, start: 0.0, beats, notes, lane: None, mute: false }), ..Default::default() });
                 }
@@ -584,7 +588,14 @@ impl<'f> Reader<'f> {
             let mut fx = b.fx.clone();
             if let Some(f) = fx.iter_mut().find(|f| f.inst) { f.inst = true; }
             let keys: BTreeSet<String> = fx.iter().map(|f| format!("fx:{}:", f.key)).collect();
-            let auto = g.auto.iter().filter(|a| keys.iter().any(|k| a.target.starts_with(k.as_str()))).cloned().collect();
+            let mut auto: Vec<PlanAuto> = g.auto.iter().filter(|a| keys.iter().any(|k| a.target.starts_with(k.as_str()))).cloned().collect();
+            // The plug-ins before the rack are copied into every chain, but their lanes name the last chain's copies.
+            if let Some(last) = chains.last().filter(|_| j + 1 < chains.len()) {
+                for (theirs, mine) in last.pre.iter().zip(&b.pre) {
+                    let (from, to) = (format!("fx:{theirs}:"), format!("fx:{mine}:"));
+                    auto.extend(g.auto.iter().filter_map(|a| a.target.strip_prefix(from.as_str()).map(|p| PlanAuto { target: format!("{to}{p}"), ..a.clone() })));
+                }
+            }
             out.push(PlanTrack { key: format!("{}.{j}", g.key), name: b.name.clone(), color: g.color.clone(), midi: true, parent: Some(g.key.clone()),
                 volume_db: b.mix.0.clamp(-200.0, 24.0), pan: b.mix.1, mute: b.mix.2, fx, racks: b.racks.clone(), auto,
                 midi_clips: g.midi_clips.iter().map(|m| keep(b, m)).collect(), lanes: g.lanes.clone(),
@@ -600,7 +611,7 @@ impl<'f> Reader<'f> {
 }
 
 /// One chain of a split Instrument Rack.
-struct Branch { name: String, fx: Vec<PlanFx>, racks: Vec<(String, Vec<String>)>, mix: (f64, f64, bool), keys: (i64, i64), vels: (i64, i64) }
+struct Branch { name: String, pre: Vec<String>, fx: Vec<PlanFx>, racks: Vec<(String, Vec<String>)>, mix: (f64, f64, bool), keys: (i64, i64), vels: (i64, i64) }
 
 /// A rack's chains that hold devices; when some are soloed, only those (as Live plays them).
 fn used_branches<'a, 'i>(d: N<'a, 'i>) -> Vec<N<'a, 'i>> {
@@ -680,7 +691,7 @@ pub fn build(root: N, finder: &mut Finder) -> Plan {
     }
     let tempo = Tempo::new(plan.bpm, &plan.tempo);
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-    let mut r = Reader { tempo, bpm: plan.bpm, finder, changed: vec![], skipped: vec![], live: vec![], stands: vec![], utility: 0, auto_left: BTreeSet::new(), clip_auto: 0, cc_lanes: 0, transposed: 0, key_n: 0, stamp };
+    let mut r = Reader { tempo, bpm: plan.bpm, finder, changed: vec![], skipped: vec![], live: vec![], stands: vec![], utility: 0, auto_left: BTreeSet::new(), clip_auto: 0, cc_lanes: 0, transposed: 0, notes_left: 0, key_n: 0, stamp };
 
     // Tracks; returns first so sends know where they go.
     let nodes: Vec<N> = kid(ls, "Tracks").into_iter().flat_map(kids).filter(|t| matches!(tag(t), "AudioTrack" | "MidiTrack" | "GroupTrack" | "ReturnTrack")).collect();
@@ -743,6 +754,7 @@ pub fn build(root: N, finder: &mut Finder) -> Plan {
     if !r.auto_left.is_empty() { r.skipped.push(format!("automation of {}", r.auto_left.iter().copied().collect::<Vec<_>>().join(", "))); }
     if r.clip_auto > 0 { r.skipped.push(format!("{} clip envelope{} on Live's own device parameters", r.clip_auto, if r.clip_auto == 1 { "" } else { "s" })); }
     if r.cc_lanes > 0 { r.skipped.push(format!("{} MIDI clip envelope{} (pitch bend and controllers)", r.cc_lanes, if r.cc_lanes == 1 { "" } else { "s" })); }
+    if r.notes_left > 0 { r.changed.push(format!("{} notes past {NOTES_PER_CLIP_MAX} in one clip were left out.", r.notes_left)); }
     if r.transposed > 0 { r.changed.push(format!("{} unwarped clip{} Live played at another pitch play{} at their own speed.", r.transposed, if r.transposed == 1 { "" } else { "s" }, if r.transposed == 1 { "s" } else { "" })); }
     plan.changed = r.changed;
     plan.skipped = r.skipped;
@@ -763,5 +775,32 @@ mod tests {
         assert_eq!(sig_of(201.0), (4, 4));
         assert_eq!(sig_of(2.0 + 99.0 * 3.0), (3, 8));
         assert_eq!(sig_of(6.0 + 99.0 * 3.0), (7, 8));
+    }
+}
+
+#[cfg(test)]
+mod split_tests {
+    use super::*;
+
+    #[test]
+    fn every_chain_keeps_the_automation_of_its_copy_of_a_plug_in_before_the_rack() {
+        let fx = |k: &str| PlanFx { key: k.into(), plugin: "VST3:AA".into(), ..Default::default() };
+        let branch = |pre: &str, inst: &str| Branch { name: inst.into(), pre: vec![pre.into()], fx: vec![fx(pre), fx(inst)], racks: vec![], mix: (0.0, 0.0, false), keys: (0, 127), vels: (1, 127) };
+        // The lane names the last chain's copy, as the reader leaves it.
+        let g = PlanTrack { key: "k".into(), midi: true, auto: vec![PlanAuto { target: "fx:p2:7".into(), name: "Cutoff".into(), points: vec![] }], ..Default::default() };
+        let out = Reader::split(g, vec![branch("p1", "i1"), branch("p2", "i2")]);
+        let lanes = |n: usize| out[n].auto.iter().map(|a| a.target.clone()).collect::<Vec<_>>();
+        assert_eq!(lanes(1), ["fx:p1:7"]);
+        assert_eq!(lanes(2), ["fx:p2:7"]);
+        assert!(lanes(0).is_empty(), "the group has no copy of it");
+    }
+
+    #[test]
+    fn a_clip_keeps_at_most_a_clips_worth_of_notes_and_counts_the_rest() {
+        let notes: Vec<PlanNote> = (0..10).map(|i| PlanNote { t: i as f64 * 0.1, d: 0.1, p: 60, v: 100, ..Default::default() }).collect();
+        let pieces: Vec<Piece> = (0..3000).map(|i| Piece { c0: 0.0, c1: 1.0, a: i as f64 }).collect();
+        let mut left = 0;
+        let got = notes_in(&notes, &pieces, 0.0, &mut left);
+        assert_eq!((got.len(), left), (NOTES_PER_CLIP_MAX, 30_000 - NOTES_PER_CLIP_MAX));
     }
 }

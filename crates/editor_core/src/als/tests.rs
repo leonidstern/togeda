@@ -232,3 +232,15 @@ fn a_set_naming_a_file_that_isnt_audio_never_reads_it() {
     assert!(!looks_like_audio(b"-----BEGIN OPENSSH PRIVATE KEY-----"));
     assert!(looks_like_audio(&wav(10, 48000)));
 }
+
+#[test]
+fn a_plug_in_the_scan_once_saw_but_that_was_removed_counts_as_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let here = dir.path().join("Here.vst3");
+    std::fs::create_dir(&here).unwrap();
+    let scan = serde_json::json!({ "bundles": {
+        here.to_str().unwrap(): { "classes": [{ "uid": "aa11" }] },
+        "/Library/Audio/Plug-Ins/VST3/Gone.vst3": { "classes": [{ "uid": "BB22" }] } } });
+    let uids = Installed::vst3_uids(&scan);
+    assert!(uids.contains("AA11") && !uids.contains("BB22"), "{uids:?}");
+}

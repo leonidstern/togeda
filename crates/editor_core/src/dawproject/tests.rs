@@ -529,3 +529,18 @@ fn a_submix_on_its_own_stays_a_track_others_play_into() {
     assert_eq!((by("Sub").group, by("Tom").parent.clone(), by("Tom").out.clone()), (false, None, Some(by("Sub").key.clone())), "a flat submix keeps its Output");
     assert!(plan.changed.iter().any(|x| x.starts_with("Group “Sub” comes in as a track that its 1 track play")), "{:?}", plan.changed);
 }
+
+#[test]
+fn a_track_with_only_midi_scene_clips_is_a_midi_track() {
+    let plan = plan_of(r#"<Project version="1.0"><Transport><Tempo unit="bpm" value="120"/></Transport>
+    <Structure>
+      <Track id="t" name="Keys" contentType="notes"><Channel id="tc"/></Track>
+      <Track id="m" name="Master"><Channel id="mc" role="master"/></Track>
+    </Structure><Arrangement><Lanes timeUnit="beats"/></Arrangement>
+    <Scenes><Scene id="sc1" name="A"><Lanes timeUnit="beats"><ClipSlot track="t" id="cs1">
+      <Clip time="0" duration="4"><Notes id="n1"><Note time="0" duration="1" channel="0" key="60" vel="0.8"/></Notes></Clip></ClipSlot></Lanes></Scene></Scenes></Project>"#, &[]);
+    let t = plan.tracks.iter().find(|t| t.name == "Keys").unwrap();
+    assert!(t.midi, "its scene clip needs a MIDI track to play on");
+    assert_eq!(t.slots.len(), 1);
+    assert_eq!(t.slots[0].midi.as_ref().map(|m| m.notes.len()), Some(1));
+}

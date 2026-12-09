@@ -75,10 +75,7 @@ pub(crate) struct Installed { vst3: Option<std::collections::HashSet<String>>, a
 impl Installed {
     fn here() -> Self {
         let vst3 = crate::plugin_filters::shared_cache_path("vst3-scan.json").and_then(|f| std::fs::read(f).ok())
-            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-            .map(|j| j["bundles"].as_object().into_iter().flat_map(|m| m.values()).flat_map(|e| e["classes"].as_array().cloned().unwrap_or_default())
-                .filter_map(|c| c["uid"].as_str().map(str::to_ascii_uppercase)).collect::<std::collections::HashSet<_>>())
-            .filter(|s| !s.is_empty());
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).map(|j| Self::vst3_uids(&j)).filter(|s| !s.is_empty());
         let au = if cfg!(target_os = "macos") {
             let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
             let mut plists = vec![];
@@ -90,6 +87,11 @@ impl Installed {
             (!plists.is_empty()).then_some(plists)
         } else { None };
         Installed { vst3, au }
+    }
+    /// The VST3 class ids in the shared scan. The scan keeps bundles it saw once; only those still on disk count.
+    fn vst3_uids(scan: &serde_json::Value) -> std::collections::HashSet<String> {
+        scan["bundles"].as_object().into_iter().flat_map(|m| m.iter()).filter(|(path, _)| std::path::Path::new(path.as_str()).exists())
+            .flat_map(|(_, e)| e["classes"].as_array().cloned().unwrap_or_default()).filter_map(|c| c["uid"].as_str().map(str::to_ascii_uppercase)).collect()
     }
     /// Some(true) when it's here, Some(false) when it isn't, None when this Mac can't tell.
     fn has(&self, plugin: &str) -> Option<bool> {

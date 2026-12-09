@@ -284,6 +284,9 @@ fn handle(r: Req, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, c
                     let root = crate::panels::state::Library::projects_root();
                     let from = path.clone();
                     let made = cx.background_executor().spawn(async move {
+                        // One import at a time: two picking the same free folder name would write over each other.
+                        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+                        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
                         match ext.as_str() {
                             "dawproject" => editor_core::dawproject::import_new(&from, &root).map(|r| (r.line(), r.file)),
                             "als" => editor_core::als::import_new(&from, &root).map(|r| (r.line(), r.file)),
