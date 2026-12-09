@@ -126,7 +126,11 @@ fn a_live_set_opens_with_its_tracks_clips_plug_ins_and_report() {
     let clips = |t: &project::types::Track| s.clips.iter().filter(|c| c.span.t == t.id).cloned().collect::<Vec<_>>();
     let dc = clips(drums);
     let loops: Vec<_> = dc.iter().filter(|c| c.name == "Loop").collect();
-    assert_eq!(loops.len(), 3, "8 beats from the start marker at 2 of a 4-beat loop: 2 + 4 + 2 beats");
+    assert_eq!(loops.len(), 1, "a looping clip stays one clip");
+    let (a, n) = loops[0].ml.expect("its loop");
+    // 8 beats from the start marker at 2 of a 4-beat loop: 2 + 4 + 2 beats, so twice the loop's source in all.
+    assert!(((loops[0].span.o - a) - n / 2.0).abs() <= 1.0, "starts halfway into the loop");
+    assert!((loops[0].span.n - 2.0 * n).abs() <= 2.0, "plays the loop's length twice");
     assert_eq!(loops[0].span.s, 4.0 * 960.0);
     assert!((loops[0].gain_db - -6.02).abs() < 0.01, "clip gain");
     assert!(loops[0].fades.is_some(), "the fade in");
@@ -169,4 +173,43 @@ fn sets_in_a_folder_open() {
             Err(e) => println!("{}: ERROR {e}", f.display()),
         }
     }
+}
+
+#[test]
+fn an_instrument_rack_with_chains_side_by_side_opens_as_a_group_of_tracks() {
+    let branch = |id: u32, name: &str, lo: u32, hi: u32, vol: f64| format!(
+        r#"<InstrumentBranch Id="{id}"><Name>{}{}</Name><DeviceChain><MidiToAudioDeviceChain Id="0"><Devices>{}</Devices></MidiToAudioDeviceChain></DeviceChain>{}<MixerDevice>{}<Volume><Manual Value="{vol}" /></Volume><Panorama><Manual Value="0" /></Panorama></MixerDevice><ZoneSettings><KeyRange><Min Value="{lo}" /><Max Value="{hi}" /></KeyRange><VelocityRange><Min Value="1" /><Max Value="127" /></VelocityRange></ZoneSettings></InstrumentBranch>"#,
+        v("EffectiveName", name), v("UserName", ""), vst3_instrument(), v("IsSoloed", false), manual("Speaker", true, 700 + id));
+    let rack = format!(r#"<InstrumentGroupDevice Id="0">{}{}<Branches>{}{}</Branches></InstrumentGroupDevice>"#,
+        manual("On", true, 698), v("UserName", "Split Keys"), branch(0, "Low", 0, 59, 0.5), branch(1, "High", 60, 127, 1.0));
+    let clip = midi_clip(0.0, 2.0, &(key_track(48, &[(0.0, 1.0, 100.0, 1.0)]) + &key_track(72, &[(1.0, 0.5, 100.0, 1.0)])));
+    let keys = track("MidiTrack", 11, "Keys", &v("TrackGroupId", -1),
+        &format!(r#"{}<DeviceChain><Devices>{rack}{}</Devices></DeviceChain><MainSequencer><ClipTimeable><ArrangerAutomation><Events>{clip}</Events></ArrangerAutomation></ClipTimeable></MainSequencer>"#,
+            mixer(1.0, 0.25, 200, ""), eq8()));
+    let main = format!(r#"<MainTrack><DeviceChain><Mixer>{}{}{}</Mixer><DeviceChain><Devices /></DeviceChain></DeviceChain></MainTrack>"#,
+        manual("Volume", 1.0, 601), manual("Tempo", 120, 600), manual("TimeSignature", 201, 602));
+    let xml = format!(r#"<?xml version="1.0" encoding="UTF-8"?><Ableton MajorVersion="5" MinorVersion="12.0_12049" Creator="Ableton Live 12.1"><LiveSet><Tracks>{keys}</Tracks>{main}</LiveSet></Ableton>"#);
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("Rack.als");
+    let mut gz = flate2::write::GzEncoder::new(std::fs::File::create(&f).unwrap(), flate2::Compression::default());
+    gz.write_all(xml.as_bytes()).unwrap();
+    gz.finish().unwrap();
+    let r = import_new(&f, dir.path()).unwrap();
+    assert!(r.line().contains("each plays as its own track in the group Keys"), "{}", r.line());
+
+    let d = EditDoc::open(&r.file, "t").unwrap();
+    let s = d.song();
+    let by = |n: &str| s.tracks.iter().find(|t| t.name == n).unwrap_or_else(|| panic!("no {n}"));
+    let (g, low, high) = (by("Keys"), by("Low"), by("High"));
+    assert!(g.group && (g.pan - 0.25).abs() < 1e-9, "the track is a group with its mixer");
+    assert_eq!(g.fx.iter().map(|f| f.plugin.as_str()).collect::<Vec<_>>(), ["AU:aufx:nbeq:appl"], "what comes after the rack stays on the group");
+    for t in [low, high] {
+        assert!(t.midi && t.parent.as_deref() == Some(g.id.as_str()));
+        assert_eq!(t.fx.len(), 1);
+        assert!(t.fx[0].inst);
+    }
+    assert!((low.volume_db - -6.02).abs() < 0.01 && high.volume_db.abs() < 0.01, "each chain's volume");
+    let notes = |t: &project::types::Track| s.clips.iter().filter(|c| c.span.t == t.id).flat_map(|c| c.notes.clone().unwrap_or_default()).map(|n| n.p).collect::<Vec<_>>();
+    assert_eq!(notes(low), [48], "the low chain's key zone");
+    assert_eq!(notes(high), [72], "the high chain's key zone");
 }

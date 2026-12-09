@@ -6,7 +6,7 @@
 //! advice to freeze those tracks in Live first: a frozen track plays its freeze audio.
 use super::find::Finder;
 use super::standins;
-use crate::dawproject::read::{Plan, PlanAuto, PlanClip, PlanFx, PlanMidi, PlanNote, PlanSend, PlanSlot, PlanTrack, Tempo, MAX_RETURNS};
+use crate::dawproject::read::{PlanLoop, Plan, PlanAuto, PlanClip, PlanFx, PlanMidi, PlanNote, PlanSend, PlanSlot, PlanTrack, Tempo, MAX_RETURNS};
 use base64::Engine as _;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -198,6 +198,32 @@ impl<'f> Reader<'f> {
         };
         let warp = Warp::of(clip, self.bpm);
         let mode = warp_mode(num(clip, "WarpMode"));
+        // A looping clip on the arrangement stays one clip that loops (Live's Loop is the clip's loop here too).
+        if !session && looped && le - ls > 1e-9 && !pieces.is_empty() {
+            let mut c = PlanClip { file, name, gain_db, mute, declared, mode, transpose: if warped { transpose } else { 0.0 }, ..Default::default() };
+            let last = &pieces[pieces.len() - 1];
+            if warped {
+                let lo = first.min(ls);
+                let mut marks = vec![(0.0, warp.sec(lo))];
+                for b in warp.inside(lo, le) { marks.push((b - lo, warp.sec(b))); }
+                marks.push((le - lo, warp.sec(le)));
+                let played: f64 = pieces.iter().map(|p| warp.sec(p.c1) - warp.sec(p.c0)).sum();
+                c.lp = Some(PlanLoop { marks, a: warp.sec(ls), len: warp.sec(le) - warp.sec(ls), played });
+                c.start = self.sec(start);
+                c.length = self.sec(start + len) - c.start;
+                c.offset = warp.sec(pieces[0].c0);
+                if fi > 0.0 { c.fade_in = warp.sec((pieces[0].c0 + fi).min(pieces[0].c1)) - c.offset; }
+                if fo > 0.0 { c.fade_out = warp.sec(last.c1) - warp.sec((last.c1 - fo).max(last.c0)); }
+            } else {
+                c.lp = Some(PlanLoop { marks: vec![], a: ls, len: le - ls, played: pieces.iter().map(|p| p.c1 - p.c0).sum() });
+                c.start = self.sec(start);
+                c.length = slot_len;
+                c.offset = pieces[0].c0;
+                if fi > 0.0 { c.fade_in = (self.sec(start + fi) - self.sec(start)).min(c.length); }
+                if fo > 0.0 { c.fade_out = (self.sec(start + len) - self.sec((start + len - fo).max(start))).min(c.length); }
+            }
+            return (vec![c], looped, slot_len);
+        }
         let n = pieces.len();
         let mut out = vec![];
         for (i, pc) in pieces.iter().enumerate() {
@@ -320,7 +346,15 @@ impl<'f> Reader<'f> {
     #[allow(clippy::too_many_arguments)]
     fn chain(&mut self, devs: Option<N>, track: &str, fx: &mut Vec<PlanFx>, racks: &mut Vec<(String, Vec<String>)>, targets: &mut HashMap<String, Target>,
         left: &mut Vec<String>, mix: &mut (f64, f64, bool), in_rack: bool) {
-        for d in devs.into_iter().flat_map(kids) {
+        let list: Vec<N> = devs.into_iter().flat_map(kids).collect();
+        self.chain_list(&list, track, fx, racks, targets, left, mix, in_rack);
+    }
+
+    /// [`Self::chain`] over a list of devices.
+    #[allow(clippy::too_many_arguments)]
+    fn chain_list(&mut self, devs: &[N], track: &str, fx: &mut Vec<PlanFx>, racks: &mut Vec<(String, Vec<String>)>, targets: &mut HashMap<String, Target>,
+        left: &mut Vec<String>, mix: &mut (f64, f64, bool), in_rack: bool) {
+        for d in devs.iter().copied() {
             let t = tag(&d);
             let user = val(d, "UserName").filter(|s| !s.trim().is_empty()).map(str::to_string);
             let off = flag(d, "On/Manual") == Some(false);
@@ -329,8 +363,7 @@ impl<'f> Reader<'f> {
                     if let Some(f) = self.plugin(d, track, off, targets) { fx.push(f); } else if let Some(n) = plugin_name(d) { left.push(n); }
                 }
                 "AudioEffectGroupDevice" | "InstrumentGroupDevice" | "MidiEffectGroupDevice" => {
-                    let branches: Vec<N> = at(d, "Branches").into_iter().flat_map(kids).collect();
-                    let used: Vec<N> = branches.iter().copied().filter(|b| rack_chain(*b).is_some_and(|c| kids(c).next().is_some())).collect();
+                    let used = used_branches(d);
                     let rack_name = user.clone().unwrap_or_else(|| match t { "InstrumentGroupDevice" => "Instrument Rack", "MidiEffectGroupDevice" => "MIDI Effect Rack", _ => "Audio Effect Rack" }.to_string());
                     if used.len() > 1 { self.changed.push(format!("{track}: {rack_name} has {} chains side by side; only its first plays here.", used.len())); }
                     let before = fx.len();
@@ -408,9 +441,9 @@ impl<'f> Reader<'f> {
     }
 
     /// A track: mixer, devices, clips (or its freeze audio), take lanes, Session View slots, automation.
-    fn track(&mut self, n: N, returns: &[String], pre: &[bool], keep_ids: &BTreeSet<String>) -> Option<PlanTrack> {
+    fn track(&mut self, n: N, returns: &[String], pre: &[bool], keep_ids: &BTreeSet<String>) -> Vec<PlanTrack> {
         let kind = tag(&n);
-        let key = n.attribute("Id")?.to_string();
+        let Some(key) = n.attribute("Id").map(str::to_string) else { return vec![] };
         let name = val(n, "Name/UserName").filter(|s| !s.trim().is_empty()).or(val(n, "Name/EffectiveName")).unwrap_or("Track").chars().take(64).collect::<String>();
         let mixer = at(n, "DeviceChain/Mixer");
         let mut t = PlanTrack { key: key.clone(), name: name.clone(), is_return: kind == "ReturnTrack", group: kind == "GroupTrack", midi: kind == "MidiTrack",
@@ -444,13 +477,36 @@ impl<'f> Reader<'f> {
         // A frozen track plays its freeze audio and leaves its devices out (they're in the audio).
         let frozen = flag(n, "Freeze").unwrap_or(false);
         let mut left = vec![];
+        let mut split_into: Vec<Branch> = vec![];
         if frozen {
             t.midi = false;
             self.changed.push(format!("{name} was frozen in Live: its freeze audio plays and its devices stay out."));
         } else {
-            let devs = at(n, "DeviceChain/DeviceChain/Devices");
+            let devs: Vec<N> = at(n, "DeviceChain/DeviceChain/Devices").into_iter().flat_map(kids).collect();
             let (mut fx, mut racks) = (vec![], vec![]);
-            self.chain(devs, &name, &mut fx, &mut racks, &mut targets, &mut left, &mut mix, false);
+            // An Instrument Rack with chains side by side: the track becomes a group, each chain a MIDI track in it.
+            let split = if t.midi { devs.iter().position(|d| tag(d) == "InstrumentGroupDevice" && flag(*d, "On/Manual") != Some(false) && used_branches(*d).len() > 1) } else { None };
+            if let Some(i) = split {
+                let rack = devs[i];
+                let rack_name = val(rack, "UserName").filter(|s| !s.trim().is_empty()).unwrap_or("Instrument Rack").to_string();
+                let used = used_branches(rack);
+                for (j, b) in used.iter().enumerate() {
+                    let bname: String = val(*b, "Name/UserName").filter(|s| !s.trim().is_empty()).or(val(*b, "Name/EffectiveName")).filter(|s| !s.trim().is_empty())
+                        .map(str::to_string).unwrap_or_else(|| format!("{name} {}", j + 1)).chars().take(64).collect();
+                    let mut bmix = (gain_db(num(*b, "MixerDevice/Volume/Manual").unwrap_or(1.0)), num(*b, "MixerDevice/Panorama/Manual").unwrap_or(0.0).clamp(-1.0, 1.0),
+                        flag(*b, "MixerDevice/Speaker/Manual") == Some(false));
+                    let (mut bfx, mut bracks) = (vec![], vec![]);
+                    self.chain_list(&devs[..i], &bname, &mut bfx, &mut bracks, &mut targets, &mut left, &mut bmix, false);
+                    let inner: Vec<N> = rack_chain(*b).into_iter().flat_map(kids).collect();
+                    self.chain_list(&inner, &bname, &mut bfx, &mut bracks, &mut targets, &mut left, &mut bmix, false);
+                    let range = |p: &str, lo: i64| (num(*b, &format!("ZoneSettings/{p}/Min")).map_or(lo, |x| x as i64), num(*b, &format!("ZoneSettings/{p}/Max")).map_or(127, |x| x as i64));
+                    split_into.push(Branch { name: bname, fx: bfx, racks: bracks, mix: bmix, keys: range("KeyRange", 0), vels: range("VelocityRange", 1) });
+                }
+                self.changed.push(format!("{name}: {rack_name} has {} chains side by side; each plays as its own track in the group {name}.", used.len()));
+                self.chain_list(&devs[i + 1..], &name, &mut fx, &mut racks, &mut targets, &mut left, &mut mix, false);
+            } else {
+                self.chain_list(&devs, &name, &mut fx, &mut racks, &mut targets, &mut left, &mut mix, false);
+            }
             // A MIDI track's first plug-in instrument gets the notes.
             if t.midi { if let Some(f) = fx.iter_mut().find(|f| f.inst) { f.inst = true; } }
             for f in fx.iter_mut() { if !t.midi { f.inst = false; } }
@@ -507,8 +563,42 @@ impl<'f> Reader<'f> {
             if frozen && matches!(tg, Target::Fx { .. }) { continue; }
             if let Some(a) = self.lane(&tg, &ev) { merge_lane(&mut t.auto, a, f64::NEG_INFINITY, f64::NEG_INFINITY); }
         }
-        Some(t)
+        if split_into.is_empty() { return vec![t]; }
+        Self::split(t, split_into)
     }
+
+    /// The track as a group of its rack's chains: each chain a MIDI track with the notes in its key and velocity zones.
+    fn split(mut g: PlanTrack, chains: Vec<Branch>) -> Vec<PlanTrack> {
+        let inside = |b: &Branch, p: &PlanNote| (b.keys.0..=b.keys.1).contains(&p.p) && (b.vels.0..=b.vels.1).contains(&p.v);
+        let keep = |b: &Branch, m: &PlanMidi| PlanMidi { notes: m.notes.iter().filter(|p| inside(b, p)).cloned().collect(), ..m.clone() };
+        let mut out = vec![];
+        for (j, b) in chains.iter().enumerate() {
+            let mut fx = b.fx.clone();
+            if let Some(f) = fx.iter_mut().find(|f| f.inst) { f.inst = true; }
+            let keys: BTreeSet<String> = fx.iter().map(|f| format!("fx:{}:", f.key)).collect();
+            let auto = g.auto.iter().filter(|a| keys.iter().any(|k| a.target.starts_with(k.as_str()))).cloned().collect();
+            out.push(PlanTrack { key: format!("{}.{j}", g.key), name: b.name.clone(), color: g.color.clone(), midi: true, parent: Some(g.key.clone()),
+                volume_db: b.mix.0.clamp(-200.0, 24.0), pan: b.mix.1, mute: b.mix.2, fx, racks: b.racks.clone(), auto,
+                midi_clips: g.midi_clips.iter().map(|m| keep(b, m)).collect(), lanes: g.lanes.clone(),
+                slots: g.slots.iter().filter(|s| s.midi.is_some()).map(|s| PlanSlot { midi: s.midi.as_ref().map(|m| keep(b, m)), ..s.clone() }).collect(),
+                ..Default::default() });
+        }
+        g.auto.retain(|a| !a.target.starts_with("fx:") || g.fx.iter().any(|f| a.target.starts_with(&format!("fx:{}:", f.key))));
+        g.group = true; g.midi = false; g.midi_clips.clear(); g.lanes.clear(); g.slots.retain(|s| s.midi.is_none());
+        for f in g.fx.iter_mut() { f.inst = false; }
+        out.insert(0, g);
+        out
+    }
+}
+
+/// One chain of a split Instrument Rack.
+struct Branch { name: String, fx: Vec<PlanFx>, racks: Vec<(String, Vec<String>)>, mix: (f64, f64, bool), keys: (i64, i64), vels: (i64, i64) }
+
+/// A rack's chains that hold devices; when some are soloed, only those (as Live plays them).
+fn used_branches<'a, 'i>(d: N<'a, 'i>) -> Vec<N<'a, 'i>> {
+    let used: Vec<N> = at(d, "Branches").into_iter().flat_map(kids).filter(|b| rack_chain(*b).is_some_and(|c| kids(c).next().is_some())).collect();
+    let solo: Vec<N> = used.iter().copied().filter(|b| flag(*b, "IsSoloed") == Some(true)).collect();
+    if solo.is_empty() { used } else { solo }
 }
 
 /// Adds a lane, or for a clip envelope (`from`..`to` in seconds) writes its points into that stretch of the lane.
@@ -594,7 +684,7 @@ pub fn build(root: N, finder: &mut Finder) -> Plan {
     let usable: Vec<String> = returns.iter().take(MAX_RETURNS).cloned().collect();
     for n in &nodes {
         if !keep.contains(n.attribute("Id").unwrap_or("")) { continue; }
-        if let Some(t) = r.track(*n, &usable, &pre, &keep) { plan.tracks.push(t); }
+        plan.tracks.extend(r.track(*n, &usable, &pre, &keep));
     }
 
     // Main: volume, plug-ins, automation.

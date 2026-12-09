@@ -101,6 +101,9 @@ pub fn parse_out(b: &[u8]) -> Option<Out> {
 
 /// A chain sent and waited for until every plug-in is loaded (printChain.mjs `openChain`); its answer (stream, latency).
 fn open_chain(ws: &mut Ws, j: &Job) -> Result<Value> {
+    // A bypassed slot plays nothing, so one that can't load here (not installed) doesn't stop the print.
+    let bypassed: std::collections::HashSet<String> = j.slots.iter().filter(|s| s.get("bypass") == Some(&J::Bool(true)))
+        .filter_map(|s| match s.get("key") { Some(J::Str(k)) => Some(k.clone()), _ => None }).collect();
     host::open_chain(ws, &j.id, &j.track_name, &j.project, &j.project_name, j.slots.iter().map(jv).collect())?;
     let chain = loop {
         let c = ws.next(&|x| (x["t"] == "chain" && x["track"] == j.id.as_str()) || x["t"] == "error", 120_000)?;
@@ -108,18 +111,27 @@ fn open_chain(ws: &mut Ws, j: &Job) -> Result<Value> {
             let m = c.get("message").filter(|m| !m.is_null()).or_else(|| c.get("code")).map_or("undefined".to_string(), |m| m.as_str().map_or(m.to_string(), String::from));
             bail!("{}'s plug-ins: {m}", j.name);
         }
-        if let Some(bad) = c["slots"].as_array().and_then(|a| a.iter().find(|x| x["status"] != "ok" && x["status"] != "loading")) {
+        if let Some(bad) = chain_blocker(&c["slots"], &bypassed) {
             let key = bad["key"].as_str().unwrap_or("");
             let plugin = j.slots.iter().find(|s| s.get("key").is_some_and(|k| *k == J::Str(key.into()))).and_then(|s| match s.get("plugin") { Some(J::Str(p)) => Some(p.clone()), _ => None }).unwrap_or_else(|| key.to_string());
             let st = bad["status"].as_str().map_or("undefined".to_string(), String::from);
             bail!("{}: {plugin} didn't load ({st}{})", j.name, match bad.get("error").and_then(Value::as_str).filter(|e| !e.is_empty()) { Some(e) => format!(": {e}"), None => String::new() });
         }
-        if c["slots"].as_array().is_some_and(|a| a.iter().all(|x| x["status"] == "ok")) { break c; }
+        if chain_ready(&c["slots"], &bypassed) { break c; }
     };
     // Every plug-in or none: a host that takes fewer than it's sent never drops the rest quietly.
     let took = chain["slots"].as_array().map_or(0, Vec::len);
     if took < j.slots.len() { bail!("{}: the plug-in host took {took} of its {} plug-ins", j.name, j.slots.len()); }
     Ok(chain)
+}
+
+/// The first slot of a chain's answer that stops a print: one that didn't load and isn't bypassed.
+fn chain_blocker<'v>(slots: &'v Value, bypassed: &std::collections::HashSet<String>) -> Option<&'v Value> {
+    slots.as_array()?.iter().find(|x| x["status"] != "ok" && x["status"] != "loading" && !x["key"].as_str().is_some_and(|k| bypassed.contains(k)))
+}
+/// Every slot settled: loaded, or bypassed and done trying.
+fn chain_ready(slots: &Value, bypassed: &std::collections::HashSet<String>) -> bool {
+    slots.as_array().is_some_and(|a| a.iter().all(|x| x["status"] == "ok" || (x["status"] != "loading" && x["key"].as_str().is_some_and(|k| bypassed.contains(k)))))
 }
 
 struct Run<'a> {
@@ -640,5 +652,22 @@ mod tests {
         let k: Vec<String> = ["b", "10", "2", "a", "01"].iter().map(|s| s.to_string()).collect();
         let o: Vec<&str> = js_key_order(k.iter()).into_iter().map(|s| s.as_str()).collect();
         assert_eq!(o, vec!["2", "10", "b", "a", "01"]);
+    }
+}
+
+#[cfg(test)]
+mod chain_tests {
+    use super::*;
+    #[test]
+    fn a_bypassed_plug_in_that_isnt_installed_doesnt_stop_a_print() {
+        let slots = json!([{"key": "a", "status": "ok"}, {"key": "b", "status": "missing"}]);
+        let by: std::collections::HashSet<String> = ["b".to_string()].into();
+        assert!(chain_blocker(&slots, &by).is_none());
+        assert!(chain_ready(&slots, &by));
+        let none = std::collections::HashSet::new();
+        assert_eq!(chain_blocker(&slots, &none).unwrap()["key"], "b");
+        assert!(!chain_ready(&slots, &none));
+        let loading = json!([{"key": "b", "status": "loading"}]);
+        assert!(!chain_ready(&loading, &by));
     }
 }

@@ -149,7 +149,25 @@ fn live_warp(warp: &[(f64, f64)], beats: &dyn Fn(f64) -> f64, rate: f64) -> Opti
 }
 
 /// One clip as the project's.
-struct MClip { tick: f64, hash: String, frames: f64, offset: f64, name: String, fades: Option<(f64, f64)>, warp: Option<(f64, Vec<WarpMarker>, &'static str)> }
+struct MClip { tick: f64, hash: String, frames: f64, offset: f64, name: String, fades: Option<(f64, f64)>, warp: Option<(f64, Vec<WarpMarker>, &'static str)>,
+    /// A looping clip's loop in source frames.
+    lp: Option<(f64, f64)> }
+
+/// A looping clip's warp markers from (beats, source seconds) and its Seg. BPM; None when they go back or are too many.
+fn loop_warp(marks: &[(f64, f64)], rate: f64) -> Option<(f64, Vec<WarpMarker>)> {
+    let mut wm: Vec<WarpMarker> = vec![];
+    for &(b, src) in marks {
+        let m = WarpMarker { f: (src * rate).round(), b };
+        if let Some(last) = wm.last() {
+            if m.f < last.f { return None; }
+            if m.f == last.f || m.b <= last.b { continue; }
+        }
+        wm.push(m);
+    }
+    if wm.len() < 2 || wm.len() > project::tempo::MAX_MARKERS { return None; }
+    let (first, last) = (wm[0], wm[wm.len() - 1]);
+    Some(((60.0 * (last.b - first.b) / ((last.f - first.f) / rate)).clamp(20.0, 999.0), wm))
+}
 
 /// Reads `file` and makes a new project in `root` from it.
 pub fn import_new(file: &Path, root: &Path) -> Result<Report> {
@@ -236,6 +254,19 @@ pub(crate) fn apply_plan(plan: &Plan, name: &str, root: &Path, step: &str, unrea
         // Clips, with fades and warp markers.
         let model_clip = |c: &PlanClip, warn: &mut usize| -> Option<MClip> {
             let s = sounds.get(&c.file)?.as_ref()?;
+            if let Some(lp) = &c.lp {
+                // One clip that loops: it may run past the file's end (it plays the loop again).
+                let warp = if lp.marks.is_empty() { None } else {
+                    let w = loop_warp(&lp.marks, rate);
+                    if w.is_none() { *warn += 1; }
+                    w.map(|(wb, wm)| (wb, wm, c.mode))
+                };
+                let frames = (lp.played * rate).round();
+                if frames < 1.0 { return None; }
+                let (fi, fo) = ((c.fade_in * rate).round(), (c.fade_out * rate).round());
+                return Some(MClip { tick: ticks(c.start.max(0.0)), hash: s.hash.clone(), frames, offset: (c.offset * rate).round().max(0.0), name: c.name.clone(),
+                    fades: (fi > 0.0 || fo > 0.0).then(|| (fi.min(frames), fo.min(frames))), warp, lp: Some(((lp.a * rate).round(), (lp.len * rate).round())) });
+            }
             let live = c.warp.as_ref().and_then(|w| live_warp(w, &beats_in(c.start), rate));
             if c.warp.is_some() && live.is_none() { *warn += 1; }
             if let Some((wb, wm, o, n)) = live {
@@ -250,7 +281,7 @@ pub(crate) fn apply_plan(plan: &Plan, name: &str, root: &Path, step: &str, unrea
                 let fi = if cut > 0.0 { 0.0 } else { src_of(c.fade_in) };
                 let fo = n - src_of(c.length - c.fade_out);
                 let fades = (fi > 0.0 || fo > 0.0).then(|| (fi.clamp(0.0, n2), fo.clamp(0.0, n2)));
-                return Some(MClip { tick: ticks(c.start.max(0.0)), hash: s.hash.clone(), frames: n2, offset: off, name: c.name.clone(), fades, warp: Some((wb, wm, c.mode)) });
+                return Some(MClip { tick: ticks(c.start.max(0.0)), hash: s.hash.clone(), frames: n2, offset: off, name: c.name.clone(), fades, warp: Some((wb, wm, c.mode)), lp: None });
             }
             let (mut start, mut offset, mut length) = (c.start, c.offset, c.length);
             if start < 0.0 { offset -= start; length += start; start = 0.0; }
@@ -259,7 +290,7 @@ pub(crate) fn apply_plan(plan: &Plan, name: &str, root: &Path, step: &str, unrea
             let frames = (length * rate).round().min(s.frames - off);
             if frames <= 0.0 { return None; }
             let (fi, fo) = ((c.fade_in * rate).round(), (c.fade_out * rate).round());
-            Some(MClip { tick: ticks(start), hash: s.hash.clone(), frames, offset: off, name: c.name.clone(), fades: (fi > 0.0 || fo > 0.0).then(|| (fi.min(frames), fo.min(frames))), warp: None })
+            Some(MClip { tick: ticks(start), hash: s.hash.clone(), frames, offset: off, name: c.name.clone(), fades: (fi > 0.0 || fo > 0.0).then(|| (fi.min(frames), fo.min(frames))), warp: None, lp: None })
         };
         let s_of = |hash: &str| sounds.values().flatten().find(|s| s.hash == hash).cloned();
         for t in &plan.tracks {
@@ -275,6 +306,7 @@ pub(crate) fn apply_plan(plan: &Plan, name: &str, root: &Path, step: &str, unrea
                     e.import_warp(&cid, mode, *wb, wm);
                     if c.transpose != 0.0 { e.set_warp(&cid, &project::types::Warp { on: true, mode: (*mode).into(), transpose: c.transpose.clamp(-48.0, 48.0), formants: false }, None); }
                 }
+                if let Some(lp) = m.lp { e.set_audio_loop(&cid, Some(lp), false); }
                 if let Some((fi, fo)) = m.fades { e.set_fades(&[(cid.clone(), serde_json::json!([fi, fo, "lin", "lin"]), None, None)]); }
                 let gp: Vec<(f64, f64)> = c.gp.iter().map(|p| ((p.0 * rate).round(), p.1.clamp(-96.0, 24.0))).collect();
                 if c.gain_db != 0.0 || !gp.is_empty() {
@@ -317,6 +349,7 @@ pub(crate) fn apply_plan(plan: &Plan, name: &str, root: &Path, step: &str, unrea
             let color = nearest_color(t.color.as_deref(), 0);
             e.set_track(&gid, TrackFields { name: None, volume_db: Some(t.volume_db), pan: Some(t.pan), mute: Some(t.mute), color: t.color.as_ref().map(|_| color) });
             add_fx(e, &gid, &t.fx, &mut fx_count);
+            add_racks(e, &gid, &t.racks);
             ids.insert(t.key.clone(), gid);
             rep.groups += 1;
         }

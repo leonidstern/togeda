@@ -371,13 +371,16 @@ What comes across:
 
 - Audio and MIDI tracks, groups and returns, with their colors, volume, pan,
   sends and mute.
-- Clips with their warp markers, loops, fades and gain. Take lanes come in
-  as takes, and clip envelopes for volume and pan as automation.
+- Clips with their warp markers, fades and gain. A looping clip stays one
+  clip that loops. Take lanes come in as takes, and clip envelopes for
+  volume and pan as automation.
 - Tempo and time signature changes, locators as markers, and the Groove
   Pool's grooves for Quantize.
 - Session View clips and scenes.
 - VST3 and AU plug-ins with their settings, in racks when Live had them in
-  one.
+  one. An Instrument Rack with chains side by side becomes a group: each
+  chain is its own MIDI track in it, with the notes in its key and velocity
+  zones.
 - Frozen tracks play their freeze audio, so a track with Live's own
   instruments still sounds as it did.
 - EQ Eight and Delay play through Apple's AUNBandEQ and AUDelay, set to

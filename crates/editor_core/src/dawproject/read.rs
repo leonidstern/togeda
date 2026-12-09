@@ -61,6 +61,17 @@ pub struct PlanClip {
     pub mute: bool,
     /// Semitones a warped clip plays up or down.
     pub transpose: f64,
+    /// A looping clip (Live's Loop): one clip that plays its loop again and again. Then `offset` is where it starts in
+    /// the file, fades are in source seconds, and `warp` is unused.
+    pub lp: Option<PlanLoop>,
+}
+/// A clip's loop, in the file's seconds.
+#[derive(Clone, Debug, Default)]
+pub struct PlanLoop {
+    /// Warp markers over everything it plays: (beats from the first, source seconds); empty when it isn't warped.
+    pub marks: Vec<(f64, f64)>,
+    /// The loop's start and length, and the source it plays in all (each pass added up).
+    pub a: f64, pub len: f64, pub played: f64,
 }
 /// A MIDI note: pitch, start and length in beats from the clip's start, velocity, chance (0-1, None: always).
 #[derive(Clone, Debug, Default, PartialEq)]
