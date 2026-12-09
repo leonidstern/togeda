@@ -380,7 +380,8 @@ What comes across:
 - VST3 and AU plug-ins with their settings, in racks when Live had them in
   one. An Instrument Rack with chains side by side becomes a group: each
   chain is its own MIDI track in it, with the notes in its key and velocity
-  zones.
+  zones. A plug-in that isn't on your Mac comes in bypassed, so the set
+  still plays; install it and turn it on.
 - Frozen tracks play their freeze audio, so a track with Live's own
   instruments still sounds as it did.
 - EQ Eight and Delay play through Apple's AUNBandEQ and AUDelay, set to

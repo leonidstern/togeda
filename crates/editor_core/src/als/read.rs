@@ -160,6 +160,8 @@ struct Reader<'f> {
 
 impl<'f> Reader<'f> {
     fn sec(&self, beat: f64) -> f64 { self.tempo.sec(beat) }
+    /// Session View clips play at the project's first tempo, whatever the arrangement's tempo does.
+    fn slot_sec(&self, beats: f64) -> f64 { beats * 60.0 / self.bpm }
     fn new_key(&mut self) -> String { self.key_n += 1; format!("als{:x}{:x}", self.stamp, self.key_n) }
 
     /// The sample a clip plays: its path when found on this Mac, else "?/<name>".
@@ -233,11 +235,11 @@ impl<'f> Reader<'f> {
                 let base = if session { 0.0 } else { start };
                 let at_beat = |b: f64| if session { b - pc.c0 } else { a0 + (b - pc.c0) };
                 c.start = if session { 0.0 } else { self.sec(a0) };
-                c.length = if session { self.tempo.sec(pc.c1 - pc.c0) - self.tempo.sec(0.0) } else { self.sec(a1) - c.start };
+                c.length = if session { self.slot_sec(pc.c1 - pc.c0) } else { self.sec(a1) - c.start };
                 c.offset = warp.sec(pc.c0);
                 let mut pts: Vec<(f64, f64)> = vec![(0.0, warp.sec(pc.c0))];
                 for b in warp.inside(pc.c0, pc.c1) {
-                    let t = if session { self.tempo.sec(at_beat(b)) - self.tempo.sec(0.0) } else { self.sec(at_beat(b)) - c.start };
+                    let t = if session { self.slot_sec(at_beat(b)) } else { self.sec(at_beat(b)) - c.start };
                     pts.push((t, warp.sec(b)));
                 }
                 pts.push((c.length, warp.sec(pc.c1)));
@@ -255,7 +257,7 @@ impl<'f> Reader<'f> {
             }
             if c.length > 1e-6 { out.push(c); }
         }
-        (out, looped, if session && warped { self.tempo.sec(slot_len) - self.tempo.sec(0.0) } else { slot_len })
+        (out, looped, if session && warped { self.slot_sec(slot_len) } else { slot_len })
     }
 
     /// A MIDI clip on the arrangement at `start` for `len` beats, its loops written out.
@@ -264,6 +266,10 @@ impl<'f> Reader<'f> {
         let looped = flag(clip, "Loop/LoopOn").unwrap_or(false);
         let first = ls + num(clip, "Loop/StartRelative").unwrap_or(0.0);
         let pieces = passes(start, len, ls, le, first, looped);
+        let played: f64 = pieces.iter().map(|p| p.c1 - p.c0).sum();
+        if played < len - 1e-6 {
+            self.changed.push(format!("A MIDI clip at bar {} loops more than {MAX_PASSES} times: its notes stop after that.", (start / 4.0).floor() as i64 + 1));
+        }
         self.count_cc(clip);
         PlanMidi { name: val(clip, "Name").unwrap_or("").chars().take(64).collect(), start: self.sec(start), beats: len, notes: notes_in(&clip_notes(clip), &pieces, start),
             lane: None, mute: flag(clip, "Disabled").unwrap_or(false) }
@@ -368,6 +374,8 @@ impl<'f> Reader<'f> {
                     if used.len() > 1 { self.changed.push(format!("{track}: {rack_name} has {} chains side by side; only its first plays here.", used.len())); }
                     let before = fx.len();
                     if let Some(b) = used.first() { self.chain(rack_chain(*b), track, fx, racks, targets, left, mix, true); }
+                    // A rack that's off turns off what's in it.
+                    if off { for f in fx[before..].iter_mut() { f.bypass = true; } }
                     let keys: Vec<String> = fx[before..].iter().map(|f| f.key.clone()).collect();
                     // A rack inside a rack joins the outer one; macros aren't mapped.
                     if !in_rack && !keys.is_empty() { racks.retain(|(_, k)| !k.iter().any(|x| keys.contains(x))); racks.push((rack_name, keys)); }
@@ -519,6 +527,14 @@ impl<'f> Reader<'f> {
         (t.volume_db, t.pan, t.mute) = (mix.0.clamp(-200.0, 24.0), mix.1, mix.2);
         if !left.is_empty() { self.live.push((name.clone(), left)); }
 
+        // The track's automation first; clip envelopes then take over their clips' time.
+        let mut lanes: Vec<(String, Events)> = envelopes(n).into_iter().collect();
+        lanes.sort_by(|a, b| a.0.cmp(&b.0));
+        for (id, ev) in lanes {
+            let Some(tg) = targets.get(&id).cloned() else { continue };
+            if frozen && matches!(tg, Target::Fx { .. }) { continue; }
+            if let Some(a) = self.lane(&tg, &ev) { merge_lane(&mut t.auto, a, f64::NEG_INFINITY, f64::NEG_INFINITY); }
+        }
         // Clips.
         let seq = if frozen { at(n, "DeviceChain/FreezeSequencer") } else { at(n, "DeviceChain/MainSequencer") };
         let arr = seq.and_then(|s| at(s, "Sample/ArrangerAutomation/Events")).into_iter().chain(seq.and_then(|s| at(s, "ClipTimeable/ArrangerAutomation/Events")));
@@ -555,14 +571,6 @@ impl<'f> Reader<'f> {
             }
         }
 
-        // Automation on the arrangement.
-        let mut lanes: Vec<(String, Events)> = envelopes(n).into_iter().collect();
-        lanes.sort_by(|a, b| a.0.cmp(&b.0));
-        for (id, ev) in lanes {
-            let Some(tg) = targets.get(&id).cloned() else { continue };
-            if frozen && matches!(tg, Target::Fx { .. }) { continue; }
-            if let Some(a) = self.lane(&tg, &ev) { merge_lane(&mut t.auto, a, f64::NEG_INFINITY, f64::NEG_INFINITY); }
-        }
         if split_into.is_empty() { return vec![t]; }
         Self::split(t, split_into)
     }

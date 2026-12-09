@@ -227,6 +227,7 @@ pub(crate) fn apply_plan(plan: &Plan, name: &str, root: &Path, step: &str, unrea
     let mut fx_count = 0;
     let mut lane_count = 0;
     let mut note_unplayable = 0;
+    let mut short_notes = 0usize;
     ed.ed.tx(step, |e| {
         e.set_tempo(bpm0, 0.0);
         if !tpts.is_empty() { let _ = e.edit_tempo(&tpts.iter().map(|p| TempoPut { id: None, tick: Some(p.0), bpm: Some(p.1), ramp: Some(p.2) }).collect::<Vec<_>>(), &[]); }
@@ -298,6 +299,8 @@ pub(crate) fn apply_plan(plan: &Plan, name: &str, root: &Path, step: &str, unrea
             // Take lanes first; the track's own clips play over all of them (Live plays the comp it made).
             let lanes: Vec<String> = t.lanes.iter().map(|n| e.add_lane(id, n, "import", &plan.app, false)).collect();
             let lane_of = |l: Option<usize>| l.and_then(|i| lanes.get(i).cloned());
+            // Main plays everywhere before any take goes in, so a take edited here (fades) isn't copied to Main.
+            if !lanes.is_empty() { e.comp_main_everywhere(id); }
             for c in &t.clips {
                 let Some(m) = model_clip(c, &mut note_unplayable) else { continue };
                 if let Some(s) = s_of(&m.hash) { e.add_file(&s.hash, &s.name, s.frames, None, false); }
@@ -319,11 +322,13 @@ pub(crate) fn apply_plan(plan: &Plan, name: &str, root: &Path, step: &str, unrea
                 let n = (c.beats * PPQ).round();
                 let Some(cid) = e.add_midi_clip(id, ticks(c.start).round().max(0.0), n, Some(&c.name), &[], lane_of(c.lane).as_deref(), true) else { continue };
                 let put: Vec<NotePut> = c.notes.iter().map(|n| NotePut { p: n.p as f64, t: (n.t * PPQ).round(), d: (n.d * PPQ).round().max(1.0), v: n.v as f64, c: n.c, r: None, op: None }).collect();
-                if !put.is_empty() { e.edit_notes(&cid, &put, &[], false, false); }
+                if !put.is_empty() {
+                    let kept = e.edit_notes(&cid, &put, &[], false, false).map_or(0, |r| r.0.len());
+                    if kept < put.len() { short_notes += put.len() - kept; }
+                }
                 if c.mute { e.set_clip_look(std::slice::from_ref(&cid), Some(true), None, None); }
                 rep.clips += 1;
             }
-            if !lanes.is_empty() { e.comp_main_everywhere(id); }
         }
 
         // Plug-ins, groups, outputs and sends.
@@ -389,7 +394,10 @@ pub(crate) fn apply_plan(plan: &Plan, name: &str, root: &Path, step: &str, unrea
         }
 
         // Session View: new scenes, each slot's clip in it. Slot clips play at the project's first tempo.
+        // Scenes that hold a clip, made in the file's order before any clip goes in.
+        let used: std::collections::BTreeSet<usize> = plan.tracks.iter().filter(|t| ids.contains_key(&t.key)).flat_map(|t| t.slots.iter().map(|s| s.scene)).collect();
         let mut scene_ids: HashMap<usize, String> = HashMap::new();
+        for i in used { scene_ids.insert(i, e.add_scene(plan.scenes.get(i).map_or("", |s| s.as_str()), None, false)); }
         for t in &plan.tracks {
             let Some(id) = ids.get(&t.key) else { continue };
             for sl in &t.slots {
@@ -397,7 +405,10 @@ pub(crate) fn apply_plan(plan: &Plan, name: &str, root: &Path, step: &str, unrea
                     let scene = scene_ids.entry(sl.scene).or_insert_with(|| e.add_scene(plan.scenes.get(sl.scene).map_or("", |s| s.as_str()), None, false)).clone();
                     let notes: Vec<project::types::Note> = mc.notes.iter().map(|n| project::types::Note { id: String::new(), p: n.p.clamp(0, 127), t: (n.t * PPQ).round().max(0.0), d: (n.d * PPQ).round().max(1.0), v: n.v.clamp(1, 127), lk: false, c: n.c, r: None, off: false, op: None }).collect();
                     let ticks = (mc.beats * PPQ).round().max(1.0);
-                    if e.add_slot_midi(id, &scene, ticks, &mc.name, &notes, Some(ticks), false).is_some() { rep.slot_clips += 1; }
+                    if let Some(cid) = e.add_slot_midi(id, &scene, ticks, &mc.name, &notes, Some(ticks), false) {
+                        rep.slot_clips += 1;
+                        if !sl.looped { e.set_slot_clip(&cid, project::edit::SlotFields { r#loop: Some(false), ..Default::default() }); }
+                    }
                     continue;
                 }
                 let mut w = 0;
@@ -415,6 +426,7 @@ pub(crate) fn apply_plan(plan: &Plan, name: &str, root: &Path, step: &str, unrea
         for (t, n) in &plan.markers { e.add_marker(ticks(*t).max(0.0), n); rep.markers += 1; }
         if !plan.grooves.is_empty() { e.set_meta("grooves", Some(&serde_json::Value::Array(plan.grooves.clone()))); }
     });
+    if short_notes > 0 { rep.changed.push(format!("{short_notes} notes past {} in one clip were left out.", project::edit::notes::NOTES_PER_CLIP_MAX)); }
     if note_unplayable > 0 { rep.changed.push(format!("{} with warping past what Warp can play (8 times faster or slower) play without it.", if note_unplayable == 1 { "One clip".to_string() } else { format!("{note_unplayable} clips") })); }
     ed.dirty = true;
     ed.save()?;

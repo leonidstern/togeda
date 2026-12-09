@@ -1099,6 +1099,9 @@ follow, add one line here in the same PR.
   tracks play their freeze audio, Session View, clip envelopes, take lanes, the Groove Pool. Stand-ins only for EQ
   Eight (AUNBandEQ), Delay (AUDelay) and Utility (track volume/pan); other Live devices are reported (freeze them in
   Live). Never saving back to .als (10, not picked); no Ableton logo, no Live content shipped.
+  A plug-in the set uses that this Mac doesn't have comes in bypassed (Leo 2026-12-09, "Import missing ones bypassed"):
+  VST3 by the shared scan, AU by the Components' Info.plists; the report names them. Exports keep failing on a missing
+  plug-in that's on.
 - AAF: import first (own reader, pyaaf2 as reference), then export for Pro
   Tools, then linked media. No OMF. Stems/M&E inside the editor's .mov are
   on hold.

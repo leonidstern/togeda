@@ -213,3 +213,22 @@ fn an_instrument_rack_with_chains_side_by_side_opens_as_a_group_of_tracks() {
     assert_eq!(notes(low), [48], "the low chain's key zone");
     assert_eq!(notes(high), [72], "the high chain's key zone");
 }
+
+#[test]
+fn a_plug_in_this_mac_doesnt_have_comes_in_bypassed() {
+    use crate::dawproject::read::{Plan, PlanFx, PlanTrack};
+    let fx = |p: &str, n: &str| PlanFx { key: n.into(), plugin: p.into(), name: n.into(), ..Default::default() };
+    let mut plan = Plan { tracks: vec![PlanTrack { fx: vec![fx("VST3:AA00", "Console 1"), fx("VST3:bb11", "Pro-Q"), fx("AU:aufx:dely:appl", "AUDelay"), fx("AU:aufx:abcd:Xyzw", "Other AU")], ..Default::default() }], ..Default::default() };
+    let here = Installed { vst3: Some(["BB11".to_string()].into_iter().collect()), au: None };
+    assert_eq!(bypass_missing(&mut plan, &here), ["Console 1"]);
+    let b: Vec<bool> = plan.tracks[0].fx.iter().map(|f| f.bypass).collect();
+    assert_eq!(b, [true, false, false, false], "only what's known to be missing; an AU it can't tell about stays on");
+}
+
+#[test]
+fn a_set_naming_a_file_that_isnt_audio_never_reads_it() {
+    assert!(!audio_name("/Users/x/.ssh/id_rsa"));
+    assert!(audio_name("/a/Kick.WAV"));
+    assert!(!looks_like_audio(b"-----BEGIN OPENSSH PRIVATE KEY-----"));
+    assert!(looks_like_audio(&wav(10, 48000)));
+}

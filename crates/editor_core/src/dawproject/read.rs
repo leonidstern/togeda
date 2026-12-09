@@ -229,7 +229,7 @@ pub fn norm_path(p: &str) -> String {
 struct Reader<'a> {
     by_id: HashMap<&'a str, &'a El>, tempo: Rc<Tempo>, arr_unit: Unit,
     infos: Vec<Info<'a>>, by_track: HashMap<String, usize>, by_channel: HashMap<String, usize>, params: HashMap<String, Param<'a>>,
-    tallies: HashMap<usize, Tally>, missing: BTreeSet<String>, warped: Vec<(Option<usize>, f64)>, launcher: usize, sink: Vec<PlanClip>,
+    tallies: HashMap<usize, Tally>, missing: BTreeSet<String>, warped: Vec<(Option<usize>, f64)>, launcher: usize, sink: Vec<PlanClip>, sink_midi: Vec<PlanMidi>,
     have: &'a dyn Fn(&str) -> bool,
 }
 
@@ -271,9 +271,7 @@ impl<'a> Reader<'a> {
         }
         let t = ctx.track.clone();
         let sink = ctx.sink;
-        let Some(tally) = self.tally(t.as_deref()) else { return };
-        tally.notes += count;
-        if sink { return; }
+        if !sink { let Some(tally) = self.tally(t.as_deref()) else { return }; tally.notes += count; }
         let start = if ctx.from.is_finite() { ctx.from } else { list.iter().map(|x| x.0).fold(0.0f64, f64::min) };
         let end = if ctx.to.is_finite() { ctx.to } else { list.iter().map(|x| x.1).fold(start, f64::max) };
         let b0 = tempo.beat(start);
@@ -281,7 +279,11 @@ impl<'a> Reader<'a> {
         if !(beats > 0.0) { return; }
         let notes = list.iter().map(|&(s, e, k, v)| PlanNote { p: k.round().clamp(0.0, 127.0) as i64, t: tempo.beat(s) - b0, d: (tempo.beat(e) - tempo.beat(s)).max(0.0),
             v: (v * 127.0).round().clamp(1.0, 127.0) as i64, c: None }).collect();
-        tally.midi.push(PlanMidi { name: ctx.name.clone(), start, beats, notes, lane: None, mute: false });
+        let m = PlanMidi { name: ctx.name.clone(), start, beats, notes, lane: None, mute: false };
+        // A launcher clip's notes go to its scene's slot.
+        if sink { self.sink_midi.push(m); return; }
+        let Some(tally) = self.tally(t.as_deref()) else { return };
+        tally.midi.push(m);
     }
 
     fn clip(&mut self, c: &'a El, a: &Attrs, ctx: &Ctx) {
@@ -564,7 +566,7 @@ pub fn build_plan(project: &El, have: &dyn Fn(&str) -> bool, read: &dyn Fn(&str)
 
     // ----- Structure -----
     let mut rd = Reader { by_id, tempo: tempo.clone(), arr_unit, infos: vec![], by_track: HashMap::new(), by_channel: HashMap::new(), params: HashMap::new(),
-        tallies: HashMap::new(), missing: BTreeSet::new(), warped: vec![], launcher: 0, sink: vec![], have };
+        tallies: HashMap::new(), missing: BTreeSet::new(), warped: vec![], launcher: 0, sink: vec![], sink_midi: vec![], have };
     fn walk_structure<'a>(rd: &mut Reader<'a>, parent: Option<&'a El>, up: Option<usize>) {
         let Some(parent) = parent else { return };
         for el in &parent.children {
@@ -629,10 +631,16 @@ pub fn build_plan(project: &El, have: &dyn Fn(&str) -> bool, read: &dyn Fn(&str)
             a.time = 0.0; a.loop_start = None; a.loop_end = None;
             a.duration = if !looped && orig_stop.is_none() { orig_dur } else { None };
             if looped { a.play_start = ls.unwrap(); a.play_stop = le; }
-            rd.sink.clear();
+            rd.sink.clear(); rd.sink_midi.clear();
             let ctx = Ctx { track: track.clone(), unit, sink: true, ..root.clone() };
             rd.clip(clip_el, &a, &ctx);
             let list = std::mem::take(&mut rd.sink);
+            if let Some(mut m) = std::mem::take(&mut rd.sink_midi).into_iter().next() {
+                m.start = 0.0;
+                seen.insert(info);
+                slots_of.entry(info).or_default().push(PlanSlot { scene, looped, midi: Some(m), ..Default::default() });
+                continue;
+            }
             let Some(mut c) = list.into_iter().find(|x| x.start < 0.001) else { continue };
             c.start = 0.0;
             let secs = |v: Option<f64>, u: Unit| match v { Some(v) if v > 0.0 => Some(if u == Unit::Beats { tempo.sec(v) - tempo.sec(0.0) } else { v }), _ => None };
