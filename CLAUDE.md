@@ -1092,6 +1092,16 @@ follow, add one line here in the same PR.
   at their time (ENG-55 1-hour rule), Spot to Original Time Stamp on clips,
   and every WAV Togeda writes (exports, Commit, Render, Consolidate, Save to
   Computer) carries bext. Video sound has none.
+- Ableton Live Sets (Leo 2026-12-09, "do 1-9" on the Ableton import page CF5amq7otXGPqPHkyE9HiP): Togeda opens a .als
+  (Live 10-12) as a new project with its own reader (crates/editor_core/src/als/, GPL parsers read only) into the
+  DAWproject plan: File › Open, Finder/Dock, Import and `togeda new <folder> --from <set.als>`; MIDI with notes (the
+  DAWproject import now brings MIDI too), VST3/AU plug-ins with state and racks, samples looked for by name, frozen
+  tracks play their freeze audio, Session View, clip envelopes, take lanes, the Groove Pool. Stand-ins only for EQ
+  Eight (AUNBandEQ), Delay (AUDelay) and Utility (track volume/pan); other Live devices are reported (freeze them in
+  Live). Never saving back to .als (10, not picked); no Ableton logo, no Live content shipped.
+  A plug-in the set uses that this Mac doesn't have comes in bypassed (Leo 2026-12-09, "Import missing ones bypassed"):
+  VST3 by the shared scan, AU by the Components' Info.plists; the report names them. Exports keep failing on a missing
+  plug-in that's on.
 - AAF: import first (own reader, pyaaf2 as reference), then export for Pro
   Tools, then linked media. No OMF. Stems/M&E inside the editor's .mov are
   on hold.

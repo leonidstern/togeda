@@ -124,7 +124,7 @@ pub fn hint_of(code: &str) -> &'static str { EXIT_CODES.iter().find(|c| c.0 == c
 const PLUGINS_LINE: &str = "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add";
 /// What `alt` and `--alt` answer since alternatives became groups.
 const GONE_ALT: &str = "usage: alternatives are groups in the project now: togeda info <project> lists them (Inactive ones too), togeda mix <project> <group> --active on makes one heard, and its tracks are edited by name";
-const NEW_LINE: &str = "togeda new <folder> [--name <name>] [--from <project> [--sections]] [--force]   a new project folder (Audio 1, 120 BPM), or a template's tracks, plug-ins and mix with no audio; refuses a name like an existing project's (a variant is a group in the project)";
+const NEW_LINE: &str = "togeda new <folder> [--name <name>] [--from <project> [--sections] | --from <set.als>] [--force]   a new project folder (Audio 1, 120 BPM), a template's tracks, plug-ins and mix with no audio, or an Ableton Live Set opened as a project (tracks, clips, MIDI, plug-ins, Session View; a line on what was left out); refuses a name like an existing project's (a variant is a group in the project)";
 
 /// Commands outside the op tables (each has its own dispatch in `run`).
 const GLOBAL_LINES: &[&str] = &[
@@ -186,11 +186,20 @@ fn what_of(cmd: &str, args: &[String]) -> String {
 
 fn new_project(a: &Args, agent: &str, as_json: bool, wrap: &dyn Fn(J, Option<&Vec<Change>>) -> String) -> Result<String> {
     use togeda_project::edit::{Editor, Env};
-    if a.pos.is_empty() { bail!("usage: togeda new <folder> [--name <name>] [--from <project> [--sections]]"); }
+    if a.pos.is_empty() { bail!("usage: togeda new <folder> [--name <name>] [--from <project> [--sections] | --from <set.als>]"); }
     let dir = resolve(&a.pos[0]);
     let name = a.str("name").unwrap_or_else(|| basename(&dir));
     if dir.is_dir() && std::fs::read_dir(&dir)?.filter_map(|e| e.ok()).any(|e| e.file_name().to_string_lossy().ends_with(".togeda")) { bail!("{} already has a project", dir.display()); }
     ops_alt::new_checks(&dir, a)?;
+    // --from <set.als>: an Ableton Live Set opened as this project (the app's File › Open does the same).
+    if let Some(Some(f)) = a.flags.get("from").filter(|f| f.as_deref().is_some_and(|f| f.to_lowercase().ends_with(".als"))) {
+        if dir.exists() { bail!("{} already exists: a Live Set opens into a new folder", dir.display()); }
+        if frames::DRY.load(Ordering::Relaxed) { return Ok(format!("would open {f} as the project \"{name}\" in {}", dir.display())); }
+        let parent = dir.parent().map(std::path::Path::to_path_buf).unwrap_or_else(|| ".".into());
+        let r = editor_core::als::import_as(&resolve(f), &parent, Some(&name))?;
+        if as_json { return Ok(wrap(obj(vec![("file", s(r.file.display().to_string())), ("name", s(&r.name)), ("tracks", n(r.tracks as f64)), ("clips", n(r.clips as f64)), ("plugins", n(r.plugins as f64)), ("changed", arr(r.changed.iter().map(s).collect())), ("skipped", arr(r.skipped.iter().map(s).collect()))]), None)); }
+        return Ok(format!("{} ({})", r.line(), r.file.display()));
+    }
     // --from is read before anything is made: a project that isn't there leaves no folder behind.
     let from_src = match a.flags.get("from") { Some(from) => Some(open(&from.clone().unwrap_or_else(|| "true".into()))?), None => None };
     if frames::DRY.load(Ordering::Relaxed) { return Ok(format!("would make the project \"{name}\" in {}", dir.display())); }

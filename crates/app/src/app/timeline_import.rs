@@ -43,7 +43,7 @@ impl Timeline {
         let (x, y) = (f32::from(at.x) - ox, f32::from(at.y) - oy);
         let (onto, tick) = (self.track_at_xy(x, y), self.drop_tick(x, cx));
         let Some(files) = self.import_others(paths, onto.clone(), tick, cx) else { return };
-        if files.is_empty() { return self.status("Only audio, MIDI, AAF and DAWproject files go on the timeline."); }
+        if files.is_empty() { return self.status("Only audio, MIDI, AAF, DAWproject and Live Set files go on the timeline."); }
         let after = if onto.is_none() { self.rows().last().cloned() } else { None };
         self.import_audio(files, Where { onto, after, tick, paste: false }, cx);
     }
@@ -61,7 +61,7 @@ impl Timeline {
             .or_else(|| self.doc.as_ref().and_then(|d| d.read(cx).selected_track.clone()).filter(have));
         let tick = range.map(|r| r.s).unwrap_or_else(|| self.default_tick(cx));
         let Some(files) = self.import_others(paths, onto.clone(), tick, cx) else { return };
-        if files.is_empty() { return self.status("Paste: only audio, MIDI, AAF and DAWproject files can be pasted from the Finder."); }
+        if files.is_empty() { return self.status("Paste: only audio, MIDI, AAF, DAWproject and Live Set files can be pasted from the Finder."); }
         self.import_audio(files, Where { onto, after: None, tick, paste: true }, cx);
     }
 
@@ -71,7 +71,7 @@ impl Timeline {
         let tick = self.default_tick(cx);
         let Some(files) = self.import_others(paths, onto, tick, cx) else { return };
         if files.is_empty() {
-            return self.status("Import Audio: pick audio, MIDI, AAF or DAWproject files (WAV, AIFF, FLAC, MP3, M4A, CAF, .mid, .aaf or .dawproject).");
+            return self.status("Import Audio: pick audio, MIDI, AAF, DAWproject or Live Set files (WAV, AIFF, FLAC, MP3, M4A, CAF, .mid, .aaf, .dawproject or .als).");
         }
         let after = self.doc.as_ref().and_then(|d| d.read(cx).selected_track.clone()).filter(|t| self.rows().contains(t)).or_else(|| self.rows().last().cloned());
         let w = Where { onto: None, after, tick, paste: false };

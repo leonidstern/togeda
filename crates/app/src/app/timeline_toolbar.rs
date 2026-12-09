@@ -522,7 +522,7 @@ impl Timeline {
                 strip = strip
                     .child(icon::seg_tight("pill-export").child(commands::keys_said(icon::seg_icon_said("export", Icon::Export, "Export", None, theme::FG, format!("Export{}: the mix, stems, an AAF or video.", commands::key_label("Export…").map_or(String::new(), |k| format!(" ({k})")))), "Export…")
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::Export), cx))))
-                    .child(icon::seg_tight("pill-import").child(icon::seg_icon_said("import", Icon::Import, "Import", None, theme::FG, "Import: audio files, a whole project from another DAW as a .dawproject file, or a video editor's sequence as an .aaf file.")
+                    .child(icon::seg_tight("pill-import").child(icon::seg_icon_said("import", Icon::Import, "Import", None, theme::FG, "Import: audio files, a whole project from another DAW as a .dawproject file or an Ableton Live Set (.als), or a video editor's sequence as an .aaf file.")
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::ImportAudio), cx))));
             }
             right = right.child(strip);

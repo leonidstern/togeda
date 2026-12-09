@@ -346,13 +346,56 @@ owner's computer, it says **Waiting for audio from** and their name.
 Studio One and other DAWs.
 
 - Audio, fades, warping, sends, volume and pan come across.
+- MIDI tracks come across with their notes and their instrument.
 - Clip launcher scenes go to [Session View](06-session-view.md).
 - A group track comes in as a [group](08-mixing.md#group-tracks), with its
   tracks inside.
 - VST3, AU and CLAP plug-ins come across with their settings, and play in
   the Togeda app.
-- MIDI and the other DAW's own devices are left out. A short report lists
-  what was skipped.
+- The other DAW's own devices are left out. A short report lists what was
+  skipped.
+
+### Ableton Live Sets
+
+**Open your Live Sets as they are.** Togeda opens a `.als` file from Ableton
+Live 10, 11 and 12 as a new project. Nothing is needed in Live first.
+
+To open a Live Set:
+
+1. Choose **File › Open…** (**Cmd+O**), or **Import**, and pick the `.als`
+   file. You can also double-click it, or drop it on the Dock icon.
+2. Togeda finds the set's samples and makes a new project with them.
+3. A short report says what came across and what was left out.
+
+What comes across:
+
+- Audio and MIDI tracks, groups and returns, with their colors, volume, pan,
+  sends and mute.
+- Clips with their warp markers, fades and gain. A looping clip stays one
+  clip that loops. Take lanes come in as takes, and clip envelopes for
+  volume and pan as automation.
+- Tempo and time signature changes, locators as markers, and the Groove
+  Pool's grooves for Quantize.
+- Session View clips and scenes.
+- VST3 and AU plug-ins with their settings, in racks when Live had them in
+  one. An Instrument Rack with chains side by side becomes a group: each
+  chain is its own MIDI track in it, with the notes in its key and velocity
+  zones. A plug-in that isn't on your Mac comes in bypassed, so the set
+  still plays; install it and turn it on.
+- Frozen tracks play their freeze audio, so a track with Live's own
+  instruments still sounds as it did.
+- EQ Eight and Delay play through Apple's AUNBandEQ and AUDelay, set to
+  match. Utility's gain and balance go into the track's volume and pan.
+
+Live's other devices (Operator, Wavetable, Simpler, Drum Rack, Reverb and the
+rest) can't play outside Live. Freeze those tracks in Live before you open
+the set, and Togeda plays their freeze audio.
+
+Samples are looked for in the set's folder, your User Library and Packs, and
+by name in nearby folders. If some are missing, choose **File › Collect All
+and Save** in Live, then open the set again.
+
+Opening a set never changes it. Togeda can't save back to a `.als` file.
 
 An editor's `.aaf` file (Premiere Pro, Media Composer, Resolve, Pro Tools)
 opens the same way. Its tracks line up with the picture by timecode. See
