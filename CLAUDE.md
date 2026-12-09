@@ -452,7 +452,7 @@ follow, add one line here in the same PR.
   and signs by crates/app/fonts/tabular-digits.py), signs as the true minus − (`editor_core::typo`); ds-check fails
   a root's own font_family/font_features and format's `{:+}`.
 - Icons are 1 px line drawings (`svg.icon.stroke`).
-- Icon drawing rules (Leo 2026-12-09, "others ok" on the icon-drawing-skill try-out, wrench pick 4 "this"): strokes never
+- Icon drawing rules (Leo 2026-12-09, "others ok" on the icon-drawing-skill try-out, wrench pick 1 "this one"): strokes never
   touch unless they join (half a stroke clear), no part under 2 px, corners 1.5 (1 on small parts), one arrow head size
   (2 x 2 legs), dots as 1.3 px circles; checked with plyuto-lgtm/icon-drawing-skill's `icon.py check` (run, not copied:
   no licence) and a 1 px Togeda style (kit/icon_svgs.rs).
