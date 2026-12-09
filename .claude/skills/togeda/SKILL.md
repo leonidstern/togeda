@@ -109,7 +109,9 @@ headless on their Mac with one tool, this command line, and no web tools.
   are in `~/Music/Togeda/<project name>/` (the folder the window keeps; File ›
   Show in Finder). A new one: `togeda new <folder> --name "<name>"`; from
   a template (its tracks, plug-ins and mix, no audio): `--from <project>`
-  (`--sections` for its sections too).
+  (`--sections` for its sections too); from an Ableton Live Set:
+  `--from <set.als>` (tracks, clips, MIDI, plug-ins; read the report's
+  left-out line).
 - **Look first:** `togeda info <project>` lists tracks (numbered), clips with
   their `#id`, sections. `togeda json <project>` gives the same as JSON.
 - **With the person in the window** (the project open in the Togeda app):

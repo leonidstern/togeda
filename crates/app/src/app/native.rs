@@ -280,6 +280,12 @@ fn handle(r: Req, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, c
                     Ok(r) => { let line = r.line(); mac::note_recent(&r.file); super::tabs::say_front(cx, line); r.file }
                     Err(e) => { super::tabs::say_front(cx, format!("Couldn't open {}: {e}", path.display())); return; }
                 }
+            } else if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("als")) {
+                // An Ableton Live Set too: a new local project, its samples found on this Mac and copied in.
+                match editor_core::als::import_new(&path, &crate::panels::state::Library::projects_root()) {
+                    Ok(r) => { let line = r.line(); mac::note_recent(&r.file); super::tabs::say_front(cx, line); r.file }
+                    Err(e) => { super::tabs::say_front(cx, format!("Couldn't open {}: {e}", path.display())); return; }
+                }
             } else if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("aaf")) {
                 // An .aaf (Premiere, Media Composer, Resolve, Pro Tools) too: a new local project, the status line says what was left out.
                 match editor_core::aaf::import_new(&path, &crate::panels::state::Library::projects_root()) {

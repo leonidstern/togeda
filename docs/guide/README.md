@@ -98,7 +98,8 @@ timecode, frame by frame.
 
 ## Any file in, the right file out
 
-Bring in WAV, AIFF, FLAC, MP3, M4A and CAF, video, DAWproject and AAF.
+Bring in WAV, AIFF, FLAC, MP3, M4A and CAF, video, DAWproject, AAF and Ableton
+Live Sets.
 Time-stamped WAVs land right where they belong.
 
 Deliver stems that line up from the same start, a mix in 24-bit, 16-bit or

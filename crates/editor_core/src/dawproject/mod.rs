@@ -5,16 +5,17 @@
 //! track's Output, audio clips (where they play, how much of the file, fades, warping as warp markers), volume, pan and
 //! plug-in automation, plug-ins with their settings, Session View scenes and clips, and the arrangement's markers. WAV
 //! and AIFF audio is read here; other formats (FLAC, MP3, M4A, Ogg…) are kept in Audio Files and read by the app when
-//! the project opens. What doesn't come (the report says so): MIDI, the other DAW's own devices, VCAs and video.
+//! the project opens. MIDI tracks come with their notes and instrument plug-in. What doesn't come (the report says so): the other DAW's own devices, VCAs and video.
 use crate::{edit::EditDoc, import as imp, projects};
 use anyhow::{anyhow, bail, Result};
 use project::edit::auto::AutoPut;
+use project::edit::notes::NotePut;
 use project::edit::{NewClip, NewFx, NewSlotClip, TempoPut, TrackFields};
 use project::tempo::{ticks_per_bar, WarpMap, WarpMarker};
 use project::PPQ;
 use read::{build_plan, norm_path, El, Plan, PlanClip};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -163,8 +164,15 @@ pub fn import_new(file: &Path, root: &Path) -> Result<Report> {
     let have = |p: &str| files.find(p).is_some();
     let readf = |p: &str| files.read(p);
     let plan = build_plan(&project, &have, &readf);
-    if !plan.tracks.iter().any(|t| !t.is_return) { bail!("That DAWproject has no audio tracks."); }
+    if !plan.tracks.iter().any(|t| !t.is_return) { bail!("That DAWproject has no tracks."); }
     let name = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "DAWproject".into());
+    apply_plan(&plan, &name, root, "Import DAWproject", "audio stored outside the file", &readf)
+}
+
+/// Makes a new project in `root` named after `name` from a plan (a DAWproject's or a Live Set's): `step` names the
+/// edit, `read` gives a clip's file bytes by its path in the plan, `unread` says why a file it can't give is missing.
+pub(crate) fn apply_plan(plan: &Plan, name: &str, root: &Path, step: &str, unread: &str, read: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<Report> {
+    let name = name.to_string();
     let mut rep = Report { name: name.clone(), app: plan.app.clone(), changed: plan.changed.clone(), skipped: plan.skipped.clone(), ..Default::default() };
 
     // The project.
@@ -186,8 +194,8 @@ pub fn import_new(file: &Path, root: &Path) -> Result<Report> {
     for c in all_clips() {
         if sounds.contains_key(&c.file) { continue; }
         let short = c.file.rsplit('/').next().unwrap_or(&c.file).to_string();
-        let s = match files.read(&c.file) {
-            None => { rep.skipped.push(format!("audio stored outside the file: {short}")); None }
+        let s = match read(&c.file) {
+            None => { rep.skipped.push(format!("{unread}: {short}")); None }
             Some(b) => match make_sound(&folder, &c.file, &b, c.declared, rate) {
                 Ok(s) => Some(s),
                 Err(e) => { rep.skipped.push(format!("{short} ({e})")); None }
@@ -201,7 +209,7 @@ pub fn import_new(file: &Path, root: &Path) -> Result<Report> {
     let mut fx_count = 0;
     let mut lane_count = 0;
     let mut note_unplayable = 0;
-    ed.ed.tx("Import DAWproject", |e| {
+    ed.ed.tx(step, |e| {
         e.set_tempo(bpm0, 0.0);
         if !tpts.is_empty() { let _ = e.edit_tempo(&tpts.iter().map(|p| TempoPut { id: None, tick: Some(p.0), bpm: Some(p.1), ramp: Some(p.2) }).collect::<Vec<_>>(), &[]); }
         e.set_sig(sig0.0, sig0.1);
@@ -218,7 +226,8 @@ pub fn import_new(file: &Path, root: &Path) -> Result<Report> {
         for (i, t) in plan.tracks.iter().enumerate() {
             if t.group { continue; }
             let color = nearest_color(t.color.as_deref(), project::next_color(i));
-            let id = if t.is_return { match e.add_return(&t.name) { Some(id) => id, None => continue } } else { e.add_track(&t.name, Some(color), None) };
+            let id = if t.is_return { match e.add_return(&t.name) { Some(id) => id, None => continue } }
+                else if t.midi { e.add_midi_track(&t.name, Some(color), None) } else { e.add_track(&t.name, Some(color), None) };
             e.set_track(&id, TrackFields { name: None, volume_db: Some(t.volume_db), pan: Some(t.pan), mute: Some(t.mute), color: Some(color) });
             ids.insert(t.key.clone(), id);
         }
@@ -255,24 +264,52 @@ pub fn import_new(file: &Path, root: &Path) -> Result<Report> {
         let s_of = |hash: &str| sounds.values().flatten().find(|s| s.hash == hash).cloned();
         for t in &plan.tracks {
             let Some(id) = ids.get(&t.key) else { continue };
+            // Take lanes first; the track's own clips play over all of them (Live plays the comp it made).
+            let lanes: Vec<String> = t.lanes.iter().map(|n| e.add_lane(id, n, "import", &plan.app, false)).collect();
+            let lane_of = |l: Option<usize>| l.and_then(|i| lanes.get(i).cloned());
             for c in &t.clips {
                 let Some(m) = model_clip(c, &mut note_unplayable) else { continue };
                 if let Some(s) = s_of(&m.hash) { e.add_file(&s.hash, &s.name, s.frames, None, false); }
-                let cid = e.add_clip(NewClip { track: id.clone(), tick: m.tick.max(0.0), blob: Some(m.hash.clone()), frames: m.frames, name: m.name.clone(), offset: m.offset, lane: None, ch: None }, false);
-                if let Some((wb, wm, mode)) = &m.warp { e.import_warp(&cid, mode, *wb, wm); }
+                let cid = e.add_clip(NewClip { track: id.clone(), tick: m.tick.max(0.0), blob: Some(m.hash.clone()), frames: m.frames, name: m.name.clone(), offset: m.offset, lane: lane_of(c.lane), ch: None }, false);
+                if let Some((wb, wm, mode)) = &m.warp {
+                    e.import_warp(&cid, mode, *wb, wm);
+                    if c.transpose != 0.0 { e.set_warp(&cid, &project::types::Warp { on: true, mode: (*mode).into(), transpose: c.transpose.clamp(-48.0, 48.0), formants: false }, None); }
+                }
                 if let Some((fi, fo)) = m.fades { e.set_fades(&[(cid.clone(), serde_json::json!([fi, fo, "lin", "lin"]), None, None)]); }
+                let gp: Vec<(f64, f64)> = c.gp.iter().map(|p| ((p.0 * rate).round(), p.1.clamp(-96.0, 24.0))).collect();
+                if c.gain_db != 0.0 || !gp.is_empty() {
+                    e.set_clip(&cid, project::edit::ClipFields { gain_db: (c.gain_db != 0.0).then(|| c.gain_db.clamp(-96.0, 24.0)), name: None, fades: None, gp: (!gp.is_empty()).then_some(gp) });
+                }
+                if c.mute { e.set_clip_look(std::slice::from_ref(&cid), Some(true), None, None); }
                 rep.clips += 1;
             }
+            for c in &t.midi_clips {
+                let n = (c.beats * PPQ).round();
+                let Some(cid) = e.add_midi_clip(id, ticks(c.start).round().max(0.0), n, Some(&c.name), &[], lane_of(c.lane).as_deref(), true) else { continue };
+                let put: Vec<NotePut> = c.notes.iter().map(|n| NotePut { p: n.p as f64, t: (n.t * PPQ).round(), d: (n.d * PPQ).round().max(1.0), v: n.v as f64, c: n.c, r: None, op: None }).collect();
+                if !put.is_empty() { e.edit_notes(&cid, &put, &[], false, false); }
+                if c.mute { e.set_clip_look(std::slice::from_ref(&cid), Some(true), None, None); }
+                rep.clips += 1;
+            }
+            if !lanes.is_empty() { e.comp_main_everywhere(id); }
         }
 
         // Plug-ins, groups, outputs and sends.
         let add_fx = |e: &mut project::edit::Editor, node: &str, fx: &[read::PlanFx], n: &mut usize| {
             for f in fx {
-                let s = NewFx { key: f.key.clone(), plugin: f.plugin.clone(), name: f.name.clone(), vendor: f.vendor.clone(), format: f.format.clone(), inst: false };
+                let s = NewFx { key: f.key.clone(), plugin: f.plugin.clone(), name: f.name.clone(), vendor: f.vendor.clone(), format: f.format.clone(), inst: f.inst };
                 if e.import_fx(node, &s, f.bypass, f.state.as_deref(), &f.params) { *n += 1; }
             }
         };
-        for t in &plan.tracks { if let Some(id) = ids.get(&t.key) { add_fx(e, id, &t.fx, &mut fx_count); } }
+        let add_racks = |e: &mut project::edit::Editor, node: &str, racks: &[(String, Vec<String>)]| {
+            let have: Vec<String> = e.song().tracks.iter().chain(e.song().main.iter()).find(|t| t.id == node).map(|t| t.fx.iter().map(|f| f.key.clone()).collect()).unwrap_or_default();
+            for (rname, keys) in racks {
+                let keys: Vec<String> = keys.iter().filter(|k| have.contains(k)).cloned().collect();
+                if keys.is_empty() { continue; }
+                if let Some(r) = e.group_fx(node, &keys) { e.set_rack(node, &r, project::edit::RackFields { name: Some(rname.clone()), ..Default::default() }); }
+            }
+        };
+        for t in &plan.tracks { if let Some(id) = ids.get(&t.key) { add_fx(e, id, &t.fx, &mut fx_count); add_racks(e, id, &t.racks); } }
         // A group is made from the tracks it holds, inner ones first.
         for t in plan.tracks.iter().rev().filter(|t| t.group) {
             let members: Vec<String> = plan.tracks.iter().filter(|m| m.parent.as_deref() == Some(&t.key)).filter_map(|m| ids.get(&m.key).cloned()).collect();
@@ -323,6 +360,13 @@ pub fn import_new(file: &Path, root: &Path) -> Result<Report> {
         for t in &plan.tracks {
             let Some(id) = ids.get(&t.key) else { continue };
             for sl in &t.slots {
+                if let Some(mc) = &sl.midi {
+                    let scene = scene_ids.entry(sl.scene).or_insert_with(|| e.add_scene(plan.scenes.get(sl.scene).map_or("", |s| s.as_str()), None, false)).clone();
+                    let notes: Vec<project::types::Note> = mc.notes.iter().map(|n| project::types::Note { id: String::new(), p: n.p.clamp(0, 127), t: (n.t * PPQ).round().max(0.0), d: (n.d * PPQ).round().max(1.0), v: n.v.clamp(1, 127), lk: false, c: n.c, r: None, off: false, op: None }).collect();
+                    let ticks = (mc.beats * PPQ).round().max(1.0);
+                    if e.add_slot_midi(id, &scene, ticks, &mc.name, &notes, Some(ticks), false).is_some() { rep.slot_clips += 1; }
+                    continue;
+                }
                 let mut w = 0;
                 let Some(m) = model_clip(&sl.clip, &mut w) else { continue };
                 let scene = scene_ids.entry(sl.scene).or_insert_with(|| e.add_scene(plan.scenes.get(sl.scene).map_or("", |s| s.as_str()), None, false)).clone();
@@ -330,12 +374,13 @@ pub fn import_new(file: &Path, root: &Path) -> Result<Report> {
                 let len = (sl.len * (map.bpm0 / 60.0) * PPQ).round().max(1.0);
                 let mut c = NewSlotClip::audio(id, &scene, &m.hash, m.frames, &m.name);
                 c.offset = m.offset; c.len = Some(len); c.r#loop = sl.looped;
-                if let Some((wb, wm, mode)) = &m.warp { c.warp = Some(project::types::Warp { on: true, mode: (*mode).into(), transpose: 0.0, formants: false }); c.wb = Some(*wb); c.wm = wm.clone(); }
+                if let Some((wb, wm, mode)) = &m.warp { c.warp = Some(project::types::Warp { on: true, mode: (*mode).into(), transpose: sl.clip.transpose.clamp(-48.0, 48.0), formants: false }); c.wb = Some(*wb); c.wm = wm.clone(); }
                 if e.add_slot_clip(c, false).is_some() { rep.slot_clips += 1; }
             }
         }
         rep.scenes = scene_ids.len();
         for (t, n) in &plan.markers { e.add_marker(ticks(*t).max(0.0), n); rep.markers += 1; }
+        if !plan.grooves.is_empty() { e.set_meta("grooves", Some(&serde_json::Value::Array(plan.grooves.clone()))); }
     });
     if note_unplayable > 0 { rep.changed.push(format!("{} with warping past what Warp can play (8 times faster or slower) play without it.", if note_unplayable == 1 { "One clip".to_string() } else { format!("{note_unplayable} clips") })); }
     ed.dirty = true;
@@ -346,7 +391,6 @@ pub fn import_new(file: &Path, root: &Path) -> Result<Report> {
     rep.plugins = fx_count;
     rep.lanes = lane_count;
     rep.file = made;
-    let _ = BTreeMap::<u8, u8>::new();
     Ok(rep)
 }
 #[cfg(test)]

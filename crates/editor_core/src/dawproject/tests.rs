@@ -44,14 +44,14 @@ fn a_dawproject_becomes_a_new_project_with_its_tracks_clips_and_audio() {
     let f = pack(dir.path(), xml, &[("audio/beat.wav", wav(48000 * 4, 48000))]);
     let root = root(dir.path());
     let r = import_new(&f, &root).unwrap();
-    assert_eq!((r.tracks, r.clips, r.markers), (2, 2, 1));
-    assert!(r.line().starts_with("Opened “Night Session” as a new project: 2 tracks, 2 clips, 1 marker."), "{}", r.line());
-    assert!(r.line().contains("MIDI tracks: Keys"), "{}", r.line());
+    assert_eq!((r.tracks, r.clips, r.markers), (3, 2, 1));
+    assert!(r.line().starts_with("Opened “Night Session” as a new project: 3 tracks, 2 clips, 1 marker."), "{}", r.line());
     assert!(root.join("Night Session/Audio Files/beat.wav").is_file());
     let d = EditDoc::open(&r.file, "t").unwrap();
     let s = d.song();
     assert_eq!((s.bpm, s.sig), (90.0, (3, 4)));
-    assert_eq!(s.tracks.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["Drums", "Bass"], "the starter track made way");
+    assert_eq!(s.tracks.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["Drums", "Keys", "Bass"], "the starter track made way");
+    assert!(s.tracks[1].midi && !s.tracks[0].midi, "a notes track is a MIDI track");
     let drums = &s.tracks[0];
     assert!((drums.volume_db - -6.02).abs() < 0.01 && (drums.pan - -0.5).abs() < 1e-9 && drums.mute);
     assert_eq!(drums.color, 1, "#ff0000 is nearest the second palette color, c97b63 (clay)");
@@ -224,11 +224,19 @@ const BITWIG_README: &str = r##"<?xml version="1.0" encoding="UTF-8" standalone=
 </Project>"##;
 
 #[test]
-fn bitwigs_example_skips_midi_and_stretches_the_drum_loop() {
+fn bitwigs_example_brings_the_midi_track_and_stretches_the_drum_loop() {
     let plan = plan_of(BITWIG_README, &[("audio/Drumfunk3 170bpm.wav", wav(100, 48000)), ("plugins/d19b1f6e-bbb6-42fe-a6c9-54b41d97a05d.clap-preset", vec![1, 2, 3])]);
     assert_eq!((plan.app.as_str(), plan.bpm, plan.sig), ("Bitwig Studio 5.0", 149.0, (4, 4)));
-    assert_eq!(plan.tracks.len(), 1, "only the audio track comes in");
-    let t = &plan.tracks[0];
+    assert_eq!(plan.tracks.len(), 2, "the MIDI track and the audio track");
+    let bass = &plan.tracks[0];
+    assert!(bass.midi && bass.name == "Bass");
+    assert_eq!((bass.midi_clips.len(), bass.midi_clips[0].notes.len()), (1, 9));
+    near(bass.midi_clips[0].beats, 8.0, 1e-9, "the clip's 8 beats");
+    let n = &bass.midi_clips[0].notes;
+    assert_eq!((n[0].p, n[0].v), (65, 100), "key and velocity (0.787 of 127)");
+    assert!(n.iter().any(|x| x.p == 53 && (x.t - 1.5).abs() < 1e-9 && (x.d - 2.5).abs() < 1e-9), "{n:?}");
+    assert!(bass.fx.iter().any(|f| f.name == "Surge XT" && f.inst), "the instrument comes as the track's instrument: {:?}", bass.fx);
+    let t = &plan.tracks[1];
     assert_eq!((t.name.as_str(), t.color.as_deref()), ("Drumloop", Some("#b53bba")));
     near(t.volume_db, 20.0 * 0.177125f64.log10(), 1e-9, "linear volume to dB");
     near(t.pan, 0.0, 1e-9, "normalized pan 0.5 is center");
@@ -241,7 +249,6 @@ fn bitwigs_example_skips_midi_and_stretches_the_drum_loop() {
     near(w[w.len() - 1].0, len, 1e-6, "warp over the clip");
     near(w[w.len() - 1].1, 2.823541666666667, 1e-9, "warp ends at the end of the file");
     assert_eq!(plan.main.volume_db, 0.0);
-    assert!(said(&plan.skipped, "Bass (9 notes, Surge XT)"), "{:?}", plan.skipped);
     assert!(said(&plan.changed, "Drumloop: 1 stretched clip at 88% speed comes in warped"), "{:?}", plan.changed);
 }
 
@@ -304,9 +311,9 @@ fn notes_only_tracks_alias_clips_cue_markers_and_a_main_plug_in_without_an_id() 
     </Devices><Volume unit="linear" value="1.0" id="mv"/></Channel></Track>{tracks}</Structure>
     <Arrangement id="a"><Lanes timeUnit="beats" id="al">{lanes}</Lanes><Markers id="m"><Marker time="0" name="Verse"/><Marker time="24" name="Chorus"/></Markers></Arrangement><Scenes/></Project>"#));
     assert_eq!(plan.bpm, 120.0, "no transport: 120 BPM");
-    assert!(plan.tracks.is_empty(), "notes-only tracks are MIDI");
+    assert_eq!(plan.tracks.iter().filter(|t| t.midi).count(), 3, "notes-only tracks are MIDI");
+    assert!(plan.tracks.iter().all(|t| t.midi_clips.len() == 2 && t.midi_clips.iter().all(|c| c.notes.len() == 8)), "alias clips play the same notes");
     assert_eq!(plan.markers, vec![(0.0, "Verse".to_string()), (12.0, "Chorus".to_string())]);
-    assert!(plan.skipped.iter().any(|s| s.starts_with("MIDI tracks") && s.contains("Track 1 (16 notes)")), "alias clips count their notes too: {:?}", plan.skipped);
     assert!(plan.skipped.iter().any(|s| s.starts_with("Main: Limiter (no plug-in id)")), "{:?}", plan.skipped);
 }
 

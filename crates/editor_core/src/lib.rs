@@ -12,6 +12,7 @@ pub mod browse;
 pub mod devices;
 pub mod aaf;
 pub mod dawproject;
+pub mod als;
 pub mod audio;
 pub mod chains;
 pub mod cli_shim;

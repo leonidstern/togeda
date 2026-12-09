@@ -305,8 +305,9 @@ Dock icon, or choose **File › Open…** (**Cmd+O**).
 - **A project this Mac doesn't have**, from another Mac or a backup, opens
   as a new project, with its history, comments, plug-in settings and the
   sounds in its Audio Files.
-- **A `.dawproject`** from another DAW opens the same ways, as a new
-  project.
+- **A `.dawproject`** from another DAW, or an Ableton **`.als`** Live Set,
+  opens the same ways, as a new project. See
+  [Ableton Live Sets](01-getting-started.md#ableton-live-sets).
 
 Links you share still point to studio.togeda.app, so anyone can open them in
 a browser.
