@@ -1,0 +1,7 @@
+# A clip moved straight down to another track keeps its time.
+# covers: EDT-CLIP-1
+open: Demo Song
+drag:@clip:Bass|name>+0,128
+expect:selected_clip_tracks=Vocals
+expect:selected_clip_starts=16.00
+expect:selected_clip_lengths=96.00

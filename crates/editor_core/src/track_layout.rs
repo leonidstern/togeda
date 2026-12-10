@@ -7,6 +7,9 @@ pub const MIN_H: f32 = 36.0;
 pub const MAX_H: f32 = 200.0;
 /// How near a track's bottom edge, in px, a press grabs it.
 pub const EDGE_GRAB: f32 = 3.0;
+/// Where no other part takes the press (a header's control, a clip), the edge takes it `hit::REACH` either side (Leo
+/// 2026-12-04, hit size); `edge_at_within`.
+pub const EDGE_REACH: f32 = crate::hit::REACH;
 
 pub fn clamp_h(h: f32) -> f32 { h.round().clamp(MIN_H, MAX_H) }
 
@@ -27,8 +30,11 @@ pub fn move_to(ids: &[String], from: usize, k: usize) -> Option<Option<String>> 
 }
 
 /// The track whose bottom edge a press at `y` is on (within EDGE_GRAB), with its height.
-pub fn edge_at(rows: &[(f32, f32)], y: f32) -> Option<(usize, f32)> {
-    rows.iter().position(|(top, h)| (y - (top + h)).abs() <= EDGE_GRAB).map(|i| (i, rows[i].1))
+pub fn edge_at(rows: &[(f32, f32)], y: f32) -> Option<(usize, f32)> { edge_at_within(rows, y, EDGE_GRAB) }
+/// `edge_at` within `reach` px, the nearest edge winning.
+pub fn edge_at_within(rows: &[(f32, f32)], y: f32, reach: f32) -> Option<(usize, f32)> {
+    rows.iter().enumerate().map(|(i, (top, h))| (i, (y - (top + h)).abs())).filter(|d| d.1 <= reach)
+        .min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| (i, rows[i].1))
 }
 
 /// This person's track heights by track id (a track without one is as tall as its inserts need). Kept in

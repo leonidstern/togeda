@@ -8,7 +8,7 @@
 use super::write::{AafOut, AafOutClip, AafOutSource, AafOutTrack, Part, TcOut};
 use project::edit::{is_warped, js_round, length_ticks, src_to_ticks, ticks_to_src, Editor};
 use project::tempo::TempoMap;
-use project::types::{AutoPt, Clip, Song, Track};
+use project::types::{Clip, Song, Track};
 use project::gain_line_db;
 use snapshot::input::{ClipIn, Span as SpanIn};
 use snapshot::warp::{warp_tempo, Job, WarpIn};
@@ -92,20 +92,7 @@ pub fn needs_warps(song: &Song, frames_of: &dyn Fn(&str) -> Option<f64>) -> Vec<
     v
 }
 
-/// The value of a lane at a tick (model.ts autoValueAt): dB lanes blend along the fader's own curve.
-fn auto_value_at(pts: &[AutoPt], target: &str, tick: f64) -> f64 {
-    fn db_to_pos(db: f64) -> f64 { if db <= -60.0 { 0.0 } else if db >= 0.0 { 0.8 + (db.min(6.0) / 6.0) * 0.2 } else { 0.8 * (1.0 + db / 60.0) } }
-    fn pos_to_db(p: f64) -> f64 { if p <= 0.001 { -60.0 } else if p >= 0.8 { ((p - 0.8) / 0.2) * 6.0 } else { (p / 0.8 - 1.0) * 60.0 } }
-    if pts.is_empty() { return 0.0; }
-    let lo = pts.partition_point(|p| p.tick <= tick);
-    if lo == 0 { return pts[0].v; }
-    if lo == pts.len() { return pts[lo - 1].v; }
-    let (a, b) = (&pts[lo - 1], &pts[lo]);
-    let u = (tick - a.tick) / (b.tick - a.tick);
-    if target != "vol" { return a.v + (b.v - a.v) * u; }
-    let (pa, pb) = (db_to_pos(a.v), db_to_pos(b.v));
-    pos_to_db(pa + (pb - pa) * u)
-}
+use project::fader::auto_value_at;
 
 /// Where clips meet with a crossfade (`Clip.xf`), in ticks from its start to its end, as the engine plays it (model.ts
 /// crossfades): each part reaches only as far as the audio does. `after(c)`: source frames of audio after c's end.

@@ -17,7 +17,11 @@ pub fn store_for(file: &Path) -> PathBuf {
     // dir is a Backups folder; an alternative's (<Main>/Alternatives/<name>/Backups) uses the Main's store.
     let owner = dir.parent().unwrap_or(Path::new("."));
     match owner.parent() {
-        Some(alts) if alts.file_name().is_some_and(|n| n == "Alternatives") => alts.parent().unwrap_or(Path::new(".")).join("Backups").join("plugins"),
+        Some(alts) if alts.file_name().is_some_and(|n| n == "Alternatives") => {
+            // Once they became groups the alternatives are kept in <Main>/Backups/Alternatives: the same store.
+            let up = alts.parent().unwrap_or(Path::new("."));
+            if up.file_name().is_some_and(|n| n == "Backups") { up.join("plugins") } else { up.join("Backups").join("plugins") }
+        }
         _ => dir.join("plugins"),
     }
 }
@@ -88,7 +92,8 @@ fn served(store: &Path) -> Option<Vec<PathBuf>> {
     let backups = store.parent().unwrap_or(Path::new("."));
     let mut out = vec![backups.to_path_buf(), backups.join("Agents")];
     if let Some(main) = backups.parent() {
-        for alts in [main.join("Alternatives"), main.join("Alternatives").join(".Trash")] {
+        let kept = crate::alt_groups::kept_dir(main);
+        for alts in [main.join("Alternatives"), main.join("Alternatives").join(".Trash"), kept.clone(), kept.join(".Trash")] {
             for p in entries(&alts)? {
                 out.push(p.join("Backups"));
                 out.push(p.join("Backups").join("Agents"));
@@ -162,6 +167,13 @@ mod tests {
         assert_eq!(read_parts(&b2).unwrap().plugins, plugins);
         assert!(crate::check::salvage(&b2).unwrap().parts.plugins == plugins, "repair reads them too");
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn an_old_alternatives_backups_kept_in_backups_use_the_mains_store() {
+        let d = std::path::Path::new("/m");
+        assert_eq!(store_for(&d.join("Song/Backups/Alternatives/v2/Backups/v2 1.togeda")), d.join("Song/Backups/plugins"));
+        assert_eq!(store_for(&d.join("Song/Backups/Alternatives/v2/Backups/Agents/v2 1.togeda")), d.join("Song/Backups/plugins"));
     }
 
     #[test]

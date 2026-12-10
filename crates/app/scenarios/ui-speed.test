@@ -1,0 +1,34 @@
+# Redraws don't redo work that only changes with the project or the selection (Leo 2026-12-04, "recs" on the UI speed
+# audit): Clip FX's plan is worked out once per selection and the overview's tracks are drawn into one kept picture,
+# however often the window redraws; Session View is drawn once, unseen, while the window is idle, so the first Tab
+# finds it ready. A clip's waveform shape is kept while nothing it's made of changes, so selecting doesn't make the six
+# shapes of the Demo Song again (120 fps rec 1).
+open: Demo Song
+size: 1440x900
+frame
+expect:overview_pictures=1
+expect:wave_builds=6
+do:SelectAll
+frame
+expect:wave_builds=6
+do:Deselect
+frame
+expect:wave_builds=6
+do:SelectAll
+frame
+scroll:900,300,0,-40
+scroll:900,300,0,40
+scroll:900,300,0,-40
+scroll:900,300,0,40
+scroll:900,300,0,-40
+frame
+expect:fx_plans<4
+expect:overview_pictures=1
+expect:session_built=no
+wait:1500
+frame
+expect:session_built=yes
+expect:view=arrangement
+key:tab
+frame
+expect:view=session

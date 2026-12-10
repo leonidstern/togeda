@@ -23,3 +23,7 @@ flate2 = "1"
 libc = "0.2"
 getrandom = "0.2"
 
+
+[dev-dependencies]
+# Random edit, Undo and Redo runs, shrunk to the shortest that fails (tests/undo_interleaved.rs).
+proptest = { version = "1", default-features = false, features = ["std"] }

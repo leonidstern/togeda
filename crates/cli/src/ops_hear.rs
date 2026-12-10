@@ -997,15 +997,12 @@ fn sounds(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) ->
         let picked: Vec<&Sound> = pick.iter().filter_map(|i| at(*i)).collect();
         let files: Vec<String> = picked.iter().map(|x| x.path.clone()).collect();
         if files.is_empty() { bail!("no sound to import: nothing matched"); }
-        // (the Node CLI's nested `run` keeps the --alt of this one)
-        let alt = crate::project::current_alt().map(|a| vec!["--alt".to_string(), a]).unwrap_or_default();
         let mut argv: Vec<String> = vec!["import".into(), project.clone()];
         argv.extend(files);
         if truthy_flag("track") { argv.extend(["--track".into(), a.str("track").unwrap_or_default()]); }
         if truthy_flag("at") { argv.extend(["--at".into(), a.str("at").unwrap_or_default()]); }
         argv.extend(["--agent".into(), agent.to_string()]);
         if dry { argv.push("--dry-run".into()); }
-        argv.extend(alt.clone());
         let done = crate::run(argv)?;
         if dry || a.has("no-warp") { return Ok(done); }
         // Loops follow the project's tempo (Warp on at the loop's own tempo: its name, else measured), and its key.
@@ -1028,7 +1025,6 @@ fn sounds(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) ->
             let mut w: Vec<String> = vec!["warp".into(), project.clone(), format!("#{id}"), "on".into(), "--bpm".into(), num(bpm.unwrap_or(proj))];
             if shift != 0 { w.extend(["--transpose".into(), shift.to_string()]); }
             w.extend(["--agent".into(), agent.to_string()]);
-            w.extend(alt.clone());
             lines.push(crate::run(w)?);
         }
         let out = lines.join("\n");

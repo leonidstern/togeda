@@ -68,6 +68,10 @@ struct State {
     selection: Value,
     sel_open: Value,
     now: f64,
+    /// The step Undo would take back when the held step opened (`release_dropped` sees whether it wrote anything).
+    held_top: Option<i64>,
+    /// Steps taken back as a cancel (Esc mid-drag): Redo never puts them back.
+    dropped: HashSet<i64>,
 }
 
 impl State {
@@ -208,6 +212,8 @@ impl Undo {
     /// (UI SDK's slider commits once, on key release). Opening one that is open does nothing.
     pub fn hold(&mut self, doc: &LoroDoc) {
         if self.st.lock().unwrap().held { return; }
+        let top = self.top(false);
+        self.st.lock().unwrap().held_top = top;
         self.open(doc, None);
         self.st.lock().unwrap().held = true;
     }
@@ -217,6 +223,25 @@ impl Undo {
         self.close(doc);
     }
     pub fn holding(&self) -> bool { self.st.lock().unwrap().held }
+    /// A held step canceled (Esc mid-drag, the window let go of): it closes and, if it wrote anything, is taken back
+    /// at once, and Redo never offers it. The exact inverse of whatever the drag wrote (several clips' own gains, a
+    /// tempo ramp's end), where writing the old value back would not be.
+    pub fn release_dropped(&mut self, doc: &LoroDoc) -> Option<Done> {
+        if !self.holding() { return None; }
+        let before = self.st.lock().unwrap().held_top;
+        self.release(doc);
+        let now = self.top(false)?;
+        if Some(now) == before { return None; }
+        let d = self.run(doc, false);
+        self.st.lock().unwrap().dropped.insert(now);
+        self.sync();
+        d
+    }
+    fn top(&self, redo: bool) -> Option<i64> {
+        match if redo { self.um.top_redo_value() } else { self.um.top_undo_value() } { Some(LoroValue::I64(i)) => Some(i), _ => None }
+    }
+    /// Redo's next step is a canceled one (it stays on loro's stack, out of reach).
+    fn redo_dropped(&self) -> bool { self.top(true).is_some_and(|i| self.st.lock().unwrap().dropped.contains(&i)) }
 
     /// Writes Undo skips: pending writes are saved first, so they stay undoable.
     pub fn quiet<R>(&mut self, doc: &LoroDoc, origin: &str, f: impl FnOnce() -> R) -> R {
@@ -229,9 +254,10 @@ impl Undo {
     // ---------- Undo and Redo ----------
 
     pub fn can_undo(&self) -> bool { self.um.can_undo() }
-    pub fn can_redo(&self) -> bool { self.um.can_redo() }
+    pub fn can_redo(&self) -> bool { self.um.can_redo() && !self.redo_dropped() }
     /// The name of the step Undo (or Redo) would run next, if it has one.
     pub fn next(&self, redo: bool) -> Option<String> {
+        if redo && self.redo_dropped() { return None; }
         let v = if redo { self.um.top_redo_value() } else { self.um.top_undo_value() };
         let LoroValue::I64(id) = v? else { return None };
         self.st.lock().unwrap().metas.get(&id)?.name.clone()
@@ -247,7 +273,7 @@ impl Undo {
 
     fn run(&mut self, doc: &LoroDoc, redo: bool) -> Option<Done> {
         if self.st.lock().unwrap().depth > 0 { return None; } // never in the middle of a step
-        if !(if redo { self.um.can_redo() } else { self.um.can_undo() }) { return None; }
+        if !(if redo { self.can_redo() } else { self.um.can_undo() }) { return None; }
         // Pending writes would otherwise become the step this undoes; they stay, out of the history.
         doc.commit_with(CommitOptions::new().origin(&format!("{}:pending", quiet::FOUND)));
         let top = if redo { self.um.top_redo_value() } else { self.um.top_undo_value() };
@@ -327,7 +353,7 @@ impl Undo {
             });
             Step { id, name, at: m.map_or(0.0, |m| m.at) }
         };
-        (s.undos.iter().map(|i| row(*i)).collect(), s.redos.iter().rev().map(|i| row(*i)).collect())
+        (s.undos.iter().map(|i| row(*i)).collect(), s.redos.iter().rev().filter(|i| !s.dropped.contains(i)).map(|i| row(*i)).collect())
     }
 }
 

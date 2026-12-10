@@ -20,10 +20,11 @@ pub struct View {
     pub fitted: Option<String>,
 }
 
-/// The clip with a beat on either side across a grid `w` px wide: (v0, ppt).
+/// The clip edge to edge across a grid `w` px wide: (v0, ppt). No shaded beat either side (Leo 2026-12-04,
+/// "why here is empty?" → "yes": the roll opens on the clip itself).
 pub fn fit(start: f64, end: f64, w: f32) -> (f64, f64) {
-    let v0 = (start - PPQ).max(0.0);
-    let v1 = end + PPQ;
+    let v0 = start.max(0.0);
+    let v1 = end;
     (v0, (w.max(1.0) as f64 / (v1 - v0).max(PPQ)).clamp(MIN_PPT, MAX_PPT))
 }
 
@@ -39,12 +40,35 @@ pub fn top_index(list: &[u8], top_p: i64, rows: usize) -> usize {
     i.min(list.len().saturating_sub(rows))
 }
 
+/// Z (Live, pick 39): the time from `a` to `b` (timeline ticks) across a grid `w` px wide, with a little room each side.
+pub fn zoom_to(a: f64, b: f64, w: f32) -> (f64, f64) {
+    // At the widest zoom the view holds `most` ticks: the padding shrinks so the notes themselves still fit.
+    let most = w.max(1.0) as f64 / MIN_PPT;
+    let pad = (PPQ / 4.0).max((b - a) * 0.08).min(((most - (b - a)) / 2.0).max(0.0));
+    let (v0, v1) = ((a - pad).max(0.0), b + pad);
+    (v0, (w.max(1.0) as f64 / (v1 - v0).max(1.0)).clamp(MIN_PPT, MAX_PPT))
+}
+
 /// Zooms the time axis by `factor` keeping the tick under px `x` where it is.
 pub fn zoom_at(v0: f64, ppt: f64, x: f32, factor: f64) -> (f64, f64) {
     let at = v0 + (x - KEYS) as f64 / ppt;
     let ppt2 = (ppt * factor).clamp(MIN_PPT, MAX_PPT);
     ((at - (x - KEYS) as f64 / ppt2).max(0.0), ppt2)
 }
+
+/// How many bars apart the ruler's numbers (`min_px` 36) or the bar lines (`min_px` 12) go when a bar is `bar_px`
+/// wide (Live): 1, 2, 4, 8 … so zoomed out they never crowd.
+pub fn bars_every(bar_px: f64, min_px: f64) -> i64 {
+    let mut n = 1i64;
+    while (bar_px * n as f64) < min_px && n < 1 << 16 { n *= 2; }
+    n
+}
+/// The ruler's numbers and the bar lines, `min_px` apart at least.
+pub const LABEL_PX: f64 = 36.0;
+pub const LINE_PX: f64 = 12.0;
+
+/// + and − (Live's zoom keys): in or out a key's step (1.5x, as the timeline's keys) around the grid's middle.
+pub const ZOOM_KEY: f64 = 1.5;
 
 /// The wheel with Option held: a row height one px a notch-ish step taller or shorter.
 pub fn row_after(row: f32, dy: f32) -> f32 { clamp_row(row - dy / 20.0) }
@@ -54,10 +78,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fits_the_clip_with_a_beat_each_side() {
+    fn zoomed_out_the_bar_numbers_go_2_4_8_bars_apart_and_never_crowd() {
+        assert_eq!(bars_every(80.0, LABEL_PX), 1);
+        assert_eq!(bars_every(20.0, LABEL_PX), 2);
+        assert_eq!(bars_every(12.0, LABEL_PX), 4, "a bar 12 px wide (the widest zoom): every 4th bar");
+        assert_eq!(bars_every(3.0, LABEL_PX), 16);
+        assert_eq!(bars_every(12.0, LINE_PX), 1);
+        assert_eq!(bars_every(0.0, LINE_PX), 1 << 16, "never loops forever");
+    }
+
+    #[test]
+    fn z_fits_the_notes_with_room_each_side() {
+        let (v0, ppt) = zoom_to(1920.0, 9600.0, 400.0);
+        let pad = (9600.0f64 - 1920.0) * 0.08;
+        assert_eq!(v0, 1920.0 - pad);
+        assert!((ppt - 400.0 / (7680.0 + 2.0 * pad)).abs() < 1e-9);
+        assert_eq!(zoom_to(1920.0, 2000.0, 400.0).0, 1920.0 - PPQ / 4.0, "a sixteenth's room at least");
+        assert_eq!(zoom_to(0.0, 10.0, 400.0).0, 0.0, "never before the start");
+        // A span almost as wide as the widest view: the padding gives way so all of it shows.
+        let (v0, ppt) = zoom_to(100_000.0, 220_000.0, 400.0);
+        assert!(v0 <= 100_000.0 && v0 + 400.0 / ppt >= 220_000.0, "the whole span in view");
+    }
+
+    #[test]
+    fn fits_the_clip_edge_to_edge() {
         let (v0, ppt) = fit(3840.0, 7680.0, 480.0);
-        assert_eq!(v0, 3840.0 - 960.0);
-        assert!((ppt - 480.0 / (3840.0 + 1920.0)).abs() < 1e-9);
+        assert_eq!(v0, 3840.0);
+        assert!((ppt - 480.0 / 3840.0).abs() < 1e-9);
         assert_eq!(fit(0.0, 960.0, 100.0).0, 0.0, "never before 0");
     }
 
@@ -96,6 +143,6 @@ mod tests {
     fn option_scroll_changes_rows() {
         assert_eq!(row_after(10.0, -40.0), 12.0);
         assert_eq!(row_after(10.0, 400.0), 6.0);
-        assert_eq!(row_after(23.0, -400.0), 24.0);
+        assert_eq!(row_after(47.0, -400.0), 48.0);
     }
 }

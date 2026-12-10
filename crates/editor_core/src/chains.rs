@@ -1,4 +1,4 @@
-//! Which tracks' plug-in chains run in the app, and through which engine link (web/src/arrange/bridge/client.ts
+//! Which tracks' plug-in chains run in the app, and through which engine link (crates/applink/src/client.rs
 //! `sync` and `syncLinks`). Main first, then returns, then tracks, so with more plug-in tracks than links the last
 //! tracks play dry, never the whole mix. A chain goes to the app again only when its plug-ins, order or bypass
 //! changed; a link plays through its chain once the app runs at least one of its plug-ins (a stopped one counts: it
@@ -45,6 +45,15 @@ pub struct Chains {
     /// (track, slot key) → the settings the plug-in holds now, as `state_id` says ("" = its own defaults): set from every
     /// chain sent, every `setState` sent and every read of the plug-in (client.ts `inPlugin`).
     in_plugin: BTreeMap<(String, String), String>,
+    /// (track, slot key) → the slot's kept parameter values and settings id as the plug-in last got them (with its chain,
+    /// a `setState`, or one `set` each): a value that changes with the same settings (Undo or Redo of a card's knob, a
+    /// collaborator's or an agent's turn) goes to the plug-in as a `set` by id; one that comes with new settings (a
+    /// window's read, a preset) is already what the plug-in holds.
+    in_params: BTreeMap<(String, String), (String, BTreeMap<String, f64>)>,
+    /// (track, slot key) → the values the last chain sent carried (what a `reload` makes a new copy with).
+    chain_params: BTreeMap<(String, String), BTreeMap<String, f64>>,
+    /// (track, slot key) → kept values (and the laned parameters) waiting for a slot that loads: sent once it runs.
+    waiting: BTreeMap<(String, String), (BTreeMap<String, f64>, BTreeSet<String>)>,
     /// (track, slot key) → the project's settings as of the last `plan` (what a read of the plug-in is judged against).
     expected: BTreeMap<(String, String), String>,
     /// Slots a `setState` went to that the app hasn't answered: a read in that time is from before it (client.ts `pushing`).
@@ -53,6 +62,8 @@ pub struct Chains {
     surfing: BTreeSet<(String, String)>,
     /// Drum kits: their settings are Togeda's own, a read of AUSampler never says what the project holds.
     kits: BTreeSet<(String, String)>,
+    /// The playhead (ticks) as of the last `plan`: chains go to the app heard-first from there (rec 2).
+    pub at: f64,
 }
 
 /// What names a slot's settings: the sha256 of their bytes ("" for none). None while settings kept by hash aren't in
@@ -62,6 +73,13 @@ fn state_id(s: &FxSlot, states: &BTreeMap<String, Vec<u8>>) -> Option<String> {
         Some(h) => states.contains_key(h).then(|| h.clone()),
         None => Some(s.state.as_deref().map(id_of_b64).unwrap_or_default()),
     }
+}
+/// Adds the settings in `from` that `have` lacks (by hash); true when any came. Nothing is copied when none are new.
+pub fn add_missing_states(have: &mut std::sync::Arc<BTreeMap<String, Vec<u8>>>, from: &BTreeMap<String, Vec<u8>>) -> bool {
+    if from.keys().all(|h| have.contains_key(h)) { return false; }
+    let m = std::sync::Arc::make_mut(have);
+    for (h, b) in from { if !m.contains_key(h) { m.insert(h.clone(), b.clone()); } }
+    true
 }
 /// The id of settings as the app reports them (base64).
 fn id_of_b64(b64: &str) -> String {
@@ -144,7 +162,7 @@ fn fx_automation_held(song: &Song, node: &str, held: &BTreeSet<(String, String, 
 pub const SAFE_BADGE: &str = "Plays without it: plug-ins are off for this project (safe mode, in the Audio menu)";
 
 pub fn badge(app: bool, unlinked: bool, status: Option<&SlotStatus>) -> (String, bool) {
-    if !app { return ("Plays without it: the Togeda app isn't connected".into(), true); }
+    if !app { return ("Plays without it: the audio engine didn't start".into(), true); }
     if unlinked { return (format!("Plays without it: Togeda runs plug-ins on {LINKS} tracks at most"), true); }
     let Some(s) = status else { return (String::new(), false) };
     match s.status.as_str() {
@@ -164,6 +182,28 @@ pub use project::types::fx_off;
 /// The tracks that can hold plug-ins, in the order they take links.
 fn ranked(song: &Song) -> Vec<&Track> {
     song.main.iter().chain(song.returns.iter()).chain(song.tracks.iter()).filter(|t| !t.fx.is_empty()).collect()
+}
+
+/// How soon each track is heard from tick `at` (rec 2, Leo 2026-12-05: "load the tracks at the playhead first"): 0
+/// with a clip playing there, else the ticks to its next clip; a group as soon as any track in it. Tracks with no clip
+/// from there on aren't listed (heard last); Main and the returns, heard through everything, count as 0.
+fn heard_from(song: &Song, at: f64) -> BTreeMap<&str, f64> {
+    let mut soon: BTreeMap<&str, f64> = BTreeMap::new();
+    for t in song.main.iter().chain(song.returns.iter()) { soon.insert(t.id.as_str(), 0.0); }
+    let parent: BTreeMap<&str, &str> = song.tracks.iter().filter_map(|t| t.parent.as_deref().map(|p| (t.id.as_str(), p))).collect();
+    for c in &song.clips {
+        if c.span.s + c.span.n <= at { continue; }
+        let d = (c.span.s - at).max(0.0);
+        let mut id = Some(c.span.t.as_str());
+        // A group's own chain is heard as soon as a track in it is (a parent loop can't hold: at most every track).
+        for _ in 0..=song.tracks.len() {
+            let Some(t) = id else { break };
+            let e = soon.entry(t).or_insert(f64::INFINITY);
+            *e = e.min(d);
+            id = parent.get(t).copied();
+        }
+    }
+    soon
 }
 
 impl Chains {
@@ -192,12 +232,18 @@ impl Chains {
         let mut out = vec![];
         let mut want = BTreeMap::new();
         let linked: BTreeSet<String> = self.links.keys().cloned().collect();
-        for t in fx.iter().filter(|t| linked.contains(&t.id)) {
+        // Heard-first from the playhead (rec 2): plug-ins load in the order their chains arrive, so the tracks playing
+        // where play starts come up first and the rest follow; links stay in the project's order.
+        let soon = heard_from(song, self.at);
+        let mut order: Vec<&&Track> = fx.iter().filter(|t| linked.contains(&t.id)).collect();
+        order.sort_by(|a, b| soon.get(a.id.as_str()).unwrap_or(&f64::INFINITY).total_cmp(soon.get(b.id.as_str()).unwrap_or(&f64::INFINITY)));
+        for t in order {
             // The lanes are part of the signature: an edit to one sends the chain again.
             let kit_here = |s: &FxSlot| s.kit && Self::slot_state(s, states).map(|st| crate::kitpads::kit_zones(&st).iter().all(|z| has_file(&z.hash))).unwrap_or(false);
             let sig = serde_json::to_string(&(t.fx.iter().map(|s| (&s.key, &s.plugin, fx_off(t, s), s.kit.then(|| kit_here(s)), mods_of(t, s))).collect::<Vec<_>>(), fx_automation_held(song, &t.id, &self.held))).unwrap_or_default();
             let again = self.sent.get(&t.id) != Some(&sig);
             if again {
+                for s in &t.fx { self.chain_params.insert((t.id.clone(), s.key.clone()), s.params.clone()); }
                 out.push(ClientMsg::Chain {
                     track: t.id.clone(), track_name: t.name.clone(), project: project.into(), project_name: project_name.into(), rate,
                     slots: slots_of(song, t, states, &self.held),
@@ -208,9 +254,12 @@ impl Chains {
                 for s in &t.fx {
                     let k = (t.id.clone(), s.key.clone());
                     self.in_plugin.insert(k.clone(), state_id(s, states).unwrap_or_default());
+                    // A slot the app keeps doesn't take a chain's values (only a new one does): `push_params` sends what changed.
+                    self.in_params.entry(k.clone()).or_insert_with(|| (state_id(s, states).unwrap_or_default(), s.params.clone()));
                     self.pushing.remove(&k);
                 }
             }
+            self.push_params(song, t, states, &mut out);
             for s in &t.fx {
                 let k = (t.id.clone(), s.key.clone());
                 if let Some(id) = state_id(s, states) { self.expected.insert(k.clone(), id); }
@@ -223,6 +272,9 @@ impl Chains {
                 out.push(ClientMsg::Unchain { track: id.clone() });
                 self.status.remove(id);
                 self.in_plugin.retain(|k, _| &k.0 != id);
+                self.in_params.retain(|k, _| &k.0 != id);
+                self.chain_params.retain(|k, _| &k.0 != id);
+                self.waiting.retain(|k, _| &k.0 != id);
                 self.expected.retain(|k, _| &k.0 != id);
                 self.pushing.retain(|k| &k.0 != id);
                 self.kits.retain(|k| &k.0 != id);
@@ -250,6 +302,81 @@ impl Chains {
                 }
                 None => out.push(ClientMsg::Reload { track: t.id.clone(), key: s.key.clone() }),
             }
+        }
+    }
+
+    /// Kept values that changed while the slot's settings stayed the same (Undo or Redo of a card's knob, row, switch or
+    /// XY; a collaborator's or an agent's turn): each goes to the plug-in that plays as a `set` by id, so it sounds and
+    /// its card shows what the project holds. A value that came with new settings (a window's read, a preset, a
+    /// `setState` just sent) is what the plug-in holds already and isn't sent; nor are values a lane plays (the lane
+    /// has the parameter) or a surfing slot's.
+    fn push_params(&mut self, song: &Song, t: &Track, states: &BTreeMap<String, Vec<u8>>, out: &mut Vec<ClientMsg>) {
+        for s in &t.fx {
+            let k = (t.id.clone(), s.key.clone());
+            if !self.in_plugin.contains_key(&k) || self.surfing.contains(&k) { continue; }
+            let Some(id) = state_id(s, states) else { continue };
+            let pushed = out.iter().any(|m| matches!(m, ClientMsg::SetState { track, key, .. } | ClientMsg::Reload { track, key } if *track == t.id && *key == s.key));
+            let Some((_, had)) = self.in_params.get(&k).cloned() else { self.in_params.insert(k, (id, s.params.clone())); continue };
+            // New settings that went with their values. New settings not sent were read from the plug-in (it holds
+            // them, and `plugin_holds` has its values): a value changed since still goes.
+            if pushed { self.in_params.insert(k.clone(), (id, s.params.clone())); self.waiting.remove(&k); continue; }
+            let laned = crate::window_settings::laned_params(song, &t.id, &s.key);
+            if had == s.params { self.in_params.insert(k.clone(), (id, had)); self.waiting.remove(&k); continue; }
+            // A slot still loading (or stopped) refuses a `set` (`no-slot`): the values wait until the app says it runs.
+            if self.slot(&t.id, &s.key).is_none_or(|x| x.status != "ok") { self.waiting.insert(k, (s.params.clone(), laned)); continue; }
+            if had.keys().any(|p| !s.params.contains_key(p) && !laned.contains(p)) {
+                // A value the project no longer keeps (Undo of a parameter's first turn): the plug-in goes back to what its
+                // settings say, with the values still kept.
+                self.in_plugin.insert(k.clone(), id.clone());
+                match Self::slot_state(s, states).filter(|_| !id.is_empty()) {
+                    Some(data) => {
+                        self.pushing.insert(k.clone());
+                        out.push(ClientMsg::SetState { track: t.id.clone(), key: s.key.clone(), data, params: Some(s.params.clone()) });
+                        self.in_params.insert(k, (id, s.params.clone()));
+                    }
+                    None => {
+                        // A new copy is made from the chain the app was last sent: its values, until the copy runs and
+                        // gets the rest (`take_ready`).
+                        out.push(ClientMsg::Reload { track: t.id.clone(), key: s.key.clone() });
+                        self.in_params.insert(k.clone(), (id, self.chain_params.get(&k).cloned().unwrap_or_default()));
+                        if let Some(x) = self.status.get_mut(&t.id).and_then(|v| v.iter_mut().find(|x| x.key == s.key)) { x.status = "loading".into(); }
+                        self.waiting.insert(k, (s.params.clone(), laned));
+                    }
+                }
+                continue;
+            }
+            Self::sets_to(&k, &had, &s.params, &laned, out);
+            self.in_params.insert(k.clone(), (id, s.params.clone()));
+            self.waiting.remove(&k);
+        }
+    }
+    /// A `set` by id for each value of `want` the plug-in doesn't hold (`had`), lanes' values left out.
+    fn sets_to(k: &(String, String), had: &BTreeMap<String, f64>, want: &BTreeMap<String, f64>, laned: &BTreeSet<String>, out: &mut Vec<ClientMsg>) {
+        for (p, v) in want {
+            if laned.contains(p) || had.get(p).is_some_and(|w| (w - v).abs() < 1e-9) { continue; }
+            out.push(ClientMsg::Set { track: k.0.clone(), key: k.1.clone(), i: None, id: Some(p.clone()), v: *v });
+        }
+    }
+    /// After a chain answer: the values that waited for slots now running, as `set`s (sent by the caller).
+    pub fn take_ready(&mut self) -> Vec<ClientMsg> {
+        let ready: Vec<(String, String)> = self.waiting.keys().filter(|(t, k)| self.slot(t, k).is_some_and(|x| x.status == "ok")).cloned().collect();
+        let mut out = vec![];
+        for k in ready {
+            let Some((want, laned)) = self.waiting.remove(&k) else { continue };
+            let Some((id, had)) = self.in_params.get(&k).cloned() else { continue };
+            Self::sets_to(&k, &had, &want, &laned, &mut out);
+            let mut now = had;
+            now.extend(want.iter().map(|(p, v)| (p.clone(), *v)));
+            self.in_params.insert(k, (id, now));
+        }
+        out
+    }
+
+    /// Values read from the plug-in (its window, a surf's Keep) that are about to be kept: it holds them already, so the
+    /// next `plan` doesn't send them back (a read is up to 3 s old: sending it would take back a knob still moving there).
+    pub fn plugin_holds(&mut self, track: &str, key: &str, params: &BTreeMap<String, f64>) {
+        if let Some((_, had)) = self.in_params.get_mut(&(track.to_string(), key.to_string())) {
+            for (p, v) in params { had.insert(p.clone(), *v); }
         }
     }
 
@@ -375,6 +502,9 @@ impl Chains {
         self.sent.clear();
         self.status.clear();
         self.in_plugin.clear();
+        self.in_params.clear();
+        self.chain_params.clear();
+        self.waiting.clear();
         self.expected.clear();
         self.pushing.clear();
     }
@@ -399,6 +529,31 @@ mod tests {
         SlotStatus { key: key.into(), plugin: "p".into(), name: None, status: "ok".into(), error: None, warning: None, latency: None, editor: None }
     }
     fn first_track(s: &Song) -> String { s.tracks.iter().find(|t| t.id != KICK && !t.group && !t.vca).unwrap().id.clone() }
+
+    /// Rec 2 (Leo 2026-12-05, "do recs"): chains go heard-first from the playhead, so their plug-ins load in that
+    /// order: the track playing there, then the one whose clip comes next, then one with nothing after it.
+    #[test]
+    fn chains_go_heard_first_from_the_playhead() {
+        let mut s = project::open_song(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/parity/demo.togeda")).unwrap();
+        let ids: Vec<String> = s.tracks.iter().filter(|t| !t.group && !t.vca).take(3).map(|t| t.id.clone()).collect();
+        assert_eq!(ids.len(), 3, "the fixture has three plain tracks");
+        for t in s.tracks.iter_mut().chain(s.returns.iter_mut()).chain(s.main.iter_mut()) { t.fx.clear(); }
+        for (i, id) in ids.iter().enumerate() {
+            s.tracks.iter_mut().find(|t| &t.id == id).unwrap().fx = vec![FxSlot { key: format!("k{i}"), plugin: "AU:synth".into(), ..Default::default() }];
+        }
+        let bar = 4.0 * project::PPQ;
+        let tpl = s.clips[0].clone();
+        let clip = |t: &str, start: f64, len: f64| std::sync::Arc::new(project::types::Clip { span: project::types::Span { t: t.into(), s: start, o: 0.0, n: len }, ..(*tpl).clone() });
+        // ids[0]: over by bar 2 (nothing after the playhead); ids[1]: from bar 20; ids[2]: playing at bar 3.
+        s.clips = vec![clip(&ids[0], 0.0, 2.0 * bar), clip(&ids[1], 20.0 * bar, bar), clip(&ids[2], 2.0 * bar, 4.0 * bar)];
+        let mut c = Chains { at: 3.0 * bar, ..Default::default() };
+        let sent: Vec<String> = plan(&mut c, &s).into_iter().filter_map(|m| match m { ClientMsg::Chain { track, .. } => Some(track), _ => None }).collect();
+        assert_eq!(sent, vec![ids[2].clone(), ids[1].clone(), ids[0].clone()]);
+        // From the start the first track plays first.
+        let mut c = Chains::default();
+        let sent: Vec<String> = plan(&mut c, &s).into_iter().filter_map(|m| match m { ClientMsg::Chain { track, .. } => Some(track), _ => None }).collect();
+        assert_eq!(sent[0], ids[0]);
+    }
 
     #[test]
     fn main_and_returns_take_links_first_and_a_chain_goes_once() {
@@ -482,7 +637,7 @@ mod tests {
         st.status = "missing".into();
         assert!(badge(true, false, Some(&st)).1);
         assert!(badge(true, true, Some(&st)).0.contains("64 tracks"));
-        assert!(badge(false, false, None).0.contains("isn't connected"));
+        assert!(badge(false, false, None).0.contains("didn't start"));
     }
 
     fn auto_song() -> Song {
@@ -591,6 +746,26 @@ mod tests {
         set_state(&mut s, &a);
         let m = plan_with(&mut c, &s, &st);
         assert!(matches!(&m[..], [ClientMsg::SetState { data, .. }] if data == "b25l"), "{m:?}");
+    }
+
+    #[test]
+    fn an_agents_patch_brought_in_reaches_the_playing_plug_in_once_its_settings_are_kept() {
+        // The session's settings as the project opened; the agent's patch comes in with settings it never had.
+        let mut s = song();
+        let (a, opened) = hashed(b"default multi");
+        set_state(&mut s, &a);
+        let mut session = std::sync::Arc::new(opened.clone());
+        let mut c = Chains::default();
+        plan_with(&mut c, &s, &session);
+        let (b, file) = hashed(b"EL | Kick Me");
+        let mut project = opened.clone();
+        project.extend(file);
+        set_state(&mut s, &b);
+        assert!(plan_with(&mut c, &s, &session).is_empty(), "settings it doesn't hold can't be sent: the plug-in keeps playing the old ones");
+        assert!(add_missing_states(&mut session, &project));
+        let m = plan_with(&mut c, &s, &session);
+        assert!(matches!(&m[..], [ClientMsg::SetState { data, .. }] if data == "RUwgfCBLaWNrIE1l"), "{m:?}");
+        assert!(!add_missing_states(&mut session, &project), "nothing new: nothing copied");
     }
 
     #[test]
@@ -766,5 +941,290 @@ mod tests {
         assert!(c.live_links().is_empty());
         c.on_status(KICK, vec![ok("9@eq")]);
         assert_eq!(c.live_links().len(), 1);
+    }
+
+    fn set_param(s: &mut Song, p: &str, v: f64) {
+        s.tracks.iter_mut().find(|t| t.id == KICK).unwrap().fx[0].params.insert(p.into(), v);
+    }
+    /// The app says every plug-in of Kick runs.
+    fn running(c: &mut Chains, s: &Song) {
+        let st = s.tracks.iter().find(|t| t.id == KICK).unwrap().fx.iter().map(|f| ok(&f.key)).collect();
+        c.on_status(KICK, st);
+    }
+    fn sets(m: &[ClientMsg]) -> Vec<(String, f64)> {
+        m.iter().filter_map(|m| match m { ClientMsg::Set { id: Some(id), v, i: None, .. } => Some((id.clone(), *v)), _ => None }).collect()
+    }
+
+    /// Leo 2026-12-07 (Omnisphere's card, Part Level back with Cmd+Z): a card's turn keeps only the parameter's value,
+    /// so its Undo and Redo change no settings. The value goes to the running plug-in as a `set` by id, once.
+    #[test]
+    fn undo_of_a_cards_turn_sets_the_plug_in_back() {
+        let mut s = song();
+        set_param(&mut s, "lvl", 0.5);
+        let mut c = Chains::default();
+        plan(&mut c, &s);
+        running(&mut c, &s);
+        set_param(&mut s, "lvl", 0.76);
+        let m = plan(&mut c, &s);
+        assert_eq!(sets(&m), vec![("lvl".into(), 0.76)], "{m:?}");
+        assert!(plan(&mut c, &s).is_empty(), "sent once");
+        // Undo, then Redo.
+        set_param(&mut s, "lvl", 0.5);
+        assert_eq!(sets(&plan(&mut c, &s)), vec![("lvl".into(), 0.5)]);
+        set_param(&mut s, "lvl", 0.76);
+        assert_eq!(sets(&plan(&mut c, &s)), vec![("lvl".into(), 0.76)]);
+        // A step of two values (an XY, A/B): both go.
+        set_param(&mut s, "lvl", 0.1);
+        set_param(&mut s, "pan", 0.9);
+        let mut got = sets(&plan(&mut c, &s));
+        got.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(got, vec![("lvl".into(), 0.1), ("pan".into(), 0.9)]);
+    }
+
+    #[test]
+    fn values_with_new_settings_a_read_or_a_lane_are_not_sent() {
+        let mut s = song();
+        let (a, mut st) = hashed(b"one");
+        let (b, more) = hashed(b"two");
+        st.extend(more);
+        set_state(&mut s, &a);
+        set_param(&mut s, "lvl", 0.5);
+        let mut c = Chains::default();
+        plan_with(&mut c, &s, &st);
+        running(&mut c, &s);
+        let key = s.tracks.iter().find(|t| t.id == KICK).unwrap().fx[0].key.clone();
+        // Undo of a step that changed the settings too: the setState carries the values.
+        set_state(&mut s, &b);
+        set_param(&mut s, "lvl", 0.7);
+        let m = plan_with(&mut c, &s, &st);
+        assert!(matches!(&m[..], [ClientMsg::SetState { .. }]), "{m:?}");
+        assert!(plan_with(&mut c, &s, &st).is_empty());
+        // A window's read kept with the same settings: the plug-in holds it, nothing goes back.
+        c.plugin_holds(KICK, &key, &BTreeMap::from([("lvl".to_string(), 0.3)]));
+        set_param(&mut s, "lvl", 0.3);
+        assert!(plan_with(&mut c, &s, &st).is_empty(), "a read isn't sent back");
+        // A surfing slot is left alone.
+        c.set_surfing(KICK, &key, true);
+        set_param(&mut s, "lvl", 0.4);
+        assert!(sets(&plan_with(&mut c, &s, &st)).is_empty());
+        c.set_surfing(KICK, &key, false);
+        plan_with(&mut c, &s, &st);
+        // A value a lane plays is the lane's.
+        s.auto_lanes.push(project::types::AutoLane { node: KICK.into(), target: format!("fx:{key}:lvl"), read: true, pts: vec![project::types::AutoPt { id: "a".into(), tick: 0.0, v: 0.2, sub: 0 }], keyed: true, steps: None });
+        plan_with(&mut c, &s, &st); // the chain goes again with the lane
+        set_param(&mut s, "lvl", 0.9);
+        assert!(sets(&plan_with(&mut c, &s, &st)).is_empty(), "laned");
+    }
+
+    /// Undo of a parameter's first turn takes its kept value away: the plug-in goes back to its settings (CodeRabbit on #783).
+    #[test]
+    fn undo_of_a_first_turn_puts_the_settings_back() {
+        let mut s = song();
+        let (a, st) = hashed(b"one");
+        set_state(&mut s, &a);
+        let mut c = Chains::default();
+        plan_with(&mut c, &s, &st);
+        running(&mut c, &s);
+        set_param(&mut s, "lvl", 0.8);
+        assert_eq!(sets(&plan_with(&mut c, &s, &st)), vec![("lvl".into(), 0.8)]);
+        s.tracks.iter_mut().find(|t| t.id == KICK).unwrap().fx[0].params.remove("lvl");
+        let m = plan_with(&mut c, &s, &st);
+        assert!(matches!(&m[..], [ClientMsg::SetState { data, .. }] if data == "b25l"), "{m:?}");
+        // With no settings kept, a new copy of the plug-in (its own defaults).
+        let mut s = song();
+        let mut c = Chains::default();
+        plan(&mut c, &s);
+        running(&mut c, &s);
+        set_param(&mut s, "lvl", 0.8);
+        plan(&mut c, &s);
+        s.tracks.iter_mut().find(|t| t.id == KICK).unwrap().fx[0].params.remove("lvl");
+        let m = plan(&mut c, &s);
+        assert!(matches!(&m[..], [ClientMsg::Reload { .. }]), "{m:?}");
+    }
+
+    /// A value that changes while the plug-in still loads waits for it (the app refuses a `set` then), and one that
+    /// changes with a bypass (the chain goes again, a kept slot doesn't take its values) still goes.
+    #[test]
+    fn a_loading_slot_gets_its_value_once_it_runs_and_a_chain_resend_still_sets() {
+        let mut s = song();
+        set_param(&mut s, "lvl", 0.5);
+        let mut c = Chains::default();
+        plan(&mut c, &s);
+        set_param(&mut s, "lvl", 0.8);
+        assert!(sets(&plan(&mut c, &s)).is_empty(), "still loading");
+        running(&mut c, &s);
+        assert_eq!(sets(&c.take_ready()), vec![("lvl".into(), 0.8)], "sent once it runs");
+        assert!(plan(&mut c, &s).is_empty() && c.take_ready().is_empty());
+        let key = s.tracks.iter().find(|t| t.id == KICK).unwrap().fx[0].key.clone();
+        s.tracks.iter_mut().find(|t| t.id == KICK).unwrap().fx[0].bypass = !s.tracks.iter().find(|t| t.id == KICK).unwrap().fx[0].bypass;
+        set_param(&mut s, "lvl", 0.3);
+        let m = plan(&mut c, &s);
+        assert!(m.iter().any(|m| matches!(m, ClientMsg::Chain { .. })), "{m:?}");
+        assert_eq!(sets(&m), vec![("lvl".into(), 0.3)], "{key}");
+    }
+
+    /// A reload's new copy is made from the chain last sent: once it runs, the values kept since go to it.
+    #[test]
+    fn a_reload_copy_gets_the_values_kept_since_the_chain() {
+        let mut s = song();
+        set_param(&mut s, "gain", 0.5);
+        let mut c = Chains::default();
+        plan(&mut c, &s);
+        running(&mut c, &s);
+        set_param(&mut s, "gain", 0.8);
+        plan(&mut c, &s);
+        set_param(&mut s, "pan", 0.1);
+        plan(&mut c, &s);
+        s.tracks.iter_mut().find(|t| t.id == KICK).unwrap().fx[0].params.remove("pan");
+        assert!(matches!(&plan(&mut c, &s)[..], [ClientMsg::Reload { .. }]));
+        assert!(c.take_ready().is_empty(), "the copy still loads");
+        running(&mut c, &s);
+        assert_eq!(sets(&c.take_ready()), vec![("gain".into(), 0.8)]);
+    }
+
+    /// A read of the plug-in's window and a collaborator's change after it, in one plan: the change still goes.
+    #[test]
+    fn a_change_after_a_window_read_in_the_same_plan_still_goes() {
+        let mut s = song();
+        let (a, mut st) = hashed(b"one");
+        let (b, more) = hashed(b"two");
+        st.extend(more);
+        set_state(&mut s, &a);
+        set_param(&mut s, "lvl", 0.5);
+        let mut c = Chains::default();
+        plan_with(&mut c, &s, &st);
+        running(&mut c, &s);
+        let key = s.tracks.iter().find(|t| t.id == KICK).unwrap().fx[0].key.clone();
+        c.on_state(KICK, &key, "dHdv");
+        c.plugin_holds(KICK, &key, &BTreeMap::from([("lvl".to_string(), 0.3)]));
+        set_state(&mut s, &b);
+        set_param(&mut s, "lvl", 0.9);
+        assert_eq!(sets(&plan_with(&mut c, &s, &st)), vec![("lvl".into(), 0.9)]);
+    }
+
+    #[derive(Clone, Debug)]
+    enum Press { Turn(u8, u8), Read(u8, u8, bool), Collab(u8, u8), ReadThenCollab(u8, u8, u8, u8), Undo, Redo }
+
+    /// The plug-in as the app runs it: what each message leaves it holding.
+    /// The plug-in as the app runs it: what each message leaves it holding. `saved`: each settings blob's values (what a
+    /// `setState` of it plays).
+    fn hear(plugin: &mut BTreeMap<String, f64>, saved: &BTreeMap<String, BTreeMap<String, f64>>, key: &str, m: &[ClientMsg]) {
+        for m in m {
+            match m {
+                ClientMsg::Chain { track, slots, .. } if track == KICK => if let Some(x) = slots.iter().find(|x| x.key == key) {
+                    let b = base64::engine::general_purpose::STANDARD.decode(x.state.as_deref().unwrap_or_default()).unwrap();
+                    *plugin = saved[&String::from_utf8(b).unwrap()].clone();
+                    plugin.extend(x.params.clone());
+                },
+                ClientMsg::SetState { key: k, data, params: Some(p), .. } if k == key => {
+                    let b = base64::engine::general_purpose::STANDARD.decode(data).unwrap();
+                    *plugin = saved[&String::from_utf8(b).unwrap()].clone();
+                    plugin.extend(p.clone());
+                }
+                ClientMsg::Set { key: k, id: Some(id), v, .. } if k == key => { plugin.insert(id.clone(), *v); }
+                ClientMsg::Reload { key: k, .. } if k == key => panic!("every step keeps settings: no reload"),
+                _ => {}
+            }
+        }
+    }
+
+    use proptest::prelude::*;
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig { cases: 64, ..Default::default() })]
+        /// Card turns, window reads (with new settings or values only), Undos and Redos in any order: after each, the
+        /// running plug-in holds every value the project keeps (the card shows the plug-in's).
+        #[test]
+        fn the_plug_in_follows_undo_and_redo_of_card_turns(presses in proptest::collection::vec(proptest::prop_oneof![
+            4 => (0u8..3, 0u8..=100).prop_map(|(p, v)| Press::Turn(p, v)),
+            1 => (0u8..3, 0u8..=100, proptest::bool::ANY).prop_map(|(p, v, new)| Press::Read(p, v, new)),
+            1 => (0u8..3, 0u8..=100).prop_map(|(p, v)| Press::Collab(p, v)),
+            1 => (0u8..3, 0u8..=100, 0u8..3, 0u8..=100).prop_map(|(p, v, q, w)| Press::ReadThenCollab(p, v, q, w)),
+            3 => proptest::strategy::Just(Press::Undo),
+            2 => proptest::strategy::Just(Press::Redo),
+        ], 1..60)) {
+            let mut s = song();
+            let ids = ["lvl", "Part 1 Level", "Part 2 Level"];
+            let mut st = BTreeMap::new();
+            let mut saved = BTreeMap::new();
+            // A history entry: the settings blob's name and the kept values. Only "lvl" is kept at first: a Part Level's
+            // first turn adds its value, and Undo of that takes it away again.
+            let put = |s: &mut Song, st: &mut BTreeMap<String, Vec<u8>>, (b, p): &(String, BTreeMap<String, f64>)| {
+                let (h, more) = hashed(b.as_bytes());
+                st.extend(more);
+                let f = &mut s.tracks.iter_mut().find(|t| t.id == KICK).unwrap().fx[0];
+                f.state = None; f.state_hash = Some(h); f.params = p.clone();
+            };
+            saved.insert("0".to_string(), ids.iter().map(|i| (i.to_string(), 0.5)).collect::<BTreeMap<_, _>>());
+            let mut hist = vec![("0".to_string(), BTreeMap::from([("lvl".to_string(), 0.5)]))];
+            let mut at = 0;
+            put(&mut s, &mut st, &hist[0]);
+            let key = s.tracks.iter().find(|t| t.id == KICK).unwrap().fx[0].key.clone();
+            let mut c = Chains::default();
+            let mut plugin = BTreeMap::new();
+            hear(&mut plugin, &saved, &key, &plan_with(&mut c, &s, &st));
+            running(&mut c, &s);
+            for (n, p) in presses.iter().enumerate() {
+                match p {
+                    Press::Turn(i, v) | Press::Read(i, v, _) => {
+                        let (id, v) = (ids[usize::from(*i)].to_string(), f64::from(*v) / 100.0);
+                        let mut next = hist[at].clone();
+                        match p {
+                            // A card's turn: the drag sets the plug-in live, the project keeps the value.
+                            Press::Turn(..) => { plugin.insert(id.clone(), v); next.1.insert(id, v); }
+                            // Turned in the plug-in's window, then read with new settings: kept values follow it.
+                            Press::Read(_, _, true) => {
+                                plugin.insert(id.clone(), v);
+                                let name = format!("{n}");
+                                saved.insert(name.clone(), plugin.clone());
+                                for (k, x) in next.1.iter_mut() { *x = plugin[k]; }
+                                next.0 = name.clone();
+                                c.on_state(KICK, &key, &base64::engine::general_purpose::STANDARD.encode(&name));
+                                c.plugin_holds(KICK, &key, &next.1);
+                            }
+                            // Read with the same settings: only a kept value follows (set_fx_window_state).
+                            _ => {
+                                if !next.1.contains_key(&id) { continue; }
+                                plugin.insert(id.clone(), v);
+                                next.1.insert(id, v);
+                                c.plugin_holds(KICK, &key, &next.1);
+                            }
+                        }
+                        if next == hist[at] { continue; }
+                        hist.truncate(at + 1);
+                        hist.push(next);
+                        at += 1;
+                    }
+                    // Someone else's turn arrives: only the project changes (an edit made here is in its history too).
+                    Press::Collab(i, v) => {
+                        let mut next = hist[at].clone();
+                        next.1.insert(ids[usize::from(*i)].into(), f64::from(*v) / 100.0);
+                        if next == hist[at] { continue; }
+                        hist.truncate(at + 1); hist.push(next); at += 1;
+                    }
+                    // A window read kept, then someone else's turn, both before the next plan.
+                    Press::ReadThenCollab(i, v, j, w) => {
+                        let mut next = hist[at].clone();
+                        plugin.insert(ids[usize::from(*i)].into(), f64::from(*v) / 100.0);
+                        let name = format!("{n}");
+                        saved.insert(name.clone(), plugin.clone());
+                        for (k, x) in next.1.iter_mut() { *x = plugin[k]; }
+                        next.0 = name.clone();
+                        c.on_state(KICK, &key, &base64::engine::general_purpose::STANDARD.encode(&name));
+                        c.plugin_holds(KICK, &key, &next.1);
+                        next.1.insert(ids[usize::from(*j)].into(), f64::from(*w) / 100.0);
+                        hist.truncate(at + 1); hist.push(next); at += 1;
+                    }
+                    Press::Undo => { if at == 0 { continue; } at -= 1; }
+                    Press::Redo => { if at + 1 == hist.len() { continue; } at += 1; }
+                }
+                put(&mut s, &mut st, &hist[at]);
+                let m = plan_with(&mut c, &s, &st);
+                hear(&mut plugin, &saved, &key, &m);
+                if m.iter().any(|m| matches!(m, ClientMsg::SetState { .. })) { c.on_state_set(KICK, &key); }
+                let (blob, kept) = &hist[at];
+                let want: BTreeMap<String, f64> = saved[blob].iter().map(|(k, x)| (k.clone(), *kept.get(k).unwrap_or(x))).collect();
+                prop_assert_eq!(&plugin, &want, "after press {} ({:?}): {:?}", n, p, m);
+            }
+        }
     }
 }

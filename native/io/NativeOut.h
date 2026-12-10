@@ -47,7 +47,17 @@ public:
         std::vector<Device> devices;  // the outputs this computer has now
         std::string uid;              // the device playing
         std::string picked;           // setDevice's UID ("" follows the system's output)
+        int channels = 2;             // the playing device's output channels (pairs = channels / 2)
+        int cuePair = 0;              // the pair Cue Out plays on now (1 = outputs 3/4, ...), 0 when none
+        bool wireless = false;        // Bluetooth or AirPlay: its rate and buffer size are macOS's (DevicePick.h `output`)
     };
+    // Cue Out (Leo 2026-12-04, G1 of the cue options): a second pair of the same device for the cue bus. setCue
+    // (before start) gives the function that hands out the cue pair for the frames render just made (on the audio
+    // thread, right after render); setCuePair picks the pair (1 = outputs 3/4, 0 = off), before start() or while it
+    // runs (the output may open again, fading). False when the device has no such pair (the cue then stays off).
+    using Cue = std::function<void(float* l, float* r, int frames)>;
+    virtual void setCue(Cue cue) { (void)cue; }
+    virtual bool setCuePair(int pair) { return pair == 0; }
     virtual Info info() const = 0;
     // Cycles the output ran out of time on since start (Core Audio's processor
     // overloads; the null clock's renders longer than a cycle).

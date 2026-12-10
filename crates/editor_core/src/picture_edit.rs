@@ -1,7 +1,9 @@
 //! The picture's edits that draw nothing (web arrange/pictureEdit.ts, video.ts): what a video file becomes in the
 //! project's meta, Spot Video and Offset for You readings, head and tail pops (where they go and the tone itself),
 //! sections at the cut marks, and this person's picture settings (offset, timecode overlay, window size).
-use crate::panels::timecode::{frames_to_tc, nominal, tc_to_frames, Rate, RATES};
+use crate::panels::timecode::{frames_to_tc, nominal, tc_to_frames, Rate};
+#[cfg(test)]
+use crate::panels::timecode::RATES;
 use project::tempo::TempoMap;
 use serde_json::{json, Value};
 
@@ -12,23 +14,7 @@ pub fn tc_at_beat(song: &project::Song, rate: Rate, tc: f64, beat: f64) -> Strin
     crate::panels::timecode::tc_at(tc, song.picture.at, rate, secs)
 }
 
-/// The listed rate nearest `fps` (23.976 for 23.98, 25 for 25.0...), drop frame only where it can be.
-pub fn nearest_rate(fps: f64, df: bool) -> Rate {
-    let mut best = RATES[1].2;
-    for (_, _, r) in RATES.iter() {
-        if (r.fps - fps).abs() < (best.fps - fps).abs() - 1e-9 { best = *r; }
-    }
-    let dropable = nominal(best.fps) % 30 == 0 && (best.fps - nominal(best.fps) as f64).abs() > 0.01;
-    Rate { fps: best.fps, df: df && dropable }
-}
-
-/// The project's picture rate (model.ts videoRate): the stored one nearest a listed rate, else 23.976.
-pub fn picture_rate(p: &project::types::Picture) -> Rate {
-    match p.rate.as_ref().and_then(Value::as_array) {
-        Some(a) if !a.is_empty() => nearest_rate(a[0].as_f64().unwrap_or(24.0), a.get(1).and_then(Value::as_bool).unwrap_or(false)),
-        _ => RATES[0].2,
-    }
-}
+pub use project::timecode::{nearest_rate, picture_rate};
 
 /// What a video file is to the project: the `video` key and the rate (video.ts describe).
 #[derive(Clone, Debug, PartialEq)]

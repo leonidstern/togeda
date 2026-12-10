@@ -116,16 +116,34 @@ pub fn targets<'a>(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Flag { Start, End }
 
-/// Which flag a press at (`x`, `y`) takes: the flags sit at the top of the bar numbers, `FLAG_H` tall. `xs` and
-/// `xe` are where the selection's ends are drawn. Two flags a few pixels apart share: the left half takes the
-/// start, the right half the end.
+/// Which flag a press at (`x`, `y`) takes: the flags sit at the top of the bar numbers (`top`), a 7 px triangle each,
+/// the start's to the right of `xs` and the end's to the left of `xe`. Each takes presses `hit::REACH` around its
+/// middle (Leo 2026-12-04, hit size), down to `FLAG_H` under the top; two flags close together share by nearness.
 pub fn flag_at(x: f32, y: f32, xs: f32, xe: f32, top: f32) -> Option<Flag> {
     if y < top || y > top + FLAG_H { return None; }
-    if x >= xs - 3.0 && x <= xs + 8.0 && !(xe - xs < 16.0 && x > (xs + xe) / 2.0) { return Some(Flag::Start); }
-    if x >= xe - 8.0 && x <= xe + 3.0 { return Some(Flag::End); }
-    None
+    crate::hit::nearest([(Flag::Start, x - (xs + FLAG_MID)), (Flag::End, x - (xe - FLAG_MID))])
 }
-pub const FLAG_H: f32 = 10.0;
+/// A flag's middle from its line (the 7 px triangle's), across and down.
+pub const FLAG_MID: f32 = 2.0;
+/// How far under the bar numbers' top a flag takes a press: its middle and a reach.
+pub const FLAG_H: f32 = FLAG_MID + crate::hit::REACH;
+
+/// What a press at the top of the bar numbers takes: a flag of the selected time, or the playhead's triangle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RulerMark { Flag(Flag), Playhead }
+/// The playhead's triangle is 7 x 5 px under the sections strip: its middle this far down.
+pub const HEAD_MID: f32 = 2.5;
+/// The mark at (`x`, `y`): the flags at `range` (None: no selected time), the playhead's triangle at `head` (px), the
+/// nearest winning. `top` is the bar numbers' top.
+pub fn ruler_mark(x: f32, y: f32, top: f32, range: Option<(f32, f32)>, head: f32) -> Option<RulerMark> {
+    let mut marks = vec![];
+    if let Some((xs, xe)) = range.filter(|_| y >= top && y <= top + FLAG_H) {
+        marks.push((RulerMark::Flag(Flag::Start), x - (xs + FLAG_MID)));
+        marks.push((RulerMark::Flag(Flag::End), x - (xe - FLAG_MID)));
+    }
+    if y >= top && y <= top + HEAD_MID + crate::hit::REACH { marks.push((RulerMark::Playhead, x - (head + 0.5))); }
+    crate::hit::nearest(marks)
+}
 
 /// One of the info bar's typed numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -235,6 +253,11 @@ mod tests {
         // Close together: the left half takes the start, the right half the end.
         assert_eq!(flag_at(104.0, 20.0, 100.0, 108.0, 18.0), Some(Flag::Start));
         assert_eq!(flag_at(106.0, 20.0, 100.0, 108.0, 18.0), Some(Flag::End));
+        // 7 px off a flag's middle still takes it (hit size); the playhead's triangle too, the nearest winning.
+        assert_eq!(flag_at(100.0 + FLAG_MID - 7.0, 20.0, 100.0, 300.0, 18.0), Some(Flag::Start));
+        assert_eq!(ruler_mark(207.5, 20.0, 18.0, Some((100.0, 300.0)), 200.0), Some(RulerMark::Playhead));
+        assert_eq!(ruler_mark(104.0, 20.0, 18.0, Some((100.0, 300.0)), 108.0), Some(RulerMark::Flag(Flag::Start)));
+        assert_eq!(ruler_mark(150.0, 20.0, 18.0, Some((100.0, 300.0)), 200.0), None);
     }
 
     #[test]

@@ -3,6 +3,7 @@
 //! carries words (`tip`). On the right: where the pointer is on the timeline, the selection's Start, End and Length,
 //! the engine, whether the project is saved, and the Arrangement | Session switch. "?" hides the left side's words.
 //! Leo calls it the "text bar"; design rule 7 (no hover-only information) relies on it.
+use crate::kit::glyph::Fit as _;
 use crate::kit::theme;
 use crate::panels::state::Doc;
 use crate::timefmt;
@@ -31,6 +32,9 @@ pub struct Info {
     pub uploading: String,
     /// "?" turned the left side's words off (kept per person).
     hidden: bool,
+    /// Why a field refused what was typed (a tempo of "abc"), while that field stays open: it beats every other
+    /// word, by the field that has the keyboard (inputs audit 17a, Leo 2026-12-05: it was a toast far below).
+    refused: String,
 }
 impl Global for Info {}
 
@@ -40,7 +44,7 @@ impl Info {
     }
     /// The left side's words: a drag, else a control, else the timeline.
     pub fn text(&self) -> &str {
-        if !self.drag.is_empty() { &self.drag } else if !self.dom.is_empty() { &self.dom } else { &self.canvas }
+        if !self.refused.is_empty() { &self.refused } else if !self.drag.is_empty() { &self.drag } else if !self.dom.is_empty() { &self.dom } else { &self.canvas }
     }
     pub fn help(&self) -> bool { !self.hidden }
 }
@@ -57,6 +61,8 @@ fn swap(slot: &mut String, t: &str) -> bool { if slot == t { false } else { *slo
 pub fn canvas(cx: &mut App, t: &str) { put(cx, |i| swap(&mut i.canvas, t)) }
 /// A control's words while the pointer is over it.
 pub fn dom(cx: &mut App, t: &str) { put(cx, |i| swap(&mut i.dom, t)) }
+/// Why the open field refused what was typed ("" once it is fixed or closed).
+pub fn refused(cx: &mut App, t: &str) { put(cx, |i| swap(&mut i.refused, t)) }
 /// The drag in progress ("" when it ends).
 pub fn drag(cx: &mut App, t: &str) { put(cx, |i| swap(&mut i.drag, t)) }
 pub fn pointer(cx: &mut App, t: &str) { put(cx, |i| swap(&mut i.pointer, t)) }
@@ -74,7 +80,9 @@ pub fn toggle_help(cx: &mut App) {
 
 /// Gives an element words for the bar while the pointer is over it (the web's `data-info`).
 pub fn tip(d: gpui::Stateful<gpui::Div>, words: impl Into<String>) -> gpui::Stateful<gpui::Div> {
-    d.on_hover(hover(words))
+    let words: String = words.into();
+    // While `shots` records, also by its info-bar words (crate::targets): controls with no other name.
+    crate::targets::mark(d, &words, "words").on_hover(hover(words))
 }
 
 /// The hover listener behind `tip`, for an element that sets its own `on_hover` chain.
@@ -157,7 +165,7 @@ pub fn drag_words(song: &Song, plan: &crate::edit::Plan, n: usize, copy: bool) -
         crate::edit::Plan::Trim { left, edge } => format!("Trimming the {} to {} · Cmd: off the grid", if *left { "start" } else { "end" }, timefmt::pos(map, edge * PPQ)),
         crate::edit::Plan::Bend { fade_in, shape } => {
             let b = crate::gain_env::bend_value(shape);
-            format!("Fade {} curve: {} · Shift: finer · double-click: straight", if *fade_in { "in" } else { "out" }, if b == 0.0 { "straight".to_string() } else { format!("{} start ({}{:.2})", if b > 0.0 { "fast" } else { "slow" }, if b > 0.0 { "+" } else { "" }, b) })
+            format!("Fade {} curve: {} · Shift: finer · double-click: straight", if *fade_in { "in" } else { "out" }, if b == 0.0 { "straight".to_string() } else { format!("{} start ({})", if b > 0.0 { "fast" } else { "slow" }, editor_core::typo::signed(b, 2)) })
         }
         crate::edit::Plan::Slip { dbeats } => format!("Audio {} by {} inside the clip: its edges and fades stay", if *dbeats >= 0.0 { "later" } else { "earlier" }, timefmt::length(map, 0.0, (dbeats.abs() * PPQ).round())),
         crate::edit::Plan::Roll { left, edge } => format!("Rolling the edit to {}: the clip {} follows · Cmd: off the grid", timefmt::pos(map, edge * PPQ), if *left { "before it" } else { "after it" }),
@@ -171,8 +179,7 @@ pub fn drag_words(song: &Song, plan: &crate::edit::Plan, n: usize, copy: bool) -
 pub fn selection(song: &Song, ids: &[String]) -> Option<(String, String, String, String, String)> {
     let map = song.tempo.as_ref()?;
     let (mut n, mut name, mut s, mut e) = (0usize, String::new(), f64::INFINITY, f64::NEG_INFINITY);
-    let picked: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
-    for c in song.clips.iter().filter(|c| picked.contains(c.id.as_str())) {
+    for c in project::clips_of(song, ids) {
         if n == 0 { name = c.name.clone(); }
         n += 1;
         s = s.min(c.span.s);
@@ -208,7 +215,11 @@ impl InfoBar {
         InfoBar { doc, edit: None, err: None }
     }
 
-    /// A click on Start, End or Length of selected time: it turns into a field with the number in it.
+    /// Which of Start, End or Length is being typed, if one is (the scripts' `typing`).
+    pub fn typing(&self) -> Option<&'static str> {
+        self.edit.as_ref().map(|(w, _)| match w { crate::navgrab::RangeEdit::Start => "start", crate::navgrab::RangeEdit::End => "end", crate::navgrab::RangeEdit::Length => "length" })
+    }
+    /// A double-click on Start, End or Length of selected time: it turns into a field with the number in it.
     fn open_edit(&mut self, which: crate::navgrab::RangeEdit, window: &mut Window, cx: &mut Context<Self>) {
         use crate::kit::field::{FieldEvent, TextField};
         let Some(doc) = self.doc.clone() else { return };
@@ -221,7 +232,7 @@ impl InfoBar {
                 crate::navgrab::RangeEdit::Length => ("Length", timefmt::length(map, r.s, r.e - r.s)),
             }
         };
-        let field = cx.new(|cx| { let mut t = TextField::new(label, cx); t.inline(crate::kit::theme::T_XS, 18.0, false); t.digits = true; t.set_text(text, cx); t.select_whole(cx); t });
+        let field = cx.new(|cx| { let mut t = TextField::new(label, cx); t.inline(crate::kit::theme::T_XS, 18.0); t.digits = true; t.set_text(text, cx); t.select_whole(cx); t });
         cx.subscribe(&field, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
                 FieldEvent::Submit(s) => { if this.apply_edit(which, s, cx) { this.edit = None; } }
@@ -235,7 +246,7 @@ impl InfoBar {
         self.edit = Some((which, field));
         cx.notify();
     }
-    /// "Start: 17.2.1": with selected time a click types it (the clips' own are read only).
+    /// "Start: 17.2.1": with selected time a double-click types it (the clips' own are read only).
     fn typed_part(&self, which: crate::navgrab::RangeEdit, label: &'static str, value: &str, typing: bool, editing: &Option<(crate::navgrab::RangeEdit, Entity<crate::kit::field::TextField>)>, cx: &mut Context<Self>) -> gpui::AnyElement {
         if let Some((_, field)) = editing.as_ref().filter(|(w, _)| *w == which && typing) {
             return div().flex_none().flex().items_center().gap(theme::sp(1.)).child(format!("{label}:")).child(div().w(theme::sp(24.)).child(field.clone())).into_any_element();
@@ -244,11 +255,11 @@ impl InfoBar {
         if !typing { return div().child(text).into_any_element(); }
         let id: &'static str = match which { crate::navgrab::RangeEdit::Start => "info-start", crate::navgrab::RangeEdit::End => "info-end", crate::navgrab::RangeEdit::Length => "info-length" };
         let words = match which {
-            crate::navgrab::RangeEdit::Start => "Where the time selection starts: click to type a new start",
-            crate::navgrab::RangeEdit::End => "Where the time selection ends: click to type a new end",
-            crate::navgrab::RangeEdit::Length => "How long the time selection is, in bars.beats.sixteenths: click to type a new length",
+            crate::navgrab::RangeEdit::Start => "Where the time selection starts: double-click to type a new start",
+            crate::navgrab::RangeEdit::End => "Where the time selection ends: double-click to type a new end",
+            crate::navgrab::RangeEdit::Length => "How long the time selection is, in bars.beats.sixteenths: double-click to type a new length",
         };
-        tip(div().id(id).child(text).on_click(cx.listener(move |this, _, window, cx| this.open_edit(which, window, cx))), words).into_any_element()
+        tip(div().id(id).debug_selector(|| id.to_string()).child(text).on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| if crate::kit::types_on_click(ev) { this.open_edit(which, window, cx) })), words).into_any_element()
     }
     /// Typed words become the selected time's new ends. False (with the reason shown) when they don't read.
     fn apply_edit(&mut self, which: crate::navgrab::RangeEdit, s: &str, cx: &mut Context<Self>) -> bool {
@@ -315,13 +326,13 @@ impl Render for InfoBar {
             .px(theme::sp(3.))
             .bg(theme::c(theme::FILL_2))
             .border_t_1()
-            .border_color(theme::c(theme::FILL_2)) // web: inset 0 1px 0 fill-2
+            .border_color(crate::kit::line::clear()).child(crate::kit::line::edge(crate::kit::line::Side::Top)) // kit::line: the debossed line on top
             .text_size(px(theme::T_XS))
             .text_color(theme::c(theme::FG_2))
             .min_w_0()
             .overflow_hidden()
             // Its own words wrap to a second line only when there is no room at all; the right side never shrinks.
-            .child(div().id("info-text").flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(text))
+            .child(div().id("info-text").flex_1().min_w_0().name_line().child(text))
             .when(!pointer.is_empty(), |d| d.child(part(pointer)))
             .when_some(sel, |d, (what, _, _, _, dur)| d.child(
                 div().id("info-sel").flex_none().flex().gap(theme::sp(3.)).whitespace_nowrap()
@@ -338,9 +349,9 @@ impl Render for InfoBar {
             // many messages are new to you in the accent.
             .when_some(self.doc.as_ref().map(|d| d.read(cx).unread()), |d, unread| d.child(
                 tip(div().id("info-chat").flex_none().flex().items_center().gap(theme::sp(1.)).px(theme::sp(1.5)).h(px(theme::H_CTL_XS)).rounded(px(theme::R2)).whitespace_nowrap()
-                    .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+                    .hover(|s| s.bg(theme::c(theme::HOVER))).active(|s| s.bg(theme::c(theme::PRESSED)))
                     // The agents' sparkle in place of the word (Leo 2026-12-02); the info bar names it on hover.
-                    .child(crate::kit::icon::glyph(crate::kit::icon::Icon::Sparkle, 16).text_color(theme::c(if unread > 0 { theme::ACCENT } else { theme::FG_2 })))
+                    .child(crate::kit::icon::glyph(crate::kit::icon::Icon::Sparkle, crate::kit::theme::ICON).text_color(theme::c(if unread > 0 { theme::ACCENT } else { theme::FG_2 })))
                     .when(unread > 0, |d| d.child(div().text_color(theme::c(theme::ACCENT)).child(format!("{unread} new")))),
                     if unread > 0 { format!("Chat: {unread} new · the project's messages, pins and asks (Show Comments)") } else { "Chat: the project's messages, pins and asks (Show Comments)".to_string() })
                     .on_click(|_, w, cx| w.dispatch_action(Box::new(crate::commands::ShowComments), cx))))
@@ -377,8 +388,8 @@ fn icon_button(id: &'static str, icon: crate::kit::icon::Icon, on: bool, words: 
     tip(
         div().id(id).flex_none().flex().items_center().justify_center().size(px(theme::H_CTL_XS)).rounded(px(theme::R2))
             .when(on, |d| d.bg(theme::c(theme::ACCENT)))
-            .when(!on, |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))))
-            .child(crate::kit::icon::glyph(icon, 16).text_color(theme::c(if on { theme::WHITE } else { theme::FG_2 }))),
+            .when(!on, |d| d.hover(|s| s.bg(theme::c(theme::HOVER))).active(|s| s.bg(theme::c(theme::PRESSED))))
+            .child(crate::kit::icon::glyph(icon, crate::kit::theme::ICON).text_color(theme::c(if on { theme::ON_ACCENT } else { theme::FG_2 }))),
         words,
     )
 }

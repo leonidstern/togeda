@@ -4,6 +4,7 @@
 // frames), against daw::Player straight in its own 128-frame blocks on the
 // same snapshot. Every sample must be the same, and a file that isn't there
 // plays silent and is reported.
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -646,10 +647,22 @@ int main() {
         rec.setTakeFolder(takes);
         expect(rec.recordStart(0, -1, nullptr, 0, error), "a take starts");
         rec.play(0);
-        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        std::vector<uint8_t> seen = rec.take().rec;  // motion rec 26: the peaks come while it records
+        const bool during = !seen.empty();
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
         const auto take = rec.recordStop();
         float peak = 0;
         for (float v : take.pcm) peak = std::max(peak, std::fabs(v));
+        {
+            const auto rest = rec.take().rec;
+            seen.insert(seen.end(), rest.begin(), rest.end());
+            const size_t want = take.pcm.size() / 2 / size_t(kRate / NativeEngine::kRecPeakPerSecond);
+            const int top = seen.empty() ? 0 : *std::max_element(seen.begin(), seen.end());
+            expect(during && seen.size() == want && std::abs(top - int(std::lround(peak * 255))) <= 1,
+                   "a take's peaks reach the editor as it records, one per 20 ms, its loudest as loud (" +
+                       std::to_string(seen.size()) + " of " + std::to_string(want) + ", top " + std::to_string(top) + ")");
+        }
         expect(take.start >= 0 && take.pcm.size() >= 2 * 4800 && peak > 0.1f && !rec.recording(),
                "the take holds what played (" + std::to_string(take.pcm.size() / 2) + " frames from " + std::to_string(take.start) + ")");
         {  // recs 17: written to disk as it recorded, the same frames
@@ -693,7 +706,27 @@ int main() {
         for (int i = 0; i < 100; ++i) quietFirst = quietFirst && a[std::size_t(i)] == 0.0f;
         for (int i = 100; i < 256; ++i) heard = heard && std::fabs(a[std::size_t(i)] - NativeEngine::kPreviewGain * p->l[std::size_t(i - 100)]) < 1e-6f;
         expect(quietFirst && heard && pv.previewAt() == 156, "a preview starts after its delay, at -3 dB, with nothing else playing");
+        // A click or drag on the preview bar's line (Live's preview): it jumps there at the next cycle.
+        pv.previewSeek(0.5);
+        pv.render(a.data(), b.data(), 256);
+        bool jumped = true;
+        for (int i = 0; i < 256; ++i) jumped = jumped && std::fabs(a[std::size_t(i)] - NativeEngine::kPreviewGain * p->l[std::size_t(kFrames / 2 + i)]) < 1e-6f;
+        expect(jumped && pv.previewAt() == kFrames / 2 + 256, "a seek jumps the preview to that part of the file");
+        // Played from a point (a click on the line before it plays), after its delay.
+        auto from = std::make_shared<NativeEngine::Preview>(*p);
+        from->from = 1000;
+        from->delay = 10;
+        pv.preview(from);
+        pv.render(a.data(), b.data(), 256);
+        bool fromThere = a[5] == 0.0f;
+        for (int i = 10; i < 256; ++i) fromThere = fromThere && std::fabs(a[std::size_t(i)] - NativeEngine::kPreviewGain * p->l[std::size_t(1000 + i - 10)]) < 1e-6f;
+        expect(fromThere && pv.previewAt() == 1000 + 246, "a preview can start from a point in the file");
+        const auto peaks = NativeEngine::previewPeaks(*p, NativeEngine::kPreviewPeaks);
+        bool inRange = int(peaks.size()) == NativeEngine::kPreviewPeaks;
+        for (int v : peaks) inRange = inRange && v >= 0 && v <= 255;
+        expect(inRange && *std::max_element(peaks.begin(), peaks.end()) > 0, "the preview bar's waveform: one 0..255 peak a slice");
         pv.preview(nullptr);
+        pv.previewSeek(0.5);
         pv.render(a.data(), b.data(), 256);
         bool silent = true;
         for (float v : a) silent = silent && v == 0.0f;

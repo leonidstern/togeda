@@ -1,4 +1,4 @@
-//! crates/cli/spec/project.md, part 2: alt, fold, schema, guide, agent-brief, brief, batch, selection, show, track,
+//! crates/cli/spec/project.md, part 2: old alternatives, fold, schema, guide, agent-brief, brief, batch, selection, show, track,
 //! rename, delete, color, return, route, group, vca, mix-group, tidy. Part 1 (global rules, help, new, info, json,
 //! version, history, diff) is spec_project.rs. Rules the code breaks today are `#[ignore = "gap …"]`.
 #[path = "spec_project_common/mod.rs"]
@@ -16,123 +16,71 @@ fn meta_of(sb: &Sb, p: &str, name: &str) -> Value {
 
 // ---------------------------------------------------------------- alt
 
+/// An alternative as projects made before 2026-12-07 kept them: its own project in `<main>/Alternatives/<name>/`,
+/// with one more track than the Main.
+fn old_alt(sb: &Sb, main: &str, name: &str, track: &str) {
+    let src = sb.new_project(&format!("src-{name}"));
+    sb.run(&["track", &src, track]).ok();
+    let dir = std::path::Path::new(main).join("Alternatives").join(name);
+    std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
+    std::fs::rename(&src, &dir).unwrap();
+    std::fs::rename(dir.join(format!("src-{name}.togeda")), dir.join(format!("{name}.togeda"))).unwrap();
+}
+
 // ALT-1
 #[test]
-fn alt_lists_main_and_the_alternatives_sorted_or_says_there_are_none() {
+fn a_project_with_old_alternatives_gets_them_as_inactive_groups_on_its_first_command() {
     let sb = Sb::new("alt1");
     let p = sb.new_project("p");
-    let none = sb.run(&["alt", &p]).ok();
-    assert!(none.out.contains("Main  ") && none.out.contains("no alternatives yet: togeda alt") && none.out.contains("new \"<name>\""), "{}", none.all());
-    sb.run(&["alt", &p, "new", "zeta"]).ok();
-    sb.run(&["alt", &p, "new", "alpha"]).ok();
-    for args in [vec!["alt", p.as_str()], vec!["alt", p.as_str(), "list"]] {
-        let out = sb.run(&args).ok().out;
-        let l: Vec<&str> = out.lines().collect();
-        assert!(l[0].starts_with("Main  ") && l[1..3].iter().any(|x| x.starts_with("alpha  ")) && l[1..3].iter().any(|x| x.starts_with("zeta  ")), "{out}");
-        assert_eq!(l[3], "(--alt \"<name>\" on any command works in one)");
-    }
-    let j = sb.run(&["alt", &p, "--json"]).ok().result();
-    let j = j.as_array().unwrap();
-    assert_eq!(j.len(), 2);
-    for k in ["name", "file", "project"] { assert!(j[0].get(k).is_some(), "{k}"); }
+    sb.run(&["track", &p, "Kick"]).ok();
+    old_alt(&sb, &p, "v2", "Only");
+    let r = sb.run(&["info", &p]).ok();
+    assert!(r.err.contains("alternatives are groups now") && r.err.contains("“v2”"), "said once, on stderr: {}", r.all());
+    let names = sb.tracks(&p);
+    for n in ["Main", "Kick", "v2", "Only"] { assert!(names.iter().any(|x| x == n), "{n} in {names:?}"); }
+    let v2 = track_json(&sb, &p, "v2");
+    assert_eq!(v2["inactive"], true, "an alternative's group starts Inactive: {v2}");
+    assert_eq!(v2["group"], true);
+    assert_eq!(track_json(&sb, &p, "Only")["in"], "v2");
+    assert!(!sb.path("p/Alternatives").exists());
+    assert!(sb.path("p/Backups/Alternatives/v2/v2.togeda").exists(), "the old file is kept");
+    assert!(sb.run(&["versions", &p]).ok().out.contains("Before alternatives became groups"));
+    let again = sb.run(&["info", &p]).ok();
+    assert!(!again.err.contains("groups now"), "only once: {}", again.all());
+    assert_eq!(sb.tracks(&p), names);
 }
 
 // ALT-1
 #[test]
-fn alt_lists_the_alternatives_sorted_by_name() {
+fn a_dry_run_leaves_old_alternatives_as_they_are() {
     let sb = Sb::new("alt1b");
     let p = sb.new_project("p");
-    sb.run(&["alt", &p, "new", "zeta"]).ok();
-    sb.run(&["alt", &p, "new", "alpha"]).ok();
-    let out = sb.run(&["alt", &p]).ok().out;
-    let l: Vec<&str> = out.lines().collect();
-    assert!(l[1].starts_with("alpha  ") && l[2].starts_with("zeta  "), "{out}");
-    let j = sb.run(&["alt", &p, "--json"]).ok().result();
-    assert_eq!(j[0]["name"], "alpha");
+    old_alt(&sb, &p, "v2", "Only");
+    let files = tree(&sb.root);
+    sb.run(&["track", &p, "X", "--dry-run"]).ok();
+    assert_eq!(tree(&sb.root), files);
 }
 
 // ALT-2
 #[test]
-fn alt_new_copies_the_main_with_history_and_versions_and_a_note() {
+fn an_old_alternatives_file_as_the_project_is_its_main() {
     let sb = Sb::new("alt2");
     let p = sb.new_project("p");
-    sb.run(&["track", &p, "Kick"]).ok();
-    sb.run(&["version", &p, "base"]).ok();
-    let r = sb.run(&["alt", &p, "new", "v2"]).ok();
-    assert!(r.out.contains("made the alternative \"v2\"") && r.out.contains("--alt \"v2\""), "{}", r.all());
-    for f in ["Alternatives/v2/v2.togeda", "Alternatives/v2/Backups", "Alternatives/v2/.togeda-alt.json"] { assert!(sb.path(&format!("p/{f}")).exists(), "{f}"); }
-    let note: Value = serde_json::from_str(&std::fs::read_to_string(sb.path("p/Alternatives/v2/.togeda-alt.json")).unwrap()).unwrap();
-    let (main, alt) = (sb.info(&p), sb.run(&["info", &p, "--alt", "v2", "--json"]).ok().result());
-    assert_eq!(note["altOf"], main["project"]);
-    assert_eq!(note["project"], alt["project"]);
-    assert_ne!(alt["project"], main["project"], "its own project id");
-    assert_eq!(alt["tracks"], main["tracks"].clone().as_array().map(|_| alt["tracks"].clone()).unwrap());
-    let h = sb.run(&["history", &p, "--alt", "v2"]).ok().out;
-    assert!(h.contains("you: track Kick"), "the history came along: {h}");
-    assert!(!sb.path("p/Alternatives/v2/Audio Files").exists(), "audio stays in the Main's folder");
-    let again = sb.run(&["alt", &p, "new", "v2"]).ok();
-    assert!(again.out.contains("\"v2 2\""), "a taken name becomes `v2 2` and says so: {}", again.all());
-    assert!(sb.path("p/Alternatives/v2 2/v2 2.togeda").exists());
-}
-
-// ALT-2
-#[test]
-fn alt_new_copies_the_mains_versions() {
-    let sb = Sb::new("alt2b");
-    let p = sb.new_project("p");
-    sb.run(&["version", &p, "base"]).ok();
-    sb.run(&["alt", &p, "new", "v2"]).ok();
-    assert!(sb.run(&["versions", &p, "--alt", "v2"]).ok().out.contains("base"));
+    old_alt(&sb, &p, "v2", "Only");
+    let f = sb.p("p/Alternatives/v2/v2.togeda");
+    let j = sb.run(&["info", &f, "--json"]).ok().result();
+    assert!(j["file"].as_str().unwrap().ends_with("p/p.togeda"), "{j}");
 }
 
 // ALT-3
 #[test]
-fn edits_with_alt_change_only_that_alternative() {
+fn alt_and_the_alt_flag_say_alternatives_are_groups_now() {
     let sb = Sb::new("alt3");
     let p = sb.new_project("p");
-    sb.run(&["alt", &p, "new", "v2"]).ok();
-    let main_before = std::fs::read(sb.file(&p)).unwrap();
-    sb.run(&["track", &p, "Only", "--alt", "v2"]).ok();
-    assert_eq!(std::fs::read(sb.file(&p)).unwrap(), main_before);
-    assert_eq!(sb.tracks(&p), ["Audio 1"]);
-    assert_eq!(sb.run(&["info", &p, "--alt", "v2", "--json"]).ok().result()["tracks"].as_array().unwrap().len(), 2);
-}
-
-// ALT-4
-#[test]
-fn alt_rename_moves_the_folder_the_file_and_the_note_and_is_refused_while_the_window_has_it_open() {
-    let sb = Sb::new("alt4");
-    let p = sb.new_project("p");
-    sb.run(&["alt", &p, "new", "v2"]).ok();
-    {
-        let _win = FakeWindow::start(&sb.path("p/Alternatives/v2"), true, |_, _| Some("ok".into()));
-        let r = sb.run_env(&["alt", &p, "rename", "v2", "v3"], &[("TOGEDA_NO_WINDOW", "")]);
-        assert_ne!(r.code, 0, "{}", r.all());
-        assert!(sb.path("p/Alternatives/v2/v2.togeda").exists(), "nothing renamed");
-    }
-    let r = sb.run(&["alt", &p, "rename", "v2", "v3"]).ok();
-    assert!(r.out.contains("renamed to \"v3\""), "{}", r.all());
-    assert!(sb.path("p/Alternatives/v3/v3.togeda").exists() && !sb.path("p/Alternatives/v2").exists());
-    let note: Value = serde_json::from_str(&std::fs::read_to_string(sb.path("p/Alternatives/v3/.togeda-alt.json")).unwrap()).unwrap();
-    assert_eq!(note["name"], "v3");
-    sb.run(&["info", &p, "--alt", "v3"]).ok();
-}
-
-// ALT-5
-#[test]
-fn alt_without_its_words_is_usage() {
-    let sb = Sb::new("alt5");
-    let p = sb.new_project("p");
-    sb.run(&["alt", &p, "new"]).code(2);
-    sb.run(&["alt", &p, "rename", "x"]).code(2);
-}
-
-// ALT-5
-#[test]
-fn alt_with_an_unknown_op_is_usage() {
-    let sb = Sb::new("alt5b");
-    let p = sb.new_project("p");
-    sb.run(&["alt", &p, "delete"]).code(2);
+    let a = sb.run(&["alt", &p]).code(2);
+    assert!(a.err.contains("groups in the project now"), "{}", a.all());
+    let b = sb.run(&["info", &p, "--alt", "v2"]).code(2);
+    assert!(b.err.contains("groups in the project now"), "{}", b.all());
 }
 
 // ---------------------------------------------------------------- fold
@@ -149,17 +97,18 @@ fn fold_setup(sb: &Sb) -> (String, String) {
 
 // FOLD-1, FOLD-2
 #[test]
-fn fold_moves_a_project_in_as_an_alternative_and_the_rest_goes_to_the_trash() {
+fn fold_moves_a_project_in_as_an_inactive_group_and_the_rest_goes_to_the_trash() {
     let sb = Sb::new("fold1");
     let (main, v2) = fold_setup(&sb);
     let r = sb.run(&["fold", &main, &v2]).ok();
     assert!(r.out.starts_with("Folded into Beat:"), "{}", r.all());
-    assert!(r.out.contains("Beat v2 → alternative \"v2\"") && r.out.contains("1 sound moved") && r.out.contains("1 already there") && r.out.contains("the rest of its folder is in the Trash"), "{}", r.all());
-    assert!(sb.path("Beat/Alternatives/v2/v2.togeda").exists());
+    assert!(r.out.contains("Beat v2 → group \"v2\"") && r.out.contains("1 sound moved") && r.out.contains("1 already there") && r.out.contains("the rest of its folder is in the Trash"), "{}", r.all());
+    assert!(r.out.contains("alternatives are groups now"), "{}", r.all());
+    assert!(sb.path("Beat/Backups/Alternatives/v2/v2.togeda").exists(), "its file is kept");
     assert!(sb.path("Beat/Audio Files/a.wav").exists() && sb.path("Beat/Audio Files/b.wav").exists(), "the missing sound moved in, the other was already there");
     assert!(!sb.path("Beat v2").exists(), "the old folder is gone from its place");
     assert!(sb.path(".Trash/Beat v2").exists(), "…and in the Trash, never deleted");
-    assert_eq!(sb.run(&["info", &main, "--alt", "v2", "--json"]).ok().result()["name"], "Beat v2");
+    assert_eq!(track_json(&sb, &main, "v2")["inactive"], true);
 }
 
 // FOLD-2
@@ -204,7 +153,7 @@ fn fold_refuses_fewer_than_two_projects_the_main_itself_and_an_alternative() {
     sb.run(&["fold", &main]).code(2);
     let files = tree(&sb.root);
     sb.run(&["fold", &main, &main]).code(1);
-    sb.run(&["alt", &main, "new", "alt"]).ok();
+    old_alt(&sb, &main, "alt", "Only");
     let alt = sb.p("Beat/Alternatives/alt");
     let files2 = tree(&sb.root);
     assert_ne!(files, files2);
@@ -267,6 +216,37 @@ fn the_error_schema_does_not_mention_the_removed_plan_row() {
     let out = sb.run(&["schema", "error"]).ok().out;
     assert!(!out.contains("Plan row"), "{out}");
     assert!(out.contains("locked from Claude on their sections"));
+}
+
+// SCH-3
+#[test]
+fn schema_commands_lists_every_command_with_its_flags_and_the_exit_codes() {
+    let sb = Sb::new("sch3");
+    let j = sb.run(&["schema", "commands"]).ok().json();
+    let cmds = j["commands"].as_array().unwrap();
+    let trim = cmds.iter().find(|c| c["name"] == "trim").expect("trim is listed");
+    assert_eq!(trim["write"], true);
+    assert!(trim["flags"].as_array().unwrap().iter().any(|f| f["name"] == "--slip" && f["value"] == "<ms>" && f["required"] == false), "{trim}");
+    assert!(trim["args"].as_array().unwrap().iter().any(|a| a["name"] == "<project>" && a["required"] == true), "{trim}");
+    for name in ["phase", "info", "help", "watch", "serve", "batch"] { assert!(cmds.iter().any(|c| c["name"] == name), "{name}"); }
+    let codes: Vec<(String, i64)> = j["exitCodes"].as_array().unwrap().iter().map(|c| (c["code"].as_str().unwrap().to_string(), c["exit"].as_i64().unwrap())).collect();
+    assert_eq!(codes, vec![("usage".into(), 2), ("not_found".into(), 3), ("locked".into(), 4), ("busy".into(), 5), ("failed".into(), 1)]);
+    assert!(j["exitCodes"].as_array().unwrap().iter().all(|c| !c["hint"].as_str().unwrap().is_empty()));
+    assert_eq!(sb.run(&["schema", "commands", "trim"]).ok().json()["name"], "trim");
+    sb.run(&["schema", "commands", "nope"]).code(2);
+}
+
+// G-3
+#[test]
+fn a_json_failure_carries_a_hint_for_its_code_and_stderr_keeps_one_line() {
+    let sb = Sb::new("g3hint");
+    let j = sb.run(&["info", "/no/such", "--json"]).code(3).json();
+    assert_eq!(j["code"], "not_found");
+    assert!(j["hint"].as_str().unwrap().contains("togeda info <project>"), "{j}");
+    let plain = sb.run(&["info", "/no/such"]).code(3);
+    assert_eq!(plain.err.trim().lines().count(), 1, "{}", plain.all());
+    let schema = sb.run(&["schema", "error"]).ok().json();
+    assert!(schema["required"].as_array().unwrap().iter().any(|x| x == "hint"));
 }
 
 // ---------------------------------------------------------------- guide, agent-brief

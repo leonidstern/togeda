@@ -240,9 +240,15 @@ impl Editor {
         let node = self.node(track);
         let id = self.new_id();
         let Some(node) = node else { return id };
-        let song = self.song();
-        let n = find_track(&song, track).map_or(0.0, |t| t.lanes.iter().fold(0.0f64, |a, l| a.max(l.n + 1.0)));
-        self.data(node).insert(&format!("lane:{id}"), lobj(vec![("name", LoroValue::from(name)), ("by", LoroValue::from(by)), ("src", LoroValue::from(src)), ("n", lnum(n))])).unwrap();
+        // Its place after the track's lanes, read from the track's own data: the song read back can lack a track or
+        // lanes added in the same step (the Demo Song adds its Vocals and three takes before one commit), and every
+        // take then got place 0 and showed in the order of its random id.
+        let d = self.data(node);
+        let n = d.keys().filter(|k| k.starts_with("lane:")).filter_map(|k| match getv(&d, &k) {
+            Some(LoroValue::Map(m)) => match m.get("n") { Some(LoroValue::Double(v)) => Some(*v), Some(LoroValue::I64(v)) => Some(*v as f64), _ => None },
+            _ => None,
+        }).fold(0.0f64, |a, v| a.max(v + 1.0));
+        d.insert(&format!("lane:{id}"), lobj(vec![("name", LoroValue::from(name)), ("by", LoroValue::from(by)), ("src", LoroValue::from(src)), ("n", lnum(n))])).unwrap();
         if commit { self.commit(); }
         id
     }
@@ -269,6 +275,15 @@ impl Editor {
         }
         if commit { self.commit(); }
         lanes
+    }
+    /// The track's own clips play everywhere, over every take lane (an imported track whose takes came with it: the
+    /// other DAW played the comp it had made).
+    pub fn comp_main_everywhere(&mut self, track: &str) {
+        let Some(node) = self.node(track) else { return };
+        let d = self.data(node);
+        let at = self.comp_at(&d);
+        let id = self.new_id();
+        d.insert(&format!("cmp:{id}"), lobj(vec![("s", lnum(0.0)), ("e", lnum(1e15)), ("lane", LoroValue::from("")), ("at", lnum(at))])).unwrap();
     }
     /// Pro Tools' Copy Selection to Target Playlist.
     pub fn copy_to_main(&mut self, track: &str, s: f64, e: f64, lane: &str, commit: bool) {
@@ -506,9 +521,9 @@ impl Editor {
     pub fn set_clip_look(&mut self, ids: &[String], mute: Option<bool>, color: Option<Option<i64>>, lock: Option<bool>) {
         for id in ids {
             let Some(m) = self.clip(&id) else { continue };
-            if let Some(x) = mute { if x { m.insert("mute", true).unwrap(); } else { m.delete("mute").unwrap(); } }
-            if let Some(x) = lock { if x { m.insert("lock", true).unwrap(); } else { m.delete("lock").unwrap(); } }
-            if let Some(x) = color { match x { None => m.delete("color").unwrap(), Some(c) => m.insert("color", LoroValue::I64(c)).unwrap() } }
+            if let Some(x) = mute { if x { m.insert("mute", true).unwrap(); } else if m.get("mute").is_some() { m.delete("mute").unwrap(); } }
+            if let Some(x) = lock { if x { m.insert("lock", true).unwrap(); } else if m.get("lock").is_some() { m.delete("lock").unwrap(); } }
+            if let Some(x) = color { match x { None => if m.get("color").is_some() { m.delete("color").unwrap() }, Some(c) => m.insert("color", LoroValue::I64(c)).unwrap() } }
         }
         self.commit();
     }
@@ -516,7 +531,7 @@ impl Editor {
     pub fn set_clip_spot(&mut self, ids: &[String], spot: bool) {
         for id in ids {
             let Some(m) = self.clip(&id) else { continue };
-            if spot { m.insert("spot", true).unwrap(); } else { m.delete("spot").unwrap(); }
+            if spot { m.insert("spot", true).unwrap(); } else if m.get("spot").is_some() { m.delete("spot").unwrap(); }
         }
         self.commit();
     }

@@ -1,0 +1,25 @@
+# Esc in the middle of a clip edge, move or fade drag, then let go: nothing changes (monkey 2026-12-04).
+open: Demo Song
+size: 1440x900
+keep:song_sig
+hold.cmd:@clip:Bass|left>@lane:Drums|5
+key:escape
+up:@lane:Drums|5
+same:song_sig
+hold:@clip:Bass|left>+60,0
+key:escape
+up:@clip:Bass|left
+same:song_sig
+hold.cmd.alt:@clip:Bass|fadein>+40,0
+key:escape
+up:@clip:Bass|fadein
+same:song_sig
+hold:@clip:Bass|name>@lane:Drums|9
+key:escape
+up:@lane:Drums|9
+same:song_sig
+hold.alt:@clip:Bass|name>@lane:Drums|9
+key:escape
+up:@lane:Drums|9
+same:song_sig
+expect:undo_steps=0

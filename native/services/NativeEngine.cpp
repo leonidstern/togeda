@@ -11,6 +11,7 @@
 #include "AudioPriority.h"
 #include "KeepAwake.h"
 #include "Protocol.h"
+#include "SendHeader.h"
 #include "ShmWait.h"
 #include "daw/media.h"
 #include "daw/snapshot_io.h"
@@ -579,7 +580,7 @@ void NativeEngine::trimCache() {
     }
 }
 
-// Keeps the pages near the playhead in the pool (as web/src/arrange/streamer.ts):
+// Keeps the pages near the playhead in the pool (as web/src/arrange/streamer.ts (deleted with the web editor)):
 // the clips of paged files over the next kAhead frames (and the loop's start
 // when the loop wraps inside them), a page behind; anything else can be reused.
 namespace {
@@ -669,7 +670,7 @@ void NativeEngine::pager() {
         // Wanted pages, the ones heard first first: a page at a time across
         // the files, so no track waits behind another's whole window, and the
         // window shortened until it fits the pool with room to spare, as the
-        // page's streamer does (web/src/arrange/streamer.ts fitRuns). Without
+        // page's streamer does (web/src/arrange/streamer.ts (deleted with the web editor) fitRuns). Without
         // that, from about 32 files on the last files got no pages at all and
         // their tracks played silent (Ardour benchmark 2026-11-09).
         struct Run {
@@ -1027,7 +1028,7 @@ bool NativeEngine::heardAt(double ms, double& frame) const {
     return playing_.load(std::memory_order_relaxed) != 0;
 }
 
-// ---------- Plug-in links (the page's bridge worker, web/src/arrange/bridge/worker.ts, in C++) ----------
+// ---------- Plug-in links (the page's bridge worker, web/src/arrange/bridge/worker.ts (deleted with the web editor), in C++) ----------
 
 namespace {
 constexpr int kBaseHorizon = 14400;  // 300 ms on top of the chain's latency, as the page asks
@@ -1159,25 +1160,10 @@ void NativeEngine::pump(int k, Chain& chain) {
     for (; r < w; ++r) {
         const daw::BridgeSendSlot& slot = L.send[r % daw::kBridgeSlots];
         if (slot.epoch != epoch) continue;  // an old epoch's block
-        const int frames = std::clamp(slot.frames, 0, daw::kBridgeBlock);
-        BlockHeader h{};
-        h.type = kAudioIn;
-        h.channels = 2;
-        h.stream = uint16_t(chain.stream());
-        h.epoch = slot.epoch + kEpochBase;
-        h.pos = slot.pos;
-        h.frames = frames;
-        h.flags = slot.flags;
-        h.sigNum = slot.sigNum;
-        h.sigDen = slot.sigDen;
-        h.timeline = slot.timeline;
-        h.bpm = slot.bpm;
-        h.beat = 0;
-        if (slot.flags & daw::kBridgeHasBeat) setBeat(h, slot.beat, slot.bar);  // the tempo map's beat and bar
+        BlockHeader h = sendHeader(slot, chain.stream(), kEpochBase);
         h.sendTime = nowMs();
         // An instrument's notes go along (Leo 2026-11-28): the engine's NoteEvent is the bridge's MidiEvent.
         static_assert(daw::kBridgeEvents <= kMaxEvents, "a send block's events fit a chain's block");
-        static_assert(daw::kBridgeHasBeat == kBeat, "the send slot's beat flag is the block's");
         const int events = std::clamp(slot.events, 0, daw::kBridgeEvents);
         h.events = events;
         // Straight into the chain's ring: nothing allocated per block (C++ upgrades pick 2).
@@ -1256,8 +1242,10 @@ NativeEngine::State NativeEngine::take() {
     for (int t = 0; t < n; ++t) st.peaks[std::size_t(t)] = peaks_[t].exchange(0.0f, std::memory_order_relaxed);
     st.peaks[std::size_t(n)] = peaks_[daw::kMaxTracks].exchange(0.0f, std::memory_order_relaxed);
     for (int i = 0; i < 4; ++i) st.loud[i] = loud_[i].load(std::memory_order_relaxed);
+    st.cue = cuePeak_.exchange(0.0f, std::memory_order_relaxed);
     std::lock_guard<std::mutex> l(mutex_);
     st.missing.swap(newlyMissing_);
+    st.rec.swap(recPeaks_);
     return st;
 }
 
@@ -1288,10 +1276,21 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
         heardPlaying_.store(transport_.playing ? 1 : 0, std::memory_order_relaxed);
         heardSeq_.store(seq + 2, std::memory_order_release);
     }
+    // Cue Out: the cue pair is made beside Main, frame for frame (takeCue hands it to the output).
+    const bool cueLive = cueLive_.load(std::memory_order_relaxed) != 0;
+    player_.cueL = cueLive ? pflL_ : nullptr;
+    player_.cueR = cueLive ? pflR_ : nullptr;
+    cueFrames_ = std::min(frames, kCueMax);
+    std::fill(cueOutL_, cueOutL_ + cueFrames_, 0.0f);
+    std::fill(cueOutR_, cueOutR_ + cueFrames_, 0.0f);
+    const auto cueAt = [&](int i, float cl, float cr) {
+        if (i < kCueMax) cueOutL_[i] = cl, cueOutR_[i] = cr;
+    };
     // What's left of the last block first.
     while (done < frames && leftAt_ < leftN_) {
         l[done] = leftL_[leftAt_];
         r[done] = leftR_[leftAt_];
+        cueAt(done, leftCL_[leftAt_], leftCR_[leftAt_]);
         ++done;
         ++leftAt_;
     }
@@ -1409,6 +1408,8 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
         // Straight into the output when a whole block fits, else through the leftover buffer.
         float* outL = want >= B ? l + done : leftL_;
         float* outR = want >= B ? r + done : leftR_;
+        // The cue pair's block (Cue Out): the player's cue bus, then the Click and previews when they go there.
+        float blkCL[B] = {}, blkCR[B] = {};
         // Plug-in tracks: processed audio from their chains, or dry when late.
         // While the streams cue up at play the transport waits, in silence.
         const float* ext[daw::kMaxTracks];
@@ -1455,6 +1456,34 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
         }
         // Stopped, the track the controllers play runs its instrument live, block by block (Logic's live track,
         // Live's armed track): heard at the output's buffer, at the track's fader and pan, past Main's plug-ins.
+        // The chains left with a let-go to send: setThru sends each through the ring, and only this thread writes the
+        // slots (CodeRabbit on #730). Taken at every block, playing too, so the ring doesn't fill while playing.
+        {
+            Chain* c = thru_.load(std::memory_order_acquire);
+            for (uint32_t t = goingTail_.load(std::memory_order_relaxed), h = goingHead_.load(std::memory_order_acquire); t != h; ++t) {
+                const GoingNote n = goingRing_[t % kGoingRing];
+                bool listed = false;
+                int free = -1;
+                for (int g = 0; g < kGoing; ++g) {
+                    Chain* o = going_[g].load(std::memory_order_relaxed);
+                    listed = listed || o == n.chain;
+                    if (!o && free < 0) free = g;
+                }
+                // Never dropped: picked again, the slot loop skips it until it is left and done.
+                if (!listed) {
+                    if (free < 0) break;  // every slot busy: it waits in the ring until one is free
+                    goingLink_[free].store(n.link, std::memory_order_relaxed);
+                    going_[free].store(n.chain, std::memory_order_release);
+                }
+                goingTail_.store(t + 1, std::memory_order_release);  // after the slot: setThru keeps it while either names it
+            }
+            // Playing, slots aren't run live here: one whose let-go is done (not picked) leaves its slot as usual.
+            if (transport_.playing)
+                for (auto& g : going_) {
+                    Chain* o = g.load(std::memory_order_relaxed);
+                    if (o && o != c && !o->lettingGo()) g.store(nullptr, std::memory_order_release);
+                }
+        }
         if (!transport_.playing) {
             Chain* c = thru_.load(std::memory_order_acquire);
             const int k = thruLink_.load(std::memory_order_relaxed);
@@ -1462,19 +1491,20 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
             for (const auto& x : s.tracks)
                 if (x.link == k && k >= 0) tp = &x;
             float il[B], ir[B];
-            if (c && tp && c->playLive(il, ir, B, liveDeadline)) {
+            // A chain's live block into the output at its track's fader and pan, past Main.
+            auto mixLive = [&](const daw::TrackPlay* trk) {
                 // A fader or pan dragged now counts, as while playing (live drags over this snapshot).
-                const int ti0 = int(tp - s.tracks.data());
+                const int ti0 = int(trk - s.tracks.data());
                 auto live = [&](const std::atomic<float>& x, int t, float v) {
                     if (t < 0 || liveControls_.seq[t].load(std::memory_order_acquire) != s.seq) return v;
                     const float o = x.load(std::memory_order_relaxed);
                     return std::isnan(o) ? v : o;
                 };
                 const bool own = ti0 < daw::kMaxTracks;
-                const float gain = own ? live(liveControls_.gain[ti0], ti0, tp->gain) : tp->gain;
-                const float pan = own ? live(liveControls_.pan[ti0], ti0, tp->pan) : tp->pan;
+                const float gain = own ? live(liveControls_.gain[ti0], ti0, trk->gain) : trk->gain;
+                const float pan = own ? live(liveControls_.pan[ti0], ti0, trk->pan) : trk->pan;
                 const float main = live(liveControls_.gain[daw::LiveControls::kMaster], daw::LiveControls::kMaster, s.master);
-                const float g = tp->mute ? 0.0f : gain * tp->vca * main;
+                const float g = trk->mute ? 0.0f : gain * trk->vca * main;
                 const float gl = g * (pan > 0 ? 1.0f - pan : 1.0f), gr = g * (pan < 0 ? 1.0f + pan : 1.0f);
                 float pk = 0.0f;
                 for (int i = 0; i < B; ++i) {
@@ -1483,8 +1513,23 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
                     pk = std::max(pk, std::max(std::fabs(il[i] * gl), std::fabs(ir[i] * gr)));
                     master = std::max(master, std::max(std::fabs(outL[i]), std::fabs(outR[i])));
                 }
-                const std::size_t ti = std::size_t(tp - s.tracks.data());
+                const std::size_t ti = std::size_t(trk - s.tracks.data());
                 if (ti < std::size_t(daw::kMaxTracks)) peaks[ti] = std::max(peaks[ti], pk);
+            };
+            if (c && tp && c->playLive(il, ir, B, liveDeadline)) mixLive(tp);
+            // The chains played live before: their let-go (note offs, Sustain off, All Notes Off) and its release tail.
+            for (int g = 0; g < kGoing; ++g) {
+                Chain* o = going_[g].load(std::memory_order_relaxed);
+                if (!o) continue;
+                // Picked: thru ran its live block above, and the slot stays (it goes once it isn't picked and is done).
+                if (o == c) continue;
+                const int ol = goingLink_[g].load(std::memory_order_relaxed);
+                const daw::TrackPlay* otp = nullptr;
+                for (const auto& x : s.tracks)
+                    if (x.link == ol && ol >= 0) otp = &x;
+                const bool ran = o->playLive(il, ir, B, liveDeadline);
+                if (ran && otp) mixLive(otp);
+                if (!ran && !o->lettingGo()) going_[g].store(nullptr, std::memory_order_release);
             }
         }
         thruBlocks_.fetch_add(1, std::memory_order_release);  // done with thru_ for this block (setThru lets go after)
@@ -1524,8 +1569,15 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
         }
         if (mono_.load(std::memory_order_relaxed))
             for (int i = 0; i < B; ++i) outL[i] = outR[i] = 0.5f * (outL[i] + outR[i]);
-        // Click and Countoff, after everything Main measures and records: the output only.
+        // The cue bus of this block (silent unless played: process() leaves it so when nothing is cued).
+        if (cueLive && played) {
+            std::copy(pflL_, pflL_ + B, blkCL);
+            std::copy(pflR_, pflR_ + B, blkCR);
+            if (player_.cuePeak > cuePeak_.load(std::memory_order_relaxed)) cuePeak_.store(player_.cuePeak, std::memory_order_relaxed);
+        }
+        // Click and Countoff, after everything Main measures and records: the output only (Click to Cue: the cue pair).
         {
+            const bool clickToCue = cueLive && clickCue_.load(std::memory_order_relaxed) != 0;
             daw::ClickHit hits[16];
             int nh = 0;
             if (counting_) {
@@ -1553,17 +1605,22 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
                 }
             }
             if (nh > 0 || clickVoice_.ringing())
-                clickVoice_.add(outL, outR, B, hits, nh, clickGain_.load(std::memory_order_relaxed),
-                                clickSound_.load(std::memory_order_relaxed), double(rate_));
+                clickVoice_.add(clickToCue ? blkCL : outL, clickToCue ? blkCR : outR, B, hits, nh,
+                                clickGain_.load(std::memory_order_relaxed), clickSound_.load(std::memory_order_relaxed),
+                                double(rate_));
         }
         if (want >= B) {
+            for (int i = 0; i < B; ++i) cueAt(done + i, blkCL[i], blkCR[i]);
             done += B;
         } else {
+            std::copy(blkCL, blkCL + B, leftCL_);
+            std::copy(blkCR, blkCR + B, leftCR_);
             leftN_ = B;
             leftAt_ = 0;
             while (done < frames) {
                 l[done] = leftL_[leftAt_];
                 r[done] = leftR_[leftAt_];
+                cueAt(done, leftCL_[leftAt_], leftCR_[leftAt_]);
                 ++done;
                 ++leftAt_;
             }
@@ -1600,19 +1657,54 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
         r[i] += v;
     }
     // The browser's preview, after everything Main measures.
+    // A jump is read before the preview it belongs to, so a jump asked after a new preview finds that one.
+    const int64_t seek = previewSeek_.exchange(-1, std::memory_order_acquire);
     if (const Preview* want = previewWant_.load(std::memory_order_acquire); want != previewCur_) {
         previewCur_ = want;
-        previewAt_ = want ? -want->delay : 0;
+        previewAt_ = want ? want->from : 0;
+        previewWait_ = want ? want->delay : 0;
+    }
+    if (seek >= 0 && previewCur_) {
+        previewAt_ = seek;
+        previewWait_ = 0;
     }
     if (const Preview* p = previewCur_) {
         const int64_t n = int64_t(p->l.size());
-        for (int i = 0; i < frames && previewAt_ < n; ++i, ++previewAt_) {
-            if (previewAt_ < 0) continue;
-            l[i] += kPreviewGain * p->l[std::size_t(previewAt_)];
-            r[i] += kPreviewGain * p->r[std::size_t(previewAt_)];
+        // Preview to Cue: on the cue pair only (while the output plays one), else Main as before.
+        const bool toCue = cueLive && previewCue_.load(std::memory_order_relaxed) != 0;
+        for (int i = 0; i < frames && previewAt_ < n; ++i) {
+            if (previewWait_ > 0) {
+                --previewWait_;
+                continue;
+            }
+            const float pl = kPreviewGain * p->l[std::size_t(previewAt_)], pr = kPreviewGain * p->r[std::size_t(previewAt_)];
+            if (!toCue) {
+                l[i] += pl;
+                r[i] += pr;
+            } else if (i < kCueMax) {
+                cueOutL_[i] += pl;
+                cueOutR_[i] += pr;
+            }
+            ++previewAt_;
         }
-        previewAtOut_.store(previewAt_, std::memory_order_relaxed);
+        previewAtOut_.store(previewWait_ > 0 ? -previewWait_ : previewAt_, std::memory_order_relaxed);
         previewAck_.store(p->gen, std::memory_order_release);
+    }
+}
+
+void NativeEngine::setCue(bool live, bool preview, bool click) {
+    previewCue_.store(preview ? 1 : 0, std::memory_order_relaxed);
+    clickCue_.store(click ? 1 : 0, std::memory_order_relaxed);
+    cueLive_.store(live ? 1 : 0, std::memory_order_release);
+}
+
+void NativeEngine::takeCue(float* l, float* r, int frames) DAW_NONBLOCKING {
+    const int n = std::clamp(std::min(frames, cueFrames_), 0, kCueMax);
+    std::copy(cueOutL_, cueOutL_ + n, l);
+    std::copy(cueOutR_, cueOutR_ + n, r);
+    if (frames > n) {
+        std::fill(l + n, l + frames, 0.0f);
+        std::fill(r + n, r + frames, 0.0f);
     }
 }
 
@@ -1623,6 +1715,27 @@ void NativeEngine::preview(std::shared_ptr<Preview> p) {
     previewWant_.store(p.get(), std::memory_order_release);
     const uint64_t ack = previewAck_.load(std::memory_order_acquire);
     std::erase_if(previewKeep_, [&](const std::shared_ptr<Preview>& k) { return k->gen < ack; });
+}
+
+void NativeEngine::previewSeek(double fraction) {
+    if (previewKeep_.empty()) return;
+    const auto& p = previewKeep_.back();  // the newest: what plays, or an empty one after a stop
+    if (p->l.empty() || !std::isfinite(fraction)) return;
+    const int64_t n = int64_t(p->l.size());
+    previewSeek_.store(std::clamp(int64_t(std::llround(std::clamp(fraction, 0.0, 1.0) * double(n))), int64_t(0), n - 1), std::memory_order_release);
+}
+
+std::vector<int> NativeEngine::previewPeaks(const Preview& p, int n) {
+    std::vector<int> out(std::size_t(std::max(0, n)), 0);
+    const std::size_t frames = p.l.size();
+    if (frames == 0 || n <= 0) return out;
+    for (int k = 0; k < n; ++k) {
+        const std::size_t a = frames * std::size_t(k) / std::size_t(n), b = std::max(a + 1, frames * std::size_t(k + 1) / std::size_t(n));
+        float m = 0.0f;
+        for (std::size_t i = a; i < b && i < frames; ++i) m = std::max({m, std::fabs(p.l[i]), std::fabs(p.r[i])});
+        out[std::size_t(k)] = int(std::lround(std::clamp(m, 0.0f, 1.0f) * 255.0f));
+    }
+    return out;
 }
 
 std::shared_ptr<NativeEngine::Preview> NativeEngine::decodePreview(const fs::path& file, int rate, std::string& error) {
@@ -1706,6 +1819,10 @@ bool NativeEngine::recordStart(int track, int pair, std::shared_ptr<HardwareHub>
         takeFile_.open(at, rate_);  // a folder that can't take it: the take is kept in memory only, as before
     }
     recQuit_ = false;
+    {
+        std::lock_guard<std::mutex> l(mutex_);
+        recPeaks_.clear();
+    }
     recState_.store((++recGen_ << 2) | 1, std::memory_order_release);  // a new take: a word no older block can match
     recThread_ = std::thread([this] { recorder(); });
     KeepAwake::set("record", true);  // no idle sleep while a take records (deeper recs 13)
@@ -1746,6 +1863,11 @@ void NativeEngine::recorder() {
     std::vector<float> l(4096), r(4096);
     int64_t io = INT64_MIN;
     bool started = false;
+    // The take's peaks for the editor (motion rec 26): the loudest sample of each 20 ms, both sides.
+    const size_t per = size_t(std::max(1, rate_ / kRecPeakPerSecond));
+    size_t inPeak = 0;
+    float hi = 0.0f;
+    std::vector<uint8_t> peaks;
     for (;;) {
         const bool quit = recQuit_.load(std::memory_order_acquire);
         if (quit) std::this_thread::sleep_for(std::chrono::milliseconds(10));  // the last block lands
@@ -1783,6 +1905,19 @@ void NativeEngine::recorder() {
                 io += n;
             }
         }
+        for (size_t i = had; i + 1 < take_.pcm.size(); i += 2) {
+            hi = std::max({hi, std::fabs(take_.pcm[i]), std::fabs(take_.pcm[i + 1])});
+            if (++inPeak == per) {
+                peaks.push_back(uint8_t(std::lround(std::min(hi, 1.0f) * 255.0f)));
+                inPeak = 0;
+                hi = 0.0f;
+            }
+        }
+        if (!peaks.empty()) {
+            std::lock_guard<std::mutex> lk(mutex_);
+            recPeaks_.insert(recPeaks_.end(), peaks.begin(), peaks.end());
+            peaks.clear();
+        }
         if (!take_.full) keepTake(had);
         if (quit) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -1810,6 +1945,8 @@ void NativeEngine::reapMon(bool wait) {
 }
 
 void NativeEngine::setThru(int link, std::shared_ptr<Chain> chain) {
+    std::lock_guard<std::mutex> one(thruMutex_);  // the ring has one producer
+    const int was = thruLink_.load(std::memory_order_relaxed);
     thru_.store(nullptr, std::memory_order_release);
     thruLink_.store(link, std::memory_order_relaxed);
     thru_.store(chain.get(), std::memory_order_release);
@@ -1817,9 +1954,41 @@ void NativeEngine::setThru(int link, std::shared_ptr<Chain> chain) {
     // longer points at is let go once two blocks have finished since (one may have started before the switch).
     const uint64_t now = thruBlocks_.load(std::memory_order_acquire);
     constexpr uint64_t kHeld = UINT64_MAX;
+    // A chain sent to the audio thread and not taken into a slot yet (read the tail first: it moves after the slot).
+    const auto inRing = [&](const Chain* c) {
+        const uint32_t h = goingHead_.load(std::memory_order_relaxed);
+        for (uint32_t t = goingTail_.load(std::memory_order_acquire); t != h; ++t)
+            if (goingRing_[t % kGoingRing].chain == c) return true;
+        return false;
+    };
+    // Full (32 chains with a let-go, all four slots busy): no wait. The chain keeps its let-go, sent the next time it
+    // runs live (picked again); said once.
+    const auto push = [&](GoingNote n) {
+        const uint32_t h = goingHead_.load(std::memory_order_relaxed);
+        if (h - goingTail_.load(std::memory_order_acquire) >= kGoingRing) {
+            if (!ringFullSaid_) std::fprintf(stderr, "native: let-go ring full, a live instrument lets go when next played\n");
+            ringFullSaid_ = true;
+            return;
+        }
+        goingRing_[h % kGoingRing] = n;
+        goingHead_.store(h + 1, std::memory_order_release);
+    };
     for (auto& [c, since] : thruKept_)
-        if (c != chain && since == kHeld) since = now;
-    std::erase_if(thruKept_, [&](const auto& e) { return e.first != chain && e.second != kHeld && now >= e.second + 2; });
+        if (c != chain && since == kHeld) {
+            since = now;
+            // Its held notes' offs now go elsewhere, and its live blocks go on while stopped until they are sent: the
+            // audio thread lists it in a slot. Nothing played on it since its last let-go: nothing to send.
+            if (c->letGoLive() && !inRing(c.get())) push({c.get(), was});
+        }
+    auto going = [&](const Chain* c) {
+        for (const auto& g : going_)
+            if (g.load(std::memory_order_acquire) == c) return true;
+        return false;
+    };
+    // Kept while the ring or a slot names it (ring first: the audio thread fills the slot, then moves the tail).
+    std::erase_if(thruKept_, [&](const auto& e) {
+        return e.first != chain && e.second != kHeld && now >= e.second + 2 && !inRing(e.first.get()) && !going(e.first.get());
+    });
     bool kept = false;
     for (auto& [c, since] : thruKept_)
         if (c == chain) kept = true, since = kHeld;

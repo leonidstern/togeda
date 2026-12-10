@@ -7,7 +7,7 @@ do:SelectTrackBelow
 expect:selected_track=Vocals
 do:ShowTakes
 expect:comps=16.00-48.00 Take 2, 48.00-80.00 Take 1, 80.00-112.00 Take 3
-drag:745,452,925,452  # the second take lane, bars 5 to 9, below its name bar
+drag:@take:Vocals/2|5.3>@take:Vocals/2|9  # the second take lane, bars 5 to 9, below its name bar
 do:CopyToMain
 expect:last_step=Copy to Main
 expect:comps~18.00-32.00 Take  # the second take lane (lane order follows the takes' ids)

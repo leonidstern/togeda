@@ -223,8 +223,8 @@ fn paint_try_in(s: Sound, color: u32, zoom: Zoom, ink: Ink, span: (f32, f32), b:
     let head = editor_core::edit::NAME_H;
     window.paint_quad(fill(r(x0, y0, w, head), theme::c(color)));
     let (peak_ink, rms_ink) = match ink {
-        Ink::Dark(t) => (mix_col(color, theme::EDGE.rgb, t), None),
-        Ink::Rms(t, u) => (mix_col(color, theme::EDGE.rgb, t), Some(mix_col(color, theme::EDGE.rgb, u))),
+        Ink::Dark(t) => (mix_col(color, theme::track_ink_to(), t), None),
+        Ink::Rms(t, u) => (mix_col(color, theme::track_ink_to(), t), Some(mix_col(color, theme::track_ink_to(), u))),
         Ink::Page => (theme::c(theme::PAGE), None),
         Ink::Inverse => (theme::c(color), None),
         Ink::InverseRms => (mix_col(color, theme::WHITE.rgb, 0.4), Some(theme::c(color))),
@@ -579,8 +579,8 @@ fn paint_midi_try(color: u32, look: MidiLook, b: gpui::Bounds<gpui::Pixels>, win
     let bw = w / 16.0;
     let note_ink = |v: f32| match look {
         MidiLook::Now => gpui::Hsla { a: 0.2 + 0.8 * v * v, ..mix_col(color, theme::WHITE.rgb, 0.15) },
-        MidiLook::Light | MidiLook::Solid | MidiLook::Pill | MidiLook::Tall => mix_col(color, theme::EDGE.rgb, 0.6),
-        MidiLook::Strength => gpui::Hsla { a: 0.25 + 0.75 * v * v, ..mix_col(color, theme::EDGE.rgb, 0.65) },
+        MidiLook::Light | MidiLook::Solid | MidiLook::Pill | MidiLook::Tall => mix_col(color, theme::track_ink_to(), 0.6),
+        MidiLook::Strength => gpui::Hsla { a: 0.25 + 0.75 * v * v, ..mix_col(color, theme::track_ink_to(), 0.65) },
         MidiLook::White => gpui::Hsla { a: 0.85, ..theme::c(theme::WHITE) },
         _ => mix_col(color, theme::WHITE.rgb, 0.15),
     };

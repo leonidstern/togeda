@@ -132,6 +132,22 @@ impl Editor {
         }
     }
 
+    /// Duplicate Track: each of `ids` copied right after itself ("Bass copy"), with its clips, plug-ins and routing.
+    /// Reads from a fork of the doc as it is now, so the copies never read each other; the fork is given the song
+    /// already read instead of reading the whole project again (Leo 2026-12-04, "do recs" on the 120 fps page, 3:
+    /// that read was most of Duplicate Track's time in a big project). Returns the copies' ids.
+    pub fn duplicate_tracks(&mut self, ids: &[String]) -> Vec<String> {
+        let now = self.song();
+        let scratch = Editor::new(self.doc.fork(), None, "duplicate", Env::real());
+        *scratch.cache.borrow_mut() = Some(now);
+        let mut out = vec![];
+        for t in ids {
+            let c = self.copy_tracks_from(&scratch, &CopyOpts { ids: vec![t.clone()], after: Some(t.clone()), suffix: DUPLICATE.into(), ..Default::default() });
+            out.extend(c.tracks);
+        }
+        out
+    }
+
     /// Copies tracks of `src` into this project (see the module's words). Writes without committing a step of its own
     /// beyond one commit: the caller wraps it in `tx` so it is one Undo step.
     pub fn copy_tracks_from(&mut self, src: &Editor, o: &CopyOpts) -> Copied {
@@ -304,7 +320,7 @@ impl Editor {
         self.set_tempo(sg.bpm, 0.0);
         if (sg.sig.0, sg.sig.1) != (4, 4) { self.set_sig(sg.sig.0 as u32, sg.sig.1 as u32); }
         let mine: Vec<String> = self.song().tracks.iter().map(|t| t.id.clone()).collect();
-        for id in mine { self.delete_track(&id); }
+        for id in mine { self.drop_track(&id); } // the source's tracks come next
         self.commit();
         // Every return in the source's order, also those no track sends to.
         let here = self.song();

@@ -384,10 +384,13 @@ void Chain::process(std::vector<uint8_t>& block) {
     // Samples are 4-byte aligned in the vector's heap buffer: 64-byte header; the events after them.
     float* left = reinterpret_cast<float*>(block.data() + sizeof h);
     const auto* ev = reinterpret_cast<const MidiEvent*>(block.data() + sizeof h + size_t(h.frames) * h.channels * sizeof(float));
-    if (h.channels == 4) side_[0] = left + 2 * h.frames, side_[1] = left + 3 * h.frames;
+    // The sidechain goes with the call, not through a member: playLive's block may run between (ThreadSanitizer,
+    // 2026-12-04: a member set here outside the slot lock was read by the live block, which then got this block's
+    // sidechain).
+    const float* side[2] = {nullptr, nullptr};
+    if (h.channels == 4) side[0] = left + 2 * h.frames, side[1] = left + 3 * h.frames;
     h.channels = 2;
-    processBlock(h, left, left + h.frames, false, nev ? ev : nullptr, nev);
-    side_[0] = side_[1] = nullptr;
+    processBlock(h, left, left + h.frames, false, nev ? ev : nullptr, nev, side);
 }
 
 namespace {
@@ -537,6 +540,30 @@ void Chain::liveMidi(const uint8_t* d, size_t n) {
     liveQ_[nLive_++] = {0, d[0], d[1], uint8_t(n > 2 ? d[2] : 0), 0};
 }
 
+bool Chain::letGoLive() {
+    {
+        // What was played here and not reached a block yet: its note ons would sound after the let-go, held for ever
+        // (CodeRabbit on #730). Note offs stay.
+        std::lock_guard<std::mutex> lock(liveMutex_);
+        int w = 0;
+        for (int i = 0; i < nLive_; ++i) {
+            const int st = liveQ_[i].status & 0xF0;
+            const bool on = st == 0x90 && liveQ_[i].data2 > 0;
+            const bool pedalDown = st == 0xB0 && liveQ_[i].data1 == 64 && liveQ_[i].data2 >= 64;  // and a pedal going down
+            if (!on && !pedalDown) liveQ_[w++] = liveQ_[i];
+        }
+        nLive_ = w;
+    }
+    // The player's pedal as it was before: only a pedal pressed after this keeps a channel's sustain (CodeRabbit on #730).
+    livePedal_.store(0, std::memory_order_release);
+    letGoLive_.store(true, std::memory_order_release);
+    return liveTouched_.load(std::memory_order_acquire) != 0;
+}
+
+void Chain::wakeLive() {
+    liveTick_.store(nowMs(), std::memory_order_relaxed);
+}
+
 void Chain::panic() {
     {
         std::lock_guard<std::mutex> lock(liveMutex_);
@@ -546,18 +573,61 @@ void Chain::panic() {
     liveMidiAt_.store(nowMs(), std::memory_order_relaxed);  // stopped in Native: playLive runs the next cycle
 }
 
+void Chain::dropLetGo() {
+    letGoLive_.store(false, std::memory_order_release);
+    letGoPending_ = false;
+    letGoChans_ = 0;
+    std::fill(&letGoNotes_[0][0], &letGoNotes_[0][0] + sizeof letGoNotes_, uint8_t(0));
+}
+
 bool Chain::playLive(float* left, float* right, int frames, int64_t deadlineNs) DAW_NONBLOCKING {
+    // Run in the interface's own cycle, live notes never come here: a let-go asked for has nothing to send, and would
+    // keep the engine feeding this chain for it (CodeRabbit on #730).
+    // Under the slot lock, as the cycle's own blocks take a let-go too; busy: the next cycle tries again.
+    if (cycled_.load(std::memory_order_relaxed) && lettingGo()) {
+        DAW_RT_TRUSTED_BEGIN  // a try that never waits, and an unlock that only wakes a waiter
+        if (slotsMutex_.try_lock()) {
+            dropLetGo();
+            slotsMutex_.unlock();
+        }
+        DAW_RT_TRUSTED_END
+    }
     if (frames <= 0 || frames > kMaxFrames || cycled_.load(std::memory_order_relaxed)) return false;
     // Only while it's of use (speed fix 1a): from a controller's event until kLiveIdleMs after the last one, and on
     // while a note is held or the output still sounds (a release, a reverb's tail). Idle, the plug-ins aren't run
     // at all; the chain's position stays, so waking up isn't a jump (no reset).
     const double now = nowMs();
     liveTick_.store(now, std::memory_order_relaxed);  // still played live: liveMidi keeps what comes in
-    if (now - liveMidiAt_.load(std::memory_order_relaxed) > kLiveIdleMs && !liveHeld_ && liveQuiet_ >= kLiveQuietFrames)
+    // A let-go asked for or still being sent runs too: its last block (Sustain off, All Notes Off) can come after the
+    // note offs took every held note (CodeRabbit on #730).
+    const bool letGoing = letGoPending_ || letGoLive_.load(std::memory_order_acquire);
+    if (now - liveMidiAt_.load(std::memory_order_relaxed) > kLiveIdleMs && !liveHeld_ && !letGoing && liveQuiet_ >= kLiveQuietFrames)
         return false;
-    DAW_RT_TRUSTED_BEGIN  // a try: it never waits
-    std::unique_lock<std::mutex> lock(slotsMutex_, std::try_to_lock);  // never waits in the audio thread
-    DAW_RT_TRUSTED_END
+    // A try that never waits, and the unlock at the end in the trusted span too (RealtimeSanitizer, 2026-12-04: the
+    // unlock ran unmarked): unlocking never waits either, it only wakes a waiter.
+    struct TryHold {
+        std::mutex& m;
+        bool owns = false;
+        explicit TryHold(std::mutex& mu) DAW_NONBLOCKING : m(mu) {
+            DAW_RT_TRUSTED_BEGIN
+            owns = m.try_lock();
+            DAW_RT_TRUSTED_END
+        }
+        ~TryHold() DAW_NONBLOCKING {
+            if (!owns) return;
+            DAW_RT_TRUSTED_BEGIN
+            m.unlock();
+            DAW_RT_TRUSTED_END
+        }
+        bool owns_lock() const { return owns; }
+    } lock(slotsMutex_);
+    // No plug-ins: nothing holds a note, so a let-go asked for is done here, or the engine would feed this chain for
+    // it for ever (CodeRabbit on #730).
+    if (lock.owns_lock() && slots_.empty() && lettingGo()) {
+        dropLetGo();
+        std::fill(&held_[0][0], &held_[0][0] + sizeof held_, uint8_t(0));
+        liveHeld_ = false;
+    }
     if (!lock.owns_lock() || slots_.empty() || outTail_.load(std::memory_order_acquire)) return false;
     BlockHeader h{};
     h.type = kAudioIn;
@@ -567,13 +637,11 @@ bool Chain::playLive(float* left, float* right, int frames, int64_t deadlineNs) 
     h.frames = frames;
     std::fill(left, left + frames, 0.0f);
     std::fill(right, right + frames, 0.0f);
-    monitorBlock_ = true;
     liveDeadline_ = deadlineNs;
     DAW_RT_TRUSTED_BEGIN  // the plug-ins' own code, which no compiler sees: held to liveDeadline_ (half the cycle)
-    processBlock(h, left, right, true);
+    processBlock(h, left, right, true, nullptr, 0, nullptr, true);
     DAW_RT_TRUSTED_END
     liveDeadline_ = 0;
-    monitorBlock_ = false;
     livePos_ += frames;
     // After this block (its epoch is the live one, so held_ is only what was played live).
     bool held = false;
@@ -585,7 +653,12 @@ bool Chain::playLive(float* left, float* right, int frames, int64_t deadlineNs) 
     return true;
 }
 
-void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool locked, const MidiEvent* events, int nEvents) {
+void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool locked, const MidiEvent* events, int nEvents,
+                         const float* const* side, bool monitor) {
+    // The slot lock from here (playLive holds it already): the let-go state below is shared by playback blocks (the
+    // link thread) and live blocks (the audio thread).
+    std::unique_lock<std::mutex> early(slotsMutex_, std::defer_lock);
+    if (!locked) early.lock();
     // Played live (pick 1): at the block's start, ahead of the block's own events.
     MidiEvent merged[kMaxEvents];
     // Panic (recs 28): All Sound Off, All Notes Off and Sustain off on every channel first, then the block's own.
@@ -597,6 +670,16 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
         for (int i = 0; i < nEvents && k < kMaxEvents; ++i) merged[k++] = events[i];
         events = merged, nEvents = k;
     }
+    // A let-go asked for: taken before this block's queue goes in, so what was played after it (a new note on this
+    // track) keeps its channel's mark and isn't let go with it (CodeRabbit on #730). Any block takes it, playing
+    // too: a key held as another track was picked mid-song rang until Stop (CodeRabbit on #730).
+    const bool letGoNow = !panic && letGoLive_.exchange(false, std::memory_order_acq_rel);
+    const uint16_t touchedAtLetGo = letGoNow ? liveTouched_.exchange(0, std::memory_order_acq_rel) : 0;
+    // A let-go still being sent: channels played on in the blocks since it was asked for. Their notes are new, so
+    // they get their old notes' offs but no All Notes Off, which would cut the new ones too.
+    // A playback block: the arrangement's notes sound on every channel, so like a channel played on since, it gets
+    // Sustain off but no All Notes Off.
+    const uint16_t playedSince = !monitor ? uint16_t(0xFFFF) : !letGoNow && letGoPending_ ? liveTouched_.load(std::memory_order_acquire) : 0;
     {
         std::unique_lock<std::mutex> live(liveMutex_, std::try_to_lock);
         // Queued before a long gap with no blocks (stopped): expired, not played at once.
@@ -610,10 +693,89 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
         }
         if (live.owns_lock() && nLive_ > 0 && !panic) {
             int k = 0;
-            for (int i = 0; i < nLive_ && k < kMaxEvents; ++i) merged[k++] = liveQ_[i];
+            uint16_t touched = 0;
+            for (int i = 0; i < nLive_ && k < kMaxEvents; ++i) {
+                const MidiEvent& e = liveQ_[i];
+                merged[k++] = e, touched |= uint16_t(1u << (e.status & 0x0F));
+                {  // the notes the live player holds (a playback block lets go of these, not the arrangement's)
+                    const int st = e.status & 0xF0, ch = e.status & 0x0F, p = e.data1 & 0x7F;
+                    const uint8_t bit = uint8_t(1u << (p & 7));
+                    if (st == 0x90 && e.data2 > 0) liveNotes_[ch][p >> 3] |= bit;
+                    else if (st == 0x80 || st == 0x90) liveNotes_[ch][p >> 3] &= uint8_t(~bit);
+                    else if (st == 0xB0 && (e.data1 == 120 || e.data1 == 123)) std::fill(liveNotes_[ch], liveNotes_[ch] + 16, uint8_t(0));
+                }
+                if ((e.status & 0xF0) == 0xB0 && e.data1 == 64) {  // the live player's pedal, as it is now
+                    const uint16_t bit = uint16_t(1u << (e.status & 0x0F));
+                    if (e.data2 >= 64) livePedal_.fetch_or(bit, std::memory_order_acq_rel);
+                    else livePedal_.fetch_and(uint16_t(~bit), std::memory_order_acq_rel);
+                }
+            }
+            liveTouched_.fetch_or(touched, std::memory_order_acq_rel);
             for (int i = 0; i < nEvents && k < kMaxEvents; ++i) merged[k++] = events[i];
             nLive_ = 0;
             events = merged, nEvents = k;
+        }
+    }
+    // No longer the track played live (letGoLive): note offs for what it holds, then Sustain off and All Notes Off on
+    // those channels, ahead of what is played now. A key held while another track was picked let go there, and the
+    // note sounded again as soon as this track was played live once more (monkey 2026-12-04, sound round).
+    MidiEvent released[kMaxEvents];
+    if (letGoNow) {
+        // What it lets go of is what was held when it was asked for, kept until all of it is sent. Playing, only what
+        // the live player holds: the other notes are the arrangement's (a track picked mid-song cut them).
+        for (int c = 0; c < 16; ++c)
+            for (int p = 0; p < 128; ++p)
+                if (monitor ? held_[c][p] != 0 : (liveNotes_[c][p >> 3] & (1u << (p & 7))) != 0)
+                    letGoNotes_[c][p >> 3] |= uint8_t(1u << (p & 7)), letGoChans_ |= uint16_t(1u << c);
+        std::fill(&liveNotes_[0][0], &liveNotes_[0][0] + sizeof liveNotes_, uint8_t(0));
+        letGoChans_ |= touchedAtLetGo;  // every channel played since the last, not only those holding a note
+        letGoPending_ = true;
+    }
+    if (!panic && letGoPending_) {
+        int k = 0;
+        const int room = kMaxEvents - std::min(nEvents, kMaxEvents);
+        bool left = false;  // more than the block has room for: the rest goes with the next block
+        // A key played again whose old note's off still waits: that off goes now, ahead of the new note on, or it would
+        // come later and cut the new note (CodeRabbit on #730). The other offs keep their order.
+        for (int i = 0; i < nEvents && k < room; ++i) {
+            const MidiEvent& e = events[i];
+            if ((e.status & 0xF0) != 0x90 || e.data2 == 0 || e.data1 > 127) continue;
+            const int c = e.status & 0x0F, p = e.data1;
+            const uint8_t bit = uint8_t(1u << (p & 7));
+            if (!(letGoNotes_[c][p >> 3] & bit)) continue;
+            released[k++] = {0, uint8_t(0x80 | c), uint8_t(p), 0, 0};
+            letGoNotes_[c][p >> 3] &= uint8_t(~bit);
+        }
+        for (int c = 0; c < 16; ++c) {
+            bool notesLeft = false;
+            for (int p = 0; p < 128; ++p) {
+                const uint8_t bit = uint8_t(1u << (p & 7));
+                if (!(letGoNotes_[c][p >> 3] & bit)) continue;
+                if (k < room) released[k++] = {0, uint8_t(0x80 | c), uint8_t(p), 0, 0}, letGoNotes_[c][p >> 3] &= uint8_t(~bit);
+                else notesLeft = true;
+            }
+            left = left || notesLeft;
+            // Sustain off and All Notes Off after the channel's own note offs, both or neither.
+            if (!(letGoChans_ & (1u << c))) continue;
+            // Played on since it was asked for: its new notes keep sounding, so no All Notes Off; Sustain off still,
+            // so the old voices don't ring on held, unless the player's own pedal is down there now (CodeRabbit on #730).
+            if (!notesLeft && (playedSince & (1u << c))) {
+                if (livePedal_.load(std::memory_order_acquire) & (1u << c)) { letGoChans_ &= uint16_t(~(1u << c)); continue; }
+                if (k + 1 > room) { left = true; continue; }
+                released[k++] = {0, uint8_t(0xB0 | c), 64, 0, 0};
+                letGoChans_ &= uint16_t(~(1u << c));
+                continue;
+            }
+            if (notesLeft || k + 2 > room) { left = true; continue; }
+            released[k++] = {0, uint8_t(0xB0 | c), 64, 0, 0};
+            released[k++] = {0, uint8_t(0xB0 | c), 123, 0, 0};
+            letGoChans_ &= uint16_t(~(1u << c));
+        }
+        letGoPending_ = left;
+        if (k > 0) {
+            for (int i = 0; i < nEvents && k < kMaxEvents; ++i) released[k++] = events[i];
+            events = released, nEvents = k;
+            letGos_.fetch_add(1, std::memory_order_relaxed);
         }
     }
     // The plug-ins' CPU time, not wall time: waiting for the slot lock or
@@ -635,12 +797,12 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
         time.bar = barOf(h);
     }
 
+    MidiEvent letGo[kMaxEvents];  // a reset's note offs, then the block's events
     int latency = 0;
     bool realign = false;
     bool stopped = false;  // a slot stopped working
     {
-        std::unique_lock<std::mutex> lock(slotsMutex_, std::defer_lock);
-        if (!locked) lock.lock();
+        std::unique_lock<std::mutex> lock(std::move(early));  // let go at this scope's end, as before
         time.deadlineNs = liveDeadline_;  // set only for playLive's block, which holds the lock throughout
         if (h.epoch != epoch_ || h.pos != nextIn_) {
             // New epoch (seek, play, edit, latency change): flush every plug-in
@@ -658,6 +820,27 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
             // (the stream lets go of what no longer sounds), so a reverb or delay rings on (Leo 2026-11-29, live
             // edits 6 and 9), as in Pro Tools and Live.
             ++resets_;
+            if (!soft && !panic) {
+                // A reset doesn't make an instrument let go (an AU's AudioUnitReset, a VST3's setProcessing, a
+                // helper's reset leave Omnisphere's voices on): a note held when the blocks stopped (Stop mid-note)
+                // sounded on for ever once the chain ran again, played live on the selected track while stopped
+                // (Leo 2026-12-04, "why clicking on this track its playing note endless?"). Note offs for what it
+                // holds, then Sustain off and All Notes Off on those channels, ahead of the block's own events.
+                int k = 0;
+                const int room = kMaxEvents - std::min(nEvents, kMaxEvents);
+                bool on[16] = {};
+                for (int c = 0; c < 16; ++c)
+                    for (int p = 0; p < 128; ++p)
+                        if (held_[c][p] && k < room) letGo[k++] = {0, uint8_t(0x80 | c), uint8_t(p), 0, 0}, on[c] = true;
+                for (int c = 0; c < 16; ++c)
+                    for (uint8_t cc : {uint8_t(64), uint8_t(123)})
+                        if (on[c] && k < room) letGo[k++] = {0, uint8_t(0xB0 | c), cc, 0, 0};
+                if (k > 0) {
+                    for (int i = 0; i < nEvents && k < kMaxEvents; ++i) letGo[k++] = events[i];
+                    events = letGo, nEvents = k;
+                    letGos_.fetch_add(1, std::memory_order_relaxed);
+                }
+            }
             if (!soft) std::fill(&held_[0][0], &held_[0][0] + sizeof held_, uint8_t(0));  // reset lets go of every note
             for (auto& s : slots_) {
                 if (!soft) {
@@ -685,12 +868,14 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
             panics_.fetch_add(1, std::memory_order_relaxed);
         }
         // A new instrument in the first slot (a preset of another plug-in, Reload) hears the notes held now
-        // (Leo 2026-11-29, live edits): it plays them from the middle instead of waiting for the next hit.
+        // (Leo 2026-11-29, live edits): it plays them from the middle instead of waiting for the next hit. So does the
+        // first one to come up in a chain that was loading (rec 3, Leo 2026-12-05): the chain heard the blocks while
+        // its plug-ins loaded, and a note that started then (o11 Spot's Rim hit, Play pressed at once) was lost.
         MidiEvent chased[kMaxEvents];
         const Slot* inst = nullptr;  // the first plug-in still in the chain plays the notes
         for (const auto& s : slots_)
             if (!s->leaving) { inst = s.get(); break; }
-        if (inst && inst != noteSlot_ && noteSlot_) {
+        if (inst && inst != noteSlot_) {
             // Incoming events always go through whole; chased notes take only the room left.
             int k = 0;
             const int room = kMaxEvents - std::min(nEvents, kMaxEvents);
@@ -762,7 +947,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
                     s->asleep.store(false, std::memory_order_relaxed);
                     const double p0 = threadCpuMs(), w0 = nowMs();
                     busy_.store(s.get(), std::memory_order_release);
-                    const bool ok = processSlot(*s, left, right, h.frames, time, blockNo_, ev, nev, side_);
+                    const bool ok = processSlot(*s, left, right, h.frames, time, blockNo_, ev, nev, side);
                     if (s->plugin->mods() > 0) {  // a device's modulation, for the knobs it moves
                         s->modSteps = s->plugin->modOut(&s->modVals[0][0], kMaxMods, kModSteps);
                         s->ranAt = blockNo_;
@@ -829,6 +1014,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
                 l.gr = gr;
                 l.corr = NAN;
                 l.nShown = uint8_t(std::clamp(s->plugin->shown(l.shown, 16), 0, 16));
+                l.nTaps = uint8_t(std::clamp(s->plugin->taps(l.taps, 240), 0, 240));
                 if (s->stereoOn.load(std::memory_order_relaxed)) {
                     double lr = 0, ll = 0, rr = 0;
                     for (int n = 0; n < h.frames; n++) { lr += left[n] * right[n]; ll += left[n] * left[n]; rr += right[n] * right[n]; }
@@ -848,7 +1034,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
         }
         latency = epochLatency_;
         nextIn_ += h.frames;  // under the lock, as playLive's blocks
-        if (monitorBlock_) return;  // playLive mixes it in itself
+        if (monitor) return;  // playLive mixes it in itself
         outTail_.store(true, std::memory_order_release);  // set under the lock, so playLive sees it
     }
     struct TailDone {

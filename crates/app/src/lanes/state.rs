@@ -1,4 +1,4 @@
-//! The lanes' pointer, keys and picker (web/src/arrange/autoEdit.ts down, move, up, dblclick). `Lanes` is one GPUI entity
+//! The lanes' pointer, keys and picker (web/src/arrange/autoEdit.ts (deleted with the web editor) down, move, up, dblclick). `Lanes` is one GPUI entity
 //! the timeline owns: the root hands it presses, moves, releases and keys in canvas coordinates and asks for a `Frame` to
 //! paint. Writes go through `ops::commit` to the shared `Doc`.
 //!
@@ -23,10 +23,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Pointer travel before a press counts as a drag, in px.
 const DRAG_PX: f32 = 3.0;
-/// How near a time selection's edge a press takes it, in px.
-const RANGE_EDGE_PX: f32 = 4.0;
+/// A selected range's edge in an automation lane takes presses this near (`hit::REACH`, Leo 2026-12-04, hit size).
+pub(crate) const RANGE_EDGE_PX: f32 = editor_core::hit::REACH;
 /// A freehand line keeps the points it needs to stay this close to what was drawn, in px.
 const DRAW_TOL: f64 = 0.75;
+/// Main's Song Tempo lane (editor_core tempo_track): drawn and edited by the timeline, not here.
+const TEMPO: &str = crate::tempo_track::LANE;
 /// The picker lists at most this many lanes.
 const MENU_MAX: usize = 60;
 /// A plug-in's parameters per page in the Show Plug-in Lane menu, once there are more than two pages of them.
@@ -73,7 +75,9 @@ enum Kind {
 }
 /// Positions are arrangement-relative (right of the headers, under the ruler), as `edit::hit` takes them.
 #[derive(Clone, Debug)]
-struct Drag { node: String, target: String, ti: usize, own: Option<usize>, kind: Kind, start: (f32, f32), cur: (f32, f32), moved: bool, mods: Mods, grab_tick: f64, geo: Geo }
+struct Drag { node: String, target: String, ti: usize, own: Option<usize>, kind: Kind, start: (f32, f32), cur: (f32, f32), moved: bool, mods: Mods, grab_tick: f64, geo: Geo,
+    /// The view's left at the press (beats): the timeline scrolling at its edge moves a held point on with it.
+    xb0: f64 }
 
 #[derive(Clone, Debug, Default)]
 struct Sel { node: String, target: String, ids: BTreeSet<String>, range: Option<(f64, f64)> }
@@ -103,9 +107,11 @@ pub struct Lanes {
     menu: Option<MenuAt>,
     /// Names of plug-in lanes picked from Show Plug-in Lane: (node, target) → "Plug-in Parameter".
     names: HashMap<(String, String), String>,
+    /// The key Main's lanes were last kept under (`follow_main`).
+    main_at: Option<String>,
 }
 impl Default for Lanes {
-    fn default() -> Lanes { Lanes { show: false, picks: HashMap::new(), own: HashMap::new(), sel: Sel::default(), drag: None, hover: None, menu: None, names: HashMap::new() } }
+    fn default() -> Lanes { Lanes { show: false, picks: HashMap::new(), own: HashMap::new(), sel: Sel::default(), drag: None, hover: None, menu: None, names: HashMap::new(), main_at: None } }
 }
 
 impl Lanes {
@@ -138,12 +144,48 @@ impl Lanes {
         if v.is_empty() { self.own.remove(node); }
         self.sel = Sel::default();
     }
+    /// Main's lanes follow its key (`ops::main_key`) both ways: its first fader move gives it a node, Undo takes the
+    /// node away, Redo brings it back; what was picked and shown moves along, so Song Tempo stays (CodeRabbit on PR 732).
+    pub fn follow_main(&mut self, key: &str) {
+        // None yet: picks made before the first look were kept under "main" (`main_key` with no node).
+        let was = self.main_at.replace(key.to_string()).unwrap_or_else(|| "main".into());
+        if was == key { return; }
+        // Main's chooser open under its old key closes: its rows would act on a lane that moved (CodeRabbit on PR 732).
+        if self.menu_track() == Some(was.as_str()) { self.menu = None; }
+        if let Some(t) = self.picks.remove(&was) { self.picks.insert(key.to_string(), t); }
+        if let Some(v) = self.own.remove(&was) { self.own.insert(key.to_string(), v); }
+    }
+    /// Where Main shows Song Tempo: Some(None) over its row, Some(Some(k)) in its own row k, None while hidden.
+    pub fn tempo_row(&self, song: &Song) -> Option<Option<usize>> {
+        let node = ops::main_key(song);
+        if !self.show { return None; }
+        // Asked on pointer moves: no String made (`shown` falls back to Volume or Pan, never Song Tempo).
+        if self.picks.get(node).is_some_and(|t| t == TEMPO) { return Some(None); }
+        self.own_of(node).iter().position(|t| t == TEMPO).map(Some)
+    }
+    /// View › Show Song Tempo: Main's lane over its row becomes Song Tempo (automation shown), or back to Volume.
+    pub fn show_tempo(&mut self, song: &Song, on: bool) {
+        let node = ops::main_key(song).to_string();
+        if on {
+            self.show = true;
+            if self.own_of(&node).iter().any(|t| t == TEMPO) { return; }
+            let was = self.shown(song, &node);
+            if was != TEMPO { self.pick(&node, TEMPO, &was); }
+        } else {
+            self.set_own(&node, TEMPO, false);
+            if self.shown(song, &node) == TEMPO { self.pick(&node, "vol", TEMPO); }
+        }
+    }
     pub fn selected(&self) -> &BTreeSet<String> { &self.sel.ids }
     /// The picked points as (lane node, target, ids): what the Clip View's point fields edit. None when none are picked.
     pub fn picked(&self) -> Option<(String, String, Vec<String>)> {
         (self.show && !self.sel.ids.is_empty()).then(|| (self.sel.node.clone(), self.sel.target.clone(), self.sel.ids.iter().cloned().collect()))
     }
     pub fn dragging(&self) -> bool { self.drag.is_some() }
+    /// A held drag has moved past its first px (the timeline scrolls it at the edge).
+    pub fn drag_moved(&self) -> bool { self.drag.as_ref().is_some_and(|d| d.moved) }
+    /// The keys the held drag has now.
+    pub fn drag_mods(&self) -> Option<Mods> { self.drag.as_ref().map(|d| d.mods) }
     /// Points or time picked on a lane (Delete takes them).
     pub fn any_sel(&self) -> bool { self.show && (!self.sel.ids.is_empty() || self.sel.range.is_some()) }
     pub fn cancel(&mut self) { self.drag = None; }
@@ -216,10 +258,11 @@ impl Lanes {
         let (ax, ay) = Self::rel(env, x, y);
         if ax < 0.0 { return (false, None); }
         let Some(Under { ti, node, target, own, geo: g }) = self.under(env, ay) else { return (false, None) };
+        if target == TEMPO { return (false, None); } // the timeline's (timeline_tempo.rs)
         let pts = ops::points(env.song, &node, &target);
         let st = ops::static_value(env.song, &node, &target);
         let clip = if own.is_some() || ti == MAIN { None } else { crate::edit::hit(env.tl, ax, ay, g.x_beats, g.y_px, g.ppb, &g.rows) };
-        let drag = |kind: Kind, grab_tick: f64| Drag { node: node.clone(), target: target.clone(), ti, own, kind, start: (ax, ay), cur: (ax, ay), moved: false, mods: m, grab_tick, geo: g.clone() };
+        let drag = |kind: Kind, grab_tick: f64| Drag { node: node.clone(), target: target.clone(), ti, own, kind, start: (ax, ay), cur: (ax, ay), moved: false, mods: m, grab_tick, geo: g.clone(), xb0: g.x_beats };
         let found = hit(&g, ti, pts, &target, st, ax, ay);
         // Option-drag anywhere but on a point draws the line freehand; an Option-click adds a point at that height.
         if m.alt && !matches!(found, LaneHit::Point(_)) && clip.as_ref().is_none_or(|h| h.zone == Zone::Body) {
@@ -328,6 +371,7 @@ impl Lanes {
         let (ax, ay) = Self::rel(env, x, y);
         if ax < 0.0 { return None; }
         let Under { ti, node, target, geo, .. } = self.under(env, ay)?;
+        if target == TEMPO { return None; }
         let pts = ops::points(env.song, &node, &target);
         let name = super::values::name(&target);
         match hit(&geo, ti, pts, &target, ops::static_value(env.song, &node, &target), ax, ay) {
@@ -366,7 +410,7 @@ impl Lanes {
         let g = d.geo.clone();
         let (top, bottom) = g.range(d.ti);
         let d_frac = ((d.start.1 - d.cur.1) / (bottom - top).max(1.0)) as f64 * if d.mods.shift { 0.1 } else { 1.0 };
-        let d_ticks = (d.cur.0 - d.start.0) as f64 / g.ppb * PPQ;
+        let d_ticks = ((d.cur.0 - d.start.0) as f64 / g.ppb + (g.x_beats - d.xb0)) * PPQ;
         let free = d.mods.cmd;
         match &d.kind {
             Kind::Points { orig } => plan::move_points(&d.node, &d.target, orig, d.grab_tick, d_ticks, d_frac, g.step_ticks(free)),
@@ -415,7 +459,9 @@ impl Lanes {
     pub fn header_down(&mut self, env: &Env, doc: &Entity<Doc>, x: f32, y: f32, cx: &mut Context<Self>) -> bool {
         if !self.show { return false; }
         if let Some((top, h)) = env.main {
-            if let Some(node) = ops::main_node(env.song) {
+            // A project whose Main has no node yet (no fader moved) still opens the chooser, for Song Tempo.
+            {
+                let node = ops::main_key(env.song);
                 let (ay, auto_h, n) = (y - env.ruler_h, env.geo.rows.auto_h(), self.own_of(node).len());
                 if ay >= top && ay < top + h + n as f32 * auto_h {
                     if ay < top + h {
@@ -431,6 +477,8 @@ impl Lanes {
                     let rt = top + h + k as f32 * auto_h + env.ruler_h;
                     let Some((b, _)) = own_buttons(0.0, rt).into_iter().find(|(_, r)| in_rect(*r, x, y)) else { return false };
                     match b {
+                        // Song Tempo always plays: only Hide.
+                        OwnBtn::Read | OwnBtn::Off if target == TEMPO => {}
                         OwnBtn::Read => commit_read(doc, node, &target, true, cx),
                         OwnBtn::Off => commit_read(doc, node, &target, false, cx),
                         OwnBtn::Hide => self.set_own(node, &target, false),
@@ -554,12 +602,14 @@ impl Lanes {
         let (ax, ay) = Self::rel(env, x, y);
         if ax < 0.0 { return None; }
         let u = self.under(env, ay)?;
+        if u.target == TEMPO { return None; }
         let range = if self.has_range(&u.node, &u.target) { self.sel.range } else { None };
         Some((u.node.clone(), u.target.clone(), self.label_of(env.song, &u.node, &u.target), range))
     }
     /// A lane's name for a header: "Volume", "Pan", or a plug-in's name and parameter.
     fn label_of(&self, song: &Song, node: &str, target: &str) -> String {
         if let Some(n) = self.names.get(&(node.to_string(), target.to_string())) { return n.clone(); }
+        if target == TEMPO { return "Tempo".into(); } // "Song Tempo" in the chooser; the header's box fits "Tempo"
         ops::options(song, node).into_iter().find(|o| o.0 == target).map_or_else(|| name(target), |o| o.1)
     }
 
@@ -577,6 +627,12 @@ impl Lanes {
         items.push(self.own_sub(this, song, track));
         items.extend(self.plugin_sub(this, song, track, fx));
         items.push(MenuItem::Divider);
+        // Song Tempo always plays and its changes are edited on the line (right-click there for Step, Ramp, Clear).
+        if cur == TEMPO {
+            let this = this.clone();
+            items.push(MenuItem::new("Hide Automation", move |_: &mut Window, cx: &mut App| { this.update(cx, |l, cx| { l.show = false; cx.notify(); }); }).local_key("A"));
+            return items;
+        }
         let read = ops::reads(song, track, &cur);
         // Off (shared), Read (shared), Touch and Latch (mine: they record my moves while playing, and play as Read).
         for (label, m) in [("Off", None), ("Read", Some(AutoMode::Read)), ("Touch", Some(AutoMode::Touch)), ("Latch", Some(AutoMode::Latch))] {
@@ -665,20 +721,18 @@ impl Lanes {
         }).collect();
         Some(MenuItem::sub("Show Plug-in Lane", plugs))
     }
+    /// The middle of Main's lane chooser, its row's top at canvas y `row_top` (tests drive it like a person).
+    pub fn main_picker_mid(row_top: f32) -> (f32, f32) { let r = picker_rect(0.0, row_top + crate::inserts::MAIN_EXTRA); (r.0 + r.2 / 2.0, r.1 + r.3 / 2.0) }
+    /// The node whose chooser is open, if one is.
+    pub fn menu_on(&self) -> Option<&str> { self.menu.as_ref().map(|m| m.track.as_str()) }
     /// Closes the picker (another menu opened).
     pub fn close_menu(&mut self, cx: &mut Context<Self>) { if self.menu.take().is_some() { cx.notify(); } }
-    /// The open picker's rows, where it opens and its button's width: in the Mac app the timeline shows them as the
-    /// Mac's own menu (kit::menu::pop_after) instead of `menu_element`.
-    pub fn menu_rows(&self, this: &Entity<Lanes>, doc: &Entity<Doc>, mix: &Entity<Mix>, mode: AutoMode, song: &Song, fx: &[FxLanes]) -> Option<(Vec<MenuItem>, (f32, f32), f32)> {
-        let m = self.menu.as_ref()?;
-        Some((self.menu_items(this, doc, mix, mode, song, &m.track, fx), m.at, m.w))
-    }
     /// The open picker as an element for the root view to add (None when closed).
     pub fn menu_element(&self, this: &Entity<Lanes>, doc: &Entity<Doc>, mix: &Entity<Mix>, mode: AutoMode, song: &Song, fx: &[FxLanes]) -> Option<AnyElement> {
         let m = self.menu.as_ref()?;
         let items = self.menu_items(this, doc, mix, mode, song, &m.track, fx);
         let close = { let this = this.clone(); move |_: &mut Window, cx: &mut App| { this.update(cx, |l, cx| { l.menu = None; cx.notify(); }); } };
-        Some(deferred(anchored().position(point(px(m.at.0), px(m.at.1))).child(div().occlude().child(Menu::new("lane-menu", items).min_w(m.w).on_close(close)))).into_any_element())
+        Some(deferred(anchored().position(point(px(m.at.0), px(m.at.1))).child(div().occlude().child(Menu::new("lane-menu", items).right_click().min_w(m.w).on_close(close)))).into_any_element())
     }
 }
 

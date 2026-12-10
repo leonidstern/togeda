@@ -68,7 +68,10 @@ fn proc_at(pv: Option<&Pv>) -> f64 { pv.filter(|p| p.on > 0).map_or(0.0, |p| num
 
 /// The clips Render with Plug-in works on: the selected clips, else the audio clips the selected time touches.
 pub fn picked<'a>(song: &'a Song, ids: &[String], range: Option<(f64, f64, &[String])>) -> Vec<&'a Arc<Clip>> {
-    if !ids.is_empty() { return song.clips.iter().filter(|c| ids.contains(&c.id) && c.lane.is_none()).collect(); }
+    if !ids.is_empty() {
+        let ids: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect(); // Select All: thousands
+        return song.clips.iter().filter(|c| ids.contains(c.id.as_str()) && c.lane.is_none()).collect();
+    }
     let Some((s, e, tracks)) = range else { return vec![] };
     song.clips.iter().filter(|c| c.lane.is_none() && c.notes.is_none() && tracks.contains(&c.span.t) && c.end_tick > s && c.span.s < e).collect()
 }
@@ -118,7 +121,7 @@ pub fn plan_for(song: &Song, ids: &[String], range: Option<(f64, f64, &[String])
     if src.hash.is_empty() || src.to <= src.from { return Err("There is no audio to render.".into()); }
     let before_at = proc_at(pv.as_ref());
     let stamp = (crate::export::start_seconds(song) + (crate::export::frames_at(song, c.span.s) - (c.span.o + before_at - at)) / RATE).max(0.0);
-    let left_out = if all { sel.iter().filter(|x| !group.iter().any(|g| g.id == x.id)).count() } else { 0 };
+    let left_out = if all { let g: std::collections::HashSet<&str> = group.iter().map(|g| g.id.as_str()).collect(); sel.iter().filter(|x| !g.contains(x.id.as_str())).count() } else { 0 };
     Ok(Job {
         clips: group.iter().map(|x| x.id.clone()).collect(), name: c.name.clone(), track: c.span.t.clone(), ob, ch,
         kept: pv.map_or(vec![], |p| p.steps[..p.on].to_vec()), tail: at + (src.to - src.from) >= end, src, at, before_at, stamp, left_out,
@@ -521,6 +524,28 @@ mod tests {
         doc.ed.tx("Delete Unused Versions", |e| remove_unused(e, &song, &c.id).unwrap());
         let n = clip_now(&doc, &c.id);
         assert_eq!((versions(&n).unwrap().0.len(), unused(&n), n.blob.as_deref()), (2, 0, Some("11".repeat(32).as_str())));
+    }
+
+    #[test]
+    fn many_copies_picked_plan_in_one_pass() {
+        // The Clip View asks for the plan on every redraw: thousands of copies picked froze the editor (monkey 2026-12-04).
+        // Ten times the copies may take about ten times as long, not a hundred.
+        let (_d, doc) = doc();
+        let time = |n: usize| {
+            let mut song = (*doc.song()).clone();
+            let c = first_audio(&song);
+            for i in 0..n { let mut x = (*c).clone(); x.id = format!("copy{i}"); song.clips.push(Arc::new(x)); }
+            let ids: Vec<String> = song.clips.iter().filter(|x| x.blob == c.blob).map(|x| x.id.clone()).collect();
+            // Best of three: a busy CI Mac (five runner copies) can stall any single run.
+            (0..3).map(|_| {
+                let t = std::time::Instant::now();
+                let j = plan_for(&song, &ids, None, &|_| Some(1.0e7), true).unwrap();
+                assert!(j.clips.len() > n);
+                t.elapsed().as_secs_f64()
+            }).fold(f64::INFINITY, f64::min)
+        };
+        let (small, big) = (time(2_000), time(20_000));
+        assert!(big < small * 30.0 + 0.02, "2,000 copies {small:.4} s, 20,000 copies {big:.4} s");
     }
 
     #[test]

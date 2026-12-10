@@ -1,7 +1,7 @@
 # togeda: project-level behavior and project commands
 
 How the `togeda` CLI must behave for every command (global rules), then for the project commands: help, new, info,
-json, version, versions, history, diff, alt, fold, schema, guide, agent-brief, brief, batch, selection, show, color,
+json, version, versions, history, diff, old alternatives, fold, schema, guide, agent-brief, brief, batch, selection, show, color,
 rename, delete, track, return, route, group, vca, mix-group, tidy.
 
 Tests run with `HOME=<tmp> TOGEDA_NO_WINDOW=1 TOGEDA_AUTOSERVE=0 TOGEDA_NO_SERVE=1 TOGEDA_AGENT=you` unless a rule
@@ -17,12 +17,13 @@ Output and errors
   its code: 2 usage, 3 not_found, 4 locked, 5 busy, 1 failed.
 - G-2: `--json` (anywhere in the line) answers on stdout with one line `{"ok":true,"command":<word>,"result":<r>}`.
   A write command adds `"changes":[<line>…]` (G-9). A read adds no `changes`.
-- G-3: A failure under `--json` answers on stdout `{"ok":false,"command":<word>,"error":<words>,"code":<code>}` and
-  exits with the code's number. `togeda schema error` describes exactly this shape.
+- G-3: A failure under `--json` answers on stdout `{"ok":false,"command":<word>,"error":<words>,"code":<code>,"hint":<what
+  to do next for that code>}` and exits with the code's number. `togeda schema error` describes exactly this shape.
+  Without `--json` the words alone go to stderr, one line.
 - G-4: A panic answers "togeda: internal error" (in the envelope under `--json`, code failed), exit 1.
 - G-5: Usage errors (exit 2): an unknown command (`no command "x": togeda help`), a command without its project
   (`usage: togeda <usage>`), a missing required word, a bad flag value whose message starts with `--flag:`.
-- G-6: not_found (exit 3): a project, track, clip, section, comment, file or alternative the line names isn't there.
+- G-6: not_found (exit 3): a project, track, clip, section, comment, or file the line names isn't there.
   The message lists what is there ("no track \"kick\"; tracks: 1 Audio 1, 2 Kick").
 - G-7: Nothing is saved when a command fails: the .togeda is byte-identical afterwards, no backup is added.
 
@@ -33,8 +34,8 @@ Dry run
 - G-9: Change lines: `+ track Hat`, `- track Bass`, `~ Kick: name: "Kick" → "Kick In"`, `~ bpm: 120 → 98`. Under
   `--json --dry-run` the envelope has `changes` and `"dryRun":true`, and `result` is what the command would print.
 - G-10: `--dry-run` on a read command prints `would change nothing` (as the Node CLI), not its answer.
-- G-11: Every command that writes files outside the .togeda (new, alt new/rename, fold, find-audio) honors
-  `--dry-run` too: it writes nothing and says what it would do. (Gap: new, alt, fold.)
+- G-11: Every command that writes files outside the .togeda (new, fold, find-audio) honors
+  `--dry-run` too: it writes nothing and says what it would do. (Gap: new, fold.)
 
 Agent names and history
 
@@ -101,8 +102,8 @@ Project paths and links
 - G-36: A link to an id with no folder here fails not_found (exit 3), saying to open it in the app once.
 - G-37: A share link (`/p/<name>/<code>`) is refused as usage (exit 2): "a share link for people, not a project
   link". A malformed link (`togeda://project/short`) is not_found.
-- G-38: `--alt "<name>"` works in that alternative's file (Alternatives/<name>/<name>.togeda); an unknown name is
-  not_found and lists the alternatives.
+- G-38: `--alt` (and the `alt` command) is usage (exit 2) saying alternatives are groups in the project now (Leo
+  2026-12-07).
 
 The open window (inbox handoff)
 
@@ -128,7 +129,7 @@ Serve
 Like: Pro Tools' and Logic's Key Commands lists; here the command list.
 
 - HELP-1: `togeda` and `togeda help` print every command, one per line `togeda <usage>   <help>`, then the notes on
-  `<project>`, `--alt`, `--agent`, `--dry-run`, `--json`, the exit codes and `--icon`. Exit 0.
+  `<project>`, `--agent`, `--dry-run`, `--json`, the exit codes and `--icon`. Exit 0.
 - HELP-2: `togeda help <command>` prints `togeda <usage>` and its help on the next line, indented two spaces.
 - HELP-3: `togeda help <unknown>` prints `no command "<w>": togeda help lists them all` and exits 2.
 - HELP-4: `help` lists every command `togeda` runs, the global ones too (tui, play, serve, library, taste…), so
@@ -141,13 +142,14 @@ Like: Pro Tools' Create New Session / Logic's New Project; `--from` is Pro Tools
 - NEW-1: `new <folder> [--name <n>]` makes the folder with `Audio Files`, `Bounced Files`, `Backups` and
   `<folder name>.togeda`: 120 BPM, 4/4, one audio track "Audio 1", no returns. Its name is `--name`, else the
   folder's name. It prints `info` (NEW-3). Exit 0.
-- NEW-2: The project gets a new id, meta `madeBy` = the agent, and one commit `<agent>: new <name>`.
+- NEW-2: The project gets a new id, meta `madeBy` = the agent, and one commit `<agent>: new <name>` stamped with its time
+  (the Chat's card says when; Leo 2026-12-03, "weird time" on a card that read "20790 days ago").
 - NEW-3: Plain output is `info` of the new project. With `--json` it is the envelope with the project's `json` as
   result.
 - NEW-4: A folder that already holds a .togeda fails: "<folder> already has a project", exit 1, nothing written.
 - NEW-5: `new` without a folder is usage (exit 2).
 - NEW-6: A folder name that looks like a variant of a sibling project ("p 2" beside "p", "Song (Claude cut)" beside
-  "Song") is refused, exit 1, naming `togeda alt "<that project>" new "<suffix>"` and `togeda version`. Nothing is
+  "Song") is refused, exit 1, naming `togeda group "<that project>" "<suffix>" <tracks>` and `togeda version`. Nothing is
   written. `--force` makes it anyway.
 - NEW-7: A folder the Togeda app keeps for one of its projects (in its song-folders.json) is refused.
 - NEW-8: `--from <project>` copies the template part: tracks, groups, returns, VCAs, their order, plug-ins and
@@ -167,7 +169,8 @@ Like: Pro Tools' Edit window track list / Logic's track list, as text.
 - INFO-2: `--json` gives the envelope with the same object as `json` as result.
 - INFO-3: VCAs and their members, and mix groups, are shown (`<n> Drum VCA  VCA`, `in VCA Drum VCA`, `mix group
   Vox`). (Gap: not shown.)
-- INFO-4: Read only: no lock, no backup, file unchanged; works on a read-only folder and on a backup file.
+- INFO-4: Read only: no lock, no backup, file unchanged; works on a read-only folder and on a backup file. The one
+  exception is ALT-1: a project that still has old alternatives gets them as groups on its first command, info too.
 
 ## json
 
@@ -196,7 +199,7 @@ point in Version History (name and time only).
 Like: Pro Tools' Undo History window / Logic's Undo History.
 
 - HIST-1: Lists named commits newest first, up to 50: `YYYY-MM-DD HH:MM:SS  <agent>: <what>`; a commit with no time
-  shows `(no time)` (the `new` commit). Each run appears once.
+  shows `(no time)` (a `new` commit from before 2026-12-03). Each run appears once.
 - HIST-2: `--all` adds unnamed edits as `(edit)` (the window's own).
 - HIST-3: No named edits: `no named edits`.
 - HIST-4: `--json` gives `result` as `[{at, name}]` newest first.
@@ -215,31 +218,28 @@ Like: Pro Tools' Compare (in Undo History) / Logic's alternatives compared.
 - DIFF-6: Changes to mix groups, VCAs, Notes and versions show up. (Gap: "no changes".)
 - DIFF-7: Read only.
 
-## alt
+## Old alternatives
 
-Like: Logic's Project Alternatives (File › Alternatives).
+Projects made before 2026-12-07 kept alternatives in `Alternatives/<name>/<name>.togeda` (Leo 2026-12-07: "use plain
+groups instead").
 
-- ALT-1: `alt <project>` (or `list`) prints `Main  <file>` and `<name>  <file>` per alternative, sorted by name, then
-  `(--alt "<name>" on any command works in one)`; with none, `no alternatives yet: togeda alt "<project>" new
-  "<name>"`. `--json`: `[{name, file, project}]`.
-- ALT-2: `alt <project> new "<name>"` copies the Main (its history, plug-ins, versions) into
-  `Alternatives/<name>/<name>.togeda` with `Backups/` and a `.togeda-alt.json` note (own project id, `altOf` the
-  Main's id). Audio stays in the Main's Audio Files. A taken name becomes `<name> 2` and the answer says so.
-- ALT-3: Edits with `--alt <name>` change only that alternative; `info` of the Main is unchanged.
-- ALT-4: `alt <project> rename "<name>" "<new>"` renames the folder, the file and the note; refused while the window
-  has the alternative open.
-- ALT-5: No name for new, or fewer than two for rename: usage (exit 2). An unknown op (`delete`) is usage too.
-- ALT-6: `--dry-run` writes nothing. (Gap: `alt new --dry-run` makes it and prints "would change nothing".)
+- ALT-1: The first command on such a project (not with `--dry-run`, not while the window has it open: it does it
+  itself) saves a version "Before alternatives became groups", groups the Main's tracks into "Main", copies each
+  alternative's tracks in as a closed, Inactive group named after it (a track name the project has gets
+  " (<alternative>)"; another tempo is named: "drums · 126 BPM"), and moves Alternatives/ to Backups/Alternatives/.
+  It says so once on stderr; the command's answer is unchanged.
+- ALT-2: An old alternative's file given as the project is its Main's.
+- ALT-3: `alt` and `--alt` are usage (G-38).
 
 ## fold
 
 Like: Logic's "Import Alternatives"; Togeda's Combine into One Project.
 
-- FOLD-1: `fold <main> <other>…` moves each other project in as an alternative named by what follows the Main's name
-  ("Beat v2" → "v2"): its .togeda and Backups into Alternatives/<name>/, sounds not already in the Main's Audio Files
+- FOLD-1: `fold <main> <other>…` moves each other project in as a closed, Inactive group (ALT-1) named by what follows the Main's name
+  ("Beat v2" → "v2"): its .togeda and Backups kept in Backups/Alternatives/<name>/, sounds not already in the Main's Audio Files
   (by SHA-256) moved there, bounces into Bounced Files/<name>/, picture files into Picture/, its own alternatives
   along; the rest of its folder goes to the Trash (macOS ~/.Trash, else `.Trash` beside the projects). Never deleted.
-- FOLD-2: Output: `Folded into <Main>:` and per project `<folder> → alternative "<name>" (<n> sounds moved, <n>
+- FOLD-2: Output: `Folded into <Main>:` and per project `<folder> → group "<name>" (<n> sounds moved, <n>
   already there, …); the rest of its folder is in the Trash`. `--json`: `[{from, name, project, audio:{moved,
   same}, bounced, picture, alts, trash}]`.
 - FOLD-3: `--dry` and the global `--dry-run` both only say `Would fold into …`, `… to move`, and `Nothing moved.`
@@ -253,6 +253,10 @@ Like: Logic's "Import Alternatives"; Togeda's Combine into One Project.
   (exit 3) and names the known ones.
 - SCH-2: The error schema's `code` enum is usage, not_found, locked, busy, failed with their exit numbers, and its
   words match this product: locked is "bars the person locked from Claude on their sections".
+- SCH-3: `schema commands` prints `{globalFlags, exitCodes, commands}`: every command of `togeda help` with its usage,
+  help, `write` (null outside the op tables), `args` (name, required, repeats), `flags` (name, value, required),
+  literal `words` and `alternatives`; `exitCodes` has each code's exit number and hint. `schema commands <name>` prints
+  that command alone (both lines for `watch`); an unknown name is usage (exit 2).
 
 ## guide
 
@@ -441,7 +445,7 @@ answers files in `.togeda-inbox/` with `<id>.done`.
 | G-5, G-6 | integration | bogus command, `info` without project, `color` bad value, unknown track |
 | G-7 | integration | copy .togeda bytes, run a failing write, compare bytes and Backups/Agents count |
 | G-8, G-9, G-10 | integration | `track X --dry-run` plain and --json; `info --dry-run` |
-| G-11 | integration | `new`, `alt new`, `fold` with --dry-run; nothing on disk |
+| G-11 | integration | `new`, `fold` with --dry-run; nothing on disk |
 | G-12, G-13, G-14, G-15 | integration | runs with --agent, TOGEDA_AGENT, blank agent, TOGEDA_THREAD good and bad, a 2,000-char name; read `history` |
 | G-16 | integration | small .svg and a .txt; `__dump` meta `agentIcon:you` |
 | G-17 | integration | `rename p Kick Kick` |
@@ -458,7 +462,7 @@ answers files in `.togeda-inbox/` with `<id>.done`.
 | G-34 | integration | folder, .togeda file, missing path |
 | G-35 | integration | project in HOME/Music/Togeda (scan) and via DAW_BRIDGE_DATA/song-folders.json (index); `togeda://project/<id>/x` and `https://studio.togeda.app/p/<id>` |
 | G-36, G-37 | integration | unknown id link; share link; `togeda://project/short` |
-| G-38 | integration | `alt new`, then `--alt` known and unknown |
+| G-38 | integration | `alt`, `--alt`: usage |
 | G-39, G-45 | integration | heartbeat with `at` 10 s old; with a dead pid; run writes the file itself |
 | G-40, G-41 | integration | fake window answering "ok" and copying the bytes in; log shows `.flush` then `.togeda` |
 | G-42 | integration | fake window answering "the person is recording"; exit 1, file unchanged |
@@ -475,9 +479,10 @@ answers files in `.togeda-inbox/` with `<id>.done`.
 | HIST-1..4 | integration | a few runs; --all; fresh project; --json |
 | DIFF-1..7 | integration | runs then diff, --runs 2, --runs x, --since 1h, --since banana, --comment unknown; mix-group then diff |
 | DIFF-4 (heard) | integration | comment with `heard` written by `comment` from a window-made fixture (crates/fixtures) |
-| ALT-1..6 | integration | list empty, new, new same name, --alt edit, rename, unknown op, --dry-run |
-| FOLD-1..4 | integration | "Beat" and "Beat v2" (--force) with the same WAV and one more; --dry, --dry-run, real fold; check .Trash, Alternatives, Audio Files |
+| ALT-1..3 | integration | a project with an old alternative (its own project moved into Alternatives/): first command, again, --dry-run, the alternative's file, `alt` |
+| FOLD-1..4 | integration | "Beat" and "Beat v2" (--force) with the same WAV and one more; --dry, --dry-run, real fold; check .Trash, Backups/Alternatives, the Inactive group, Audio Files |
 | SCH-1, SCH-2 | integration | schema error/plan/none/info; grep "Plan row" absent |
+| SCH-3, G-3 | integration | schema commands lists every op with its flags; trim's --slip; one command; a failure's hint |
 | GUIDE-1..3 | integration | guide, --sections, a known heading word, an unknown word |
 | ABRIEF-1..3 | integration | agent-brief, --full, TOGEDA_BRIEF=full; HOME untouched |
 | BRIEF-1..4 | integration | empty, text, --add, --file, missing file, same text, --dry-run |

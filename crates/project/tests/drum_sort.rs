@@ -1,5 +1,5 @@
 //! Kits that sort their hits (Leo 2026-11-30, "recs" 1 and 2 on the Demucs page; edit/kit.rs) and pads that crossfade
-//! at their cuts: the checks of web/scripts/drum-sort-test.mjs on the same made-up drums (the same random numbers), kept
+//! at their cuts: the checks of web/scripts/drum-sort-test.mjs (deleted with the web editor) on the same made-up drums (the same random numbers), kept
 //! when the TypeScript model went with the web editor (web removal step 5).
 
 use togeda_project::edit::kit::{alikeness, before_of, hit_sound, pad_slice, sort_kit, HitSound, Label, ALIKE_HITS, MORE_KEY, PAD_FADE};

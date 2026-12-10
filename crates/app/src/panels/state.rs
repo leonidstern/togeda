@@ -17,6 +17,8 @@ use std::rc::Rc;
 pub enum DocEvent {
     /// The song changed (a write here, an undo, or edits brought in).
     Changed,
+    /// A held drag or key let go with edits the hidden copy doesn't have yet (rec 9): it is written now, once.
+    LetGo,
     /// The selected track changed.
     Selected(Option<String>),
     /// The selected clips changed (`Doc::selected_clips`).
@@ -34,8 +36,9 @@ pub enum DocEvent {
     OpenPin(String),
     /// A menu's Add Comment… or Ask Agent…: the Chat's box takes the keyboard for `Doc::draft`.
     Compose,
-    /// A header's chat button or Show Chat for …: the Chat opens, narrowed to `Doc::narrow`.
-    ShowChat,
+    /// A header's chat button or Show Chat for …: the Chat opens, narrowed to `Doc::narrow`; `again`: it was
+    /// already narrowed there, so a second click on the same button closes it (a button that opens a panel toggles it).
+    ShowChat { again: bool },
     /// Bring Back Tracks… on this version (its menu, the Preview banner): the shell shows the tracks to pick.
     BringBack(String),
     /// The Chat's New Comment pop-up picked a place; the timeline knows the selection and the playhead.
@@ -47,9 +50,8 @@ pub enum DocEvent {
     Version { clip: String, k: usize, edit: bool },
     /// Update Kit on a kit card: the timeline prints the kit's source tracks again through the app.
     UpdateKit(String),
-    /// A header's "+" under its inserts (or Swap… in an insert's menu): the device chain's plug-in picker opens on the
-    /// selected track, to add at the end or to swap that slot (`swap`), as a pop-up under that line (`at`, in the
-    /// window, as Inserts.tsx's Popover), or in Track View when there is no line to open it at.
+    /// A header's "+" under its inserts (or Swap… in an insert's menu): the browser shows its Plug-ins for the selected
+    /// track, to add at the end or to swap that slot (`swap`); `at` is where the press was (no pop-up opens there).
     PickPlugin { swap: Option<String>, at: Option<(f32, f32)> },
     /// A plug-in from the browser dropped on a track header: the selected track gets it at `index` of its chain, with
     /// `sound` loaded once it plays when it came from inside a plug-in's row (Library, Its Presets).
@@ -61,6 +63,8 @@ pub enum DocEvent {
     /// The Clip View's Warp turned on for a clip with no tempo of its own (`auto` false), or its Auto-Warp (true):
     /// the timeline reads the audio or its beats through the app (timeline_warp.rs).
     Warp { clip: String, auto: bool },
+    /// The next `n` Warp events are one press (several clips): the doc's Undo step is held open until they are done.
+    WarpBatch(usize),
 }
 
 /// A comment being written on one place (a menu's Add Comment… or Ask Agent…; the page's `collab.commentOn`): its
@@ -82,10 +86,17 @@ pub struct Doc {
     /// The account or local name writes go out as.
     pub user: String,
     pub selected_track: Option<String>,
+    /// The picture track is the picked track (Leo 2026-12-05, "do recs" D2): its header lit, Track View shows it.
+    pub picture_picked: bool,
     /// The plug-in picked in the Device View (track, slot key): the one a controller's knobs show.
     pub device_pick: Option<(String, String)>,
+    /// Where a plug-in picked in the browser goes while a "+" or Swap… waits (the track header marks it).
+    pub plugin_place: Option<super::devices::Placing>,
     /// The clips this person selected on the timeline: one selection for the timeline and every panel.
     pub selected_clips: crate::edit::Selection,
+    /// The Session View clip this person selected (Live: in Session View the Detail View shows it): a MIDI slot clip
+    /// opens in the piano roll. Apart from `selected_clips`, so timeline edits never take a slot clip.
+    pub slot_clip: Option<String>,
     /// More than one selected track (Cmd- or Shift-click on headers or column heads; the page's `st.trackSel`): empty
     /// when one or none is. Edits that go to every selected track read `selected_tracks()`.
     pub track_sel: Vec<String>,
@@ -93,8 +104,8 @@ pub struct Doc {
     pub hidden: BTreeSet<String>,
     /// Collaborators' edits read in so far (a tab behind shows a dot once this grows: web tabBar `changed`).
     pub remote_edits: u64,
-    /// Agent edits this person kept (their cards go away); per session.
-    pub kept_edits: BTreeSet<String>,
+    /// Agent edits reverted in this window (their Chat message says Reverted); per session.
+    pub reverted_edits: BTreeSet<String>,
     /// The agent edit this person hears the project without (Before), for them only: the engine gets that
     /// project, the doc, the file and everyone else stay as they are.
     pub hear_before: Option<String>,
@@ -131,7 +142,16 @@ pub struct Doc {
     /// Each track's (and the picture's) message count and whether one is new, kept until the comments, the song or
     /// the reads change, so the headers read it every frame without reading the comments again.
     chats: std::cell::RefCell<Option<(ChatStamp, Rc<std::collections::HashMap<String, (usize, bool)>>)>>,
+    /// The Chat's threads (the project's and the reviewers'), kept until the comments doc or the reviews change: the
+    /// info bar, the headers and the Chat read them on every frame (a pointer move redraws the info bar), and reading
+    /// the comments doc is ~10 ms with a few hundred comments.
+    threads: std::cell::RefCell<Option<(ThreadStamp, Rc<Vec<project::types::Thread>>, Rc<Vec<project::types::Thread>>)>>,
+    /// The unread count, kept until the threads or the reads change.
+    unread: std::cell::Cell<Option<(ThreadStamp, u64, usize)>>,
 }
+
+/// What the Chat's threads were read from: the comments doc (its size, and which doc), the reviews.
+type ThreadStamp = (usize, usize, usize, usize);
 
 /// What the chat counts were read from: the comments doc's size, the song, the reads.
 type ChatStamp = (usize, usize, u64, usize, usize);
@@ -150,17 +170,64 @@ pub fn held_steps<E: gpui::InteractiveElement>(el: E, doc: Option<gpui::WeakEnti
     // whatever modifiers changed meanwhile (Shift let go while Up stays down is still one step).
     el.capture_key_down(move |ev: &gpui::KeyDownEvent, _, cx| {
         let held = crate::kit::access::nudge(ev).is_some();
-        doc.update(cx, |d, _| if held { d.hold_keys() } else { d.let_go() }).ok();
+        doc.update(cx, |d, cx| if held { d.hold_keys() } else { d.let_go(cx) }).ok();
     })
     .on_key_up(move |ev: &gpui::KeyUpEvent, _, cx| {
-        if matches!(ev.keystroke.key.as_str(), "up" | "down" | "left" | "right" | "home" | "end" | "pageup" | "pagedown") { up.update(cx, |d, _| d.let_go()).ok(); }
+        if matches!(ev.keystroke.key.as_str(), "up" | "down" | "left" | "right" | "home" | "end" | "pageup" | "pagedown") { up.update(cx, |d, cx| d.let_go(cx)).ok(); }
     })
 }
 
 impl Doc {
     /// An arrow held on a knob or fader: its writes are one Undo step until `let_go` (see `held_steps`).
+    /// A number field that writes what it is dragged to into this project: a Submit a step, one Undo step a drag
+    /// (values drag as in Live, Leo 2026-12-05).
+    pub fn drag_writes(doc: &gpui::Entity<Doc>, t: &mut crate::kit::TextField) {
+        let d = doc.downgrade();
+        t.drag_submits = true;
+        t.on_hold = Some(std::rc::Rc::new({ let d = d.clone(); move |held, cx| { d.update(cx, |d, cx| if held { d.hold_keys() } else { d.let_go(cx) }).ok(); } }));
+        t.on_cancel = Some(std::rc::Rc::new(move |cx| { d.update(cx, |d, cx| { d.cancel_held(cx); }).ok(); }));
+    }
     pub fn hold_keys(&mut self) { if self.preview.is_none() && !self.read_only { self.edit.ed.hold(); } }
-    pub fn let_go(&mut self) { self.edit.ed.release(); }
+    /// A held drag or key let go: its Undo step closes, and the hidden copy its steps didn't write is written once
+    /// (rec 9, Leo 2026-12-05: a write a step cost 20 ms behind the window for nothing a let-go wouldn't keep).
+    pub fn let_go(&mut self, cx: &mut Context<Self>) {
+        let held = self.edit.ed.undo.holding();
+        self.edit.ed.release();
+        if held && self.edit.dirty { cx.emit(DocEvent::LetGo); }
+    }
+    /// A step of a held tempo drag, shown and heard before it is written (rec 7, Leo 2026-12-05): the song as read,
+    /// with only its tempo at `at` set to `bpm` (as `Editor::set_tempo` would: the change in force there, else the
+    /// project's tempo). Nothing is written and nothing saved; the let-go writes the value once (one Undo step) and
+    /// `changed` reads the song back. False when a tempo change would move more than the map (Time tracks, spotted
+    /// clips…), or a version is shown: the caller writes each step as before.
+    pub fn preview_tempo(&mut self, bpm: f64, at: f64, cx: &mut Context<Self>) -> bool {
+        if self.preview.is_some() || self.read_only || project::edit::moves_with_tempo(&self.song) { return false; }
+        let Some(m) = self.song.tempo.clone() else { return false };
+        let next = bpm.clamp(project::tempo::MIN_BPM, project::tempo::MAX_BPM);
+        let mut s = (*self.song).clone();
+        let mut pts = m.points.clone();
+        match pts.iter_mut().filter(|x| x.tick <= at).last() {
+            Some(p) => {
+                // Stored with hundredths (`edit_tempo`).
+                p.bpm = project::util::js_round(next * 100.0) / 100.0;
+                for q in s.tempo_points.iter_mut().filter(|q| q.id == p.id) { q.bpm = p.bpm; }
+            }
+            None => s.bpm = next,
+        }
+        s.tempo = Some(project::tempo::TempoMap::new(s.bpm, &pts, m.rate, m.sig0, &m.sigs));
+        self.song = Rc::new(s);
+        cx.emit(DocEvent::Changed);
+        cx.notify();
+        true
+    }
+    /// Esc mid-drag (or the window let go of): the drag's held step closes and, if it wrote anything, is undone, out
+    /// of Redo's reach. True when something was taken back.
+    pub fn cancel_held(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.edit.ed.release_dropped().is_none() { return false; }
+        self.edit.dirty = true;
+        self.changed(cx);
+        true
+    }
     pub fn new(edit: EditDoc, user: String) -> Doc {
         let song = edit.song();
         let reads = editor_core::chat::Reads::load(&Self::reads_key(&edit));
@@ -173,7 +240,7 @@ impl Doc {
         if !editor_core::track_layout::hidden_of(edit.project_id(), &edit.path).is_empty() {
             editor_core::track_layout::keep_hidden(edit.project_id(), &edit.path, &hidden);
         }
-        Doc { edit, song, reads, review_data: vec![], pick_spot: false, carry: None, user, selected_track: None, device_pick: None, selected_clips: Default::default(), track_sel: vec![], hidden, remote_edits: 0, kept_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, agent: Default::default(), online: Default::default(), read_only: false, narrow: None, chats: Default::default() }
+        Doc { edit, song, reads, review_data: vec![], pick_spot: false, carry: None, user, selected_track: None, picture_picked: false, device_pick: None, plugin_place: None, selected_clips: Default::default(), slot_clip: None, track_sel: vec![], hidden, remote_edits: 0, reverted_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, agent: Default::default(), online: Default::default(), read_only: false, narrow: None, chats: Default::default(), threads: Default::default(), unread: Default::default() }
     }
     /// Opens a project folder or a .togeda.
     pub fn open(path: &Path, user: &str) -> anyhow::Result<Doc> {
@@ -184,24 +251,53 @@ impl Doc {
     pub fn chat_counts(&self) -> Rc<std::collections::HashMap<String, (usize, bool)>> {
         let stamp = (self.edit.ed.comments_stamp(), Rc::as_ptr(&self.song) as usize, self.reads.all.to_bits(), self.reads.threads.len(), self.review_data.len());
         if let Some((s, c)) = self.chats.borrow().as_ref() && *s == stamp { return c.clone(); }
-        let c = Rc::new(editor_core::chat::chat_counts(&self.song, &self.chat_threads(), &self.reads, &self.user));
+        let c = Rc::new(editor_core::chat::chat_counts(&self.song, &self.threads_kept(), &self.reads, &self.user));
         *self.chats.borrow_mut() = Some((stamp, c.clone()));
         c
     }
     /// The Chat narrowed to a track or the picture (a header's chat button, Show Chat for …): the Chat opens on it.
     pub fn show_chat_for(&mut self, key: String, name: String, cx: &mut Context<Self>) {
+        let again = self.narrow.as_ref().is_some_and(|n| n.0 == key);
         self.narrow = Some((key, name));
-        cx.emit(DocEvent::ShowChat);
+        cx.emit(DocEvent::ShowChat { again });
         cx.notify();
     }
     fn reads_key(edit: &EditDoc) -> String { edit.project_id().map_or_else(|| edit.name.clone(), str::to_string) }
     /// Comments with something new for this person.
-    pub fn unread(&self) -> usize { editor_core::chat::unread_count(&self.chat_threads(), &self.reads, &self.user) }
+    pub fn unread(&self) -> usize {
+        let (stamp, reads) = (self.thread_stamp(), self.reads_stamp());
+        if let Some((s, r, n)) = self.unread.get() && s == stamp && r == reads { return n; }
+        let n = editor_core::chat::unread_count(&self.threads_kept(), &self.reads, &self.user);
+        self.unread.set(Some((stamp, reads, n)));
+        n
+    }
     /// What the Chat lists: the project's comments and the reviewers' that came back (reviewback.rs).
-    pub fn chat_threads(&self) -> Vec<project::types::Thread> {
-        let own = self.edit.ed.threads();
-        if self.review_data.is_empty() { return own; }
-        editor_core::reviewback::merged(own, editor_core::reviewback::threads(&self.song, &self.review_data))
+    pub fn chat_threads(&self) -> Vec<project::types::Thread> { self.threads_kept().as_ref().clone() }
+    /// The same, shared: read again only when the comments doc or the reviews changed.
+    pub fn threads_kept(&self) -> Rc<Vec<project::types::Thread>> { self.kept_threads().1 }
+    /// The project's own comment threads (no reviewers'), shared and kept the same way.
+    pub fn own_threads(&self) -> Rc<Vec<project::types::Thread>> { self.kept_threads().0 }
+    fn kept_threads(&self) -> (Rc<Vec<project::types::Thread>>, Rc<Vec<project::types::Thread>>) {
+        let stamp = self.thread_stamp();
+        if let Some((s, own, all)) = self.threads.borrow().as_ref() && *s == stamp { return (own.clone(), all.clone()); }
+        let own = Rc::new(self.edit.ed.threads());
+        let all = if self.review_data.is_empty() { own.clone() } else {
+            Rc::new(editor_core::reviewback::merged(own.as_ref().clone(), editor_core::reviewback::threads(&self.song, &self.review_data)))
+        };
+        *self.threads.borrow_mut() = Some((stamp, own.clone(), all.clone()));
+        (own, all)
+    }
+    fn thread_stamp(&self) -> ThreadStamp {
+        let doc = self.edit.ed.comments.as_ref().map_or(0, |c| c as *const _ as usize);
+        // The reviewers' threads name the song's sections: a new song reads them again.
+        let song = if self.review_data.is_empty() { 0 } else { Rc::as_ptr(&self.song) as usize };
+        (self.edit.ed.comments_stamp(), doc, self.review_data.as_ptr() as usize ^ self.review_data.len(), song)
+    }
+    /// The reads as one number: Mark All Read or a thread read changes it.
+    fn reads_stamp(&self) -> u64 {
+        self.reads.threads.iter().fold(self.reads.all.to_bits() ^ self.reads.threads.len() as u64, |h, (k, v)| {
+            h.rotate_left(7) ^ v.to_bits() ^ k.len() as u64
+        })
     }
     /// Everything so far is read (the Chat opened, or Mark All Read).
     /// What the Chat shows is read: everything, or narrowed to a track or the picture only that one's threads.
@@ -210,8 +306,8 @@ impl Doc {
         match &self.narrow {
             None => self.reads.mark_all(now),
             Some((key, _)) => {
-                let ids: Vec<String> = self.chat_threads().into_iter()
-                    .filter(|t| editor_core::chat::chat_key(&self.song, &t.anchor).as_deref() == Some(key.as_str())).map(|t| t.id).collect();
+                let ids: Vec<String> = self.threads_kept().iter()
+                    .filter(|t| editor_core::chat::chat_key(&self.song, &t.anchor).as_deref() == Some(key.as_str())).map(|t| t.id.clone()).collect();
                 self.reads.mark(&ids, now);
             }
         }
@@ -285,7 +381,8 @@ impl Doc {
     }
     /// Agents' edits still open (not kept, not reverted), newest first.
     pub fn open_agent_edits(&self) -> Vec<AgentEdit> {
-        self.edit.agent_edits().into_iter().filter(|e| !self.kept_edits.contains(&e.id)).collect()
+        if !self.agent.on { return vec![]; }
+        self.edit.agent_edits().into_iter().filter(|e| !self.reverted_edits.contains(&e.id)).collect()
     }
     /// The project without the agent's run named by `hear_before`: a fork of the doc with that run taken back.
     /// None when nothing is being compared (or the run is gone).
@@ -340,7 +437,7 @@ impl Doc {
         let e = self.edit.agent_edits().into_iter().find(|e| e.id == id)?;
         let r = self.edit.ed.tx(&format!("Revert {}: {}", e.by, e.what), |ed| ed.revert_agent_edit(&e));
         self.edit.dirty = true;
-        self.kept_edits.insert(e.id.clone());
+        if r.is_ok() { self.reverted_edits.insert(e.id.clone()); }
         let line = match r {
             Ok(r) if r.kept > 0 => format!("Reverted {}: {} · kept {} newer change{}", e.by, e.what, r.kept, if r.kept == 1 { "" } else { "s" }),
             Ok(_) => format!("Reverted {}: {}", e.by, e.what),
@@ -356,18 +453,25 @@ impl Doc {
     pub fn unsaved(&self) -> bool { self.edit.unsaved() }
     /// An agent saved the file: merge what it holds into the open song and tell everyone.
     pub fn bring_in(&mut self, cx: &mut Context<Self>) -> anyhow::Result<bool> {
+        let before = self.edit.ed.doc.oplog_vv();
         let r = self.edit.bring_in()?;
-        self.brought_in(r, cx);
+        self.brought_in(r, before, cx);
         Ok(r)
     }
     /// The same for a file revision already read (an agent's edit that waited for its bar).
     pub fn bring_in_parts(&mut self, parts: &project::Parts, cx: &mut Context<Self>) -> anyhow::Result<bool> {
+        let before = self.edit.ed.doc.oplog_vv();
         let r = self.edit.bring_in_parts(parts)?;
-        self.brought_in(r, cx);
+        self.brought_in(r, before, cx);
         Ok(r)
     }
-    fn brought_in(&mut self, r: bool, cx: &mut Context<Self>) {
-        if r { self.last_step = Some("Brought in an agent's edits".into()); self.changed(cx); self.note_agent_edits(cx); }
+    fn brought_in(&mut self, r: bool, before: loro::VersionVector, cx: &mut Context<Self>) {
+        if !r { return; }
+        self.last_step = Some("Brought in an agent's edits".into());
+        self.changed(cx);
+        // An agent's run came in: agent features are in use. The runs that were here before it aren't news.
+        if !self.agent.on { self.agent.on = true; self.agent_seen_before(&before); }
+        self.note_agent_edits(cx);
     }
     pub fn changed(&mut self, cx: &mut Context<Self>) {
         self.song = self.edit.song();
@@ -425,12 +529,18 @@ impl Doc {
     }
     pub fn select_track(&mut self, id: Option<String>, cx: &mut Context<Self>) {
         if !self.track_sel.is_empty() { self.track_sel.clear(); cx.notify(); }
+        if self.picture_picked { self.picture_picked = false; cx.notify(); }
         if self.selected_track != id {
             self.selected_track = id.clone();
             self.note_selection();
             cx.emit(DocEvent::Selected(id));
             cx.notify();
         }
+    }
+    /// Picks the picture track (a click on its header): no track picked, Track View shows the picture.
+    pub fn pick_picture(&mut self, cx: &mut Context<Self>) {
+        self.select_track(None, cx);
+        if !self.picture_picked { self.picture_picked = true; self.note_selection(); cx.notify(); }
     }
     /// Several tracks at once (the first is the selected one); one id is the same as `select_track`.
     pub fn select_tracks(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
@@ -444,24 +554,27 @@ impl Doc {
         self.note_selection();
         cx.notify();
     }
+    /// The Session View's selected clip (None: no slot clip selected).
+    pub fn select_slot_clip(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        if self.slot_clip != id { self.slot_clip = id; cx.notify(); }
+    }
     /// Every selected track, in the order they were picked.
     pub fn selected_tracks(&self) -> Vec<String> {
         if !self.track_sel.is_empty() { self.track_sel.clone() } else { self.selected_track.iter().cloned().collect() }
     }
-    /// The project's folder (Audio Files, Bounced Files and Alternatives live here).
+    /// The project's folder (Audio Files and Bounced Files live here).
     pub fn folder(&self) -> PathBuf {
         self.edit.path.parent().map(Path::to_path_buf).unwrap_or_default()
     }
 }
 
-/// A project on this Mac: its .togeda and folder; alternatives fold under their Main.
+/// A project on this Mac: its .togeda and folder.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProjectEntry {
     pub name: String,
     pub file: PathBuf,
     /// Modified time, ms since 1970.
     pub at: f64,
-    pub alternatives: Vec<ProjectEntry>,
 }
 
 #[derive(Default)]
@@ -496,24 +609,24 @@ impl Library {
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
         home.join("Music").join("Togeda")
     }
+    /// Every folder projects are kept in on this Mac, ~/Music/Togeda first.
+    pub fn project_roots() -> Vec<PathBuf> {
+        let mut roots = vec![Library::projects_root()];
+        for r in project::link::song_roots() { if !roots.contains(&r) { roots.push(r); } }
+        roots
+    }
     /// Every place projects are kept on this Mac: ~/Music/Togeda, and the others the old window kept them in
     /// (project::link::song_roots: TOGEDA_SONGS, ~/Togeda when OneDrive synced Music), newest first.
     pub fn scan_all() -> Vec<ProjectEntry> {
-        let mut roots = vec![Library::projects_root()];
-        for r in project::link::song_roots() { if !roots.contains(&r) { roots.push(r); } }
+        let roots = Library::project_roots();
         let mut out: Vec<ProjectEntry> = roots.iter().flat_map(|r| Library::scan_projects(r)).collect();
         out.sort_by(|a, b| b.at.partial_cmp(&a.at).unwrap_or(std::cmp::Ordering::Equal));
         out
     }
-    /// Reads the projects folder: each folder with a .togeda is a project, `<Main>/Alternatives/<name>/` its
-    /// alternatives. Newest first.
+    /// Reads the projects folder: each folder with a .togeda is a project (an older project's alternatives inside
+    /// it become groups when it opens). Newest first.
     pub fn scan_projects(root: &Path) -> Vec<ProjectEntry> {
         let mut out: Vec<ProjectEntry> = dirs(root).iter().filter_map(|d| entry(d)).collect();
-        for p in &mut out {
-            let alts = p.file.parent().map(|f| f.join("Alternatives")).unwrap_or_default();
-            p.alternatives = dirs(&alts).iter().filter_map(|d| entry(d)).collect();
-            p.alternatives.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-        }
         out.sort_by(|a, b| b.at.partial_cmp(&a.at).unwrap_or(std::cmp::Ordering::Equal));
         out
     }
@@ -522,7 +635,7 @@ impl Library {
 fn dirs(p: &Path) -> Vec<PathBuf> {
     let Ok(rd) = std::fs::read_dir(p) else { return vec![] };
     let mut v: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.is_dir())
-        // Hidden folders (Alternatives/.Trash, where Delete Alternative… moves one) are never projects.
+        // Hidden folders (.Trash) are never projects.
         .filter(|p| !p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with('.'))).collect();
     v.sort();
     v
@@ -537,14 +650,14 @@ fn entry(dir: &Path) -> Option<ProjectEntry> {
         .map(|d| d.as_secs_f64() * 1000.0)
         .unwrap_or(0.0);
     let name = dir.file_name()?.to_string_lossy().to_string();
-    Some(ProjectEntry { name, file, at, alternatives: vec![] })
+    Some(ProjectEntry { name, file, at })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn scans_projects_and_alternatives() {
+    fn scans_projects_not_what_is_inside_them() {
         let root = tempfile::tempdir().unwrap();
         let mk = |p: &Path, n: &str| {
             std::fs::create_dir_all(p).unwrap();
@@ -556,8 +669,20 @@ mod tests {
         std::fs::create_dir_all(root.path().join("Not a project")).unwrap();
         let list = Library::scan_projects(root.path());
         assert_eq!(list.len(), 2);
-        let a = list.iter().find(|p| p.name == "Song A").unwrap();
-        assert_eq!(a.alternatives.len(), 1);
-        assert_eq!(a.alternatives[0].name, "Faster");
+        assert!(list.iter().all(|p| p.name != "Faster"), "an old alternative isn't a project of its own");
+    }
+
+    #[test]
+    fn the_chats_threads_are_read_once_until_a_comment_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::fixture::make_project(dir.path(), "Kept").unwrap().togeda;
+        let mut d = Doc::new(EditDoc::open(&file, "anna").unwrap(), "anna".into());
+        d.edit.ed.add_comment(&serde_json::json!({"k": "song"}), "first", &[], None);
+        let (a, b) = (d.threads_kept(), d.threads_kept());
+        assert!(Rc::ptr_eq(&a, &b), "a redraw with nothing new reads the comments doc again");
+        assert_eq!(d.unread(), 0, "my own comment isn't new to me");
+        d.edit.ed.add_comment(&serde_json::json!({"k": "song"}), "second", &[], None);
+        let c = d.threads_kept();
+        assert!(!Rc::ptr_eq(&a, &c) && c.len() == 2, "a new comment is read");
     }
 }

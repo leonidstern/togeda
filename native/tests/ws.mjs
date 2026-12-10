@@ -7,7 +7,7 @@ import net from "node:net";
 const ZERO_MASK = Buffer.alloc(4);
 
 // zeroMask: frames go out with a zero mask (allowed; a mask only guards proxies), so nothing is XORed byte
-// by byte: the headless prints (web/scripts/headless/togeda.ts) send hundreds of MB this way.
+// by byte: the headless prints (crates/cli) send hundreds of MB this way.
 export function connect({ port, origin, host = `127.0.0.1:${port}`, zeroMask = false }) {
   return new Promise((resolve, reject) => {
     const sock = net.connect({ host: "127.0.0.1", port });

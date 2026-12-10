@@ -1,0 +1,11 @@
+# The loop brace's end dragged past the timeline's right edge and held: the view scrolls along (Live's edge auto-scroll)
+# and the end follows it, one frame step a frame at 120 Hz, nothing in the window jumping (Leo 2026-12-07).
+open: Demo Song
+size: 1440x900
+key:l
+expect:loop=on 0.00-16.00
+expect:scroll_x=0.00
+run:edge@ruler:loop|5:120
+expect:scroll_x>10
+expect:loop_end>85
+expect:loop~on 0.00-

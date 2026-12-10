@@ -1,5 +1,5 @@
 // togeda-render: a project's mix with no app and no window (headless
-// agents, Leo 2026-11-28; web/scripts/headless/togeda.ts `bounce`). The
+// agents, Leo 2026-11-28; crates/cli `bounce`). The
 // same engine the Togeda window plays through (daw::Player, as
 // services/NativeEngine.h runs it: native-engine-test checks the two give the
 // same samples), run as fast as it goes into a WAV.
@@ -1699,7 +1699,7 @@ std::string musicOf(const Decoded& d, bool barsOnly = false) {
     char head[320];
     std::snprintf(head, sizeof head, "{%s\"seconds\":%.2f,\"bpm\":%.1f,\"beatConfidence\":%.2f,\"bars\":%zu,\"barsAreBeats\":%s,\"firstBarAt\":%.3f,", barsOnly ? "\"barsOnly\":true," : "", double(frames) / kRate, grid.bpm,
                   grid.confidence, bars.size(), beat ? "true" : "false", bars.empty() ? 0.0 : double(bars[0].start) / kRate);
-    // Each bar's first frame (loop finding: togeda loop snaps them to the hits, web/src/arrange/loops.ts).
+    // Each bar's first frame (loop finding: togeda loop snaps them to the hits, crates/cli/src/loops.rs).
     std::string barStarts, beatStarts;
     for (const auto& b : bars) barStarts += (barStarts.empty() ? "" : ",") + std::to_string(b.start);
     // Every beat, and which one starts bar 1: other meters, and beat 1 chosen again by where the changes land.
@@ -2537,7 +2537,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     // A line: id, hash, file; a warped clip's render adds "render", mode, transpose, formants and the map's
-    // [out, src] pairs, comma separated (web/src/arrange/warp.ts RenderSpec, made as NativeEngine::render does).
+    // [out, src] pairs, comma separated (crates/snapshot/src/warp.rs RenderSpec, made as NativeEngine::render does).
     struct Src {
         int id;
         std::string hash;

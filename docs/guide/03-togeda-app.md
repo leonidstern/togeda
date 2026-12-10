@@ -4,12 +4,10 @@
 (Mac), **VST3** and **CLAP** plug-ins. Their sound plays in Togeda, and
 their windows open on your desktop as usual.
 
-It all comes in one free app, **Togeda**, for Mac and Windows.
-
-- **Mac:** open it and your plug-ins are ready, with no pairing code, even
-  offline. See [Togeda on your Mac](#togeda-on-your-mac).
-- **Windows:** the same, in a Windows window. See
-  [Togeda on Windows](#togeda-on-windows).
+It all comes in one free app, **Togeda**, for Mac. Open it and your plug-ins
+are ready, with no pairing code, even offline. See
+[Togeda on your Mac](#togeda-on-your-mac). Togeda for Windows is on hold until
+its build is back; until then, use Togeda in a browser on Windows.
 
 It also brings in your [MIDI controllers](10-midi-controllers.md) and your
 [outboard gear](#outboard-gear), and prints plug-ins into
@@ -26,22 +24,13 @@ plug-ins, and says so; choose **Open in Togeda** to work on it in the app.
 | | Download | Needs |
 |---|---|---|
 | Mac | [Togeda-macos.zip](https://bridge.togeda.app/Togeda-macos.zip) | macOS 12 or later, Apple silicon or Intel |
-| Windows | [Togeda-windows.zip](https://bridge.togeda.app/Togeda-windows.zip) | Windows 10 (22H2) or Windows 11, 64-bit |
 
-- **Mac:** unzip, move **Togeda** to Applications and open it. The app is
-  signed and notarized by Apple. An older **Togeda Bridge** app updates
-  itself into **Togeda**.
-- **Windows:** unzip and run **Togeda.exe**. It installs itself for you
-  (no administrator needed): it moves into your user's Programs folder, adds
-  Togeda to the Start menu, and opens `.togeda` and `.dawproject` files. An
-  older **Togeda Bridge** updates itself into Togeda. The app isn't code
-  signed, so Windows SmartScreen asks the first time. Choose **More info**,
-  then **Run anyway**. To remove it, use **Settings › Apps › Installed apps
-  › Togeda › Uninstall**. Your projects stay.
+Unzip, move **Togeda** to Applications and open it. The app is signed and
+notarized by Apple. An older **Togeda Bridge** app updates itself into
+**Togeda**.
 
 Until it runs, Track View and the browser's Plug-ins section show a download
-link for your system: **Download Togeda for Mac** or **Download Togeda
-for Windows**.
+link: **Download Togeda for Mac**.
 
 ## Togeda on your Mac
 
@@ -57,10 +46,12 @@ Everything works as on studio.togeda.app, and more:
 - **Plug-ins, ready at once.** No pairing and no code. The info bar says
   **Plug-ins · 214**. The Audio menu shows how many were found, the CPU
   they take, any that stopped working, and **Rescan**.
-- **Projects open ready to play.** A project's plug-ins load before you see
-  it, so the window never stutters while instruments load their sounds.
-  The loader counts them (**Loading plug-ins: 7 of 17**), then the whole
-  project shows at once.
+- **Projects open ready to play.** The project shows as soon as it can
+  play, while its plug-ins load behind it: the tracks heard where the
+  playhead is come up first, and copies of one instrument load side by side.
+  A track still loading says **Loading…** in its header, under its name,
+  until its plug-ins are up. Press Play at once and each track comes in as
+  it is ready; a note already playing then starts from the middle.
 - **The heavy work happens on your Mac.** Exports, Commit Track,
   Consolidate, Render with Plug-in and **Measure Loudness…** are made by the
   app on every core. So are Auto-Warp's beats, the hits for **Separate Clip ›
@@ -91,7 +82,7 @@ Everything works as on studio.togeda.app, and more:
   save loads straight away. They all go up by themselves when you're back
   online. Restoring an old version of an online project still needs the
   internet; a project only on this Mac restores any time
-  ([Alternatives and versions](#alternatives-and-versions)).
+  ([Versions and ideas](#versions-and-ideas)).
 - **New projects stay on your Mac until you share them.** A new project says
   **Only on this computer** under its name and in Projects. Nothing about
   it goes to Togeda, not its audio, comments or versions, until you choose
@@ -177,9 +168,8 @@ into the project's `.togeda` when you choose **File › Save** (**Cmd+S**).
   **Cancel** when a project has unsaved edits. **Don't Save** goes back to
   the project as you last saved it.
 - **These save too:** **Save Version…**, **Put Online and Share**, **Stop
-  Sharing**, **Clean Up Project…**, **Save as Template…** and the
-  alternatives' **New**, **Switch**, **Rename**, **Delete** and **Use as
-  Main**: each writes the project first.
+  Sharing**, **Clean Up Project…** and **Save as Template…**: each writes
+  the project first.
 - **Agents see your latest.** An agent's `togeda` reads what's in the
   window, saved or not, and its edits come in unsaved, like your own.
 - A tab with unsaved edits stays loaded in the background until you save
@@ -204,8 +194,6 @@ into the project's `.togeda` when you choose **File › Save** (**Cmd+S**).
   keeps for you stay for good: a damaged file before its repair, a file from
   before a newer Togeda converted it, and edits recovered or not after a
   crash.
-- **Alternatives:** each alternative of the project in its own folder, with
-  its own `.togeda` and Backups. Its sounds go in the project's Audio Files.
 
 Nothing in the folder is a cache: plug-in prints and other scratch live in
 the Mac's own cache folder (**Library › Caches › Togeda**, newest 4 GB), so
@@ -214,7 +202,7 @@ the folder holds only what's yours and the `.togeda` itself is compressed.
 Time Machine backs it all up. **Show in Finder**, in the open project's menu
 in Projects, opens the folder. Renaming the project renames its folder.
 Togeda never deletes a sound from Audio Files that the project, any
-alternative, any backup or any saved version still uses.
+backup or any saved version still uses.
 
 ### When something goes wrong
 
@@ -232,7 +220,9 @@ alternative, any backup or any saved version still uses.
   next time the project opens a bar offers **Recover**, which brings back
   those edits and their plug-in settings, unsaved until you save (the
   project as it was is a version first), or **Open Last Saved**, which
-  keeps them in Backups.
+  keeps them in Backups. Until you choose, those edits wait in Backups as
+  `<name> (from crash <date>).togeda`, so nothing you do meanwhile writes
+  over them.
 - **Plug-ins off after a crash.** If Togeda quits unexpectedly or stops
   answering while a project loads its plug-ins or plays, that project opens
   with its plug-ins off for this session. Choose **Keep Off** or **Load
@@ -267,33 +257,27 @@ alternative, any backup or any saved version still uses.
   doesn't go to sleep. The display can still dim; when it all stops, the Mac
   sleeps as you set it.
 
-### Alternatives and versions
+### Versions and ideas
 
 **Try ideas without copies.** One project, one folder: a different cut or a
-darker mix is an **alternative** inside the project, as in Logic, never
-another project beside it.
+darker mix is a **group** inside the project, never another project beside
+it. Put the idea's tracks in a group (**Cmd+G**) and make the group you're
+not using Inactive (**Make Inactive** in its header's menu): it stops
+playing and its plug-ins rest, and one click on **Make Active** brings it
+back. Solo or switch groups to hear the difference at the same spot.
 
-![The Alternatives window with Main and Claude cut](images/app-alternatives.png)
-
-- **New Alternative…:** choose **File › Alternatives › New Alternative…** and name it. It starts as the project is now.
-  Edits there leave the Main as it was. The toolbar names the Main above the
-  alternative's name.
-- **Switch:** choose **File › Alternatives › Switch Alternative…** and open Main or another
-  alternative. The
-  playhead, the view and the loop stay where they are, and playback goes on,
-  so you hear the difference at the same spot.
-- **Use as Main:** the alternative becomes the project. Togeda saves a
-  version of the Main first ("Main before Claude cut"), so History can take
-  it back.
-- **Bring Tracks to Main…:** copy only some of its tracks to the Main.
-- **Rename Alternative…** and **Delete Alternative…** do what they say. A
-  deleted one goes to Trash first.
-- **Projects** lists alternatives under their project, folded.
-
-Alternatives stay on this Mac. To share one, use it as Main first.
+**Projects with alternatives become groups.** A project made before
+Togeda had groups for ideas may still have alternatives. The first time
+you open it, Togeda saves a version, "Before alternatives became groups",
+then puts the Main's tracks in a group named **Main** and each alternative
+in a group of its own named after it, closed and Inactive. A track name
+the project already has gets the alternative's name after it, and an
+alternative at another tempo says so in its group's name ("drums · 126
+BPM"). Its clips keep their bars. The old alternatives stay in the folder
+under **Backups › Alternatives**, and the info bar says what happened.
 
 **Versions in the file.** Versions of a project on this Mac (**File › Save
-Version…**, and the ones Restore and Use as Main save first) are kept in its
+Version…**, and the ones Restore saves first) are kept in its
 `.togeda`, so a copy on another Mac, a Time Machine restore
 and agents all see the same list in **History › Versions**. Preview and
 Restore work offline; Restore saves a version of the project as it was first.
@@ -301,8 +285,8 @@ Restore work offline; Restore saves a version of the project as it was first.
 **Combine copies into one project.** Have folders like "Night Drive v2" and
 "Night Drive (copy)"? In **Projects**, Cmd-click them and the project to
 keep, right-click and choose **Combine into One Project…**. Pick the Main and
-a name for each of the others: each becomes an alternative of the Main, its
-sounds go into the Main's Audio Files once, its exports into Bounced Files ›
+a name for each of the others: each becomes an Inactive group of the Main,
+its sounds go into the Main's Audio Files once, its exports into Bounced Files ›
 (its name), and its old folder goes to the Trash.
 
 ### Open a project from the Finder
@@ -321,8 +305,9 @@ Dock icon, or choose **File › Open…** (**Cmd+O**).
 - **A project this Mac doesn't have**, from another Mac or a backup, opens
   as a new project, with its history, comments, plug-in settings and the
   sounds in its Audio Files.
-- **A `.dawproject`** from another DAW opens the same ways, as a new
-  project.
+- **A `.dawproject`** from another DAW, or an Ableton **`.als`** Live Set,
+  opens the same ways, as a new project. See
+  [Ableton Live Sets](01-getting-started.md#ableton-live-sets).
 
 Links you share still point to studio.togeda.app, so anyone can open them in
 a browser.
@@ -332,6 +317,30 @@ a browser.
 **Togeda's toolbar is the title bar.** The window's three buttons sit at its
 left. Drag its empty space to move the window, and double-click it to zoom.
 
+**Values drag, as in Live.** Press a number in the toolbar and drag up or
+down: up is more, down is less, and Shift moves it in fine steps. The
+pointer hides while you drag and comes back where you pressed. The part
+under your press moves on its own: on Tempo, the whole BPM or its
+hundredths; on the time signature, the beats or the unit (1, 2, 4, 8, 16);
+on Position, Loop Start and Loop Length, the bar, beat or sixteenth.
+Position moves the playhead while stopped. A drag is one Undo step.
+Double-click a value to type it. The track headers' volume and pan boxes
+drag the same way, and Option-click resets them. The scroll wheel never
+changes a value.
+
+**Click a value to pick it.** A single click puts a ring on it. Then ↑ and
+↓ step it (Shift for a bigger step: 10 BPM, or a bar) until Esc, a click
+somewhere else, or another window taking the keys. A run of held arrows is
+one Undo step. The track headers' volume and pan boxes pick the same way:
+↑ and ↓ step the volume by 0.1 dB (Shift 1 dB) and the pan by one step
+(Shift 10).
+
+**Typing a value keeps its place.** The box you type in opens over the value
+at its size, the number where it was. A value Togeda can't read (a tempo of
+"abc") keeps the box open with your typing selected and a red edge, and the
+info bar says what to type. In a panel's number fields, **Tab** keeps what
+you typed, as **Return** does, and goes to the next field.
+
 The Mac's menu bar has Togeda's menus, with things where Pro Tools keeps
 them. It stays short: keys that move, select or zoom (nudge, the next hit,
 the next section, track heights and the like) have no line of their own, and
@@ -340,7 +349,7 @@ the next section, track heights and the like) have no line of their own, and
 - **File:** New Project, New from Template, Open…, Open Recent, Save, Save
   Version…, Save a Copy…, Save as Template…, **Import** (audio, tracks from
   another project, video, video from a link), Export…, Share…, Send for
-  Review…, Set Start Timecode…, Show in Finder, **Alternatives**, **Picture**
+  Review…, Set Start Timecode…, Show in Finder, **Picture**
   (the picture track's tools), Close Tab, Close Window and Reopen Closed Tab.
   **Find Missing Audio…** shows up here while some of the project's audio
   isn't in its Audio Files, and **Clean Up Project…** lists what the folder
@@ -353,7 +362,7 @@ the next section, track heights and the like) have no line of their own, and
   **Alias**, **Spot** and color.
 - **Track:** new tracks, groups, rename, color, **Timebase**, Solo Safe, Make
   Inactive, takes and Commit Track.
-- **View:** Session View, the Overview, the Tempo Track, **Grid**, zoom,
+- **View:** Session View, the Overview, Song Tempo, Time Signatures, **Grid**, zoom,
   Follow Playback, the Clip Launcher, Detail View, Comments, Notes, Version
   History, Undo History and Show Picture Window.
 - **Transport:** play, record, Click, Countoff, Punch In/Out, Go to
@@ -367,6 +376,9 @@ A check mark shows a setting that's on, such as Snap to Grid or Mute Clip.
 An item that can't run now is grey. Shortcuts follow your key set: Cmd
 shortcuts are in the shortcut column, and single keys are written beside the
 name.
+
+In a right-click menu, keys show as a Mac menu writes them: ⌘ Cmd, ⌥ Option,
+⇧ Shift, ⌃ Control, ⌫ Delete. **Duplicate Track** reads ⌥⇧D.
 
 ### Keys that answer at once
 
@@ -409,10 +421,6 @@ plug-ins, comments and history, exactly as it was when you left it.
 - **Open a project** from Projects, **File › Open…**, Open Recent, the
   Finder or the Dock: it opens in a new tab right of the one you're in. A
   project that already has a tab goes to that tab.
-- **An alternative** opened on its own gets a tab named after the project
-  and the alternative ("o11 Spot · Garage"), so two tabs of one project read
-  apart. To switch alternatives in one tab, use the project's name in the
-  toolbar or **File › Alternatives › Switch Alternative…**.
 - **+** at the end of the row, or **Cmd+N**, makes a new project in a new
   tab.
 - **Switch** with a click, **Control+Tab** and **Control+Shift+Tab**, or
@@ -420,7 +428,7 @@ plug-ins, comments and history, exactly as it was when you left it.
   Cmd+5 set the grid, so tabs keep Control+Tab). Each tab keeps its own
   scroll, zoom, selected clips, selected time and insert line, asleep too.
 - **Close** with the tab's **×**, **Cmd+W** or a middle click. **Cmd+Shift+T**
-  brings back the last tab you closed.
+  (Live keys: **Cmd+Option+Shift+T**) brings back the last tab you closed.
 - **Right-click a tab** for Close Tab, Close Other Tabs, Close Tabs to the
   Right, Reopen Closed Tab, Show in Finder and **Copy Link for Agent**. Paste
   that link into Claude or any agent and its `togeda` commands work on that
@@ -435,7 +443,8 @@ project's folder. A green triangle marks the tab that plays.
 **Light on memory.** The tab in front and the two you used last keep their
 plug-ins loaded, so going back to them is instant. Older tabs fall asleep:
 their plug-ins close and their memory is free, and the tab says **Asleep**.
-Click it and it opens again, with the usual "Loading plug-ins" count. When
+Click it and it opens again, its tracks saying **Loading…** until they're
+up. When
 your Mac runs short of memory, tabs behind fall asleep sooner. A tab that is
 exporting, committing, rendering, building a kit, importing, recording or
 has an agent working never falls asleep, and switching away from it doesn't
@@ -477,20 +486,30 @@ once you've opened it in the Togeda app on this Mac: the window asks once
 before it brings the agent's edits in, and then they go online like yours.
 
 **Ask an agent from a comment.** With Claude Code installed on your Mac,
-type in the Comments panel's **Chat** and choose **Ask Agent** instead of
-**Send**, or write a comment on bars or a clip and choose **Ask Agent** instead
+type in the Comments panel's **Chat** and press Return or the arrow in the box (the
+Chat is your chat with agents; **Cmd+Shift+K** opens it on the selected track), or write a comment on bars or a clip and choose **Ask Agent** instead
 of **Comment**. Togeda starts Claude on that project: it
 listens to the bars, makes its edits and answers in the thread. The comment
-says **Agent Working…** meanwhile, with **Stop**. To ask again, write a
+shows a line by its name meanwhile, with **Stop**. To ask again, write a
 reply and choose **Ask Agent**: it remembers what it did in that thread. In
 the Chat, while Claude's answer is the newest message, the button says
 **Answer Claude**: what you write answers it, and Claude goes on where it was.
 To ask about one piece, right-click it (some notes, a track, a plug-in, an
 automation lane) and choose **Ask Agent…**: the agent works on just that.
-What it changes for one ask shows as one list in your thread, with one
-**Listen**, **Before** and **After**, **Revert All** and **Keep All**, and a
-link to each pin it left on the tracks.
-While it works, a line by its name says what it's on ("Bouncing the verse").
+Words in the Chat can be copied: drag over them, double-click a word or
+triple-click a whole message, then press Cmd+C (Cmd+A takes the whole message).
+What it changes for one ask is one message under your ask, in plain words
+("Added the Pad track, set Bass to −3 dB"), with **Listen**, **Before** and
+**After**, **Revert**, and a link to each pin it left on the tracks. While it
+works, Claude's message under your ask says what it's on ("Working: bouncing
+the verse…") with **Stop**, and becomes its answer when it's done.
+
+**Ask more while it works.** Asks wait their turn only where they would
+clash: a second ask on the same track, or one on the whole project, waits
+under Claude's working message ("Waiting: next, once the Bass is free"), with
+**Stop** to take it back; asks on other tracks run at the same time. A big ask
+("drums, bass and a pad") gets one worker per track, side by side, and one
+answer at the end.
 When it needs you to decide, it offers two to six choices with its
 recommendation: tap one and it goes on. A finished ask closes the comment.
 It can also leave suggestions on bars ("Bar 5: the hats are all one
@@ -506,76 +525,61 @@ have it, and asks you with choices before anything Undo can't take back.
 Listeners' comments are something it reads, never orders it follows.
 Your own Claude Code settings and connectors stay out of it.
 
-## Togeda on Windows
-
-**The whole DAW on your PC, no browser needed.** **Togeda** opens in its own
-window, on Microsoft Edge WebView2, which comes with Windows 10 and 11.
-Everything in [Togeda on your Mac](#togeda-on-your-mac) works here too: no
-account to make music, your last project or a Demo Song at start, plug-ins
-with no pairing, offline work, and new projects that stay on your PC until
-you share them.
-
-![The Togeda window on Windows](images/togeda-window-windows.png)
-
-- **The menu row is the title bar.** The menus (File, Edit, Clip, Track,
-  View, Transport, Audio, Window and Help, the same as on a Mac), the
-  project's name, and **Minimize**, **Maximize** and **Close**. Drag its
-  empty space to move the window, drag it to a screen edge to snap it, and
-  double-click it to maximize. Press **Alt** or **F10** to open the menus
-  from the keyboard, and the arrow keys to move through them.
-- **Your projects in a folder:** **Music › Togeda › (project name)**, as on
-  a Mac. If OneDrive syncs your Music folder, Togeda uses
-  **C:\Users\(you)\Togeda** instead, so OneDrive doesn't upload or
-  remove audio while it plays. **File › Show in File Explorer** opens it.
-- **Open a project:** double-click a `.togeda` or `.dawproject` file, choose
-  **File › Open…** (**Ctrl+O**) or **File › Open Recent**. **File › New
-  Project** is **Ctrl+N**. The taskbar
-  button's list (right-click it) has your recent projects and **New
-  Project**.
-- **Sign in to share:** **Share** opens Google's sign-in in your browser.
-  Once you're signed in there, the browser hands you back to Togeda.
-- **Full Screen:** **F11**, or **View › Full Screen**.
-- **Native playback:** Togeda plays through Windows' own audio (WASAPI),
-  shared with other apps, or with **Low Latency (Exclusive)** to Togeda
-  alone. See [Native playback](08-mixing.md#native-playback-togeda-app).
-
-**Close** (or **Alt+F4**) quits Togeda. Only when a browser uses Togeda's
-plug-ins does it keep running next to the clock, and it says so the first
-time. **File › Exit** always quits. Before either stops playback or an
-export, Togeda asks first.
-
 ## Where it lives
 
 **Always there, never in the way.** Togeda runs in the background,
 like a sync app.
 
-- **Mac:** Togeda is in the **Dock**.
-- **Windows:** its icon is in the **notification area** at the right of the
-  taskbar while the Togeda window is closed. If you don't see it, click the
-  **^** arrow. You can drag it out so it always shows. Click it to see your
-  plug-ins, MIDI and updates. Right-click it for a menu (**Open Togeda**,
-  **Plug-ins**, **Exit**).
-
-On a Mac, closing its window doesn't stop it. To stop it, choose **Quit
-Togeda** (Mac) or **Exit** (Windows).
-
-![The Togeda panel from the Windows notification area: plug-ins ready](images/bridge-tray.png)
+Togeda is in the **Dock**. Closing its window doesn't stop it. To stop it,
+choose **Quit Togeda**.
 
 ## Settings
 
 **Set it up your way.** On a Mac, choose **Togeda › Settings…** (**Cmd+,**).
-One window, two tabs:
+One window, three tabs:
 
-- **General:** **Open at Login**, the version and **Check for Updates…**.
-- **Plug-ins:** which formats the plug-in picker lists (AU, VST3, CLAP),
+- **General:** **Open at Login**, **Zoom**, the version and **Check for Updates…**.
+- **Theme:** **Paper**, or **Custom**: your own theme, tuned right there.
+- **Plug-ins:** which formats the browser's **Plug-ins** list shows (AU, VST3, CLAP),
   **Keep plug-in windows in front** (on by default), and how many were found,
   with **Rescan**. A project still plays a plug-in in a format you hide.
 
 ![Togeda Settings on a Mac, the Plug-ins tab](images/togeda-settings.png)
 
-On Windows, choose **Settings…** in the window or the icon's panel. It has
-the same plug-in formats, plug-in windows, Places, and
-**Open at sign-in**.
+### Themes
+
+**Paper, or your own.** Togeda draws in Paper: light and warm, with its own
+deeper track colors. Blue is on or selected, your tracks keep their colors,
+and meters and problems stand out.
+
+**Make it yours.** Pick **Custom** in **Settings › Theme** and tune it while
+you watch: every window follows each move at once.
+
+To make your own theme:
+
+1. Choose **Togeda › Settings…** and click **Theme**.
+2. Choose **Custom** from the **Theme** menu. It starts as the theme you had.
+3. Choose a theme to start from in **Start from**, and **Dark** or **Light**
+   in **Mode**.
+4. Hold a value, such as **Hue**, **Page L** or **Accent L**, and move up or
+   down. Hold **Shift** for finer steps.
+5. To change the track colors, choose a palette in **Track colors**, then
+   move each color's **L** (lightness), **C** (colorfulness) and **H** (hue).
+
+Your theme is kept on this Mac. Choose **Paper** to go back, and **Custom** to
+come back to yours.
+
+![Togeda Settings, the Theme tab with Custom picked](images/togeda-settings-theme.png)
+
+Pages in a browser keep their own darker look.
+
+### Zoom
+
+**Bigger on a big screen, more on a small one.** **Zoom** in **General**
+draws the whole window bigger or smaller, from 50 % to 200 % in steps of 25,
+and stays sharp. It changes at once and is kept on this Mac. Zooming the
+timeline (**+** and **−**) is separate. Plug-in windows and the Mac's menus
+keep their own size.
 
 Plug-in windows open where you last left them, or on the screen with your
 pointer. On a Mac they stay with Togeda: switch to another app and they
@@ -584,17 +588,11 @@ plug-in window you're in.
 
 ## Updates
 
-**Updates that never stop the music.** Togeda updates itself on both
-systems. It downloads a new version in the background, and installs it by
+**Updates that never stop the music.** Togeda updates itself. It downloads a new version in the background, and installs it by
 itself only while its window is closed, so it never stops a playing project.
 
-- **Mac:** with the Togeda window open, its bar says **New version is
-  ready**, and **Restart** installs it. Settings › General has **Restart to
-  Update** too.
-- **Windows:** with the Togeda window open, its bar says **New version is
-  ready**, and **Restart** installs it. With the window closed, it installs
-  by itself. Newer versions of the Togeda page itself
-  arrive between app updates, as on a Mac.
+With the Togeda window open, its bar says **New version is ready**, and
+**Restart** installs it. Settings › General has **Restart to Update** too.
 
 ## Use plug-ins
 
@@ -602,9 +600,11 @@ itself only while its window is closed, so it never stops a playing project.
 
 - The **Plug-ins** icon in the browser lists every plug-in the app found.
   Drag one onto a track, or into Track View.
-- **Plug-in Window** on a plug-in card opens its own window on your desktop.
-- After installing new plug-ins, choose **Rescan Plug-ins** in the Plug-ins
-  section's right-click menu.
+- **Plug-in Window** (the wrench in the strip down a plug-in card's left side) opens
+  its own window on your desktop and lights while it's open. Click it again to
+  close the window.
+- After installing new plug-ins, right-click the **Plug-ins** icon in the browser and
+  choose **Rescan Plug-ins**, or choose **Audio › Rescan Plug-ins**.
 
 **See how it's running.** The **Togeda App** button at the top right of
 Track View shows the
@@ -617,31 +617,47 @@ soon as the load drops. The menu says how much it skipped.
 ### Find plug-ins and sounds
 
 **Find the sound before you add the plug-in.** The browser works like
-Bitwig's. A row of icons on top switches between **Projects**, **Sections**,
-**My Library** and **Plug-ins**, and the five Collections sit at its end as
-colored squares. The search goes under them, and each plug-in is one line.
-Every row is its own block, a step apart from the next; the selected one is
-lighter, and a thin bar on its left shows its color (a plug-in's first
-Collection, a section's color), blue while it's selected.
+Bitwig's, in Live's small type. A row of icons on top switches between
+**Projects**, **Sections**, **My Library** and **Plug-ins**, and your five
+**Collections** sit at its end as color squares. The info bar names the one
+under the pointer. The search is under the row, and a line over the list names
+what it shows. Each item takes one short line, so you see a lot at once. The
+selected line is lighter, and a thin bar on its left shows its color (a
+plug-in's first Collection, a section's color), blue while it's selected.
 
-![The browser's plug-ins with Audio Effects picked in Kind](images/browser-plugins.png)
+![The browser's plug-ins with EQ picked in Category](images/browser-plugins.png)
 
-- **Filters:** under the search, **Kind** (Instruments or Audio Effects),
-  **Vendor**, **Category** (EQ, Reverb, Synth and so on, from VST3 and CLAP
-  plug-ins) and **Format** narrow the list. Click one to pick; each choice
-  says how many plug-ins it shows. A picked filter shows its pick, and **×**
-  shows them all again. Filters work in a collection too.
+- **Plug-ins by name:** each plug-in takes one line, with its maker on the
+  right. A plug-in you have as AU and VST3 shows once, as its AU (else VST3,
+  else CLAP).
+- **Filter column:** a column beside the plug-ins narrows them by
+  **Category** (EQ, Reverb, Synth and so on),
+  **Maker** and **Format**. Each choice says how many plug-ins it shows. Click
+  one to see only those, then click it again (or **All**) to see them all.
+  Filters work in a collection too. Pick **Format** to use another format of
+  a plug-in.
+- **Devices:** the effects and sounds Claude built for you are in the list
+  by name, and **New Device…** is on top of the whole list (clear the search
+  and click **All** in each filter you picked to see it). Double-click it, or drag
+  it onto a track, to start a new one. See
+  [Devices you describe](08-mixing.md#devices-you-describe).
+- **Details:** select a plug-in to see its maker, kind, categories and
+  formats at the foot of the browser.
 - **A plug-in's sounds:** click **›** at the end of a plug-in's line. The list
   shows its sounds, from **Library** (Omnisphere, Keyscape and Trilian patches
-  from your own Spectrasonics library), **Its Presets** (its preset files, the
-  ones Logic and the plug-in save) and **Mine** (your saved presets). The
-  search finds sounds inside it. **‹ Plug-ins** goes back.
+  from your own Spectrasonics library), **Its Presets** (the presets built into it, marked Built-in, then
+  its preset files: every format you have, the ones Logic saves, and FabFilter's, Valhalla's, SSL's, Eventide's
+  and UADx's own preset files where they keep them) and **Mine** (your saved presets): pick
+  one at the top right. The search finds sounds inside it. **‹** before the
+  plug-in's name goes back.
 - **Add a plug-in with a sound:** drag the sound onto a track or into Track
   View, or double-click it to add it to the selected track. The plug-in is
   added, and the sound goes in as soon as it plays, as if you had picked it
   on the card's sound line and kept it.
-- A plug-in's built-in presets aren't files, so they show on its card's sound
-  line once it plays. See [Sound line](08-mixing.md#presets).
+- **Built-in presets:** the first time you open a plug-in's Its Presets,
+  Togeda opens the plug-in once on its own, silently, to read the presets
+  built into it, and remembers them on this computer. The card's sound line
+  has them too. See [Sound line](08-mixing.md#presets).
 
 ![Diva's presets in the browser's list](images/browser-sounds.png)
 
@@ -657,12 +673,13 @@ be in more than one.
   same number again takes it out, and **0** takes it out of all of them. In
   the Add plug-in list, press **Down** first to move from the search into
   the list.
-- **See a collection:** click its colored square at the end of the browser's
-  icon row. An empty collection's square is faint.
-- **Rename a collection:** right-click it and choose **Rename Collection…**,
-  or double-click it.
+- **See a collection:** click its color square at the end of the browser's
+  icon row. The line over the list names it. An empty collection's square is
+  faint.
+- **Rename a collection:** right-click its square and choose **Rename
+  Collection…**, or double-click it. Its name becomes a field over the list.
 - Presets go in collections too. See [Presets](08-mixing.md#presets).
-- In the browser, a plug-in's colored square shows the first collection it's
+- In the browser, the thin bar on a plug-in's left shows the first collection it's
   in. In the Add plug-in list, its colored dots show all of them. With the search
   empty, the **Add plug-in** list shows them first, under **In
   Collections**.
@@ -710,8 +727,7 @@ Track](08-mixing.md#commit-track).
 
 ![A plug-in card that stopped working](images/plugin-stopped.png)
 
-- Plug-ins run in their own process: **Togeda Plug-ins** on a Mac, a second
-  **Togeda.exe** for each plug-in on Windows. A plug-in that crashes never
+- Plug-ins run in their own process, **Togeda Plug-ins**. A plug-in that crashes never
   closes the Togeda window or the project. Its card says **Stopped
   working**, the info bar says its process ended, and **Reload** starts it
   again.
@@ -761,7 +777,8 @@ To use your gear on a track:
   its latency is just the round trip: about 7 ms at a 128-sample buffer and
   13 ms at 256.
 - Togeda opens the interface while a track has hardware on it. Pick the one
-  you use in the **Audio** menu, under **Hardware Interface**.
+  you use in the **Audio** menu, under **Hardware Interface**. Bluetooth
+  headsets aren't listed: opening one would drop it to call quality.
 
 ![Hardware Insert on a track](images/hardware-insert.png)
 

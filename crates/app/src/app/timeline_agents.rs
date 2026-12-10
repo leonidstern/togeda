@@ -92,4 +92,16 @@ impl Timeline {
         let row = self.data.project.tracks.iter().position(|t| t.id == track);
         vec![(tick / PPQ, row, by.to_string())]
     }
+
+    /// An agent's run that just came in: its clips' and notes' bars washed in its color, fading over pulse (motion
+    /// rec 3): beats from and to, the track's row, the name, the strength now.
+    pub(super) fn agent_flashes(&self, cx: &mut gpui::App) -> Vec<(f64, f64, usize, String, f32)> {
+        let Some(doc) = self.doc.clone() else { return vec![] };
+        let still = cx.reduce_motion();
+        let fl = doc.update(cx, |d, _| d.agent_flashes(still));
+        fl.into_iter().filter_map(|(by, track, s, e, a)| {
+            let row = self.data.project.tracks.iter().position(|t| t.id == track)?;
+            Some((s / PPQ, e / PPQ, row, by, a))
+        }).collect()
+    }
 }

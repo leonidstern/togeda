@@ -66,6 +66,7 @@ jobs:
       - run: build/wav-test
       - run: build/chain-safety-test
       - run: build/device-host-test
+      - run: build/midi-clock-test
       - run: native/tests/build-vst3-sample.sh "$RUNNER_TEMP/vst3"
       - run: node native/tests/bridge-e2e.mjs build/daw-bridge-headless vst3,clap,test
         env:
@@ -168,6 +169,7 @@ jobs:
           test "$(plutil -extract CFBundleVersion raw "$APP/Contents/Info.plist")" = "${{ github.run_number }}"
           strip -x "$APP/Contents/MacOS/Togeda" "$ENGINE" "$HELPER/Contents/MacOS/Togeda Helper" "$PLUGINS/Contents/MacOS/Togeda Plug-ins"
           strip "$CLI/togeda" "$CLI/togeda-render" "$CLI/daw-bridge-headless" "$CLI/togeda-picture"
+          test ! -e "$CLI/togeda-play"  # the live player ships only with the npm CLI
           for T in togeda togeda-render daw-bridge-headless togeda-picture; do codesign --force --sign - "$CLI/$T"; done
           codesign --force --sign - "$ENGINE"
           codesign --force --sign - "$HELPER"

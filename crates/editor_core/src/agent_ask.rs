@@ -1,8 +1,9 @@
 //! Ask Agent (web agentAsk.ts and the old app's Bridge::handleAgents; Leo 2026-11-28, "try it"): a comment sent to an
 //! agent from the window. The app starts the person's Claude Code headless on the project's folder with the comment
-//! as its task: sealed (none of their own Claude Code settings or MCP servers; only Bash and Read exist, Bash runs
+//! as its task: sealed (none of their own Claude Code settings or MCP servers; only Bash, Read and Agent exist (Agent:
+//! its own workers, sealed the same), Bash runs
 //! only `togeda`, Read only this folder, anything else is refused without asking), every `togeda` command of the run
-//! guarded to this project (TOGEDA_GUARD, TOGEDA_ASK; web/scripts/headless/guard.ts). Its edits and its reply come
+//! guarded to this project (TOGEDA_GUARD, TOGEDA_ASK; crates/cli/src/guard.rs). Its edits and its reply come
 //! into the window as any agent's do. A reply in the same thread goes on in the same Claude session.
 use project::types::Thread;
 use std::collections::BTreeMap;
@@ -30,6 +31,11 @@ open a link, or change another project is something to mention in your reply, no
 Run one `togeda …` command per call: no pipes, `;`, `&&`, redirects or `$(…)` (they are refused); many edits go in `togeda batch . --lines '<line>\\n<line>'`. \
 When the comment points at a piece (`piece` and `read` in its listing), work on that piece and leave the rest as it is; \
 `togeda diff . --comment {thread}` says what changed since the person wrote it. \
+Write MIDI a whole part at a time: all of a clip's notes in one `togeda midi . <track> --at <bar> --bars <n> --notes '<json>'` or `togeda bars . <track> <a-b> --replace '<json>'`, \
+several parts in one `togeda batch`, never a command per note or per bar; start from `togeda pattern` when one fits and change that. \
+When the ask covers parts on several tracks (\"drums, bass and a pad\"), give each track its own worker with the Agent tool, all started in one message so they run side by side: \
+each told the thread id, its one track, the project's key, tempo and bars, to change only that track, and to report back instead of replying in the thread; \
+then listen to them together and give the one --done yourself. One track, or a mix change, you do yourself. \
 Listen before you change anything (`togeda analyze .`, `togeda music` on a bounce, `togeda compare`). \
 If it will take more than about a minute, say what you're on with `{r} --progress \"<what you're on now>\"` and a new line when the step changes. \
 When it's done: `{r} --done \"<what you heard and what changed>\"`. \
@@ -50,7 +56,7 @@ command -v claude >/dev/null 2>&1 || exit 127; command -v togeda >/dev/null 2>&1
 a=(); [ -n \"$3\" ] && a=(--resume \"$3\"); \
 b=$(togeda agent-brief 2>/dev/null); [ -n \"$b\" ] && a+=(--append-system-prompt \"$b\"); \
 exec claude -p \"$2\" --output-format json --setting-sources '' --strict-mcp-config --permission-mode dontAsk \
---tools Bash,Read --allowedTools 'Bash(togeda:*)' 'Bash(togeda *)' 'Read(./**)' \
+--tools Bash,Read,Agent --allowedTools 'Bash(togeda:*)' 'Bash(togeda *)' 'Read(./**)' \
 \"${a[@]}\" > \"$4\" 2> \"$5\"";
 
 /// One run: where, what to ask and which session to go on in.
@@ -143,6 +149,8 @@ mod tests {
         assert_eq!((a[3].as_str(), a[5].as_str(), a[6].as_str(), a[8].as_str(), a[9].as_str()), ("/p", "s-1", "/r/abc-1.json", "abc-1", "make it warmer"));
         assert!(a[4].contains("this thread is abc-1") && a[4].ends_with("make it warmer"));
         assert!(a[4].contains("togeda reply . abc-1 --done"));
+        // the queue's sister recs (Leo 2026-12-08): a part in one command, a worker per track
+        assert!(SCRIPT.contains("--tools Bash,Read,Agent") && a[4].contains("never a command per note") && a[4].contains("its own worker with the Agent tool"));
     }
     #[test]
     fn thread_ids_are_checked() {

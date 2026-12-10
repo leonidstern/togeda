@@ -6,7 +6,6 @@ mod comments;
 mod dawproject;
 mod ops_device;
 mod ops_look;
-mod export;
 mod frames;
 mod hist;
 mod hits;
@@ -40,6 +39,8 @@ mod ops_audio;
 mod ops_loop;
 mod ops_spectrum;
 mod ops_measure;
+mod ops_phase;
+mod schema_cmd;
 mod ops_compare;
 mod ops_compare_deep;
 mod ops_freq;
@@ -107,11 +108,23 @@ fn error_code(m: &str) -> (&'static str, i32) {
     ("failed", 1)
 }
 const CODES: &str = "2 usage, 3 not_found, 4 locked, 5 busy, 1 failed";
+/// What an agent does next for each code (Leo 2026-12-03, "do recs" on the Stratawright comparison, rec 2): sent as
+/// `hint` with every --json failure (plain runs keep their one line of words on stderr).
+pub const EXIT_CODES: [(&str, i32, &str); 5] = [
+    ("usage", 2, "togeda help <command> shows what it takes; togeda schema commands lists every command and flag as JSON"),
+    ("not_found", 3, "togeda info <project> lists the tracks, clips (#id) and sections, togeda comments <project> the comments; check the path or name"),
+    ("locked", 4, "leave those bars as they are: edit around them, or ask the person in a reply (togeda reply) to unlock them"),
+    ("busy", 5, "wait a few seconds and run the same command again"),
+    ("failed", 1, "read the error: it says what went wrong; togeda help <command> for what the command takes"),
+];
+pub fn hint_of(code: &str) -> &'static str { EXIT_CODES.iter().find(|c| c.0 == code).map_or(EXIT_CODES[4].2, |c| c.2) }
 
 // ---------- help ----------
 
 const PLUGINS_LINE: &str = "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add";
-const NEW_LINE: &str = "togeda new <folder> [--name <name>] [--from <project> [--sections]] [--force]   a new project folder (Audio 1, 120 BPM), or a template's tracks, plug-ins and mix with no audio; refuses a name like an existing project's (a variant is an alternative: togeda alt)";
+/// What `alt` and `--alt` answer since alternatives became groups.
+const GONE_ALT: &str = "usage: alternatives are groups in the project now: togeda info <project> lists them (Inactive ones too), togeda mix <project> <group> --active on makes one heard, and its tracks are edited by name";
+const NEW_LINE: &str = "togeda new <folder> [--name <name>] [--from <project> [--sections] | --from <set.als>] [--force]   a new project folder (Audio 1, 120 BPM), a template's tracks, plug-ins and mix with no audio, or an Ableton Live Set opened as a project (tracks, clips, MIDI, plug-ins, Session View; a line on what was left out); refuses a name like an existing project's (a variant is a group in the project)";
 
 /// Commands outside the op tables (each has its own dispatch in `run`).
 const GLOBAL_LINES: &[&str] = &[
@@ -127,12 +140,11 @@ const GLOBAL_LINES: &[&str] = &[
     r#"togeda watch <project> [--once] [--timeout s] [--json]   what changes as it happens: your edits in the window and agents' runs"#,
     r#"togeda watch <project> --window [--once] [--timeout s] [--json]   the Togeda window live: the person's edits, comments, play, stop, the bar playing, selection"#,
     r#"togeda tui <project>   the project in the terminal: arrangement, mix, comments with the agent (ask Claude, pick its choices, keep or revert, listen, Before/After); / asks Claude about the track, notes or plug-in under the cursor; Space plays live through togeda-play on a Mac; live as the window or an agent edits"#,
-    r#"togeda play <project> [--from <bar>] [--solo <track>] [--json]   plays the project live to the Mac's output through the app's engine and plug-ins, no window and no bounce (togeda-play, in the Togeda app); an edit is heard from the next bar; type play [<bar>], stop, solo <track>|-, quit"#,
+    r#"togeda play <project> [--from <bar>] [--solo <track>] [--json]   plays the project live to the Mac's output through the app's engine and plug-ins, no window and no bounce (togeda-play, in the npm CLI for Mac; with the app, play there); an edit is heard from the next bar; type play [<bar>], stop, solo <track>|-, quit"#,
     r#"togeda serve [--port <n>] [--idle <minutes>]   keeps projects open: POST ["<command>", "<project>", …] as JSON to it (curl), a few ms a command; the first togeda command starts one by itself (TOGEDA_AUTOSERVE=0 doesn't), which ends after 30 idle minutes"#,
 ];
 pub fn help_lines() -> Vec<String> {
     let mut l = vec![NEW_LINE.to_string()];
-    l.push(ops_alt::ALT_LINE.into());
     l.push(ops_alt::FOLD_LINE.into());
     l.push(PLUGINS_LINE.into());
     l.push(ops_look::LOOK_LINE.into());
@@ -142,13 +154,14 @@ pub fn help_lines() -> Vec<String> {
     l.extend(GLOBAL_LINES.iter().map(|x| x.to_string()));
     l.push("togeda batch <project> [<file> | - | --lines '<line>\\n<line>…']   many commands in one open and save: lines of \"<command> <args…>\" without the project".into());
     l.push("togeda guide [<section> | --sections]   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill); one section by a word of its heading".into());
+    l.push("togeda schema <command> | commands [<command>]   the JSON Schema of a command's --json result; commands: every command's arguments and flags as JSON, the global flags and the exit codes".into());
     l.push("togeda agent-brief [--full]   the system prompt of an agent asked from the app or togeda tui: the rules and every command's usage (--full: the whole guide and help)".into());
     l.push("togeda color <project> <track> <0-11>   a track's color by index (Rust CLI only)".into());
     l.extend([
         String::new(),
-        "<project> is a project folder or its .togeda, or its link (togeda://project/<id>/<name>, from Copy Link for Agent); --alt \"<name>\" works in its alternative; edits save at once. --agent <name> names the edits; --dry-run says what a".into(),
-        "write would change and saves nothing; --json answers {ok, command, result, changes} (errors: {ok: false, error, code}, exiting".into(),
-        format!("{CODES}); togeda schema <command> gives its --json result's JSON Schema;"),
+        "<project> is a project folder or its .togeda, or its link (togeda://project/<id>/<name>, from Copy Link for Agent); edits save at once. --agent <name> names the edits; --dry-run says what a".into(),
+        "write would change and saves nothing; --json answers {ok, command, result, changes} (errors: {ok: false, error, code, hint}, exiting".into(),
+        format!("{CODES}; the hint says what to do next); togeda schema <command> gives its --json result's JSON Schema, togeda schema commands every command and flag;"),
         "--icon <svg|png> (or TOGEDA_AGENT_ICON) shows your own picture for --agent in the person's toolbar.".into(),
     ]);
     l
@@ -173,11 +186,20 @@ fn what_of(cmd: &str, args: &[String]) -> String {
 
 fn new_project(a: &Args, agent: &str, as_json: bool, wrap: &dyn Fn(J, Option<&Vec<Change>>) -> String) -> Result<String> {
     use togeda_project::edit::{Editor, Env};
-    if a.pos.is_empty() { bail!("usage: togeda new <folder> [--name <name>] [--from <project> [--sections]]"); }
+    if a.pos.is_empty() { bail!("usage: togeda new <folder> [--name <name>] [--from <project> [--sections] | --from <set.als>]"); }
     let dir = resolve(&a.pos[0]);
     let name = a.str("name").unwrap_or_else(|| basename(&dir));
     if dir.is_dir() && std::fs::read_dir(&dir)?.filter_map(|e| e.ok()).any(|e| e.file_name().to_string_lossy().ends_with(".togeda")) { bail!("{} already has a project", dir.display()); }
     ops_alt::new_checks(&dir, a)?;
+    // --from <set.als>: an Ableton Live Set opened as this project (the app's File › Open does the same).
+    if let Some(Some(f)) = a.flags.get("from").filter(|f| f.as_deref().is_some_and(|f| f.to_lowercase().ends_with(".als"))) {
+        if dir.exists() { bail!("{} already exists: a Live Set opens into a new folder", dir.display()); }
+        if frames::DRY.load(Ordering::Relaxed) { return Ok(format!("would open {f} as the project \"{name}\" in {}", dir.display())); }
+        let parent = dir.parent().map(std::path::Path::to_path_buf).unwrap_or_else(|| ".".into());
+        let r = editor_core::als::import_as(&resolve(f), &parent, Some(&name))?;
+        if as_json { return Ok(wrap(obj(vec![("file", s(r.file.display().to_string())), ("name", s(&r.name)), ("tracks", n(r.tracks as f64)), ("clips", n(r.clips as f64)), ("plugins", n(r.plugins as f64)), ("changed", arr(r.changed.iter().map(s).collect())), ("skipped", arr(r.skipped.iter().map(s).collect()))]), None)); }
+        return Ok(format!("{} ({})", r.line(), r.file.display()));
+    }
     // --from is read before anything is made: a project that isn't there leaves no folder behind.
     let from_src = match a.flags.get("from") { Some(from) => Some(open(&from.clone().unwrap_or_else(|| "true".into()))?), None => None };
     if frames::DRY.load(Ordering::Relaxed) { return Ok(format!("would make the project \"{name}\" in {}", dir.display())); }
@@ -197,7 +219,8 @@ fn new_project(a: &Args, agent: &str, as_json: bool, wrap: &dyn Fn(J, Option<&Ve
     }
     // Made by an agent: until a person edits it, the agents' runs on it are one edit in Comments.
     o.ed.doc.get_map("meta").insert("madeBy", agent)?;
-    // (togeda.ts records no commit times for `new`, so neither does this.)
+    // Its time goes with it, as every other run's does: the Chat's card says when (a commit without one read "20790 days ago").
+    o.ed.doc.set_record_timestamp(true);
     let msg = format!("{agent}: new {name}");
     let sub = o.ed.doc.subscribe_pre_commit(Box::new(move |p| { p.modifier.set_message(&msg); true }));
     o.ed.commit();
@@ -223,8 +246,8 @@ impl Drop for Hold { fn drop(&mut self) { if SERVING.load(Ordering::Relaxed) { u
 
 pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
     // (a serve runs many commands in one process: nothing of the last one's options stays)
-    ops_alt::reset_alt();
-    ops_alt::take_alt(&mut argv)?;
+    // Alternatives became groups in the project (Leo 2026-12-07): an agent still asking for one learns where it went.
+    if argv.first().is_some_and(|c| c == "alt") || argv.iter().any(|x| x == "--alt") { bail!("{GONE_ALT}"); }
     let linked = ops_alt::take_links(&mut argv)?;
     // A run asked from a comment keeps to the asked project (guard.rs, agent guardrails recs 3-5).
     if let Some(g) = guard::guard_of() { guard::check_run(&g, &argv, &guard::read_roots(), &linked)?; }
@@ -262,7 +285,6 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
     if cmd == "library" { return library::library(&rest, as_json, &agent); }
     if cmd == "device" { if let Some(r) = ops_device::global(&rest) { return r; } }
     if cmd == "look" { return ops_look::global(&rest).unwrap_or_else(|| Err(anyhow::anyhow!("usage: {}", ops_look::LOOK_LINE))); }
-    if cmd == "alt" { return ops_alt::alt(&rest, as_json, &wrap); }
     if cmd == "fold" { return ops_alt::fold_cmd(&rest, as_json, &wrap); }
     if cmd == "find-audio" { return ops_alt::find_audio_cmd(&rest, as_json, &wrap); }
     if cmd == "clean" { return ops_alt::clean_cmd(&rest, as_json, &wrap); }
@@ -422,11 +444,11 @@ pub fn execute(argv: Vec<String>) -> serve::Done {
         Ok(Err(e)) => {
             let msg = format!("{e:#}");
             let (code, exit) = e.downcast_ref::<ops_project::CliError>().map(|c| (c.0, c.exit())).or_else(|| e.downcast_ref::<togeda_project::file::LockBusy>().map(|_| ("busy", 5))).unwrap_or_else(|| error_code(&msg));
-            let text = if as_json { obj(vec![("ok", J::Bool(false)), ("command", command.map_or(J::Null, J::Str)), ("error", J::Str(msg)), ("code", J::Str(code.into()))]).compact() } else { msg };
+            let text = if as_json { obj(vec![("ok", J::Bool(false)), ("command", command.map_or(J::Null, J::Str)), ("error", J::Str(msg)), ("code", J::Str(code.into())), ("hint", s(hint_of(code)))]).compact() } else { msg };
             serve::Done { ok: false, text, exit }
         }
         // (a panic under --json answers in the envelope too, so a caller that parses it can read the failure)
-        Err(_) => serve::Done { ok: false, text: if as_json { obj(vec![("ok", J::Bool(false)), ("command", command.map_or(J::Null, J::Str)), ("error", s("togeda: internal error")), ("code", s("failed"))]).compact() } else { "togeda: internal error".into() }, exit: 1 },
+        Err(_) => serve::Done { ok: false, text: if as_json { obj(vec![("ok", J::Bool(false)), ("command", command.map_or(J::Null, J::Str)), ("error", s("togeda: internal error")), ("code", s("failed")), ("hint", s(hint_of("failed")))]).compact() } else { "togeda: internal error".into() }, exit: 1 },
     }
 }
 
@@ -482,7 +504,7 @@ mod tests {
         assert_eq!(error_code("usage: togeda info <project>").0, "usage");
         assert_eq!(error_code("no track \"x\"; tracks: 1 a").0, "not_found");
         assert_eq!(error_code("nothing changed (the same value)").0, "failed");
-        assert_eq!(error_code("--alt: the alternative's name").0, "usage"); assert_eq!(error_code("--sig 3=7/9: <bar>=<n>/<d>, like 25=7/8").0, "failed");
+        assert_eq!(error_code("--sig 3=7/9: <bar>=<n>/<d>, like 25=7/8").0, "failed");
     }
     #[test]
     fn json_writer() {

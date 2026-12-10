@@ -235,7 +235,7 @@ pub fn link_note(mode: &str) -> &'static str { if mode == "view" { "No account n
 
 // ---------- what this computer knows about the project (the app's state) ----------
 
-/// The app state's key of the projects on this Mac (web/src/localProjects.ts).
+/// The app state's key of the projects on this Mac (web/src/localProjects.ts (deleted with the web editor)).
 pub const LOCAL_KEY: &str = "togeda.localProjects";
 /// The app state's key of the clean copies this editor put online: {"<project id>": "<the online copy's id>"}.
 pub const SHARED_KEY: &str = "togeda.sharedCopies";
@@ -243,7 +243,6 @@ pub const SHARED_KEY: &str = "togeda.sharedCopies";
 /// project that stays on this Mac): {"<project id>": true}. They are not online: no rooms, no sharing state.
 pub const REVIEW_KEY: &str = "togeda.reviewOnly";
 pub const LOCKED_TEXT: &str = "This project is locked to this Mac, so it can't go online. Unlock it in Projects first. Send for Review still works, and sends only the mix.";
-pub const ALT_TEXT: &str = "Alternatives stay on this Mac. Use it as Main to share it. Send for Review still works, and sends only the mix.";
 
 /// Lock to This Mac is on for `project` in the projects list (`text`: the value under `LOCAL_KEY`).
 pub fn is_locked(text: Option<&str>, project: &str) -> bool {

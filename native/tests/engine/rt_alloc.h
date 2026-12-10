@@ -30,10 +30,32 @@ inline void put(void* p) {
 // Runs an audio-thread call where allocating is counted.
 #define RT(...) ([&]() -> decltype(auto) { rt::Scope rt_scope_; return __VA_ARGS__; }())
 
+// ThreadSanitizer's runtime defines operator new and delete itself (a second definition doesn't link): under it
+// nothing is counted (rt::allocs stays 0); the other builds count.
+#if defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define RT_ALLOC_UNCOUNTED 1
+#endif
+#endif
+#if defined(__SANITIZE_THREAD__)
+#define RT_ALLOC_UNCOUNTED 1
+#endif
+#ifndef RT_ALLOC_UNCOUNTED
+
 void* operator new(std::size_t n) { return rt::get(n); }
 void* operator new[](std::size_t n) { return rt::get(n); }
 void* operator new(std::size_t n, std::align_val_t a) { return rt::get(n, std::size_t(a)); }
 void* operator new[](std::size_t n, std::align_val_t a) { return rt::get(n, std::size_t(a)); }
+// The nothrow forms too (std::stable_sort's buffer uses them): left out, they came from the library's allocator and
+// went back through rt::put, which AddressSanitizer caught as a mismatch (2026-12-04), and they weren't counted.
+void* operator new(std::size_t n, const std::nothrow_t&) noexcept { try { return rt::get(n); } catch (...) { return nullptr; } }
+void* operator new[](std::size_t n, const std::nothrow_t&) noexcept { try { return rt::get(n); } catch (...) { return nullptr; } }
+void* operator new(std::size_t n, std::align_val_t a, const std::nothrow_t&) noexcept { try { return rt::get(n, std::size_t(a)); } catch (...) { return nullptr; } }
+void* operator new[](std::size_t n, std::align_val_t a, const std::nothrow_t&) noexcept { try { return rt::get(n, std::size_t(a)); } catch (...) { return nullptr; } }
+void operator delete(void* p, const std::nothrow_t&) noexcept { rt::put(p); }
+void operator delete[](void* p, const std::nothrow_t&) noexcept { rt::put(p); }
+void operator delete(void* p, std::align_val_t, const std::nothrow_t&) noexcept { rt::put(p); }
+void operator delete[](void* p, std::align_val_t, const std::nothrow_t&) noexcept { rt::put(p); }
 void operator delete(void* p) noexcept { rt::put(p); }
 void operator delete[](void* p) noexcept { rt::put(p); }
 void operator delete(void* p, std::size_t) noexcept { rt::put(p); }
@@ -42,3 +64,4 @@ void operator delete(void* p, std::align_val_t) noexcept { rt::put(p); }
 void operator delete[](void* p, std::align_val_t) noexcept { rt::put(p); }
 void operator delete(void* p, std::size_t, std::align_val_t) noexcept { rt::put(p); }
 void operator delete[](void* p, std::size_t, std::align_val_t) noexcept { rt::put(p); }
+#endif  // RT_ALLOC_UNCOUNTED

@@ -1,0 +1,21 @@
+# Waveforms hold still through a zoom (Leo 2026-12-07, "some zooms making it flick"). The media store's peaks list
+# their levels fine to coarse, and the deep zoom took the last (the coarsest, 32768 frames) for the finest: nearly
+# every zoom drew the files' own samples, a screen of clips needed more sample chunks than the store keeps, and each
+# frame some clips fell back to their peaks and the next drew samples again. `media:fake` gives every clip peaks as
+# the media store writes them and its samples by the next frame, as the app does; `run.wave_flips` counts frames
+# where a clip was drawn from the other source for a frame or two and then the first again.
+open: synthetic:24x40
+size: 1400x900
+media:fake
+# Short of the finest peak (64 frames, 32 a point is 726 px a beat at 124 BPM): the peaks only, and steady.
+view:30
+frame
+run:zoom@700,400:240
+expect:run.wave_flips=0
+expect:run.wave_samples=0
+# In past the finest peak and out again: the samples from there on, steady while they come and as the view widens.
+view:100
+frame
+run:zoom@700,400:240
+expect:run.wave_flips=0
+expect:run.wave_samples>0

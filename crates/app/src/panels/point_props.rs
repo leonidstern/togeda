@@ -8,10 +8,10 @@ use crate::lanes::{ops, plan, values, Lanes};
 use gpui::{Context, Entity, Focusable, Subscription, Window, div, prelude::*, px};
 use project::types::AutoPt;
 
-const LABEL_W: f32 = 64.0;
-const FIELD_W: f32 = 96.0;
-const COL_W: f32 = 300.0;
-const NOTE_W: f32 = 360.0;
+const LABEL_W: f32 = crate::kit::theme::P_LABEL;
+const FIELD_W: f32 = crate::kit::theme::P_FIELD;
+const COL_W: f32 = crate::kit::theme::P_PANEL;
+const NOTE_W: f32 = crate::kit::theme::P_PANEL_LG;
 
 pub struct PointPanel {
     doc: Entity<Doc>,
@@ -28,7 +28,8 @@ pub struct PointPanel {
 
 impl PointPanel {
     pub fn new(doc: Entity<Doc>, lanes: Entity<Lanes>, cx: &mut Context<Self>) -> Self {
-        let (time, value) = (cx.new(|cx| TextField::number(cx)), cx.new(|cx| TextField::number(cx)));
+        let field = |cx: &mut Context<Self>| cx.new(|cx| { let mut t = TextField::number(cx).light(); crate::panels::state::Doc::drag_writes(&doc, &mut t); t });
+        let (time, value) = (field(cx), field(cx));
         let mut subs = vec![cx.observe(&doc, |_, _, cx| cx.notify()), cx.observe(&lanes, |_, _, cx| cx.notify())];
         for (e, is_time) in [(time.clone(), true), (value.clone(), false)] {
             subs.push(cx.subscribe(&e, move |this: &mut Self, _, ev: &FieldEvent, cx| match ev {
@@ -99,7 +100,7 @@ fn row() -> gpui::Div { div().flex().items_center().gap(theme::sp(1.5)).min_h(px
 
 impl Render for PointPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let base = div().id("point-props").flex().h_full().w_full().bg(theme::c(theme::PAGE)).text_color(theme::c(theme::FG)).text_size(px(theme::T_SM));
+        let base = div().id("point-props").flex().h_full().w_full().bg(theme::c(theme::PAGE)).text_color(theme::c(theme::FG)).text_size(px(theme::T_XS));
         let Some((node, target, pts)) = self.picked(cx) else {
             return base.p(theme::sp(2.5)).text_color(theme::c(theme::FG_2)).child("Select automation points to see their time and value.").into_any_element();
         };

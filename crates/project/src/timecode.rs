@@ -75,6 +75,24 @@ pub fn frame_at(at: f64, r: Rate, t: f64) -> f64 { ((t - at) * r.fps + FRAME_SLA
 /// The timecode at song second `t` of a picture whose first frame (timecode `tc`, in frames) plays at `at`.
 pub fn tc_at(tc: f64, at: f64, r: Rate, t: f64) -> String { frames_to_tc((tc + frame_at(at, r, t)).max(0.0), r) }
 
+/// The listed rate nearest `fps` (23.976 for 23.98, 25 for 25.0...), drop frame only where it can be.
+pub fn nearest_rate(fps: f64, df: bool) -> Rate {
+    let mut best = RATES[1].2;
+    for (_, _, r) in RATES.iter() {
+        if (r.fps - fps).abs() < (best.fps - fps).abs() - 1e-9 { best = *r; }
+    }
+    let dropable = nominal(best.fps) % 30 == 0 && (best.fps - nominal(best.fps) as f64).abs() > 0.01;
+    Rate { fps: best.fps, df: df && dropable }
+}
+
+/// The project's picture rate (model.ts videoRate): the stored one nearest a listed rate, else 23.976.
+pub fn picture_rate(p: &crate::types::Picture) -> Rate {
+    match p.rate.as_ref().and_then(serde_json::Value::as_array) {
+        Some(a) if !a.is_empty() => nearest_rate(a[0].as_f64().unwrap_or(24.0), a.get(1).and_then(serde_json::Value::as_bool).unwrap_or(false)),
+        _ => RATES[0].2,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,7 +113,7 @@ mod tests {
         assert_eq!(tc_to_frames("x", r25), None);
     }
 
-    // The rest of web/scripts/timecode-test.mjs.
+    // The rest of web/scripts/timecode-test.mjs (deleted with the web editor).
     fn rate(id: &str) -> Rate { RATES.iter().find(|x| x.0 == id).unwrap().2 }
 
     #[test]

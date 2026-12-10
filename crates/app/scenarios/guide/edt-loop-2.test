@@ -1,0 +1,9 @@
+# L with a loop set turns it on and off without changing it.
+# covers: EDT-LOOP-2
+open: Demo Song
+key:l
+expect:loop=on 0.00-16.00
+key:l
+expect:loop=off 0.00-16.00
+key:l
+expect:loop=on 0.00-16.00

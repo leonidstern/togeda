@@ -109,7 +109,9 @@ int main() {
     {  // The audio-path allocation counter (rt_alloc.h) sees a new and its delete.
         static void* volatile kept;
         RT([] { kept = ::operator new(16); ::operator delete(kept); }());
+#ifndef RT_ALLOC_UNCOUNTED  // ThreadSanitizer builds count nothing (rt_alloc.h)
         check(rt::allocs == 2, "the allocation check counts");
+#endif
         rt::allocs = 0;
     }
     std::vector<float> sine(48000);

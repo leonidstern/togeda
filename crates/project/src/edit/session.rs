@@ -1,4 +1,4 @@
-//! Session View writes (web/src/arrange/session.ts `Session`): scenes are the root MovableList `scenes` with their
+//! Session View writes (web/src/arrange/session.ts (deleted with the web editor) `Session`): scenes are the root MovableList `scenes` with their
 //! names in the root map `sceneData`; a Session clip is a clip of kind "session" whose span names a track and a
 //! scene (`{t, sc, o, n}`). Each call is one commit, so one undo step inside a `tx`. Two people filling one slot: `settle_slots` (CD-35).
 use super::*;
@@ -253,10 +253,14 @@ impl Editor {
     }
     /// Loop, loop length (ticks), launch quantize and name, from the Clip View.
     pub fn set_slot_clip(&mut self, id: &str, f: SlotFields) {
-        if self.slot_clip(id).is_none() { return; }
+        let Some(c) = self.slot_clip(id) else { return };
         let Some(m) = self.clip(id) else { return };
         if let Some(l) = f.r#loop { m.insert("loop", l).unwrap(); }
-        if let Some(len) = f.len.filter(|l| *l > 0.0) { m.insert("len", lnum(js_round(len))).unwrap(); }
+        if let Some(len) = f.len.filter(|l| *l > 0.0) {
+            m.insert("len", lnum(js_round(len))).unwrap();
+            // A MIDI clip's source is as long as it plays (its notes run to the loop's end, never cut at the old end).
+            if c.midi { m.insert("span", sspan(&c.track, &c.scene, c.o, (js_round(len) * midi_fpt(self.song().rate)).round().max(1.0))).unwrap(); }
+        }
         if let Some(q) = f.lq.filter(|q| q == "global" || LAUNCH_Q.contains(&q.as_str())) { m.insert("lq", q.as_str()).unwrap(); }
         if let Some(n) = f.name { m.insert("name", cut(&n).as_str()).unwrap(); }
         self.commit();

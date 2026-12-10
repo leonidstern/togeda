@@ -1,0 +1,12 @@
+# Export's Range → Bars and back doesn't change the sheet's height: its buttons stay put (monkey 2026-12-04)
+# The monkey's real-project round (pick 5, Leo 2026-12-05 "do recs"): Bars swapped Range's three-line note for one row
+# of fields, the sheet got shorter, centred again and everything in it moved up 24 px.
+open: Demo Song
+do:Export
+keep:@Cancel
+click:@Bars
+same:@Cancel
+click:@Whole Project
+same:@Cancel
+click:@Bars
+same:@Cancel

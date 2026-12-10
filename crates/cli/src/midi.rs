@@ -1,4 +1,4 @@
-//! The note tools, scales, chords and consonance as web/src/arrange/midiTools.ts, midiOps.ts and consonance.ts have
+//! The note tools, scales, chords and consonance as web/src/arrange/midiTools.ts (deleted with the web editor), midiOps.ts and consonance.ts have
 //! them: pure functions on notes (source ticks), so the commands write what the Node CLI writes.
 use togeda_project::edit::notes2::NoteEdit;
 use togeda_project::tempo::PPQ;
@@ -44,10 +44,7 @@ pub fn sounding(s: &Song, c: &Clip) -> Vec<(Note, f64, f64)> {
 
 pub const SHOWN: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 pub fn pitch_name(p: i64) -> String { format!("{}{}", SHOWN[p.rem_euclid(12) as usize], p.div_euclid(12) - 2) }
-pub fn drum_name(p: i64) -> Option<&'static str> {
-    Some(match p { 35 => "kick 2", 36 => "kick", 37 => "rim", 38 => "snare", 39 => "clap", 40 => "snare 2", 41 => "floor tom", 42 => "hat", 43 => "tom 3", 44 => "pedal hat", 45 => "low tom", 46 => "open hat", 47 => "tom 2", 48 => "tom 2b",
-        49 => "crash", 50 => "tom 1", 51 => "ride", 52 => "china", 53 => "ride bell", 54 => "tambourine", 55 => "splash", 56 => "cowbell", 57 => "crash 2", 62 => "conga high", 64 => "conga low", 70 => "shaker", _ => return None })
-}
+pub use togeda_project::music::drum_name;
 /// midiOps.ts nameOn: a drum's name on a drum track, else the note.
 pub fn name_on(drums: bool, p: i64) -> String { if drums { drum_name(p).map_or_else(|| pitch_name(p), str::to_string) } else { pitch_name(p) } }
 
@@ -124,14 +121,7 @@ pub fn grid_of(v: &str) -> Result<f64> {
     Err(crate::util::usage(format!("\"{v}\" isn't a grid (1/16, 1/8t, or beats)")))
 }
 
-/// midiTools.ts roll: a seeded number 0..1 per note and play.
-pub fn roll(seed: u32, id: &str, k: u32) -> f64 {
-    let mut h = seed ^ 0x9e3779b9;
-    for c in id.encode_utf16() { h = (h ^ c as u32).wrapping_mul(0x85ebca6b); }
-    h = (h ^ (k + 1)).wrapping_mul(0xc2b2ae35);
-    h ^= h >> 16;
-    h as f64 / 4294967296.0
-}
+pub use togeda_project::music::roll;
 
 // ---------- transform ----------
 
@@ -166,7 +156,7 @@ pub fn transform(tool: &str, notes: &[Note], s: &Set, scale: Option<&Scale>, ori
         "fit" => notes.iter().map(|n| { let mut e = keep(n); e.p = snap_to_scale(scale, n.p) as f64; e }).collect(),
         "humanize" => {
             let a = s.amount.unwrap_or(PPQ / 32.0).max(1.0);
-            notes.iter().map(|n| { let mut e = keep(n); e.t = js_round(n.t + (roll(1, &n.id, 0) * 2.0 - 1.0) * a).max(0.0); e.v = clamp_v(n.v as f64 + (roll(2, &n.id, 0) * 2.0 - 1.0) * 8.0); e }).collect()
+            notes.iter().map(|n| { let mut e = keep(n); e.t = js_round(n.t + (roll(1, &n.id, 00.0) * 2.0 - 1.0) * a).max(0.0); e.v = clamp_v(n.v as f64 + (roll(2, &n.id, 00.0) * 2.0 - 1.0) * 8.0); e }).collect()
         }
         "reverse" => {
             let (t0, t1) = (minf(notes.iter().map(|n| n.t)), maxf(notes.iter().map(|n| n.t + n.d)));
@@ -187,7 +177,7 @@ pub fn transform(tool: &str, notes: &[Note], s: &Set, scale: Option<&Scale>, ori
             let get = |n: &Note| if ch { n.c.unwrap_or(1.0) * 100.0 } else { n.v as f64 };
             let mid = (minf(notes.iter().map(get)) + maxf(notes.iter().map(get))) / 2.0;
             let w = s.width.unwrap_or(100.0) / 100.0;
-            let at = |n: &Note| mid + (get(n) - mid) * w + s.shift.unwrap_or(0.0) + (roll(3, &n.id, 0) * 2.0 - 1.0) * s.scatter.unwrap_or(0.0);
+            let at = |n: &Note| mid + (get(n) - mid) * w + s.shift.unwrap_or(0.0) + (roll(3, &n.id, 00.0) * 2.0 - 1.0) * s.scatter.unwrap_or(0.0);
             notes.iter().map(|n| {
                 let mut e = keep(n);
                 if !ch { e.v = clamp_v(at(n)); } else { let c = js_round(at(n)).clamp(0.0, 100.0) / 100.0; e.c = Some(if c >= 1.0 { None } else { Some(c) }); }
@@ -415,8 +405,8 @@ mod tests {
         assert!((q[0].t - (PPQ / 2.0 + PPQ / 6.0)).abs() <= 1.0, "full swing puts the off-beat 8th on the triplet: {}", q[0].t);
         let v = transform("velocity", &[n(60, 0.0, PPQ), n(60, PPQ, PPQ), n(60, 2.0 * PPQ, PPQ)], &Set { from: Some(40.0), to: Some(120.0), ..set() }, None, 0.0);
         assert_eq!(v.iter().map(|x| x.v).collect::<Vec<_>>(), [40.0, 80.0, 120.0]);
-        assert_eq!(roll(7, "a", 0), roll(7, "a", 0));
-        assert_ne!(roll(7, "a", 0), roll(8, "a", 0));
+        assert_eq!(roll(7, "a", 00.0), roll(7, "a", 00.0));
+        assert_ne!(roll(7, "a", 00.0), roll(8, "a", 00.0));
     }
 
     #[test]

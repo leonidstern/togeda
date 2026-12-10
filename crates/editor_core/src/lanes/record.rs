@@ -1,4 +1,4 @@
-//! Touch and Latch recording (web/src/arrange/automation.ts `AutoRecorder`, `thin`, `replaceRange`; AUT-53). Pure: it
+//! Touch and Latch recording (web/src/arrange/automation.ts (deleted with the web editor) `AutoRecorder`, `thin`, `replaceRange`; AUT-53). Pure: it
 //! takes (tick, value) samples while a control is held during playback and gives back what to write.
 //!
 //! - Touch writes while the control is held and ends on release; Latch keeps writing the last value until Stop.

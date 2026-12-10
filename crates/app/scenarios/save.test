@@ -2,7 +2,7 @@
 # changes only on File › Save (Cmd+S), as in Logic and Pro Tools; Undo is an edit too.
 open: Demo Song
 expect:saved=saved
-click:900,219
+click:@clip:Bass
 expect:selected_clip_names=Bass
 do:MuteClip
 expect:saved=edited

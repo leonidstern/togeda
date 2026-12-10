@@ -86,13 +86,13 @@ impl Editor {
     /// Make Inactive / Active.
     pub fn set_inactive(&mut self, ids: &[String], off: bool) {
         for id in ids {
-            if let Some(n) = self.node(id) { let d = self.data(n); if off { d.insert("off", true).unwrap(); } else { d.delete("off").unwrap(); } }
+            if let Some(n) = self.node(id) { let d = self.data(n); if off { d.insert("off", true).unwrap(); } else if d.get("off").is_some() { d.delete("off").unwrap(); } }
         }
         self.commit();
     }
     pub fn set_solo_safe(&mut self, ids: &[String], on: bool) {
         for id in ids {
-            if let Some(n) = self.node(id) { let d = self.data(n); if on { d.insert("safe", true).unwrap(); } else { d.delete("safe").unwrap(); } }
+            if let Some(n) = self.node(id) { let d = self.data(n); if on { d.insert("safe", true).unwrap(); } else if d.get("safe").is_some() { d.delete("safe").unwrap(); } }
         }
         self.commit();
     }
@@ -129,9 +129,16 @@ impl Editor {
         }
         self.commit();
     }
-    /// Soft delete (CD-24).
-    pub fn delete_track(&mut self, id: &str) {
-        let Some(n) = self.node(id) else { return };
+    /// Soft delete (CD-24). The last track stays, as in Live (Leo 2026-12-07, "make one track always there"): false,
+    /// and nothing changes, when `id` is it, or a group holding every track. Returns can always go.
+    pub fn delete_track(&mut self, id: &str) -> bool {
+        if self.node(id).is_none() || !self.leaves_a_track(&[id]) { return false; }
+        self.drop_track(id)
+    }
+    /// `delete_track` without keeping the last one: for a step that puts tracks back itself (a template's tracks
+    /// replacing the genesis ones).
+    pub(crate) fn drop_track(&mut self, id: &str) -> bool {
+        let Some(n) = self.node(id) else { return false };
         // A deleted VCA leaves its members at their own faders.
         for m in self.song().tracks.iter().filter(|t| t.vca_of.as_deref() == Some(id)) {
             if let Some(mn) = self.node(&m.id) { self.data(mn).insert("vcaOf", LoroValue::Null).unwrap(); }
@@ -139,7 +146,10 @@ impl Editor {
         let at = self.now();
         self.data(n).insert("deleted", lobj(vec![("by", LoroValue::from(self.user.as_str())), ("at", lnum(at))])).unwrap();
         self.commit();
+        true
     }
+    /// Whether a track (not a return) is left once `ids` and everything inside them go: one always stays.
+    pub fn leaves_a_track(&self, ids: &[&str]) -> bool { self.song().leaves_a_track(ids) }
 
     // ---------- order and groups ----------
 
@@ -293,5 +303,23 @@ mod tests {
         assert_eq!(bass.volume_db, -30.0, "the fader moves");
         assert_eq!(s.markers.iter().find(|m| m.id == mk).map(|m| m.tick), Some(8.0 * PPQ), "a song-wide time edit goes ahead");
         assert!(!bass.extra.contains_key("protect") && !s.meta_extra.contains_key("tempoProtect"), "the old keys are left out");
+    }
+}
+
+impl Song {
+    /// Whether a track (not a return) is left once `ids` and everything inside them go: a project keeps one, as in
+    /// Live (Leo 2026-12-07). Returns, or ids already gone, leave the tracks as they are.
+    pub fn leaves_a_track(&self, ids: &[&str]) -> bool {
+        if !self.tracks.iter().any(|t| ids.contains(&t.id.as_str())) { return true; }
+        let inside = |t: &str| {
+            let mut x = Some(t.to_string());
+            for _ in 0..16 {
+                let Some(cur) = x else { break };
+                if ids.contains(&cur.as_str()) { return true; }
+                x = find_track(self, &cur).and_then(|t| t.parent.clone());
+            }
+            false
+        };
+        self.tracks.iter().any(|t| !inside(&t.id))
     }
 }

@@ -9,6 +9,7 @@
 //   round2_bench stream [streams] [seconds]          live warp streams: the workers' time and the player reading them
 //   round2_bench decode [seconds]                    WAV 16/24 and FLAC, 44.1 and 48 kHz, decoded as the native engine does; peaks; proxy; FLAC encode
 //   round2_bench lanes  [links] [seconds]            BridgeStreams::prepare with plug-in lanes (a fake bridge answers), Main's lane too
+//   round2_bench longpeaks [hours]                   peaks of a long stereo file (a 2-hour film mix), as the media store makes them
 #include <algorithm>
 #include "../test-wav.h"
 #include <chrono>
@@ -650,6 +651,29 @@ int lanes(int tracks, double seconds) {
     return 0;
 }
 
+// Peaks for long audio (a 2-hour film mix, stereo 48 kHz): what a long file costs before its waveform shows, made as
+// daw-media derive and the app's media store make them (4096 frames at a time). One minute of music played over.
+int longpeaks(double hours) {
+    using namespace daw::media;
+    const int rate = 48000;
+    const auto src = music(60.0, rate, 2);
+    const size_t minute = src.size() / 2, total = size_t(hours * 3600.0 * rate);
+    PeakBuilder pk(2);
+    const auto t0 = clk::now();
+    for (size_t done = 0; done < total;) {
+        const size_t at = done % minute, n = std::min<size_t>({4096, minute - at, total - done});
+        pk.add(src.data() + 2 * at, n);
+        done += n;
+    }
+    const auto peaks = pk.finish(uint32_t(rate));
+    const double ms = msSince(t0);
+    char label[32], note[64];
+    std::snprintf(label, sizeof label, "peaks %.0f h", hours);
+    std::snprintf(note, sizeof note, "(%.1f MB of peaks)", double(peaks.size()) / 1048576.0);
+    line(label, ms, hashBytes(kSeed, peaks.data(), peaks.size()), note);
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -662,6 +686,7 @@ int main(int argc, char** argv) {
     if (what == "stream") return stream(int(num(2, 8)), num(3, 20));
     if (what == "decode") return decode(num(2, 300));
     if (what == "lanes") return lanes(int(num(2, 100)), num(3, 20));
-    std::fprintf(stderr, "round2_bench snap|swap|stems|warp|stream|decode|lanes ...\n");
+    if (what == "longpeaks") return longpeaks(num(2, 2));
+    std::fprintf(stderr, "round2_bench snap|swap|stems|warp|stream|decode|lanes|longpeaks ...\n");
     return 2;
 }

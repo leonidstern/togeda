@@ -1,0 +1,15 @@
+# Close Gaps makes each selected clip reach the next selected one on its track.
+# covers: EDT-CLIP-11
+open: Demo Song
+click:@lane:Bass|9
+do:Split
+click:@lane:Bass|13
+do:Split
+click:@lane:Bass|11
+do:Delete
+click:@lane:Bass|5
+do:SelectAfterInsertLine
+expect:selected_clip_names~Bass, Bass
+do:CloseGaps
+# The first Bass reaches the second (16-48, then 48-112).
+expect:selected_clip_lengths~32.00, 64.00

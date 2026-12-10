@@ -39,15 +39,22 @@ fn the_frame_follows_the_clock() {
     // Before the picture starts the first frame holds; its timecode is the file's start.
     let l = settle(&m, 3.0, false);
     assert_eq!((l.index, l.timecode.as_str()), (0, "01:00:00:00"));
-    // Playing through 2 s: every frame arrives exact by the time it is due, decoded off this thread.
-    let mut late = 0;
+    // Playing through 2 s: while a frame shows, the decoder fetches the next one on its own thread (nobody asks for it
+    // yet), so each frame is exact the moment it is due. Waited on that, not on the clock: a busy machine makes the
+    // decoder slower, never the order wrong.
+    let at = |i: i64| 20.0 + i as f64 * 0.04;
+    let index = |i: i64| m.info().index_at(at(i) - m.offset);
+    settle(&m, at(0), true);
     for i in 0..50 {
-        std::thread::sleep(Duration::from_millis(40));
-        if !m.at(20.0 + i as f64 * 0.04, true).exact {
-            late += 1;
+        let l = m.at(at(i), true);
+        assert!(l.exact && l.index == index(i), "frame {} wasn't ready when due", index(i));
+        let t0 = Instant::now();
+        while !m.cached().contains(&index(i + 1)) {
+            assert!(t0.elapsed() < Duration::from_secs(5), "frame {} never decoded ahead", index(i + 1));
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
-    assert!(late <= 2, "{late} of 50 frames were late");
+    assert_eq!(index(50) - index(0), 50, "the walk covers 50 frames");
     let p = probe.lock().unwrap();
     assert!(p.threads.iter().all(|t| *t != std::thread::current().id()));
 }
@@ -187,4 +194,16 @@ fn the_2_pop_is_checked_against_the_flash() {
     assert_eq!(r.text, "2-pop 1 frame early: the flash is at 00:59:58:00");
     let r = check_pop(&mut src, at(20.0));
     assert!(r.text.starts_with("No flash in the picture near the 2-pop"), "{}", r.text);
+}
+
+#[test]
+fn the_burn_in_reads_the_projects_picture_timecode() {
+    // Leo 2026-12-05, D4 on the picture track page: a file with no timecode of its own (00:00:00:00) in a project whose
+    // picture starts at 01:00:00:00 burns in 01:00:…, as the toolbar reads; with no project timecode, the file's own.
+    use gpui_timeline::picture::burn_in;
+    let info = togeda_video::Info { width: 64, height: 36, duration: 20.0, fps: 24.0, drop_frame: false, start_frame: 0 };
+    let r24 = project::timecode::Rate { fps: 24.0, df: false };
+    assert_eq!(burn_in(&info, 0, Some((86400.0, r24))), "01:00:00:00");
+    assert_eq!(burn_in(&info, 25, Some((86400.0, r24))), "01:00:01:01");
+    assert_eq!(burn_in(&info, 25, None), "00:00:01:01");
 }

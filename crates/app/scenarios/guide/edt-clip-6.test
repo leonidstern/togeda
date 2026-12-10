@@ -1,0 +1,8 @@
+# Duplicate (Cmd+D) puts the copy right after the clip, end to end.
+# covers: EDT-CLIP-6
+open: Demo Song
+click:@clip:Guitar
+key:cmd-d
+expect:clips=8
+expect:selected_clip_starts=112.00
+expect:selected_clip_lengths=64.00

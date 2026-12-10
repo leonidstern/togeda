@@ -58,6 +58,8 @@ fn frame_env(cmd: &str, pre: &[String], dir: &Path, keys: &[&str], env: &[(&str,
     let ws = libc::winsize { ws_row: 30, ws_col: 100, ws_xpixel: 0, ws_ypixel: 0 };
     // (`as _`: Linux takes const pointers for the last two, macOS mutable ones)
     assert_eq!(unsafe { libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null_mut::<libc::termios>() as _, &ws as *const libc::winsize as _) }, 0);
+    // The terminal's side stays with the test: a tui holding it too would never see its terminal close.
+    unsafe { libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC); }
     let mut c = Command::new(cmd);
     // A stand-in togeda-render, and an afplay that only waits (the bounce is real, the sound is not).
     let bin = dir.parent().unwrap().join("bin");
@@ -73,6 +75,10 @@ fn frame_env(cmd: &str, pre: &[String], dir: &Path, keys: &[&str], env: &[(&str,
         c.pre_exec(|| { libc::setsid(); libc::ioctl(0, libc::TIOCSCTTY as _, 0); Ok(()) });
     }
     let mut child = c.spawn().expect("spawn");
+    // A failed assert below still ends the tui and what it started (its own session: the whole group).
+    struct EndOnDrop(i32);
+    impl Drop for EndOnDrop { fn drop(&mut self) { if std::thread::panicking() { unsafe { libc::kill(-self.0, libc::SIGKILL); } } } }
+    let _end = EndOnDrop(child.id() as i32);
     unsafe { libc::close(slave); }
     let out = Arc::new(Mutex::new(Vec::<u8>::new()));
     let o2 = out.clone();
@@ -130,7 +136,9 @@ fn compare_with(name: &str, keys: &[&str], prep: &dyn Fn(&Path)) -> String {
     let rs = project(&root, "rs");
     prep(&rs);
     let rust = frame(RS, &[], &rs, keys);
-    if let Some(node) = node_cli() {
+    // (the Arrangement stretches its bars since 2026-12-03 and the old Node one doesn't: its frames are checked alone)
+    let arrangement = rust.contains("\x1b[7m 1 Arrangement ");
+    if let Some(node) = node_cli().filter(|_| !arrangement) {
         let js = project(&root, "js");
         prep(&js);
         let n = frame("node", &[node.to_string_lossy().to_string()], &js, keys);
@@ -154,7 +162,24 @@ fn arrangement_frame() {
     let f = compare("arr", &[]);
     let p = plain(&f);
     assert!(p.contains("togeda · Frame · 120 BPM · 4/4"), "{p}");
-    assert!(p.contains("Bass") && p.contains("Keys") && p.contains("│I│Ve"), "{p}");
+    assert!(p.contains("Bass") && p.contains("Keys") && p.contains("│Intro") && p.contains("│Verse"), "{p}");
+}
+
+/// A short song's bars stretch across the window (16 columns a bar at most) with its beats on the ruler; a song too long
+/// for that keeps one column a bar and scrolls.
+#[test]
+fn arrangement_fills_the_width() {
+    // 4 bars in 100 columns: 64 columns for the bars, 16 a bar
+    let p = plain(&compare("fill", &[]));
+    let ruler = p.lines().find(|l| l.starts_with(" bar")).unwrap_or_default().to_string();
+    assert!(ruler.starts_with(" bar       1   ·   ·   ·   2   ·   ·   ·   3   ·   ·   ·   4   ·   ·   ·"), "{p}");
+    // a note starts in a column (█) and is held through the next ones (─)
+    let keys = p.lines().find(|l| l.starts_with(" Keys")).unwrap_or_default();
+    assert!(keys.starts_with(" Keys      █───····"), "{p}");
+    // 200 bars: one column a bar, numbers every 4 bars
+    let long = compare_with("fill-long", &[], &|d: &Path| { togeda(&["midi", d.to_str().unwrap(), "Keys", "--at", "199", "--bars", "2", "--notes", r#"[{"pitch":"C3","at":0,"length":1}]"#]); });
+    let lp = plain(&long);
+    assert!(lp.lines().any(|l| l.starts_with(" bar       1   5   9   13  17")), "{lp}");
 }
 
 #[test]
@@ -267,4 +292,64 @@ fn live_player_and_ask_here() {
     let c = Command::new(RS).args(["comments", dir.to_str().unwrap()]).env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_PLUGIN_FORMATS", "test").env("TOGEDA_NO_SERVE", "1").output().unwrap();
     let c = String::from_utf8_lossy(&c.stdout);
     assert!(c.contains("too loud?") && c.contains("Audio 1"), "{c}");
+}
+
+#[test]
+fn a_closed_terminal_ends_the_tui_and_its_player() {
+    let root = scratch("hangup");
+    let dir = project(&root, "rs");
+    let home = root.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let bin = root.join("live-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let pid_file = root.join("player.pid");
+    let player = bin.join("togeda-play");
+    // A player that says it's ready, keeps its pid and stays until told to quit.
+    std::fs::write(&player, format!("#!/bin/sh\necho $$ > '{}'\necho '{{\"t\":\"ready\",\"name\":\"Frame\",\"bars\":8}}'\nwhile read l; do case \"$l\" in quit) exit 0;; esac; done\n", pid_file.display())).unwrap();
+    std::fs::set_permissions(&player, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let (mut master, mut slave) = (0, 0);
+    let ws = libc::winsize { ws_row: 30, ws_col: 100, ws_xpixel: 0, ws_ypixel: 0 };
+    assert_eq!(unsafe { libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null_mut::<libc::termios>() as _, &ws as *const libc::winsize as _) }, 0);
+    // The terminal's side stays with the test: a tui holding it too would never see its terminal close.
+    unsafe { libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC); }
+    let mut c = Command::new(RS);
+    c.arg("tui").arg(&dir).env("HOME", &home).env("TERM", "xterm-256color").env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_PLUGIN_FORMATS", "test").env("TOGEDA_NO_SERVE", "1").env("TOGEDA_PLAY", &player).env_remove("TOGEDA_GUARD");
+    unsafe {
+        c.stdin(Stdio::from_raw_fd(libc::dup(slave))).stdout(Stdio::from_raw_fd(libc::dup(slave))).stderr(Stdio::from_raw_fd(libc::dup(slave)));
+        // As under a runner started with nohup: a hang-up doesn't end it by itself.
+        c.pre_exec(|| { libc::signal(libc::SIGHUP, libc::SIG_IGN); libc::setsid(); libc::ioctl(0, libc::TIOCSCTTY as _, 0); Ok(()) });
+    }
+    let mut child = c.spawn().expect("spawn");
+    struct EndOnDrop(i32);
+    impl Drop for EndOnDrop { fn drop(&mut self) { unsafe { libc::kill(-self.0, libc::SIGKILL); } } }
+    let _end = EndOnDrop(child.id() as i32);
+    unsafe { libc::close(slave); }
+    // The terminal's side: read everything the tui draws (a full pty would stall it) until told to close.
+    let out = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let close = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (o2, c2) = (out.clone(), close.clone());
+    let reader = std::thread::spawn(move || {
+        let mut m = unsafe { std::fs::File::from_raw_fd(master) };
+        while !c2.load(std::sync::atomic::Ordering::SeqCst) {
+            let mut p = libc::pollfd { fd: master, events: libc::POLLIN, revents: 0 };
+            if unsafe { libc::poll(&mut p, 1, 50) } <= 0 { continue; }
+            let mut b = [0u8; 8192];
+            match m.read(&mut b) { Ok(n) if n > 0 => o2.lock().unwrap().extend_from_slice(&b[..n]), _ => break }
+        }
+        drop(m); // the terminal window closes
+    });
+    let t = Instant::now();
+    while !String::from_utf8_lossy(&out.lock().unwrap()).contains("Arrangement") { assert!(t.elapsed() < Duration::from_secs(30), "no first frame"); std::thread::sleep(Duration::from_millis(50)); }
+    std::thread::sleep(Duration::from_millis(300));
+    unsafe { libc::write(master, " ".as_ptr() as *const libc::c_void, 1); }
+    let t = Instant::now();
+    while !pid_file.exists() { assert!(t.elapsed() < Duration::from_secs(10), "the player never started"); std::thread::sleep(Duration::from_millis(30)); }
+    std::thread::sleep(Duration::from_millis(300));
+    let player_pid: i32 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
+    close.store(true, std::sync::atomic::Ordering::SeqCst);
+    reader.join().unwrap();
+    let t = Instant::now();
+    while child.try_wait().unwrap().is_none() { assert!(t.elapsed() < Duration::from_secs(5), "togeda tui kept running after its terminal closed"); std::thread::sleep(Duration::from_millis(30)); }
+    let t = Instant::now();
+    while unsafe { libc::kill(player_pid, 0) } == 0 { assert!(t.elapsed() < Duration::from_secs(3), "its togeda-play kept running"); std::thread::sleep(Duration::from_millis(30)); }
 }

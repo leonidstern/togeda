@@ -150,6 +150,20 @@ impl TempoMap {
     }
     /// Where each signature starts: bar, tick, signature.
     pub fn sig_starts(&self) -> Vec<(f64, f64, u32, u32)> { self.sig_segs.iter().map(|s| (s.bar, s.tick, s.n, s.d)).collect() }
+    /// This map up to tick `at` and `next` after it (rec 8, Leo 2026-12-05): a tempo change while playing takes effect
+    /// a moment past the playhead, so every frame already heard or being rendered keeps its tick and the engine needs
+    /// no relocate (each relocate re-cued the streams: ~20 ms of silence per tempo step). Two points join them: at `at`
+    /// this map's tempo there (ramping into it if this map ramps there), one tick on `next`'s tempo; then `next`'s
+    /// points. Signatures are `next`'s (a signature change moves no frames).
+    pub fn spliced(&self, next: &TempoMap, at: f64) -> TempoMap {
+        let at = at.round().max(1.0);
+        let mut pts: Vec<TempoPoint> = self.points.iter().filter(|p| p.tick < at).cloned().collect();
+        let s = self.seg_at_tick(at);
+        pts.push(TempoPoint { id: format!("~splice-a{at}"), tick: at, bpm: self.bpm_at(at), ramp: s.b0 != s.b1 });
+        pts.push(TempoPoint { id: format!("~splice-b{at}"), tick: at + 1.0, bpm: next.bpm_at(at + 1.0), ramp: false });
+        pts.extend(next.points.iter().filter(|p| p.tick > at + 1.0).cloned());
+        TempoMap::new(self.bpm0, &pts, self.rate, next.sig0, &next.sigs)
+    }
 }
 
 /// One warp marker: source frame `f` plays on the clip's beat `b`.

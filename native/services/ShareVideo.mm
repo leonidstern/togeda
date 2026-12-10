@@ -1,7 +1,7 @@
 // To Share made in the app (services/ShareVideo.h) with AVFoundation: AVAssetReader decodes the picture (BGRA) and
 // the mix (float), the GPU (Core Image on Metal, services/Gpu.h) scales each frame and lays the burn-in on it (Core
 // Graphics on the CPU with TOGEDA_CUT_CPU=1, as before), AVAssetWriter encodes H.264 (the Mac's
-// hardware encoder) and AAC at 256 kbps into an .mp4. The page's worker (web/src/arrange/video-worker.ts share)
+// hardware encoder) and AAC at 256 kbps into an .mp4. The page's worker (web/src/arrange/video-worker.ts (deleted with the web editor) share)
 // is the reference for what goes where: frame N of the file is frame first + N of the picture, at exact frame
 // times; a frame the file skips repeats the one before; keyframes every two seconds; the burn-in white on a
 // dark box at the bottom (or top), about 28 px of type at 1080 lines (medium).

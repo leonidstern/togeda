@@ -1,0 +1,16 @@
+# Scrolling over the Chat scrolls only the Chat, never the timeline under it, at the Chat's ends too
+# (Leo 2026-12-03, "scrolling chat shouldnt scroll timeline").
+open: Demo Song
+size: 1440x900
+do:ShowComments
+frame
+expect:side=chat
+expect:scroll_x=0.00
+scroll:1300,400,0,-400
+expect:scroll_y=0
+scroll:1300,400,0,400
+expect:scroll_y=0
+scroll:1300,400,-600,0
+expect:scroll_x=0.00
+scroll:600,400,-600,0
+expect:scroll_x>0

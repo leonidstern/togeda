@@ -1,0 +1,55 @@
+# Coverage-guided fuzzing with cargo-fuzz (Leo 2026-12-06, "yes" to fuzzing project loading and MIDI input):
+# libFuzzer drives each target and keeps the inputs that reach new code. Needs a nightly Rust and cargo-fuzz:
+#   cargo +nightly fuzz run --no-cfg-fuzzing togeda_file -- -max_total_time=300
+# (--no-cfg-fuzzing: loro 1.19 doesn't build with cfg(fuzzing))
+# tooling/nightly/run.sh's `fuzz` step runs every target for a while each night (docs/dev/nightly.md).
+# Not a member of the root workspace: plain `cargo build` and `cargo test` never see it.
+[package]
+name = "togeda-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+license = "LicenseRef-Proprietary"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+project = { path = "../crates/project", package = "togeda-project" }
+editor_core = { path = "../crates/editor_core", package = "togeda-editor-core" }
+applink = { path = "../crates/applink", package = "togeda-applink" }
+loro = "=1.19.1"
+
+[workspace]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "togeda_file"
+path = "fuzz_targets/togeda_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "midi_file"
+path = "fuzz_targets/midi_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "midi_in"
+path = "fuzz_targets/midi_in.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "app_message"
+path = "fuzz_targets/app_message.rs"
+test = false
+doc = false
+bench = false

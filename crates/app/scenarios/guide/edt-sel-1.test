@@ -1,0 +1,5 @@
+# A range is time on a set of tracks: dragged across a lane it covers clips and empty space alike.
+# covers: EDT-SEL-1
+open: Demo Song
+drag:@lane:Vocals|5>@lane:Vocals|9
+expect:range=16.00-32.00 on 1

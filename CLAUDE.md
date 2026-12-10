@@ -4,7 +4,8 @@ Togeda is a collaborative DAW in the browser (studio.togeda.app). Owner and
 only decision maker: Leo (GitHub `LeonidStern`). This file holds the context
 that is not obvious from the code: product names, Leo's rules, and the
 decisions already made, so nobody asks him again. Read it before any work.
-README.md and docs/dev/ explain the code; this file explains the choices.
+README.md and docs/dev/ explain the code (docs/dev/map.md: every part and where it lives, start there); this file
+explains the choices.
 
 Focus (Leo 2026-10-29): Togeda is a collaboration tool for music and for
 TV/film post-production ("we support all they need"), not a generic DAW.
@@ -89,10 +90,12 @@ follow, add one line here in the same PR.
   a short/ambiguous request, write up options with a recommendation (and
   mockups for UI), then wait for his go before writing code.
 - **Docs move with the UI.** Every PR that adds, removes or changes something
-  a user sees also updates `docs/guide/*.md` and re-shoots the affected
-  `docs/guide/images/*.png` in the same PR (the native editor's `guide-shots`,
-  offscreen, see docs/dev/native.md "Guide pictures"). Removed features come out of the
+  a user sees also updates `docs/guide/*.md` in the same PR. Removed features come out of the
   guide. The guide is public at togeda.app/docs and deploys from main.
+  Guide pictures wait for a release (Leo 2026-12-04, "yes" to re-shooting only before a release): PRs don't re-shoot
+  `docs/guide/images/*.png`; before a Bridge release run, one PR re-shoots them all with the native editor's
+  `guide-shots` (offscreen, docs/dev/native.md "Guide pictures") and merges first. A new picture still gets its
+  `shot(...)` line in the PR that needs it.
 - **Guide videos move with the UI too** (Leo 2026-10-29): silent 2x 60 fps loops
   in `docs/guide/videos/` showing collaboration and film/TV work (together,
   comment, review, history, picture, cut, spot, stamps, aaf, deliver,
@@ -121,6 +124,10 @@ follow, add one line here in the same PR.
   Five runner copies there (Leo 2026-12-01, "run 5", "do recs"): `mac-studio-1..5`, five jobs side by side; a
   job's database and ports come from `.github/runner/slot.sh` (per copy, never fixed), and the long manual jobs
   (GPUI bench, GPUI editor on a Mac) ask for `togeda-mac-heavy`, which only copy 1 carries.
+- Togeda Edge (Leo 2026-12-03, "can i always have edge build?"): after each merge to main that touches the app, the
+  Mac Studio's heavy runner builds "Togeda Edge" (`bundle.sh --edge`, own bundle id, port 47820, no updates) and installs
+  it in /Users/Shared/Togeda Edge (linked from /Applications), never over an open Edge (edge.yml, docs/dev/setup.md).
+  Togeda.app stays the released fallback.
 - **Heavy tests run on Leo's computer** (Leo 2026-10-29): CI's smoke job
   keeps only smoke; the other browser e2e tests
   run with `web/scripts/local-tests.sh`, optionally nightly. A new e2e test
@@ -136,6 +143,45 @@ follow, add one line here in the same PR.
   heavy copy at 02:30 UTC when main changed: every unit suite, ctest (labels engine, bridge, nightly), perf-native and
   perf-engine against the median of the last 7 nights (slowdowns warn, tests fail the run). New tests and benches go
   where docs/dev/nightly.md says.
+- Testing picks from open-source DAWs (Leo 2026-12-04, "do recs" = 1-5 of the testing survey; not 6 shots diff, 7
+  bad plug-in pack, 8 coverage; Ardour's long sessions, frozen files and save-reopen not picked either): the nightly's
+  `sanitize` step builds one sanitizer a night (`-DTOGEDA_SANITIZE=address|thread|realtime`, RealtimeSanitizer on
+  `DAW_NONBLOCKING`, `sanitizer_canary` must trip), `golden_render_test` keeps reference FLACs (a sound change re-records
+  with `TOGEDA_GOLDEN_RECORD=1` and says so), `transport-probe-test` checks what a CLAP plug-in reads, and
+  `kill_recover` SIGKILLs a saving editor (docs/dev/nightly.md "Sanitizers, golden renders, the transport probe, kills").
+- Property tests, fuzzing and a failing audio-thread check (Leo 2026-12-06, "yes"): proptest for undo mixed with edits
+  (`undo_interleaved`), odd values in opened projects (`load_fuzz`) and controller messages (`midi_in_fuzz`); cargo-fuzz
+  targets in `fuzz/` and the MIDI byte parser's fuzz, run by the nightly's `fuzz` step; a lock or allocation in
+  `DAW_NONBLOCKING` code is a build error (`-Werror=function-effects`), not a warning (docs/dev/nightly.md).
+- Agentic UI testing (Leo 2026-12-04, "ok do all" on the 15 options of the agentic UI testing page, separate PRs; UI tests
+  use 50 tracks and about 500 clips, 5,000 only in perf benches): `shots` steps name what they press (`click:@Split`,
+  `drag:@clip:Bass>@lane:Keys|9`; crate::targets, docs/dev/native.md "Steps by name"); new scripts use names, numbers
+  only where the point itself is checked.
+- The monkey covers everything (Leo 2026-12-04, "cover everything"): every command, control and menu row is touched by
+  the default round or listed in EXCLUDED with a reason; coverage.txt says what isn't.
+- Bench gaps (Leo 2026-12-07, "do recs" on the parts with no bench: 1 browser with 2,000 plug-ins, 2 Chat with 1,000
+  messages, 3 AAF/DAWproject in and out, 4 the agents' history walk, 5 `togeda loop`/`similar`/fingerprints, 6
+  native-edit-bench in the nightly): not benched on purpose, plug-in scans, hardware inserts, audio I/O, the online
+  services and the listen page (they hang on this Mac's plug-ins and devices or the network) (docs/dev/nightly.md).
+- Waste benches (Leo 2026-12-07, "write benches on speed, waste cleanup"): allocations a still frame (`frame.allocs`,
+  the shots binary's counting allocator), memory added by repeated opens and undo (`bench --leak`) and the engine's idle
+  CPU are perf.json numbers like the speed ones (docs/dev/nightly.md); a still frame rebuilding what didn't change is a
+  bug (the piano roll and Session View keep their clip data while the song is the same Rc).
+- More benches (Leo 2026-12-07, "do recs" 1, 3, 4, 6, 9 of what was still unmeasured): Track View with 12 full cards,
+  drags on the timeline (first edit, clip move, fade, trim, Option-copy), the app's start on Togeda Edge, bounces and
+  Commit Track with and without plug-ins, `listen`/`music`/`compare --deep`; not picked: Audio Clip View (2), picture
+  (5), device compile (7), Versions/History (8) (docs/dev/nightly.md).
+- Visual fluency (Leo 2026-12-07, "do recs" 1, 3, 5, 6): two-second motions in `shots run:` (scroll, zoom, clip drag,
+  Detail View resize, playing, Session View scroll and playing) give p50/p99, frames over 8.3 ms and jumps in perf.json;
+  the real window at 120 Hz is `crates/app/macos/present-bench.mjs`, by hand; not picked: pacing (2), GPU time (4),
+  signposts (7) (docs/dev/nightly.md).
+- Code map for agents (Leo 2026-12-07, "yes" to writing the map down for agents): docs/dev/map.md lists every part of the
+  code map with its folders and files; a PR that adds, moves or deletes a folder or a part's main file changes its line,
+  and `node .github/map-check.mjs` (CI's `changes` job) fails a path that doesn't exist.
+- Build disk (Leo 2026-12-08, "do recs" on the agent tools page: cargo-gc and a sweep; not twig, semguard, spock, blaze):
+  run Cargo as `cargo gc build|test|clippy` where cargo-gc is installed (the Macs), `[gc]` in .cargo/config.toml; `cargo
+  xtask sweep` (weekly LaunchAgent via `--install`) deletes target/ of merged or 7-day idle worktrees (docs/dev/native.md
+  "Chores").
 - Performance numbers live in local-tests' `perf.json` (nightly and `--perf`,
   `web/test-results/<date>/`, compared night to night in `perf.txt`); a perf
   PR quotes its before and after from it (Leo 2026-10-29).
@@ -172,6 +218,20 @@ follow, add one line here in the same PR.
 - Shortcuts: Pro Tools first, Live where Pro Tools has none or the browser
   keeps the key. Three key sets: Pro Tools, Live, Logic. Every new key goes into the native command table (`crates/app/src/commands.rs`, whose tests check every key set)
   and `docs/guide/11-shortcuts.md` together.
+- Live's track keys in the Mac app (Leo 2026-12-07, "cmd+t to add a track etc"): Cmd+T is New Audio Track in the Live
+  set (Pro Tools Cmd+Option+T since the shortcut check; Logic keeps Cmd+Option+A); in Live's set Cmd+Option+T is New
+  Return Track, Cmd+Option+L the Detail View, Cmd+Option+B the browser (View › Show or Hide Browser), Cmd+U Quantize
+  Audio…, and Cmd+Shift+T New MIDI Track ("do new midi as live"), so Reopen Closed Tab is Cmd+Option+Shift+T there.
+- Delete on a track (Leo 2026-12-07, "delete track just delete key", "make one track always there"): a track picked by
+  its header (and nothing since: clips, time, points go first) is deleted by Delete, in every key set; a project always
+  keeps one track, as in Live (`Song::leaves_a_track`; `delete_track` refuses the last for the app, CLI and agents).
+  Cmd+D on a picked track duplicates it ("duplicate track cmdd?"); a plain header press lets picked clips go (Live).
+- Shortcut check (Leo 2026-12-07, "do recs" on page 1dp48kjM7KV2BuxQh95JwE, recs 1-6, 14-19, 24-44; 45 Shift+Cmd+T Song
+  Tempo skipped, Logic's Reopen Closed Tab keeps it): each set takes its DAW's published key. Pro Tools: Cmd+T Trim to
+  Selection, Option+Shift+7/8, Cmd+Option+Shift+R, Option+Shift+C Commit, Control+Option+L Lock, F12/Keypad 3 Record.
+  Live: Export Cmd+Shift+R, Option+Shift+F, Cmd+Option+U takes, Cmd+F10/F11 loop, Cmd+R renames a picked track, no
+  Cmd+B Delete. Logic: Cmd+G Snap, Cmd+Shift+D/U group, Cmd+T Split, Cmd+R Repeat, Option+M Make Inactive (MIDI Map keeps
+  Cmd+M) and the rest in docs/guide/11-shortcuts.md's table.
 - The native app's key set picker lists Live first and Live is the default until a person picks (Leo 2026-12-02,
   "live first, default"); the commands' key tables stay Pro Tools, Live, Logic.
 - Pro Tools key set clashes go the Pro Tools way (Leo 2026-10-29): Option+R
@@ -224,19 +284,37 @@ follow, add one line here in the same PR.
 
 ## UI rules (Leo's taste)
 
+- **Values drag as in Live** (Leo 2026-12-05, "recs" on the number drag options 1-5): a vertical drag on a value
+  changes it, up more, Shift fine, the part under the press alone (BPM or hundredths, signature beats or unit, bar,
+  beat or sixteenth); the pointer hides and comes back where the press was; one Undo step a drag; double-click
+  types, Option-click resets; the wheel changes nothing. A single click picks it (ring), ↑/↓ step it until Esc, a
+  click elsewhere or focus loss. `kit::value` (ValueDrag, follow, ValuePick), `editor_core::value_drag` for the math;
+  number fields get it from TextField (`Doc::drag_writes` for ones that write on Enter).
+  Times drag by their size (Leo 2026-12-07, a 1318 ms Fade In moved 1 ms a step): ms fields (Clip View's fades with
+  "ms" and Gain with "dB" after the box, the Fades dialog, Strip Silence's pads) step about 5 % of the value on 1-2-5
+  steps, whole ms, Shift a tenth of that (`TextField::scaled`, `value_drag::scaled_step`; scenarios/fade-drags.test).
 - **Design system** (Leo 2026-12-01, "create ds rules and system to stay in it"): the rules are
   docs/dev/design-system.md, for the web app and the native GPUI editor alike. Tokens only (theme.css on the web,
   `crates/app/src/kit/theme.rs` in GPUI, one for one), controls only from the kits, nothing raw in a screen.
   `node .github/ds-check.mjs` (CI's `changes` job) fails raw colors, sizes, corners, weights, GPUI presets and
   token drift; run it before pushing UI code. A token is written only in design/tokens.json; `node design/tokens.mjs` writes theme.css's and theme.rs's blocks. Tokens
   (Leo 2026-12-01, options 2, 4, 5 and recs on the tokens page): semantic names, hard surfaces solid (page, float,
-  edge), the flow soft (white at 4, 8, 12, 20 %, text 88, 60, 36 %), no orange, people take the track colors.
+  edge), the flow soft (white at 8, 12, 20 %, text 88, 60, 36 %), no orange, people take the track colors.
+  Two greys (Leo 2026-12-04, grey option 7 on the strip-pack page, "lets try 7"): the frame is fill-2 (browser, toolbar,
+  headers, ruler, mixer) and the work is fill-2 twice (`well` too: slots, the waveform well, the clip editor); fill-1
+  was merged into fill-2.
   Sizes (Leo 2026-12-01, recs 1-4): heights ctl-xs/ctl-sm/ctl/bar/toolbar/ruler/track only, spacing on the 2 px grid
   as Tailwind steps (no `p-[Npx]`).
 - **No hover-only information.** Visible full-text labels; no truncation with
   "…" plus a tooltip where space allows (wrap to two lines instead, breaking
   between words). Tooltips may exist as extras, nothing may depend on them.
   The info bar at the bottom explains what is under the pointer.
+  Names never reflow a layout (Leo 2026-12-03, "do not change panel bc of text cut text, look how live and others
+  solve it"): a track or plug-in name in a header, a name in a button (Ask Claude about …) or a box's words stay on one line
+  ending in "…" as in Live, Bitwig and Logic; the info bar names the track whole (design-system.md rule 7).
+  Truncation rules everywhere (Leo 2026-12-07, a card knob's "…om The Next Ro…"): names end in "…", files lose their
+  middle, numbers keep their digits (unit, then decimals go first), nothing is cut at a box's edge; `looks` in `shots`
+  fails on cut words (design-system.md rule 7, `glyph::Fit`).
 - **No native browser controls**: no `<select>`, visible checkbox/radio
   inputs, `<progress>`, resizable `<textarea>` or browser right-click menu.
   Use the kit in `web/src/ui/kit.tsx` (Select, Checkbox, Radio, Push, Tool,
@@ -250,12 +328,134 @@ follow, add one line here in the same PR.
   design/tokens.json is `oklch(L% C H)` (design/oklch.mjs makes the same hexes for theme.css/theme.rs); the Mac app's
   windows are Display P3 (`theme::p3_window`), colors converted exactly, picture frames in P3; only Level, Danger and
   Fade lime are wide (`{oklch, p3}`). Not taken: warning/accent in P3 (4), track colors in P3 (5), rounded OKLCH (6).
-- **Font weights Regular (400) to Medium (500) only.** Never semibold/bold
-  or CSS weight 600+.
+- Menu keys (Leo 2026-12-05, pin "use icons for cmd/opt/shift"): keys beside kit menu rows are Mac glyphs in the Mac's
+  order (⌃⌥⇧⌘, ⌫), `kit::menu::glyphs`; VoiceOver keeps the words (`aria_keys`).
+- Track View (Leo 2026-12-05, pins on the Track View page: 1, 2, 4b, 6, 7, 8, 14, 15, Bitwig views; 3 "no"): slim cards
+  (one head row, foot only while playing), inserts list + track strip fixed left (devices_chain.rs), "+" in each gap,
+  power glyph + whole card grey when off, A|B on every card and rack, views and Strip/Inserts in the Detail bar, rack
+  toggles in its head (no view columns); no meter numbers.
+  Leo 2026-12-07 ("no empty space bottom and top, also where is open plugin window icon"): the strip, inserts list and
+  cards run from the Detail bar to the info bar, and every card's head keeps Live's Show/Hide
+  Plug-In Window (a wrench right of the fold arrow, lit while open, never moved to ···). The inserts list and the strip are
+  gone (Leo 2026-12-07, "also remove inserts", "and in/out panel"): Track View is the cards alone, edge to edge, and
+  the Detail bar has only the views (In, Out, sends, volume and pan stay on the track header and in Session View).
+- Inputs audit (Leo 2026-12-05, do recs on the inputs audit, 10a–19a): an open value field covers the whole value at
+  its box's size, words centered as shown (kit TextField `center`, toolbar `open_at`); fields typed in place have one
+  solid fill-3 and no veil while typed in; a header volume/pan box picks on a single click (↑/↓ step, Esc); a section
+  name opens over the name only; a clip's name bar renames on a double-click; the Chat hint is `kit::field::hint`; a
+  refused toolbar value keeps its box open (red edge, reason in the info bar via `info::refused`); every kit control is
+  a Tab stop while a sheet is open; Tab commits a typed number field.
+- States audit (Leo 2026-12-05, "do recs" on the states audit, picks 1a 2a 3a 4a 5a 6a 6b 7a 8a 9a): painted boxes
+  (headers, strips, knobs, faders, roll keys) hover and hold through kit/hot.rs; a selected clip's track lane is lit (the clip keeps its color, 2026-12-08);
+  a ghost is its clip's color at half with a 1 px accent outline; Session View's selected head and empty-slot hover show;
+  Solo | Cue picks grey; a pressed row is a step past a picked one. Rules: docs/dev/design-system.md (States).
+- Paper only (Leo 2026-12-05, "keep only paper theme for now"): Paper is the app's one theme and its default; tokens.json
+  `themes` holds Paper alone, the rest (Graphite, Mid Grey, Daylight, High Contrast, Paper · Live, the d3 and bold demos)
+  moved to `theme-starts`, which only the lab's Theme tuner reads (Start from, track palettes). A kept pick or
+  `TOGEDA_THEME` naming a removed theme reads as Paper (theme.rs `a_removed_theme_reads_as_paper`); Settings' Theme tab
+  picks Paper or Custom (below). The web pages keep the base tokens (Graphite's colors). The lines
+  below on Themes, Token trim and Paper · Live are how it was until then.
+- Settings › Theme (Leo 2026-12-08, "add this to theme in settings"): Togeda Settings has a Theme tab: Paper or Custom;
+  Custom shows the tuner's controls (Start from, Mode, seeds, track palette) and writes this Mac's
+  custom-theme.json in the app's data folder (`TOGEDA_LIVE_THEME` first), derived in Rust (kit/theme_derive.rs, a test
+  holds it to tokens.mjs for every theme and start), no Node or repo. The lab's Theme tuner shares the controls
+  (panels/theme_tuner.rs). The audio Clip View's grid is the piano roll's (Leo 2026-12-08, "match clip midi and audio
+  grid colors", "on other themes too"): page grey, zebra, bar and beat lines from the same tokens.
+- Themes (Leo 2026-12-04, "just build a theme thing and then show me real results as demos", after the themes page): a
+  theme is seeds in design/tokens.json `themes` (mode, neutral hue and tint, page/float/well lightness, fill steps, text
+  strengths, accent, selected time, track lightness/chroma); tokens.mjs derives every color token and the kept track colors
+  per theme into theme.rs (`THEMES`, `Col::at` ids, `Col::now`, `track_now`), the first being today's tokens. A setting of
+  this Mac (prefs `theme`, Togeda Settings › General › Theme; `TOGEDA_THEME` and shots/guide-shots `--theme` first); web
+  pages keep the first. Words on track colors are `LABEL`, words on the accent `ON_ACCENT` (never PAGE or WHITE).
+  Themes with their own track palette (Leo 2026-12-04, "bold super contrast options with new track colors", then "just
+  theme i commented for now"): a theme's `palette` lists its kept slots' colors; Paper (light, warm) ships beside Graphite,
+  Mid Grey, Daylight and High Contrast; the demos Ink, Neon and Mono were left out (branch claude/bold-themes-all-themes).
+- Theme tuner (Leo 2026-12-04, "how i can quickly test new options for themes and track colors, contrasts?", "lets do 1,2"):
+  the lab's Theme tuner page drags a theme's seeds and writes the live file (design/themes.live.json, git-ignored, or
+  `TOGEDA_LIVE_THEME`); `kit::theme_live` watches it and every window redraws within a second, no build (theme "Live file"
+  in Settings, `TOGEDA_THEME=live`). tokens.mjs `--theme FILE` is the one derivation for shipped and live themes (a test
+  holds THEMES to it); Save as Theme writes the seeds into tokens.json `themes` (`--save`). The page shows each track
+  color on a head and a clip and the WCAG contrast, low pairs marked. A held value follows the pointer anywhere in the
+  window (tests/theme_tuner.rs drags it). Note names in the piano roll are as faint as a clip's name (`clip_name_a()`,
+  the theme's `track-use` clip-name, 0.45). The tuner starts from the theme in use (`--theme`), the live file when that's
+  in use.
+- Paper · Live contrast (`paper-live`, Leo 2026-12-04, "give me contrast like live track colors and waveforms for our paper
+  theme"): Paper's page, saturated mid-light clip colors, waveforms and notes 94 % toward black (`track-use` ink), names
+  solid (`clip-name` 1). Held to Ableton Live's own light theme numbers (its theme file, measured, not copied): color on
+  page, waveform on clip and name on clip at least Live's. Removed 2026-12-05 with the other themes (Paper only, above;
+  its seeds in `theme-starts`, its contrast test dropped with it).
+- UI zoom (Leo 2026-12-04, "build ui zoom in settings as well", "can u do as plugin without fork?"): Settings › General ›
+  Zoom, 50–200 % in Live's steps, prefs `uiZoom` (this Mac; `TOGEDA_ZOOM` first). No GPUI change: app/zoom.rs hands GPUI
+  its own Platform wrapping the Mac's; each window says scale ×z and size ÷z, input positions come in ÷z, so the editor
+  lays out in fewer points and rasterizes sharp. The window buttons (toolbar room CHROME_W/z) are mapped back to real
+  points. Shots: `Shooter::open_zoomed`, scripts `zoom: 150`, checks `w@`/`h@`/`dy@`
+  (screen points), `overlaps`, `fits@` (scenarios/ui-zoom*.test). Zoom.rs's pass-through must follow a GPUI rev bump.
+- Values never change on the scroll wheel (Leo 2026-12-04, "Values never change on the scroll wheel"): the wheel only
+  scrolls, over headers' volume and pan, strips, knobs and fields too (scenarios/wheel-values.test).
+- Values are typed on double-click only (Leo 2026-12-04, "typing into a value starts only on double-click"): a single
+  click or drag on a value keeps doing what it did (drag changes, click selects or nothing) and never opens a field; a
+  double-click types it (whole value selected); only Option-click resets to the default. One rule, `kit::value`
+  (`types_on`, `value_press`), for the toolbar's displays, header and Session View strip boxes, the info bar's selected
+  time, MIDI Map Min/Max and number fields (`TextField::digits`: Clip View, piano roll, sheets); names and search boxes
+  still type on a click (docs/dev/design-system.md rule 14, scenarios/dblclick-types.test).
+- Only the toolbar's empty space is the title bar (Leo 2026-12-07, a double-click on the tempo also zoomed the window):
+  a double-click there zooms (or minimizes, as System Settings says); one on a value, a button or a pill only does its
+  own thing. Controls on the bar take their presses (`prevent_default`, `shell::title_bar_control`;
+  scenarios/dblclick-no-zoom.test).
+- Judge sizes in the real window (Leo 2026-12-04, "find a reason its different from screens"): lab pages show 2x shots
+  at half width (real size), and Edge-vs-shot pairs at real size decide sizes, not zoomed boards.
+- Words keep their case (Leo 2026-12-04, "revert lowercase thing", "ill old"): a lowercase try for captions, buttons and
+  units was picked on the layout options page and reverted the same day; don't bring it back.
+- Joins (Leo 2026-12-04, clip-splits pick 2, "i like this"): where clips, scenes or notes touch (Session View, Arrangement,
+  piano roll) the split is a device pixel of their own color 30% darker (`kit::line::seam`), never grey ink or a gap; it
+  sits on the row line's pixel so a split and the empty slots' row line beside it are one line.
+- Lines (Leo 2026-12-04, "do recs" L1, L3-L6 and L2b "everything 1pt" on the line audit page 1xGcYDwrhKJiQHb6aKNoAB): every line is 1 pt
+  in a line token (line-edge, line-dark over line-light, line-grid-bar, line-grid, line-grid-well, line-outline; derived per theme), drawn
+  through `kit::line` (was kit::groove): edges between regions, grooves (a dark half and a light half across, dark down),
+  grid lines, outlines; focus is the accent ring, marks the playhead/insert/accent. Controls have no outlines (only focus, a
+  warning, a field in a well); the well is one step below the page. ds-check fails 2 pt borders, other border colors, black
+  at an opacity and device-pixel lines outside the kit; the lab's Lines page shows them.
+  Hairlines and edges (Leo 2026-12-04, pins on the bold themes board): grid lines are one device pixel (`kit::line::grid_v`/
+  `grid_h`), the ruler's ticks (`tick_v`), loop notches and the insert line sit in the grid line's slot exactly; no edge line
+  between the browser and the headers, nor beside the overview (their fills part them).
+- Semantic tokens (Leo 2026-12-04, "do all" on the semantic tokens page FPWDE3g9kL5Rk13hnSvcwY, picks S1-S14): screens read
+  roles and parts, never numbers: state and surface roles (hover, pressed, zebra…), accent/warning/selection washes, scrims
+  and veils, meter zones, opacities (`O_*`), text styles (`TS_*`, `.text_style()`), spacing by purpose (`SPACE_*`, the
+  kit first), part sizes (`P_*`: knobs, icons, panels, columns, marks), motion (`M_*`), layers (`Z_*`) and track color
+  uses per theme (`track-use`); design-system.md rule 12, ds-check enforces it, the lab shows each group.
+- Token trim (Leo 2026-12-04, "do recs" 1-8 of the trim list): themes Graphite, Mid Grey, Daylight, High Contrast (Deep,
+  Ink Blue, Night Session, Graphite Mint gone; an old pick reads as Graphite); Push uses hover/pressed; accent-map is
+  accent-pick; shade is scrim; text styles name, label, caption, body; motion fast, base, slow, pulse; layers float, pop,
+  sheet; no knob-sm, knob-cell, field-lg, space group/pad-x. (Since 2026-12-05 Paper is the only theme: Paper only, above.) O_HOVER and T_NANO stay (pick 9: both in use). Add a token
+  only when a screen needs it.
+  Type and panels (Leo 2026-12-04, "text size a)", "panels can be smaller", "do recs"): the app's text is 8 (only names inside
+  piano-roll notes), 10 (the browser's lists, the strips' In/Out/Ch, level boxes and fader scale: 8 was "way to small" in
+  Togeda Edge; Leo 2026-12-04, "keep fixes but adapt": today's layouts stay, their sizes read in the real window), 11 (the toolbar's
+  project name too, board pin 141) and 13 (12 became 11, 15 became 13; sm/title/display are the web pages' only, ds-check);
+  panels are 240, 280, 340, 440 (the browser and side panels 280), and floating panels measure their own height.
+  Margins (Leo 2026-12-04, "do it"): one inset per kind of box, set in the kit container (sheet 16, panel 10, pop 8, card 6;
+  tokens `inset`), screens never pad a box; ds-check fails other padding there.
+  Hit size and states (Leo 2026-12-04, "do recs" 5 and 6 of the gaps list): every mark is clickable over at least `hit` 16 pt however small it's drawn (nearest wins); every kit control has rest, hover, pressed, focus, disabled, selected and mixed from state tokens, the lab's States page shows them, a test fails a missing one.
+  Sheets (Leo 2026-12-04, "do recs" round 3): three widths, a confirmation panel-lg 340, a sheet 440, Export and Keyboard
+  Shortcuts sheet-lg 780; columns sized by spacing steps use the part token that matches. Spacing stays on the 2 px grid (no
+  sp(0.25/3.5/6.5); Leo "looks good" on the spacing page).
+- Compact controls as in Live (Leo 2026-12-03, "shrink inputs like live", Live size on the card): fields, buttons,
+  pickers and segments are 20 px (ctl; ctl-sm 16, ctl-xs 14) with 11 px words (small ones 10), set in design/tokens.json;
+  the Clip View's labels and units match them.
+- **Font weights:** Regular (400) only, in the app and on the web pages (see "One font weight" below); ds-check fails
+  font-medium and CSS weight 500+.
 - **Inter everywhere** (Leo 2026-12-02, "i like chromium inter best", over SF Pro Display): the native app bundles it
   on every system and every window root sets `theme::font_family()` (a root without it falls back to the system font:
   DejaVu on Linux, SF on a Mac); the web's `--font-sans` is Inter.
+- Numbers (Leo 2026-12-03, "use tabular numbers, do apple tricks for fonts and numbers"): Inter's tabular digits on
+  every text (`theme::features()`, roots `.ui_type()`; the bundled font is "Togeda Inter", its tnum narrowed to digits
+  and signs by crates/app/fonts/tabular-digits.py), signs as the true minus − (`editor_core::typo`); ds-check fails
+  a root's own font_family/font_features and format's `{:+}`.
 - Icons are 1 px line drawings (`svg.icon.stroke`).
+- Icon drawing rules (Leo 2026-12-09, "others ok" on the icon-drawing-skill try-out, wrench pick 1 "this one"): strokes never
+  touch unless they join (half a stroke clear), no part under 2 px, corners 1.5 (1 on small parts), one arrow head size
+  (2 x 2 legs), dots as 1.3 px circles; checked with plyuto-lgtm/icon-drawing-skill's `icon.py check` (run, not copied:
+  no licence) and a 1 px Togeda style (kit/icon_svgs.rs).
 - **Colors**: dark theme, Apple-style greys and accent (#0a84ff = selected/on;
   blue means on or selected, nothing else). Track colors are the earthy, muted
   palette (Leo 2026-12-02, P5 on the component lab; was his #f18701 #7678ed #f7b801 #f35b04 palette), in design/tokens.json.
@@ -268,42 +468,93 @@ follow, add one line here in the same PR.
   All colors are tokens in theme.css (palette.ts reads the same CSS vars).
   Buttons on track headers and strips are the button fill (`fill-3`, was `ctl`),
   never `fill-2`: a selected header is `fill-2` and hid the S box (Leo 2026-10-29).
-  Track headers are H6 (Leo 2026-12-02, "too much black lines in track header"): plug-ins on light fill-1 rows with
+  Track headers are H6 (Leo 2026-12-02, "too much black lines in track header"): plug-ins on light fill-2 rows with
   no border, "+" / "+ Add Plug-in" as words, 0.0 and C in the S button's grey (fill-3) with no frame, no black lines
   inside the header (debossed under each track and down the right edge); Main's the same.
   The lighter panels recipe (Leo 2026-12-03, "do it"): Clip View, plug-in cards, mixer strips, browser, Chat box, Export
-  and the roll's fields (fill-3 fields, no black lines, debossed dividers via `kit::groove`); Session View not (P-d).
-  Browser rows are R5 (Leo 2026-12-03, "r5" on the lab's browser row options): separated pills, `kit::ListRow::pill()`,
-  a step (sp 1) apart, fill-2 at rest, fill-3 selected (title Medium), the pointer a subtle lift, a 2 px bar in the row's
-  color down the left (a section's color, a plug-in's first Collection; blue when selected); lines that only say
-  something (What::Note) stay plain. Other lists keep the plain ListRow.
+  and the roll's fields (fill-3 fields, no black lines, debossed dividers via `kit::line`); Session View not (P-d).
+- Track headers are Live's grid (Leo 2026-12-03, option 1 of the compact header page, "do pr on compact trackhead"):
+  name on one line with the chat button, Out under it, plug-ins on one line; number, S and Record Enable over volume
+  and pan on the right; a track 84 px or taller (`header::TALL_H`) shows In and every plug-in one per line; a plug-in row is one box at any height (18 tall, square, name at 20, as wide as its name: `inserts::insert_w`; Leo 2026-12-04, "plugin shown different depends on track header size"). Headers
+  never grow for their plug-ins (the person's height or 64). No per-track In/Auto/Off monitoring yet.
+- A selected track is lit as in Live: its header (fill-2 twice) and its lane (fill-3) a step lighter (Leo 2026-12-03,
+  "selecting track should be more visible", look 1).
+  Browser layout (Leo 2026-12-03, the Bitwig sketch on the labit browser page: "keep this one but reimagine font size
+  to be smaller like in live (everywhere to fit)"; replacing the Live sidebar of names, which replaced the Bitwig icon
+  row): Bitwig's source icons on top (Projects, Sections, My Library, Plug-ins; the five Collections as color squares at
+  the row's end, right-click Rescan Plug-ins / Rename Collection…, the name field in the head line), the search under
+  it, a head line naming what the list shows (with New Project / Reload Library); plug-in lists get Bitwig's filter
+  column (Kind, Category, Maker, Format: All and each choice counted, one count a plug-in in two formats; an AU takes
+  its twin's Category) beside one line a plug-in by name (its AU, else VST3, else CLAP) with the maker on the right
+  where both fit (`LINE_CHARS`, no word broken), and a selected plug-in's maker, kind, categories and formats at the
+  foot; Racks and a collection's Presets closed until clicked, no makers' folders or filter chips; rows of their own
+  height (`gpui::list`); the preview bar in My Library, inside a plug-in and on any list with sounds, kept for the whole list, and a plug-in
+  list's two-line details foot always there, empty until a plug-in is picked (Leo 2026-12-07, "make browser not jump
+  while surfing": stepping never resizes the list). The preview bar's line is Live's preview waveform (Leo 2026-12-07):
+  the file's peaks once heard (`nativePreview` answers `peaks`), a click jumps playback there (`nativePreviewSeek`),
+  a drag scrubs, a click before it plays starts it from there (`at`). Every word in the browser is
+  11 px (Live's size): `kit::ListRow::compact()` rows 18 px, 11 px words, fill-3 selected (Medium), the 2 px color bar
+  kept; the search stays 28 pt and the source icons 16 px in 28 pt (Leo 2026-12-03, "icons weird and too small", "this
+  also too small" on the search).
 - The arrow cursor on buttons and controls, as on a Mac (Leo 2026-12-02, recs of the UI map); the pointing hand
   only on links. A muted or Inactive track's clips fade like a muted clip; selected time is solid light blue
-  inside clips, under the waveform.
+  inside clips, name bar included, under the waveform, its ends a 1 px accent line (Leo 2026-12-03, "selection is wrong").
+  Main's header is Live's: no plug-in lines, one fixed height, a click shows its chain in Track View (Leo 2026-12-03,
+  "do same as live do"). The overview has no playhead (Leo 2026-12-03).
+  The timeline's right-click menus (clip, range, lane) end with Live's grid section (Leo 2026-12-03, "we need grid
+  settings"): Snap to Grid, Adaptive Grid ▸, Fixed Grid ▸ (8/4/2 Bars, `Div::Bars`, outside Narrow/Widen's walk), Narrow,
+  Widen, Triplet.
+- The grid you see is the grid you snap to (Leo 2026-12-08, "it lands but grid is on zoom level invisible"): lanes, clips,
+  the returns, Main and the ruler's notches (above the loop brace) draw the toolbar grid's lines at every zoom, Snap off
+  too (`grid::Grid::lines`, `grid::snap_in`, EDT-GRID-10); the loop's drags and I/O land on them.
 - Drop marks are 1 px of the accent color. Fade handles are Live-size, lime
   #8cff5a. Selected time is light blue with the grid through it. Hover is a
   very subtle brightness change. Scrollbars 4 px, square.
+- Splitters (Leo 2026-12-07, "draggable widths ... like Ableton Live"): the browser's right edge (240–560, starts 280) and
+  the track headers' right edge (220–480, starts 260) drag their widths, left-right pointer, double-click puts it back,
+  kept in this Mac's prefs (`browserW`, `headerW`; app/splitter.rs). A wider header grows the body (name, Out, plug-ins);
+  Live's grid on the right moves with the edge (`editor_core::header::w()` and its part functions).
 - Pop-ups are at least as wide as their button, same font size.
+- A press outside any pop-up only closes it, as in Live and on the Mac (Leo 2026-12-07, a mixer strip's Output
+  drop-down): a click on the button that opened a menu closes it (never closes and opens again), and a click or
+  right-click anywhere else closes it without acting on what is under the pointer (`kit::menu::swallow` in each
+  pop-up's `on_mouse_down_out`, the Audio and MIDI menus' layer occludes; kit/menu.rs's test checks every one).
+- Sheets and confirmations sit in the middle of the window (Leo 2026-12-03, "confirmation modals … should be in central
+  screen pls not in top or from where"): every one is `kit::sheet` (Versions' Delete and Restore too), a sheet taller
+  than the window keeps its title and scrolls.
 - Short settings text (Leo 2026-11-10, "suppose user know details"): menus and popovers
   like the Audio menu show settings and numbers, and a line only where something needs doing
   (a short warning); explanations live in the guide.
 - The Slab mark (the Bridge icon) is also the Togeda favicon and logo.
-- Toolbar (2026-10-28): transport, loop and displays centered; name, Snap,
-  Nudge left; frame rate and one icon strip (Comments, History,
-  Share, Export, Import) right. Audio, MIDI Map and the view switch are info
-  bar icons. Track headers keep a colored line on the left; Leo rejected
-  tinting the whole header (2026-10-28).
+- Toolbar (Leo 2026-12-04, toolbar option 3, Logic's order; was 2026-10-28's): the sidebar icon and the project name left;
+  transport, then one display in the middle (position · tempo · signature), the loop's position, button and length; Snap
+  and Nudge (Launch Quantize in Session View) start the right side, then the icons each in its own pill (History, Share,
+  Export, Import); the numbers 11 pt, the pickers the transport's height. Audio, MIDI Map and the view switch are info
+  bar icons. Track headers keep a colored line on the left; Leo rejected tinting the whole header (2026-10-28).
+  + Audio, + MIDI, + Video and Automation sit on the browser's search row (Leo 2026-12-04, pin 110, `inserts::ADD_LIFT`).
 - Zoom speed 1.28x per wheel notch, 1.5x for keys: don't slow it. Zoom stays on the project (Leo 2026-12-02, Z2 + Z3
   on the lab): out no further than the whole project, the view never past half a screen before its end, and a pointer
   past the clips zooms round the project's end (nav::limit, anchor_on_project). The grid shows faintly over clips too
   (Live, Logic), bar lines debossed, the line between tracks a half-strength device pixel, the playhead's triangle 7 x 5
-  (T2), a clip's loop mark ∞ or its count ×N (LC6), a selected clip a step lighter (S2, no outline), the piano roll
+  (T2) and the playhead drawn last, one white line over everything from the ruler down through Main (Leo 2026-12-03, "timeline white thing should be over everything"), a clip's loop mark ∞ or its count ×N (LC6), a selected clip keeps its color and waveform, its track's lane and header lit a step instead (Leo 2026-12-08, "dont change clip color change only track timeline color lightly like live does"; was S2, the clip a step deeper), the piano roll
   zebra'd too; debossed dividers (`hgroove`/`vgroove`) under track headers, between headers and lanes, under the toolbar,
   on Main's top and the roll's key column, while the ruler's foot, the Detail View's top and the browser's edge stay
   solid (D1-D8); the overview shows what you see by darkening the rest, no blue box (O5) (Leo 2026-12-02).
-- Main's row (and its automation lanes) stays at the bottom of Arrangement
-  View when the tracks don't all fit; with few tracks it sits under the last
-  one (Leo 2026-10-28).
+- The time ruler (minutes and seconds) runs along the foot of the tracks under Main, as in Live (Leo 2026-12-03, "maybe
+  time timeline indicators to the bottom?"; `draw::paint_time_foot`); the top ruler is
+  two rows (Leo 2026-12-03, "make top ruler same size as time ruler", one 18 px row): sections, then the bar numbers
+  with the loop brace as a thin filled strip under them (Leo 2026-12-03, "loop slightly below", "smaller and filled": 4 px along the row's foot, grabbed and drawn in its bottom 6 px, `looping::LOOP_BAND`; the numbers above are the playhead's), the
+  punch range, dropouts and a picture's timecode; no play strip.
+- Follow Playback is off by default (Leo 2026-12-08, "do not follow trackhead while playing on zoom", "by default not
+  follow"; prefs `followPlayback`, the old `follow` key and the web's `daw.follow` are not read): on, the page turns as in
+  Live and Bitwig's default, and a scroll or zoom while playing pauses it until the next Play (Live's pause).
+- The overview strip is as tall as the ruler's two rows, sections and bar numbers (Leo 2026-12-08, "timeline+ intro
+  line"; `overview::H` = `looping::BARS_END`, 36 pt, was 38).
+- Returns and Main are pinned to the foot of Arrangement View as in Live (Leo 2026-12-04, A1 + B1 + B2 on the
+  Arrangement recs; was "Main under the last track while they fit", 2026-10-28): the return tracks (letter A-D in the
+  number box) right above Main and its automation lanes, whatever the track count; the tracks scroll above them
+  (`Rows::pin_top`). The space between the last track and the block is the drop area: "Drop files and plug-ins here"
+  (FG_3, T_XS) in the header column, the lanes' canvas, zebra and grid running on through it.
 
 ## Product decisions already made
 
@@ -320,10 +571,25 @@ follow, add one line here in the same PR.
   18 pt slots on a 1 px grid, clips as color bars with their names at 10 px 45 %, a compact scenes column.
   The scenes column (Leo 2026-12-02, SC6): a column like a track's, head "Scenes" over a thin grey line, each scene a
   color bar like a clip (play triangle, name at 10 px 45 %) in the track palette's next slot until sections have colors.
+- One font weight (Leo 2026-12-04, "no bold", "add weight only with color"): Regular everywhere; emphasis is a color
+  step (FG_2 → FG), never Medium or bold. ds-check fails any other FontWeight.
+- Session View's track columns and strips are 80 pt (Leo 2026-12-04, "much slimmer", "30-40%"; was 124); the scenes column
+  stays 124, Main is 80 too; returns and Main stay at the right, every column width can be dragged (Leo 2026-12-04).
+- Session View is one panel edge to edge (Leo 2026-12-04, pins 84, 92, 105-107, "no white gaps"): no page between the
+  browser, the tracks, the spare room, the returns and Main; the empty slot grid fills from the last track to the returns
+  and down to the mixer; "+ Track" and "+ Return" are heads like a track's (words over a grey line); slot rows part with
+  one dark hair, no light half (pins 102-104). Returns and Main stay at the right; a project has at most 4 returns, and
+  + Return goes at 4. Main's slim strip: Mono, Bypass, the Solo/Cue switch, its name at the foot, the Cue knob in a pan's
+  place. A MIDI track's strip (Leo 2026-12-04, pins 68 and 101, recs 1-3): no instrument shows "+ Instrument" where Input
+  is, a Ch box under Out, the last note heard (name over velocity) where peak and volume are, and the notes' level bar in
+  the track's color on a 127/64/1 scale where the fader is.
 - **Session View (Tab) is the mixer.** There is no separate Mixer panel and
   no Alt+M. Clip launches are personal (each person hears their own). The
   arrows scroll the grid to the slot they select, clear of the column heads,
   Stop row and mixer (Leo 2026-10-29).
+- Solo beats mute (Leo 2026-12-08, "play solos even if group/track is off", unlike Live): a soloed track and the groups
+  it plays into are heard while muted (activator off); an Inactive track stays silent (snapshot `fill::solo_lifts`, EB-R12).
+- **Cue** (Leo 2026-12-04, "do recs" G1 and G3 of the cue options): Live's Solo/Cue switch, S becomes cue (PFL) into Cue Out (a pair of the output device) with Cue volume on Main; previews and the Click can go to Cue only; never in exports.
 - Scenes in the arrangement (Leo 2026-11-28, Bitwig/Logic style, for
   auditioning agents' variant scenes): the clip launcher sits between the
   track headers and the timeline on the same rows (ui/Launcher.tsx), hidden
@@ -470,10 +736,10 @@ follow, add one line here in the same PR.
   (ui/StepSeq.tsx; Notes › View switches to the roll, per person): a hit is
   a note starting inside the step, a step long; the clip's loop or whole
   clip, 64 steps a page; 1/8, 1/16, 1/32.
-  Native piano roll look (Leo 2026-12-02, P2 and L10 on the component lab; notes N-b): notes in the track's color with square corners,
+  Native piano roll look (Leo 2026-12-02, P2 and L10 on the component lab; notes N-b; 2026-12-03 its grid as the arrangement's: lane grey, debossed bar and row lines, zebra): notes in the track's color with square corners,
   soft rounded keys, the velocity lane a filled curve with dots; the clip's fields on one line above the roll (Live 12),
   Notes and Tools as buttons that open the old panel beside it.
-  Piano roll layout (Leo 2026-11-29, "do recs" 71-76 on the Live/Bitwig page): rows 6-24 px (Option+scroll
+  Piano roll layout (Leo 2026-11-29, "do recs" 71-76 on the Live/Bitwig page): rows 6-48 px, 18 to start (notes 16 pt, Leo 2026-12-04, "this size for midi note pls"; Leo 2026-12-03, "notes also mega small need bigger maybe 2x": older roll.json rows doubled; zoomed out the ruler's numbers and bar lines go every 2, 4, 8 bars, = and − zoom) (Option+scroll
   or a sideways drag on the keys; every white key named from 14 px), a drag down or up on the roll's ruler zooms
   (Live), a click on a key selects that pitch's notes (a drag down the keys a range), a bar over the lanes with
   Velocity, Chance, Pitch Bend, Mod Wheel and More (one lane at a time since Leo 2026-12-02, "one at a time picked at top"; its free part sizes it), the selected
@@ -563,11 +829,13 @@ follow, add one line here in the same PR.
   timebase, `tb` on the track); sections can be locked to time (`lock`).
   With a picture, audio tracks default to Time and sections to locked.
   Tempo map (gap plan 4b): steps and linear ramps (root map `tempo`) and
-  signature changes on whole bars (`sigs`), drawn on a tempo track under the
-  ruler (shown once the song has a change). Session View clips and Togeda
+  signature changes on whole bars (`sigs`). No Tempo track (Leo 2026-12-05, like Live):
+  tempo changes are Main's "Song Tempo" automation lane (Main's lane chooser, drawn over
+  Main or in its own lane), signatures a thin strip under the ruler (shown once the song
+  has a change, or by Show Time Signatures). Stored data unchanged. Session View clips and Togeda
   Bridge plug-ins still see the song's first tempo.
 - Group tracks are Logic summing stacks (tree nodes with `group: true`,
-  tracks as children, nestable, always summing). Cmd+G groups selected
+  tracks as children, nestable, always summing). Cmd+G (Logic keys: Cmd+Shift+D) groups selected
   tracks; in Track View it still groups plug-ins into a rack. .dawproject
   groups import and export as real groups.
 - Tempos are whole numbers unless typed (Leo 2026-10-28, "bpm rounded number
@@ -626,6 +894,8 @@ follow, add one line here in the same PR.
   own clips (Live, Logic), so no track changes height; its pickers sit under the
   track name, the clips' name bars still move them, and another lane opens
   under the track only from "Show Pan in Own Lane".
+- A track with takes chooses them in its header like Out (Leo 2026-12-04, pin 91, "put takes same as out, with
+  selector"): a "Take" chooser under Out ("Take Comp of 3"), its menu each take and the comp.
 - Takes: comping like Pro Tools playlists (copy any range to Main, Shift+
   Option+Up); take lanes hidden by default.
   Takes edit like clips (Leo 2026-11-08, "make takes like in live/protools"):
@@ -765,9 +1035,15 @@ follow, add one line here in the same PR.
 - Picture mode in the native app (Leo 2026-12-02, "check picture mode from protools doc and what we built in web
   version ... why u dont migrate it right"): the native editor follows the web's picture mode one for one, not a
   picture docked above the timeline: the picture track's row at the top of the band under the ruler (header, filmstrip
-  from the first frame, cut marks; click shows the frame), the picture's timecode on the ruler's play strip, a floating
+  from the first frame, cut marks; click shows the frame), the picture's timecode on the ruler's bar row, a floating
   window over the timeline (title drags, edges size, double-click fills; Dock in the Detail View, Float), and the frame
   at a dragged clip edge (docs/dev/native.md "Picture").
+  Picture track like a track (Leo 2026-12-05, "do recs" A, B, D1-D4 on the picture track page, plus the filmstrip): its
+  header is a 64 pt track header on the header grid (Picture + cut chip + Chat, Show | Lock; the file as Output, offset,
+  Sync; rate · size · start on row 3; Start Timecode and Guide Audio in its menu), a click picks it and the Track View
+  shows its cards (picture, Timing, Cut, Display, Share), the ruler keeps only 1 pt whole-minute ticks, the window's bar
+  is kit Tools (Set Offset… in Window ▾), the burn-in reads the project's picture timecode; the filmstrip lane runs
+  tile to tile over the bar grid with 1 pt cut ticks. Not built: C (docked as the whole Track View), Make Proxy.
 - Picture pins and formats (Leo 2026-11-29, "do recs" 1-6, 8, 9, 11, 12,
   14-17, 20 on the picture pins page): Pin in the picture window comments on a
   point or box of a frame (anchor piece `spot`, parts of the picture; only its
@@ -816,6 +1092,16 @@ follow, add one line here in the same PR.
   at their time (ENG-55 1-hour rule), Spot to Original Time Stamp on clips,
   and every WAV Togeda writes (exports, Commit, Render, Consolidate, Save to
   Computer) carries bext. Video sound has none.
+- Ableton Live Sets (Leo 2026-12-09, "do 1-9" on the Ableton import page CF5amq7otXGPqPHkyE9HiP): Togeda opens a .als
+  (Live 10-12) as a new project with its own reader (crates/editor_core/src/als/, GPL parsers read only) into the
+  DAWproject plan: File › Open, Finder/Dock, Import and `togeda new <folder> --from <set.als>`; MIDI with notes (the
+  DAWproject import now brings MIDI too), VST3/AU plug-ins with state and racks, samples looked for by name, frozen
+  tracks play their freeze audio, Session View, clip envelopes, take lanes, the Groove Pool. Stand-ins only for EQ
+  Eight (AUNBandEQ), Delay (AUDelay) and Utility (track volume/pan); other Live devices are reported (freeze them in
+  Live). Never saving back to .als (10, not picked); no Ableton logo, no Live content shipped.
+  A plug-in the set uses that this Mac doesn't have comes in bypassed (Leo 2026-12-09, "Import missing ones bypassed"):
+  VST3 by the shared scan, AU by the Components' Info.plists; the report names them. Exports keep failing on a missing
+  plug-in that's on.
 - AAF: import first (own reader, pyaaf2 as reference), then export for Pro
   Tools, then linked media. No OMF. Stems/M&E inside the editor's .mov are
   on hold.
@@ -956,6 +1242,9 @@ follow, add one line here in the same PR.
   writes `hangs.log` in Bridge's data folder (now `crates/macshell`).
   Files of 30 s or more stream from disk (OPFS, a 192 MB page cache, see
   docs/dev/architecture.md); warped and Session View clips stay in memory.
+- Mac only for users until park/windows is back (Leo 2026-12-06, "do recs" on the code map's findings): README,
+  the user guide and the download page (native/site/index.html) offer Togeda for Mac only and say Windows is on hold;
+  the Windows parts of guide 03 live on park/windows. The publish job still keeps the old Windows zip on the site.
 - Togeda for Windows (Leo 2026-11-10, Windows spec page 1xmZ2NTWVfCHM7XthLX9kn):
   no code signing and no ASIO, ever unless he asks ("dont want sign any";
   picks 9c, 4d, 5b). W1 ("go recs"): the window is WebView2 (1a), the
@@ -984,23 +1273,49 @@ follow, add one line here in the same PR.
   chain with gear runs inside the interface's own I/O cycle, so the insert's
   latency is just the round trip (Delay from Ping, else Calibrate's or an
   estimate of two cycles); Browser keeps the ~0.1 s pipe on top.
+- Roll and clip system (Leo 2026-12-04, "do recs" = picks 1-14, 16, 17, then "skip 14", on the labit page "Piano roll and clip system"):
+  one row over the roll and the Clip View, the Detail View's bar merged in (`DetailBar::ends`, no bar of its own while
+  they show): clip half in fixed 84 px slots (Start, Length, Loop), the right half follows the hand (selected notes'
+  fields, else the note count; Claude's change in place, pick 14, not built); Grid, Draw, Snap to Key,
+  Preview at its end; Set, Lock for Agents, Scale ▸ and Quantize Settings… in the right-click menu (no Notes panel). Pick 3
+  (a near-black well) was undone the same day (Leo 2026-12-04, "Grey, as before"): the roll's grid is the lane grey again, notes in the track's
+  color by velocity (45 % floor), overlapping notes on a row each their own part (the latest-starting note owns a stretch, its name only in its own part, a seam where it starts; Leo 2026-12-04), selected in the track color at full strength with LABEL words (`track-use` note, every theme; Leo 2026-12-04, a fixed white came out black in Paper), the rest 70 %; the lane bar on the roll's foot (dots on lanes with data,
+  none on Velocity, which every note has: pin 100; the value at its right end), lanes in the track's color; Fold a word in the corner; scale rows lighter; under 220 px the
+  lane closes; the loop a 4 px brace strip, the well dimmed outside it. The thread: a 2 px track-color spine on the row
+  and the open clip in its own color on the timeline (Leo 2026-12-08, no clip recolored; was a step darker, pick A and
+  pin 75, and the name bar inside out before that). In the roll the bar and beat lines run through the row lines, the C
+  rows' lines over them (pin 109: the stronger line wins a crossing). Audio Clip View: waveform full width, a task
+  Choice (Gain and Fades · Warp · Clip FX; grabbing a fade/gain or a marker picks it), Warp's state always in the row.
+  Drum tracks (`project::music::is_drum_track`) show pad names on 76 px keys and only their rows. With a picture Start is
+  timecode. Header status slot replaces the plug-in line ("Muted while Claude works"). Clips by width: marks from 120 px,
+  name from 40, a 6 px grab strip under it, color only under 8. Kit `value_row`/`value_box`; lab pages Value, Roll parts.
 - Detail View (Clip/Track View) starts at 304 px and its top edge drags it taller or shorter, as Live's (Leo
   2026-12-02, "piano roll expanding by dragging", "not by button"): no Expand button or key; a double-click on the
   edge fills the room and back; the height is the person's, per project (prefs `detailH:<project>`, the last one
   for a new project), clamped to 140 px and the window less 280 (editor_core/detail.rs `clamp_height`).
-- The plug-in picker keeps favorites only: no Recent or By Type lists
-  (Leo 2026-10-29).
+- No Kind filter (Leo 2026-12-08, "remove kind"): the plug-in browser's filter column is Category, Maker and Format;
+  New Device… is the first line of the whole Plug-ins list (no filter picked, no search) and My Devices sit among the plug-ins by name (this
+  replaces Kind › Devices in the browser layout and device onboarding lines below).
+- Plug-ins are picked in the browser, as in Bitwig (Leo 2026-12-07, "chose or add plugins can be like in bitwig, from
+  browser panel not dropdown", "do recs" 1-3): every "+", Add Plug-in and Swap… (headers, Track View's gaps, Session
+  View's instrument box) shows the browser's Plug-ins with a strip saying where the pick goes and Cancel; a 1 px accent
+  marks the spot in Track View and on the header (Swap… outlines the insert); double-click or Return places it, Esc,
+  Cancel or the same "+" stops; a browser shown only for it hides again. No pop-up picker. With nothing waiting, a
+  double-click still adds at the end of the selected track.
 - Plug-ins: Togeda Bridge only *runs* plug-ins (AU via Apple APIs, VST3 on
   Steinberg's MIT SDK, CLAP; no JUCE). Search, chains, racks, params and UI
   live in the browser. **Pairing is the only trust step: no per-plug-in load
   prompt.** Plug-in favorites are five Live-style colored collections.
 - MIDI clips in the native app (Leo 2026-12-02, M2d on the lab): the clip in its track color with white notes, all
-  the same strength. Before that (web):
+  the same strength; the notes in the waveform's dark ink since 2026-12-03 ("black midi notes on arrangement"). Before that (web):
 - MIDI clips on the timeline (Leo 2026-11-30, look 2 of the MIDI clip page plus 3-6): a dark shade of the track
   color under the name bar with the notes in the track color (Bitwig/Logic), the clip's own pitch range filling the
-  body (rows up to 8 px), notes as strong as their velocity, a dotted line with notches where the loop (`ml`) starts
-  over, a name too long wrapping to more name-bar lines (MIDI clips; the hit test reads `DrawClip.head`), and a 1 px
-  gap at every clip's start so touching clips read apart (audio too). Audio clips keep look D.
+  body (rows up to 8 px), notes as strong as their velocity, Live's notch in the clip's top edge where the loop (`ml`) starts
+  over (Leo 2026-12-03; was a dotted line with notches), a name too long wrapping to more name-bar lines (MIDI clips; the hit test reads `DrawClip.head`). Clips fill
+  their grid cells exactly (Leo 2026-12-03, "fit perfectly in the grid", "check all alignments"): square, no gaps, no
+  lines round them, every debossed line shared by what it divides: the dark half on the side before or above it, the light half below it, and only lines across have a light half (pick 3 of the crossing options, "check other places where it would be beneficial add as a rule": grid lines, a clip's start, `kit::line::v` and the roll's grid are one dark hair; docs/dev/design-system.md rule 6), the row line the same over clips and lanes, vertical lines stopping short of it so a crossing is one color; no line under Main over empty space (Leo 2026-12-03, "black line under main looks like a bug") (Leo 2026-12-03, "where they interact there several colors on square"; "i dont like that alignment", "half line one part one another so it would look seamless");
+  notes sit a device pixel beside grid lines, in the waveform's ink; the grid over clips is debossed and under the waveform and
+  notes; nothing under Main where it meets the Detail View's edge. Audio clips keep look D.
 - Waveforms like Logic (outer peak + inner RMS); clips solid in track color
   with a darker waveform. Native app (Leo 2026-12-02, W3 on the lab, "i like filled"): the peaks as one filled,
   smoothed shape, not 2 px bars, Clip View too; the ink 75 % of the way to black (V2). Clip gain is drawn as an
@@ -1320,6 +1635,10 @@ follow, add one line here in the same PR.
   agents edit and delete their own comments (`comment --edit/--delete`) and `reply --reopen`; `auto` takes
   `<plug-in>/<parameter>`, `comments --csv/--mid` work with a picture, `check --mix` and other unbuilt parts say
   "isn't built yet".
+- Stratawright recs (Leo 2026-12-03, "do recs" 1-3 on the comparison with github.com/Goldwaterfung/Stratawright): `togeda
+  phase` (tracks of one source: correlation matrix, offset within ±10 ms, polarity, sum loss; `--align` slides the late
+  track's audio inside its clips), a `hint` in every `--json` failure (`EXIT_CODES`), `togeda schema commands`
+  (every command's args and flags from its usage line). No polarity switch on tracks yet: phase only reports a flip.
 - UI trim round 2 (Leo 2026-11-29, "do recs" 1-3 and 8-12 on the UI trim
   page, after critics): the Cubase, Studio One and REAPER key sets, Rack Rand
   and the roll's Velocity Shaper and Spread are gone (a saved set reads as
@@ -1346,6 +1665,9 @@ follow, add one line here in the same PR.
   `@leonidstern/togeda` (command `togeda`) holds only the built CLI (the Rust build since 2026-12-02, `crates/cli/npm/pack.mjs`) and the Mac and Linux tools, in the public repo
   leonidstern/togeda-cli under labit's licence (PolyForm Small Business);
   this repo stays private (docs/dev/agents.md). Publishing waits for Leo. Platforms: Mac Apple Silicon and Linux x64 only (Leo 2026-12-03, "drop it": no Linux arm64).
+- `togeda tui`'s arrangement fills the window (Leo 2026-12-03, "arrangement fills narrow", then "Stretch bars to fill"): bars
+  stretch up to 16 columns each, beats dotted on the ruler, MIDI notes per column with held notes as ─; a song too long for
+  one column a bar scrolls as before.
 - Agent guardrails (Leo 2026-11-30, "do recs" 1-6; MCP not taken, the CLI stays): serve needs the key in its 0600
   note and refuses web pages (Origin, Host); Ask Agent and tui run Claude Code sealed (no user settings or MCP,
   dontAsk, only togeda and reads in the folder); a run asked from a comment (`TOGEDA_GUARD`, `TOGEDA_ASK`) writes
@@ -1372,6 +1694,24 @@ follow, add one line here in the same PR.
   green", then "no need this"): an agent's changes show in the Chat and as pins, clips keep their track's color. New from an agent (Leo 2026-11-30, "do
   recs" 1-2): a track it adds plays muted and a plug-in it adds bypassed, for this person only, until it's done (its
   Ask Agent run ends, else 10 s without a run; `arrange/agentHold.ts`), the header says "Muted while Claude works".
+- Quieter agent chat (Leo 2026-12-03, "do recs" 1, 2, 3, 5 on the quieter agent chat page): an agent's edits are one Chat
+  message per ask (a terminal agent's runs until the person writes or 20 min pass; `agent_say::group_runs`), right
+  under the ask, in one line with Listen, Before/After and Revert; no Keep (what isn't reverted stays), Revert turns it
+  into "Reverted" in place; runs that cancel out don't show and a message with nothing left is hidden
+  (`agent_edits::what_is_left`); the working line is one muted line under the ask that becomes the message; Show Steps
+  is in the message's ··· and right-click menu. Not taken: folding older changes (4), changes only in History (6).
+- Agent chat board (Leo 2026-12-08, pins on the labit board "Agent chat"): the Chat's box is labit's, one line with the
+  words and an arrow inside it (grey while empty, FG once there are words; not the accent), "/" picks where it's pinned
+  (no pin button), no help text; Claude's working, waiting and stopped are its own message with Stop; messages take
+  their author's track color lightened (`theme::track_light`), a message on a track has that track's color down its
+  edge; no Show Steps or ··· menu on Claude's messages, plainer change words ("Added the Pad track, set Bass to −3 dB");
+  Ask Agent is Cmd+Shift+K in every key set; the plug-in chat card has the side strip. Queue recs 1-3: asks on the same
+  track (or the whole project) wait in the Chat (`AgentState::queue`), others run side by side; Claude gets the Agent
+  tool for one worker per track; parts are written whole in one command. The browser's words are 11.
+- Agents read on demand (Leo 2026-12-05, "agent read only when user activate any agent features first not before"): the
+  window walks the history for agents' runs only once the person uses an agent feature (Ask Agent, the Chat, Review,
+  Revert Last Agent Edit) or an agent's run comes in (`AgentState::on`, `Doc::agents_on`); before that the Claude marks,
+  what is held and the menus read nothing, and Revert Last Agent Edit and Review stay enabled.
 - Chat and pins (Leo 2026-11-30, "do recs" 1-5 on the chat page, "whole project should be like chat in labit"): the
   Comments panel's tabs are Chat · Notes (Leo 2026-11-30, "merge chat and pins": no Pins tab). Chat (`collab.chat()`,
   ui/Collab.tsx ChatList) is every comment and ask, pins included, oldest at the top, a box at the foot (Send, Ask
@@ -1379,7 +1719,9 @@ follow, add one line here in the same PR.
   2026-11-30, "answer similar behaviour as in labit"): every message and reply on its own in time order (ChatMsg;
   yours right, others left with their name), an answer quoting what it answers (click goes there), ✓ on yours once
   answered, a New line over the first unread; while the agent's answer is the newest (under 20 min) the box's Ask Agent
-  is "Answer Claude" and replies in that thread (`chatAnswering`). An ask's edits follow its newest message as a list
+  is "Answer Claude" and replies in that thread (`chatAnswering`). The Chat is a chat with agents (Leo 2026-12-07, "its
+  only with agents chat"): where an agent can be asked the box has no Send, only Ask Agent (or Answer Claude), and
+  Return asks it (`enter_does` in panels/side.rs); Send shows only where no agent can be asked. An ask's edits follow its newest message as a list
   (EditGroup: Listen, Before/After, Revert All, Keep All), and a terminal agent's runs under 20 min apart are one
   message too. A comment on a track, clip or bars is
   a pin: the author's dot at its start on the track, its card opening in place (`openPin`, `#pin-card`; no track: on
@@ -1393,6 +1735,12 @@ follow, add one line here in the same PR.
   with a count on every track header and the picture's (blue number when one is new) or Show Chat for … in the header
   menu; narrowed, a message goes on that track and Ask Agent reads "Ask Claude about Drums"; the Chat opens from
   "Chat · N new" in the info bar, the toolbar has no Comments icon (Show Comments keeps its key).
+- Buttons that open something close it on the next press (Leo 2026-12-03, "plugin window one clic open second should
+  close, same with chat, also chat should be in input"): a click on a header insert or a card's Plug-in Window opens the
+  plug-in's window and the next closes it (Pro Tools; the app's `editor` message with `close`), the info bar's Chat and a
+  header's chat button toggle the Chat, and the Chat opens with its box taking the keyboard. Panels show on the click's
+  next frame: nothing a redraw reads may re-read the project or the comments doc (`Doc::threads_kept`; the Chat draws its
+  newest 80 messages); time a press with `shots … timed:<step>` on `shots --make-bench DIR N`.
 - User devices (Leo 2026-12-03, "ok start it" on issue #631, option 1 of page XzMTf5dCbMuSpFq9feQuta): Max for Live style
   effects a person describes and an agent writes as a `.togeda-device` file (TOML: knobs, Togeda's own blocks, one-sample
   exprs; crates/device reads, checks and compiles it), played by the built-in format `Togeda` (plug-in id `Togeda:Device`,
@@ -1410,6 +1758,25 @@ follow, add one line here in the same PR.
   `pressure`/`slide`/`voice`; `[display]` meters, scopes and XY pads; sidechain: one source per chain, slot key `sc`
   (`set_fx_side`, snapshot op 14, blocks of 4 channels, prints too). Devices always run in the app's process (RemoteHost
   `inProcess`), never in a helper.
+  Onboarding (Leo 2026-12-03, "do recs" = 1 and 2 on the device onboarding page): the browser's Kind has Devices (always,
+  at 0 too; My Devices, format Togeda) with New Device… on top and one sentence when none are kept; New Device… (double-click
+  or a drag onto a track) puts a blank card at the end of the chain, on screen only (devices_blank.rs): Build posts the
+  words in the Chat on the track and asks Claude; it goes when a device comes onto the track. No first-run card or tour. The card is a chat (Leo 2026-12-03, "make chat window in plugins more chat"): Claude asks first, your words and
+  its answers as messages, a box with Send at the foot; later messages reply in the same thread.
+  Change with Claude (Leo 2026-12-03, "chat for changing existing plugin?", option 1, devices only): the device card's
+  button opens the same chat right after that device (your words on the device in the Chat), open after each version
+  until × or Esc; other plug-ins keep Ask Agent… in their menu.
+- Look inside a device (Leo 2026-12-08, "do recs" = 1-4 on the look-inside page THACx4guUhJmA9aGuzR8f8, after Bitwig's
+  Grid; not 5 hand edits, not 6 a patching editor): a device's Show Plug-In Window opens its Inside window
+  (panels/devices_inside.rs, model `togeda_device::inside`): blocks in running order as columns, cords (feedback dashed),
+  inputs as math in words, knobs on the left lighting their readers, read-only. While open the engine taps it (`inside`
+  message, levels' `k`, DeviceHost `takeTaps`): cords thicken with level, the picked block's inputs and output as scopes.
+  Listen Here and Bypass Block are this person's, on the playing slot only (prints never hear them; not on control
+  blocks); Ask Claude about a block is Change with Claude with the block named.
+  Controls (Leo 2026-12-08, "looks minimalistic can u add controls and bells and whistles", "do recs" 1-4; not 5 cord
+  levels, 6 scope tools, 7 zoom): the knob column turns the device as the card does (same drag, one Undo step), each
+  input shows its value now while playing (taps' per-block values), LFO/follower/env/delay/saturate/filter/mix blocks
+  draw a picture (devices_inside_pics.rs), and the picked block's foot has Listen Here, Bypass Block, Ask Claude.
 - Plug-in card system (Leo 2026-12-03, "do recs and look presets" on the lab page "Plug-in card system"): CF/CD/CE/AA/AD/AE.
   A card's body is a look on a unit grid (a knob cell, 56 pt; 3 units tall, 1-6 wide, ¼-unit snap) with kit controls only;
   layers: this person's try, Mine (~/Music/Togeda/Looks/<plug-in key>.toml), Device (`[look]`), Auto;
@@ -1422,6 +1789,93 @@ follow, add one line here in the same PR.
   listening"): no Shared With Me, no `by` author (old files' `by` is read and dropped). No Use Look in Project
   either (Leo 2026-12-03, "use look in project remove it"): a project keeps no looks; an old slot's `lookFile` is
   ignored and dropped by its next Configure write.
+- Plug-in card blocks (Leo 2026-12-04, "ok build it" on the card variants pages, stage 1): Auto lays a card out as
+  blocks (look kind `block`: a titled box, its own switch optional) of rows (kind `row`: name left, value on the right
+  edge, a small knob, switch or steps mark first), stacked in two-unit columns, the last block of a column reaching the
+  card's foot (Auto fills the card's room, `look::auto_h`; look files stay 3 units); a picture is its own three-unit
+  block in the track's color on black (C9), readouts top-left, its knobs as rows under it; knobs grey until held. Three steps: card fill-2-twice, block
+  fill-2-solid, wells page. Values white 10 px, blue only while held. Values drag as Live's (Shift fine, Option-click
+  default, arrows step; double-click types, once the host's text-to-value is in); no scroll-wheel changes. Components (pick 3): a knob row fills to its value (Level field, from the middle for pan or a range across
+  zero, `look::zero_of`), 3-4 short choices are segments (`segments_of`), a group's mode is the block head's corner menu,
+  a group of switches is buttons two to a line; read-only outputs as meters wait for the host's read-only flag. The preset sits in the title bar under the name (the sound
+  line opens only while surfing; a narrow card's title is one line, its sound and Swap… in ··· and right-click, Leo
+  2026-12-04 "on small sizes can put it in context"); pages whose names fit are tabs (`tab_names`). Inks: a value a lane plays or a macro or
+  device turns is in the track's color (`ink_of`). A/B in a wide card's head (narrow: ··· Compare), parameters only,
+  kept for the session (`ab_press`); a device's version is one row with Sidechain and Map, Change with Claude… at the foot. Next stages: typing a value (needs the host's
+  text-to-value), instruments/MIDI/modulator displays.
+- Plug-in meters stand in the chain between the cards, not inside them (Leo 2026-12-04, "meters should be before and
+  after plugin not inside"): one bar before the first plug-in (its input), one between two (the second's input = the
+  first's output), one after the last (its output); none before an instrument or around a kit or MIDI device
+  (`chain_meter`, `metered`). Since Leo 2026-12-07 ("width similar for + and between plugins and meters (show meters
+  maybe as well"): a gap between cards is one "+" column wide (`chain::GAP_W`), the "+" on top and the meter under it,
+  shown as an empty well while stopped; Track View is one panel with no page in it ("without white holes"); the
+  cards read as one rack ("still not feels cohesive"): a gap is the cards' grey with their head band running through it,
+  the "+" in the band, the meter under it as the seam (`chain::gap_col`). Then Bitwig's chain (Leo 2026-12-07, "maybe
+  plguins like this?", "ok lets try"): the "+" in the middle of the gap, the meter on its foot (`chain::METER_H` of the
+  height, kept empty with no meter so every "+" sits level); a rack's inside is a chain of its own, its gaps' "+" adding
+  into the rack (`gap_in`, `Pick::Insert(i, Some(rack))`, `Edit::set_fx_rack`).
+- A card's head is Bitwig's side strip (Leo 2026-12-07): `card::side_strip` down the card's left: switch, fold arrow,
+  Show/Hide Plug-In Window, the MIDI dot, the name bottom to top (`fit_line`: whole while the strip's height holds it,
+  "…" past that), then Look, Search and ···; Swap and A|B are in ··· always. Every strip
+  one width, no "approx." mark (Leo 2026-12-07, "same width pls, what is approx. idk delete it"). The body has
+  the card's full height. A rack keeps its one-row head (macros, devices, preset need its width).
+- A card's head gives the name its room first (Leo 2026-12-04, "Ech…" and "No pre…" on 3-unit cards): the name and the
+  preset line under it are measured, "Off" always shows, and Swap, then Search, then A|B, then "approx." go to the ···
+  menu when they would cut either; only a head with nothing left to move ends its preset in "…". Replaced by the side
+  strip (2026-12-07, above): `head_extras` is gone.
+- Notes in, sound out (Leo 2026-12-04, pick 13 on the card variants): an instrument card's head shows a dot (in its side strip since
+  2026-12-07, no "MIDI" word) in the track's color while a note sounds (FG_3 when quiet), its edge meter is the output bar only, and a keyboard strip
+  at the body's foot lights the held notes in the track's color (`strip_keys`, C2..C5 widened by octaves; notes from
+  `kitpads::lit_pads` while playing, `held_for_picture` in lab shots).
+- Big synths (Leo 2026-12-04, pick 14 on the card variants): an Auto instrument past 16 parameters (`SYNTH_MIN`) with
+  three or more groups has a page per group (`look::synth_tabs`), Macros first, five tabs then More (the Pages list);
+  a tab named Macros, Filter, Amp/Env or Osc brings a display three units wide (`synth_word`, drawn in
+  `devices_synth.rs`: held notes over a keyboard, the low-pass curve, the envelope, the wave) and its foot keeps no
+  keyboard strip. An instrument never gets an effect's picture (a "Reverb" knob made Omnisphere a reverb). Groups are
+  the device's or name prefixes; the host doesn't pass VST3 units, AU groups or CLAP modules yet.
+- Small instruments (Leo 2026-12-04, pick 15 on the card variants): an Auto device of kind instrument with up to six
+  knobs is four cells (`look::small_inst`): its first osc block's wave 2 units square (`wave_named`), its knobs two
+  columns beside, its voices as a number, a glide/portamento knob as a drag number (`field_el` narrow: name above),
+  and the keyboard strip; device files have no glide of their own yet, so it's a param the device names.
+- MIDI devices (Leo 2026-12-04, pick 16 on the card variants): an Auto device of kind midi is its notes beside one
+  column of its knobs (`look::midi_card`): a `[seq]` is a note grid (`Device::seq_steps` evaluates its exprs with the
+  tables, `chance` over 16 rand values) with lane tabs Notes, Velocity, Chance, Length (`seq_lane`), beats lined and
+  the playing step a lighter column (FILL_2, never blue); an `[arp]` shows its order as a read-only segment and the
+  held notes over a keyboard; rules only, the keys. Its edge is eight dots, one lit per note sounding, no meters; a
+  MIDI device of no knobs still draws. Changing the arp order needs Change with Claude (it's in the file, not a knob).
+- Notes → sound (Leo 2026-12-04, pick 17 on the card variants): on a MIDI track a 22 pt "notes → sound" column stands
+  before the first card after the leading MIDI devices (`notes_mark_at`, `notes_mark`; none in Review, none without a
+  MIDI device or with nothing after them). The order itself is the project's: `settle_note_fx` keeps note-fx slots
+  first after every add, move or drop, so a MIDI device dropped after the instrument snaps back ahead of it.
+- Modulators (Leo 2026-12-04, pick 18 on the card variants): an Auto device of kind modulator, or any with `[mods]`
+  (the Ducking Delay), is its motion beside its knobs (`midi_card` "motion"): the block its first output reads draws it
+  (an lfo its wave, a follower a duck, `motion_at`), then a read-only line per map "→ Little Keys · Cutoff" (Map and
+  depth stay in the version line's row). The knob moved gets the track-color ring (`knob::paint_ring`) beside its inked
+  value. Third-party plug-ins' modulators aren't known to the host, so this covers devices only.
+- Kits (Leo 2026-12-04, pick 19 on the card variants): the kit card's pads stay 4 x 4 with the picked pad's strip
+  beside; now the hit pad is the track's color (words PAGE on it), a muted pad's name FG_3, the page line is tabs
+  (`kit::page_starts`: pages of 16 from the view, those holding pads, five nearest) between ‹ and ›, and the strip has
+  Listen (`kit_listen`: a MidiNote on, off 300 ms later, to the engine only, nothing written).
+- Card views (Leo 2026-12-04, pick 7 on the card variants): a view column on the chain's left edge, Graphic (the default, Leo 2026-12-04 "more graphic on default not detailed", pins on the Graphic cards page: a plug-in's Auto card is its picture over its ranking's top five as rows and a search, `look::graphic`; no picture: its top four as big knobs; an instrument's picture by its controls, `inst_word`; devices made with Claude and kits keep their own cards; prefs code stays "regular"), Detailed (the full Auto blocks), Compact (Auto
+  cards one column, the ranking's first five, the rest in ··· Search Parameters…), Mix (level controls and meters), Review
+  (only plug-ins and values Claude's newest ask changed, "N more Claude didn't change" at the end; on a track it left alone Review is disabled and the chain draws as Graphic,
+  the pick kept: Leo 2026-12-04, "review on not mine plugins"); this person's, prefs
+  `cardView`. Design and Play views not built.
+- Claude's marks (Leo 2026-12-04, pick 5): a value Claude's newest ask set has a white corner (a shape, never a color);
+  where it was before that ask or this surf is two 3 x 1 px ticks along a row's top and bottom edges (a click goes back),
+  a tick outside a knob's ring.
+- Ranked list (Leo 2026-12-04, pick 8): each Auto card orders its controls pins, changed by Claude or a surf, played by
+  a lane, used most, then the plug-in's order (`look::ranked`, `Signals`); a paged card's first page is Top (`WIDE_TOP`
+  18), narrow shows `NARROW_TOP` 5. Use is learned only on Auto cards, per Mac (prefs `cardUse`), ranked when a chain
+  opens and frozen while it's open; Forget What I Use in ··· resets a plug-in.
+- Big knobs (Leo 2026-12-04, "Big knobs (Live)" on the card variants): in Auto, a plug-in of up to six knobs and nothing
+  else (no pages, no search) is Live's small device, no blocks: up to three as large 2 x 2 knobs side by side, four to six
+  as knob cells in two rows, three across (`look::big_knobs`, `BIG_KNOBS`), values white under them, inks as on rows, Claude's
+  white corner on the cell and its was a tick outside the ring (`knob::paint_was`).
+- Fit on open (Leo 2026-12-04, pick 9 on the card variants): when a chain opens (another track) and runs past the panel in
+  Graphic or Detailed, Auto cards go narrow (Compact's top five, one column) from the far end until it fits (`look::fit_from_end`):
+  never a selected card or a look the person made (Mine, a device's); it happens once, drawn unseen and measured first,
+  then the chain scrolls as before. No card edge to drag yet (option 1 wasn't picked).
 - Plug-in automation (Leo 2026-11-28, "1"): any plug-in parameter has a
   lane (target `fx:<slot>:<param>`, 0..1), opened from the lane's
   right-click Show Plug-in Lane, played by the plug-in host every 128
@@ -1445,6 +1899,7 @@ follow, add one line here in the same PR.
   reports (model.ts `syncParams`, lanes excepted), so a patch loaded in a plug-in's own window prints,
   bounces and reopens as heard. The M4A copy writes its own AudioSpecificConfig (WebKit's encoder hands
   an esds) and an edit list for the encoder's priming (measured once, 2112 on Apple);
+- Muted out of stems (Leo 2026-12-03, "work with muted or turned off like others", "muted/off groups" too): a muted or Inactive track, and every track inside a muted or Inactive group (or playing into a muted track), gets no stem and no print (`export::stem_skip`, `export_print_tracks`, `project::silence`; a track there with sends still prints for the returns); the other stems keep their numbers. Commit Track still prints a muted track.
 - Exports made in the app (Leo 2026-11-30, "can export be native", then "do 1 and 3"): in the Togeda window
   a mix and stems render in the app's process (the page's snapshot and passes, prints tapped, the engine's export
   code, same samples) straight into the project's Bounced Files with Show in Finder, and To Share is made with
@@ -1496,19 +1951,22 @@ follow, add one line here in the same PR.
   Delete, Min/Max typed); Session View ends it; no floating MIDI Map panel. Recs 1-3 ("recs"): Output Device picked in Togeda (System Output follows System Settings;
   a Core Audio UID kept per Mac, prefs `outputDevice`, NativeOut::setDevice on the HAL unit, the system's output while
   it's gone), an activity dot per controller, no MIDI tab in Settings.
-- Right-click menus in the native Mac app are the Mac's own NSMenus (Leo 2026-12-01, "yes"): items built as
-  `kit::menu::MenuItem`, shown by `kit::menu::pop` through the Swift shell; Linux and tests draw the kit's Menu.
+- Every menu but the menu bar is ours, drawn by the kit in every build (Leo 2026-12-05, "make right clicks menu ours
+  too"; right-click menus were the Mac's NSMenus from 2026-12-01): items built as `kit::menu::MenuItem`, the owner
+  keeps where it opened in a field and draws `kit::menu::Menu` on render. Every menu but a submenu takes the keyboard
+  when it opens (arrows, Return, Esc, Tab, typed letters; key context `DropMenu`) and gives it back when it closes;
+  a submenu opens under the pointer. No `kit::menu::pop`, `NativePopup` or Swift Popup any more (a test fails them).
   Colors in those menus (Leo 2026-12-01, "put track colors compact inside first menu just colors no names"): Clip,
   Track and Section Color are one row of color squares in the menu itself, no submenu and no names (`MenuItem::colors`).
-  Drop-downs (kit Select: Snap, Nudge, Export's pickers and the rest) are NSMenus too (Leo 2026-12-02, "1"): under the
-  button, at least its width, a check on the pick (`menu::pop_wide`).
-  Every other menu too (Leo 2026-12-02, "why not native"): one kept in a field and drawn on render goes through
-  `menu::pop_after` in the Mac app (a test fails a drawn `Menu` without it); the plug-in picker and a card's sound list
+  Drop-downs (kit Select: Snap, Nudge, Export's pickers and the rest) are the kit's own drawn menu, not NSMenus (Leo
+  2026-12-04, option 1): under the button, never over it (Leo 2026-12-07: where the room below is short its rows
+  scroll; it opens above only when above has more room), at least its width, a check on the pick, the arrows, Return, Esc and typed
+  letters (key context `DropMenu`), the same in every build. The plug-in picker and a card's sound list
   stay drawn panels (search field, arrows audition). A menu's Add Comment… / Ask Agent… opens the Chat even when closed.
 - Menu bar trim (Leo 2026-12-02, "do recs" 1-8 on the menu bar trim page 2YVqaGEetErfNuNuNdGuut): keys that move,
   select or zoom keep their keys and Keyboard Shortcuts line but have no menu bar line (`commands::OFF_BAR`, as Logic
   and Pro Tools), and neither do items whose home is the Share sheet, Projects list, Chat menu, picture window menu or
-  track header menu; File › Import ▸ and Alternatives ▸, Clip's Separate Clip ▸, Slice to MIDI Track ▸, Alias ▸ and
+  track header menu; File › Import ▸ (Alternatives ▸ removed 2026-12-07), Clip's Separate Clip ▸, Slice to MIDI Track ▸, Alias ▸ and
   Spot ▸ (items named without the submenu's words, `sub_label`); Mono, Bypass All Plug-ins and Reopen with Plug-ins Off
   in Audio; Find Missing Audio… only while audio is missing (`MenuState::hidden`). Not taken: one Show Chat (9), no
   Clip menu (10), a Navigate menu (11), hiding what can't run (12). A new command with only a moving/selecting key
@@ -1538,6 +1996,17 @@ follow, add one line here in the same PR.
   once, the rest to the Trash). `togeda alt`, `version`, `versions`, `--alt`; `new` refuses look-alike names
   (`--force`); the skill tells agents never to copy a project. The app no longer makes "<name> 2" folders for a
   project it already keeps, and an empty window opens the newest project in the folder instead of a new Demo Song.
+- Alternatives are groups (Leo 2026-12-07, "remove the 'alternative tracks' feature and use plain groups instead. The
+  main version becomes one group, and each alternative becomes its own separate group"): no alternatives in the app or
+  `togeda` (no File › Alternatives, Switch, Use as Main, Bring Tracks to Main, Rename/Delete Alternative, Projects' Alt
+  rows, `togeda alt`, `--alt`: refused with a line saying so). An idea is a group, the one not heard Inactive. A project
+  that still has `Alternatives/` gets them on open (app) or its first `togeda` command (`project::alt_groups::to_groups`):
+  a version "Before alternatives became groups" first, the Main's tracks into a group "Main", each alternative's tracks
+  (trackcopy: plug-in settings, returns, Session View clips) into a closed, Inactive group named after it ("drums · 126
+  BPM" at another tempo; clashing track names get " (<alternative>)"), then the folder moves to Backups/Alternatives
+  (kept, its backups on the Main's plug-in store); the info bar says so once. Combine into One Project and `togeda fold`
+  make Inactive groups the same way. Not carried into the groups (kept in the old files): an alternative's comments, its
+  Main-track plug-ins and returns' own plug-in differences. The lines above and below on alternatives describe before.
 - Project safety (Leo 2026-12-02, recs 2, 3, 4, 5, 10 from the release-notes list): a damaged .togeda opens with what
   reads (`project::check`, editor_core/repair.rs), the original copied untouched to Backups as "<name> (damaged
   <date>).togeda" before the repaired file is written; a file of an older `format` is copied as "<name> (before format
@@ -1573,7 +2042,7 @@ follow, add one line here in the same PR.
   whole-project print is indexed by snapshot and slots (`<cache>/Prints/whole/`) so ranges are cut from it; print runs
   say on stderr what they printed; `--dry` on analyze, masking and spectrum; the skill says look before listening.
   A small player (Leo 2026-12-03, "s1, s2 and add chat there", "speak with agent in tracks, midi or fx"): `togeda-play`
-  (crates/play, in the app's Helpers/cli and the npm Mac package with the engine library beside it) plays a project live through the engine with no window, edits
+  (crates/play, only in the npm Mac package with the engine library beside it: the app doesn't carry it, Leo 2026-12-03 "people with cli using togeda play, with app using app") plays a project live through the engine with no window, edits
   heard from the next bar; `togeda play`, and tui's Space uses it (bounce + afplay/aplay without it). tui: S solo, `l`
   listens to the agent's last edit, `[` `]` Before/After, `/` asks Claude about the track, notes or plug-in under the
   cursor. Not taken: a player window (S4), a player for listeners (S5).
@@ -1608,10 +2077,30 @@ follow, add one line here in the same PR.
   under it, Kind/Vendor/Category/Format filters on the plug-in list (editor_core plugin_filters.rs), one line a result;
   a plug-in's › lists its sounds in the list (Library, Its Presets: preset files on disk, Mine), ‹ goes back, and a drag
   or double-click adds the plug-in with that sound (`AddPlugin.sound`, surf.rs `add_with_sound`).
+- All of a plug-in's presets in the browser (Leo 2026-12-03, "show all plug-in presets in the browser"): Its Presets
+  lists the plug-in's built-in ones first (AU factory presets, VST3 programs; "Built-in"), kept for the computer in
+  builtin-presets.json beside the shared scans whenever something asks a plug-in for its presets, else read once from
+  the plug-in opened on its own as a print copy; then its files, makers' own formats included
+  (native plugin_host/VendorPresets.cpp, editor_core plugin_filters `vendor_files`, same names and folders): FabFilter
+  .ffp (its floats written over in its settings' FFBS/FabF block), Valhalla .vpreset (parameters by name, 0..1), SSL
+  preset XML (parameters by name, values found through the plug-in's text; the older Drumstrip kind 0..1 by JUCE's
+  hashed ids), Eventide .tide (its JSON written into the plug-in's settings' JSON) and UADx preset JSON (the chunk's
+  floats from byte 40, one per parameter in order; Leo 2026-12-03, "check em"). Not read: Soundtoys .toy, Softube
+  .spt, Kontakt .nkp, Arturia's database, Melda (closed formats).
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),
   and until then everyone loads the original.
+
+- Grid cuts refuse past 1,000 pieces (Leo 2026-12-04, "refuse"): Separate Clip and Slice to MIDI Track On Grid count
+  first and change nothing past the limit, with a message (`cutting::MAX_PIECES`, At Transients and `togeda split`/`kit`
+  too).
+- Opening and editing on a real project (Leo 2026-12-05, "do recs" on the real-use profile: recs 1-4, 7-10): the
+  project shows once the engine can play, tracks still loading say "Loading…" in their header; plug-ins load
+  heard-first from the playhead, copies of one plug-in in up to 4 helpers side by side (`DAW_BRIDGE_PLUGIN_SPREAD`); a
+  note held while its instrument loaded plays when it's up. A held tempo drag writes once at the let-go (shown and
+  heard before, spliced into the engine past the playhead with no relocate); a held drag saves the hidden copy once at
+  the let-go, and that copy is stored, not compressed (the saved file still is).
 
 ### Parked or dropped (don't raise again)
 
@@ -1705,7 +2194,19 @@ auto-numbered split names, and pencil waveform repair.
 - Sound on Linux (Leo 2026-12-03, "need sound on linux for our tests"): the native engine plays through ALSA
   (`io/NativeOutAlsa.cpp`, libasound by dlopen, no build dependency) and falls back to the null clock with no sound
   card; `TOGEDA_OUT_WAV=<file>` keeps what any output played, so tests in containers listen to real playback.
+- Nothing outlives Quit (Leo 2026-12-07, "when quit stop running in backgroud what ever u run"): whatever the app starts
+  runs in a process group it ends on Quit (`agents::stop_all`: Ask Agent and look runs with their `togeda` commands),
+  plug-in helpers end with their socket, a `togeda serve --auto` started under the app ends with it
+  (`TOGEDA_SERVE_OWNER`), and `togeda tui` quits, with its player, when its terminal closes. A new background process
+  follows the same rule.
 - Never stretch or scan plug-ins on a real-time or main thread.
+- Wireless outputs (2026-12-10, a Sony WH-1000XM5 stuttering every app's sound on macOS 26.2 until coreaudiod restarted):
+  Togeda never sets a Bluetooth or AirPlay output's rate or buffer size, nor opens one as the Hardware Interface; a
+  wired device's rate is asked once per device (no ping-pong with another Togeda) and given back at Quit; the output's
+  reopen tries back off to 8 s (io/DevicePick.h `output`, `retryAfter`).
+- AppKit calls that spin the run loop while they wait (NSWorkspace Reveal, runModal) go through Shell.swift's `later`
+  (2026-12-08, Togeda Edge crashed on Reveal in Finder): run inside a GPUI update they let GPUI's tasks find the app
+  borrowed and abort; crates/macshell/tests/runloop.rs fails a bare one.
 - Code rules from Vercel's UI SDK (Leo 2026-12-02, G1 and G2 of the Vercel UI page HU5BLoKhwHvfSMhevBEU1P): a fix comes with
   a test that fails without it (one behavior per test, titled as a sentence, waiting on real conditions, never a
   sleep; view tests or `shots --test`); nothing allocates on hot UI paths (pointer move, scroll, drag, each frame: no
