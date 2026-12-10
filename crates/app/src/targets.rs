@@ -206,10 +206,14 @@ pub fn problems(all: &[Target], w: f32, h: f32) -> Vec<String> {
         if t.kind != "meter" && (t.w < 10.0 || t.h < 10.0) { out.push(format!("tiny {}", t.text())); }
     }
     let inside = |a: &Target, b: &Target| a.x >= b.x - 0.5 && a.y >= b.y - 0.5 && a.x + a.w <= b.x + b.w + 0.5 && a.y + a.h <= b.y + b.h + 0.5;
+    // An open pop-up floats over what is under it (the Audio menu over the picture's Conform…, a grid menu over the
+    // picture window's buttons; monkey 2026-12-10): a control in it and one outside it don't overlap, one covers the other.
+    let pops: Vec<&Target> = all.iter().filter(|t| t.kind == "popup").collect();
+    let floats = |a: &Target, b: &Target| pops.iter().any(|p| inside(a, p) != inside(b, p));
     for (i, a) in shown.iter().enumerate() {
         for b in &shown[i + 1..] {
             let (ox, oy) = ((a.x + a.w).min(b.x + b.w) - a.x.max(b.x), (a.y + a.h).min(b.y + b.h) - a.y.max(b.y));
-            if ox > 2.0 && oy > 2.0 && !inside(a, b) && !inside(b, a) {
+            if ox > 2.0 && oy > 2.0 && !inside(a, b) && !inside(b, a) && !floats(a, b) {
                 out.push(format!("overlap {} and {}: {ox:.0}x{oy:.0}px", a.text(), b.text()));
             }
         }
@@ -259,7 +263,9 @@ pub fn cut_words(glyphs: &[Glyph], fills: &[Fill], scrolls: &[(f32, f32, f32, f3
         }
         // Under a fill drawn later on its own line: part of the letter covered, part not.
         let over = |f: &(f32, f32, f32, f32)| f.0 < x + gw && f.0 + f.2 > x && f.1 < y + gh && f.1 + f.3 > y;
-        let later: Vec<&(f32, f32, f32, f32)> = fills.iter().filter(|f| f.order > g.order).map(|f| &f.shown).filter(|f| over(f)).collect();
+        // A line drawn over words (a sheet's edge, a fade's curve, the playhead over the bar numbers) crosses them, it
+        // doesn't cut them (monkey 2026-12-10): only a fill wider and taller than 2 points covers part of a letter.
+        let later: Vec<&(f32, f32, f32, f32)> = fills.iter().filter(|f| f.order > g.order).map(|f| &f.shown).filter(|f| over(f) && f.2 > 2.0 && f.3 > 2.0).collect();
         if later.iter().any(|f| f.2 > 120.0 && f.3 > 60.0) { continue; }
         if let Some(f) = later.iter().find(|f| f.1 <= cy && f.1 + f.3 >= cy && f.3 <= gh * 3.0) {
             let covered = (x + gw).min(f.0 + f.2) - x.max(f.0);
@@ -341,6 +347,18 @@ mod tests {
         // The chip drawn first (under the letter), or a pop-up's body over it all: fine.
         assert!(cut_words(&[g], &[f((104.0, 8.0, 60.0, 18.0), 0)], &[], &[], 1000.0).is_empty());
         assert!(cut_words(&[g], &[chip, f((90.0, 0.0, 300.0, 200.0), 3)], &[], &[], 1000.0).is_empty());
+        // A line over the words (a sheet's edge, a fade's curve, the playhead) crosses them: fine.
+        assert!(cut_words(&[g], &[f((103.0, 16.0, 340.0, 1.0), 2)], &[], &[], 1000.0).is_empty());
+        assert!(cut_words(&[g], &[f((103.0, 8.0, 2.0, 13.0), 2)], &[], &[], 1000.0).is_empty());
+    }
+
+    #[test]
+    fn a_pop_up_floats_over_the_controls_under_it() {
+        let all = vec![Target::new("Conform…", "control", 588.0, 529.0, 62.0, 16.0),
+            Target::new("popup:audio-menu", "popup", 615.0, 300.0, 280.0, 400.0),
+            Target::new("Try Native", "control", 621.0, 535.0, 61.0, 16.0)];
+        assert!(problems(&all, 1000.0, 1000.0).is_empty());
+        assert_eq!(problems(&all[..1].iter().chain(&all[2..]).cloned().collect::<Vec<_>>(), 1000.0, 1000.0).len(), 1, "no pop-up: an overlap");
     }
 
     #[test]

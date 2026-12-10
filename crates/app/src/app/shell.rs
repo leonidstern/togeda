@@ -508,15 +508,16 @@ impl Shell {
             // The layer occludes: a press on it only closes the menu (kit::menu::swallow), so the Audio button under
             // it doesn't open it again and nothing else under it acts (Leo 2026-12-07). Any button closes it.
             return Some(div().absolute().inset_0()
-                .child(crate::targets::mark(div().id("audio-away").absolute().inset_0().occlude()
-                    .on_any_mouse_down(cx.listener(|this, _, window, cx| this.toggle_audio(window, cx))), "popup:audio-menu", "popup"))
-                .child(at().child(menu)));
+                .child(div().id("audio-away").absolute().inset_0().occlude()
+                    .on_any_mouse_down(cx.listener(|this, _, window, cx| this.toggle_audio(window, cx))))
+                // The menu's own box is the pop-up for `shots` (what floats over the controls under it, `looks`).
+                .child(at().child(crate::targets::mark(div().id("audio-menu-box").child(menu), "popup:audio-menu", "popup"))));
         }
         let menu = self.timeline.update(cx, |t, cx| t.midi_menu(cx))?;
         Some(div().absolute().inset_0()
-            .child(crate::targets::mark(div().id("midi-away").absolute().inset_0().occlude()
-                .on_any_mouse_down(cx.listener(|this, _, _, cx| this.timeline.update(cx, |t, cx| t.midi_menu_close(cx)))), "popup:midi-menu", "popup"))
-            .child(at().child(menu)))
+            .child(div().id("midi-away").absolute().inset_0().occlude()
+                .on_any_mouse_down(cx.listener(|this, _, _, cx| this.timeline.update(cx, |t, cx| t.midi_menu_close(cx)))))
+            .child(at().child(crate::targets::mark(div().id("midi-menu-box").child(menu), "popup:midi-menu", "popup"))))
     }
     /// While a version is previewed it is shown read-only: a layer over the timeline takes the mouse (the wheel still
     /// scrolls), so nothing can be dragged, clicked or dropped on what isn't the project.
@@ -1235,6 +1236,9 @@ impl Shell {
                     this.set_split_w(which, which.first(), true, cx);
                 } else {
                     this.split_grab = Some((which, super::splitter::Grab { x0: f32::from(ev.position.x), w0: w }));
+                    // The held edge keeps its words: the drag layer covers it, so its hover ends while it's held, and
+                    // the bar fell back to "Point at anything" for the press (bug hunt 2026-12-10, monkey flicker).
+                    crate::info::drag(cx, words);
                     cx.notify();
                 }
             }))
@@ -1275,6 +1279,7 @@ impl Shell {
     /// moved, the kept width comes back.
     fn split_let_go(&mut self, x: Option<f32>, cx: &mut Context<Self>) {
         let Some((which, g)) = self.split_grab.take() else { return };
+        crate::info::drag(cx, "");
         match x.filter(|&x| g.moved(x)) {
             Some(x) => self.set_split_w(which, g.width(x, |w| which.clamp(w)), true, cx),
             None => self.set_split_w(which, which.kept(), false, cx),
