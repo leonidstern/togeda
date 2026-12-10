@@ -19,7 +19,10 @@ pub fn trimmed_span(song: &Song, c: &Clip, left: bool, edge: f64) -> Option<Span
         let mut cut = sgn * ticks_to_src(song, c, dt.abs(), c.span.o);
         if c.span.o + cut < 0.0 { cut = -c.span.o; } // not before the sound's start
         if cut >= c.span.n { return None; }
-        let ticks = if cut == 0.0 { 0.0 } else { cut.signum() * src_to_ticks(song, c, cut.abs(), c.span.o) };
+        let mut ticks = if cut == 0.0 { 0.0 } else { cut.signum() * src_to_ticks(song, c, cut.abs(), c.span.o) };
+        // Ticks to the sound's frames and back isn't exact (a tempo ramp, a warped clip): a trim to the project's
+        // start could land a hair before it (monkey 2026-12-10, fades seed 34425). Never before the project.
+        if c.span.s + ticks < 0.0 { ticks = -c.span.s; }
         Some(Span { t: c.span.t.clone(), s: c.span.s + ticks, o: c.span.o + cut, n: c.span.n - cut })
     } else {
         let len = edge - c.span.s;
