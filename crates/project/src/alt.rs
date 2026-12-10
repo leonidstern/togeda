@@ -134,7 +134,20 @@ fn free_path(dir: &Path, name: &str) -> PathBuf {
 /// Into the Trash (the Mac's, else a .Trash beside the projects), never deleted.
 pub fn to_trash(path: &Path) -> Result<PathBuf> {
     // A test run never fills this Mac's Trash: its folders go to a .Trash beside them, as on Linux.
-    let bin = if cfg!(target_os = "macos") && !is_test_binary() { PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".Trash") } else { path.parent().unwrap_or(Path::new("")).join(".Trash") };
+    let home = (cfg!(target_os = "macos") && !is_test_binary()).then(|| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".Trash"));
+    trash_in(path, home)
+}
+/// Into `bin`, or a .Trash beside it when there is none or `bin` is on another disk (a project on an external drive).
+fn trash_in(path: &Path, bin: Option<PathBuf>) -> Result<PathBuf> {
+    if let Some(bin) = bin {
+        fs::create_dir_all(&bin)?;
+        match move_into(&bin, path, &free_path) {
+            Ok(to) => return Ok(to),
+            Err(e) if e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::CrossesDevices) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    let bin = path.parent().unwrap_or(Path::new("")).join(".Trash");
     fs::create_dir_all(&bin)?;
     move_into(&bin, path, &free_path)
 }
@@ -395,6 +408,28 @@ mod fold_tests {
     use super::*;
     #[cfg(not(target_os = "macos"))]
     use crate::file::{write_parts, Parts};
+
+    #[test]
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn a_file_on_another_disk_than_the_trash_goes_to_a_trash_beside_it() {
+        let shm = Path::new("/dev/shm");
+        use std::os::unix::fs::MetadataExt;
+        let dev = |p: &Path| fs::metadata(p).map(|m| m.dev()).ok();
+        // Needs a second file system (tmpfs) beside the temp dir's.
+        if dev(shm).is_none() || dev(shm) == dev(&std::env::temp_dir()) { return; }
+        let d = std::env::temp_dir().join(format!("togeda-trash-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let f = d.join("x.wav");
+        fs::write(&f, b"x").unwrap();
+        let bin = shm.join(format!("togeda-bin-{}", std::process::id()));
+        if fs::create_dir_all(&bin).is_err() { let _ = fs::remove_dir_all(&d); return; } // read-only
+        let to = trash_in(&f, Some(bin.clone())).unwrap();
+        assert_eq!(to, d.join(".Trash/x.wav"));
+        assert!(!f.exists() && to.is_file());
+        let _ = fs::remove_dir_all(&bin);
+        fs::remove_dir_all(&d).unwrap();
+    }
 
     /// A folded project's backups read their plug-in settings from the Main's store afterwards.
     #[test]

@@ -71,6 +71,7 @@ pub fn read_wav(bytes: &[u8]) -> Result<Audio, String> {
     }
     pcm.truncate(pcm.len() - pcm.len() % channels as usize);
     if pcm.is_empty() { return Err("it holds no audio".into()); }
+    if pcm.len() < 2 { return Err("it is one sample long: at least two, please".into()); }
     Ok(Audio { rate, channels, pcm })
 }
 

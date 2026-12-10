@@ -163,7 +163,11 @@ export async function openDoc(o: DocOptions): Promise<DocClient> {
     }
   }
   const later = () => { if (sendTimer === null) sendTimer = window.setTimeout(() => void sendNow(), 5000); };
-  const sendNow = () => (sending ??= send().finally(() => { sending = null; }));
+  // A send asked for while one runs goes after it (that one may have looked already), so no edit waits for the next.
+  const sendNow = (): Promise<void> => {
+    const run: Promise<void> = Promise.resolve(sending).catch(() => {}).then(send).finally(() => { if (sending === run) sending = null; });
+    return (sending = run);
+  };
   doc.subscribeLocalUpdates(() => {
     fire();
     if (sendTimer === null) sendTimer = window.setTimeout(() => void sendNow(), SEND_MS);

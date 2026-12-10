@@ -64,7 +64,7 @@ fn comment_on_a_track_alone_is_a_whole_track_comment() {
     let c = &e.comments(&p)[0];
     assert_eq!(c["where"]["track"], "Audio 1");
     assert_eq!(c["piece"], "the whole track Audio 1");
-    assert_eq!(c["read"], "togeda fx . \"Audio 1\"; togeda auto . \"Audio 1\"", "a name with a space is quoted so the line runs as written");
+    assert_eq!(c["read"], "togeda fx . 'Audio 1'; togeda auto . 'Audio 1'", "a name with a space is quoted so the line runs as written");
 }
 
 // CMA-4
@@ -222,7 +222,7 @@ fn comment_on_a_plug_in_names_it_and_says_so_once_it_is_removed() {
     let id = e.comment(&p, &["fx", "--fx", "1", "--track", "Audio 1"]);
     let t = e.thread(&p, &id);
     assert_eq!(t["piece"], "plug-in 1 on Audio 1 (Test Gain)");
-    assert_eq!(t["read"], "togeda fx . \"Audio 1\" show 1");
+    assert_eq!(t["read"], "togeda fx . 'Audio 1' show 1");
     assert_eq!(t["where"]["from"], "1.1.1");
     e.must(&["fx", &p, "Audio 1", "remove", "1"]);
     assert_eq!(e.thread(&p, &id)["piece"], "Test Gain on Audio 1 (removed since)");

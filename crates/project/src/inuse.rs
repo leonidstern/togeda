@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 /// Folders that hold no project files.
 const SKIP: &[&str] = &["Audio Files", "Bounced Files", "Picture", "Print Cache"];
 
-/// Every `.togeda` under the project folder (the Main's, alternatives', backups'). A folder or entry that can't be read
+/// Every `.togeda` under the project folder (the Main's, alternatives', backups'), and the hidden copies of unsaved
+/// edits beside them (`.<name>.togeda.unsaved`): a sound only an unsaved edit plays is in use too. A folder or entry that can't be read
 /// is an error: a project missed there would make its sounds look unused.
 fn project_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
     let rd = std::fs::read_dir(dir).map_err(|e| anyhow!("{}: {e}", dir.display()))?;
@@ -23,7 +24,7 @@ fn project_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
         let m = std::fs::symlink_metadata(&p).map_err(|e| anyhow!("{}: {e}", p.display()))?;
         let name = e.file_name().to_string_lossy().to_string();
         if m.is_dir() { if !SKIP.contains(&name.as_str()) { project_files(&p, out)?; } }
-        else if m.is_file() && name.ends_with(".togeda") { out.push(p); }
+        else if m.is_file() && (name.ends_with(".togeda") || (name.starts_with('.') && name.ends_with(".togeda.unsaved"))) { out.push(p); }
     }
     Ok(())
 }
@@ -104,7 +105,7 @@ mod tests {
         let audio = main.join("Audio Files");
         std::fs::create_dir_all(&audio).unwrap();
         let mut h = std::collections::BTreeMap::new();
-        for n in ["main", "alt", "trashed-alt", "backup", "agent-backup", "version", "kit", "spare"] {
+        for n in ["main", "alt", "trashed-alt", "backup", "agent-backup", "version", "kit", "unsaved", "spare"] {
             let bytes = format!("RIFF {n}").into_bytes();
             std::fs::write(audio.join(format!("{n}.wav")), &bytes).unwrap();
             h.insert(n, crate::audio::sha256_hex(&bytes));
@@ -116,10 +117,12 @@ mod tests {
         file(&main.join("Alternatives/.Trash/Old/Old.togeda"), &[&h["trashed-alt"]], &[&h["trashed-alt"]], &[]);
         file(&main.join("Backups/Night Drive 2026-12-01 10.00.00.togeda"), &[&h["backup"]], &[&h["backup"]], &[]);
         file(&main.join("Backups/Agents/Night Drive agent.togeda"), &[&h["agent-backup"]], &[&h["agent-backup"]], &[]);
+        // An import not saved yet lives only in the hidden copy of unsaved edits.
+        file(&main.join(".Night Drive.togeda.unsaved"), &[&h["unsaved"]], &[&h["unsaved"]], &[]);
         let unused = unused_audio(&main).unwrap();
         assert_eq!(unused, [audio.join("spare.wav")]);
         let used = audio_in_use(&main).unwrap();
-        for n in ["main", "alt", "trashed-alt", "backup", "agent-backup", "version", "kit"] { assert!(used.contains(&h[n]), "{n} is in use"); }
+        for n in ["main", "alt", "trashed-alt", "backup", "agent-backup", "version", "kit", "unsaved"] { assert!(used.contains(&h[n]), "{n} is in use"); }
         // A project file that can't be read: nothing may go.
         std::fs::write(main.join("Backups/Broken.togeda"), b"PK\x03\x04 broken").unwrap();
         assert!(unused_audio(&main).is_err());

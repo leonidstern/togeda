@@ -4,8 +4,9 @@ use crate::view::*;
 use serde_json::Value;
 use togeda_project::{comments::read_comments, types::Song};
 
+/// A word for a shell command line: as it is when plain, else in single quotes, where nothing ($, `, \\, !) is live.
 fn q(s: &str) -> String {
-    if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "_.#:/-".contains(c)) { s.to_string() } else { format!("\"{}\"", s.replace('"', "\\\"")) }
+    if !s.is_empty() && !s.starts_with('#') && s.chars().all(|c| c.is_ascii_alphanumeric() || "_.#:/-".contains(c)) { s.to_string() } else { format!("'{}'", s.replace('\'', "'\\''")) }
 }
 fn f(v: &Value, k: &str) -> Option<f64> { v.get(k).and_then(Value::as_f64) }
 
@@ -197,4 +198,18 @@ pub fn list_comments(s: &Song, doc: Option<&loro::LoroDoc>, all: bool, for_name:
     }
     out.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     arr(out.into_iter().map(|x| x.1).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_name_in_a_read_line_runs_as_written_in_a_shell() {
+        assert_eq!(super::q("Bass"), "Bass");
+        assert_eq!(super::q("$(id)"), "'$(id)'");
+        assert_eq!(super::q("Bass\\"), "'Bass\\'");
+        assert_eq!(super::q("Joe's"), "'Joe'\\''s'");
+        assert_eq!(super::q("#1 Lead"), "'#1 Lead'");
+        assert_eq!(super::q("#c1"), "'#c1'");
+        assert_eq!(super::q("Lead#2"), "Lead#2");
+    }
 }

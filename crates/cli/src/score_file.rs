@@ -15,6 +15,8 @@ use togeda_project::tempo::PPQ;
 
 const RATE: f64 = 48000.0;
 
+/// The last bar a score file may name (about 5 hours at 120 BPM in 4/4): a bigger range is a typo, not a song.
+const MAX_BAR: i64 = 9999;
 /// Bars like "3-21", "12,18", "9-11,13": the bar numbers (1-based).
 fn bar_list(s: &str) -> Result<Vec<i64>> {
     let mut out = vec![];
@@ -26,6 +28,7 @@ fn bar_list(s: &str) -> Result<Vec<i64>> {
         let a: i64 = a.parse()?;
         let b: i64 = match b { Some(b) => b.parse()?, None => a };
         if b < a { bail!("bars \"{x}\": like 3-21 or 12,18"); }
+        if a < 1 || b > MAX_BAR { bail!("bars \"{x}\": bars go from 1 to {MAX_BAR}"); }
         out.extend(a..=b);
     }
     Ok(out)
@@ -302,4 +305,14 @@ pub fn render_score(o: &mut Open, f: &Value, opts: Opts) -> Result<Vec<String>> 
     lines.extend(said);
     lines.extend(grouped);
     Ok(lines)
+}
+
+#[cfg(test)]
+mod bar_tests {
+    #[test]
+    fn bar_lists_start_at_1_and_stay_short_of_a_typo() {
+        assert_eq!(super::bar_list("2-3,5").unwrap(), [2, 3, 5]);
+        assert!(super::bar_list("0").is_err());
+        assert!(super::bar_list("1-4000000000").is_err());
+    }
 }

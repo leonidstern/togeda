@@ -258,7 +258,7 @@ fn track_add(o: &mut Open, a: &Args) -> Result<Out> {
 fn rename(o: &mut Open, a: &Args) -> Result<Out> {
     let what = a.pos.first().cloned().ok_or_else(|| anyhow!("usage: togeda rename <project> <track|#clip> <new name>"))?;
     let to = a.pos[1..].join(" ");
-    if a.pos.len() < 2 && !a.has("project") { return Err(crate::util::usage("usage: togeda rename <project> <track|#clip> <new name>")); }
+    if (a.pos.len() < 2 || to.trim().is_empty()) && !a.has("project") { return Err(crate::util::usage("usage: togeda rename <project> <track|#clip> <new name>")); }
     if a.has("project") {
         o.ed.doc.get_map("meta").insert("name", what.as_str())?;
         o.ed.commit();
@@ -503,7 +503,10 @@ fn tempo(o: &mut Open, a: &Args) -> Result<Out> {
         let (b, rest) = x.trim().split_once('=').ok_or_else(bad)?;
         let (nn, d) = rest.split_once('/').ok_or_else(bad)?;
         if !digits(b) || !digits(nn) || !["1", "2", "4", "8", "16", "32"].contains(&d) { return Err(bad()); }
-        put.push((b.parse()?, nn.parse()?, d.parse()?));
+        let (b, nn): (f64, f64) = (b.parse()?, nn.parse()?);
+        if b < 1.0 { return Err(crate::util::usage(format!("--sig {x}: bars start at 1"))); }
+        crate::util::within(nn, 1.0, 32.0, &format!("--sig {x}: beats in a bar"), "")?;
+        put.push((b, nn, d.parse()?));
     }
     // A tempo change stays on its bar line when a signature change before it moves the bars (TEMPO-6).
     let on_bars: Vec<(String, f64)> = if put.is_empty() { vec![] } else { let sg = song(o); let m = sg.tempo.as_ref().unwrap(); m.points.iter().map(|p| (p.id.clone(), m.bar_at(p.tick))).collect() };

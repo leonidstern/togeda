@@ -273,8 +273,18 @@ pub async fn push(
     if owners.iter().any(|(_, u)| *u != user) {
         return Err(ApiError(StatusCode::FORBIDDEN, "bad peer"));
     }
-    if doc == "comments" && !common::comments::rules_ok(&d, &user, role, &body) {
-        return Err(ApiError(StatusCode::FORBIDDEN, "comment rules"));
+    if doc == "comments" {
+        // Built on ops the server lacks: the rules can't see it until those come.
+        // Like CD-56, send from where we are. (The owner's project doc keeps such
+        // pieces: a big save goes up one peer at a time, in any order.)
+        if d.fork().import(&body).is_ok_and(|s| s.pending.is_some()) {
+            let vv = hex::encode(have.encode());
+            let body = Json(json!({ "error": "missing", "vv": vv, "seq": entry.seq }));
+            return Ok((StatusCode::CONFLICT, body).into_response());
+        }
+        if !common::comments::rules_ok(&d, &user, role, &body) {
+            return Err(ApiError(StatusCode::FORBIDDEN, "comment rules"));
+        }
     }
     if d.import(&body).is_err() {
         entry.doc = None;

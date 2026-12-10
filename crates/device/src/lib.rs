@@ -598,6 +598,7 @@ pub fn read(src: &str) -> Result<Device, String> {
         }
         let name = |n: &str| namer(n, &pidx, &stages[0]);
         for (mname, a) in &mods { expr::rpn(a, &name).map_err(|m| at(src, mname, format!("mod `{mname}`: {m}")))?; }
+        for d in &displays { if let Some(a) = &d.value { expr::rpn(a, &name).map_err(|m| at(src, &d.name, format!("display `{}`: {m}", d.name)))?; } }
     }
 
     let tail = blocks.iter().filter(|b| ["delay", "comb", "allpass"].contains(&b.kind.as_str())).map(|b| b.option.parse::<f64>().unwrap_or(0.0) / 1000.0 + 2.0).fold(0.0, f64::max).min(10.0);
@@ -710,6 +711,8 @@ pub const NOTE_NAMES: &[&str] = &["note", "velocity", "k", "rand"];
 pub const RULE_NAMES: &[&str] = &["note", "velocity", "k", "rand", "step"];
 /// Rules a MIDI device may have, and repeats a rule may make.
 pub const MAX_RULES: usize = 16;
+/// States one rule may set: the engine takes 9 inputs a block, 5 of them the rule's own (DeviceHost.cpp kMaxSlots).
+pub const MAX_RULE_SETS: usize = 4;
 /// Named parts (`[defs]`) a device may have.
 pub const MAX_DEFS: usize = 64;
 /// States a MIDI device may keep.
@@ -748,7 +751,10 @@ fn read_defs(src: &str, doc: &toml::Table, bad: &dyn Fn(&str) -> bool) -> Result
         let mut sub = vec![];
         for m in ns.iter().filter(|m| raw.iter().any(|d| &d.0 == *m)) { if !sub.iter().any(|(x, _): &(String, expr::Ast)| x == m) { sub.push((m.clone(), done(m, raw, path)?)); } }
         path.pop();
-        Ok(expr::inline(a, &sub))
+        // Defs that read each other twice over double at each step: stop once one is longer than the VM takes.
+        let a = expr::inline(a, &sub);
+        if expr::size(&a) > expr::MAX_TOKENS { return Err(format!("def `{n}` is too long with the defs it reads put in (at most {} parts)", expr::MAX_TOKENS)); }
+        Ok(a)
     }
     raw.iter().map(|(n, _)| Ok((n.clone(), done(n, &raw, &mut vec![]).map_err(|m| at(src, n, m))?))).collect()
 }
@@ -820,6 +826,7 @@ fn midi_rules(src: &str, doc: &toml::Table, params: &[Param], tables: &[(String,
         if let Some(t) = r.get("set") {
             let t = t.as_table().ok_or_else(|| at(src, "set", "set is a table of state = expr, like set = { last = \"pitch\" }".into()))?;
             let set_names: Vec<&str> = RULE_NAMES.iter().copied().chain(["pitch"]).collect();
+            if t.len() > MAX_RULE_SETS { return Err(at(src, "set", format!("set: {} states, at most {MAX_RULE_SETS} a rule", t.len()))); }
             for (sn, v) in t {
                 let i = states.iter().position(|x| &x.0 == sn).ok_or_else(|| at(src, "set", format!("set: no state `{sn}` (add it under [state], like {sn} = 0)")))?;
                 if pidx.contains_key("pitch") { return Err(at(src, "set", "set reads `pitch` as the note made: rename the knob called pitch".into())); }
@@ -1818,5 +1825,29 @@ out = { kind = \"mix\", dry = \"sq\", wet = \"verb * mix + voices_out * 0\" }\n"
         assert!(read(&bad).unwrap_err().contains("no parameter `shimmer`"));
         let p = look_params(&read(DUCK).unwrap().params, &[("Delay".into(), vec!["time".into()])]);
         assert_eq!((p[0].group.as_deref(), p[3].steps, p[3].choices.len()), (Some("Delay"), 2, 2));
+    }
+
+    #[test]
+    fn a_display_too_long_for_the_vm_is_refused_by_read_not_by_program() {
+        let sum = vec!["in"; 150].join("+");
+        let src = format!("name = \"X\"\n[blocks]\nout = {{ kind = \"gain\", input = \"in\" }}\n[display]\nm = {{ kind = \"meter\", value = \"{sum}\" }}\n");
+        assert!(read(&src).unwrap_err().contains("display `m`"));
+    }
+    #[test]
+    fn defs_that_double_each_other_are_refused_quickly() {
+        let mut src = String::from("name = \"X\"\n[defs]\na0 = \"in\"\n");
+        for i in 1..=40 { src += &format!("a{i} = \"a{} + a{}\"\n", i - 1, i - 1); }
+        src += "[blocks]\nout = { kind = \"gain\", input = \"in\" }\n";
+        assert!(read(&src).unwrap_err().contains("too long"));
+    }
+    #[test]
+    fn a_rule_setting_more_states_than_the_engine_takes_is_refused() {
+        let src = "name = \"X\"\nkind = \"midi\"\n[state]\na = 0\nb = 0\nc = 0\nd = 0\ne = 0\n[[notes]]\nset = { a = \"pitch\", b = \"pitch\", c = \"pitch\", d = \"pitch\", e = \"pitch\" }\n";
+        assert!(read(src).unwrap_err().contains("at most 4"));
+    }
+    #[test]
+    fn a_one_sample_wav_is_refused_like_the_engine_does() {
+        let w = samples::wav(&samples::Audio { rate: 48000, channels: 1, pcm: vec![1] });
+        assert!(samples::read_wav(&w).unwrap_err().contains("one sample"));
     }
 }

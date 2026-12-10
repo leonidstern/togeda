@@ -65,6 +65,8 @@ const POLL_BEHIND: Duration = Duration::from_secs(60);
 pub const UP_TO_DATE: &str = "Online copy up to date";
 pub const SENDING: &str = "Sending…";
 pub const OFFLINE: &str = "Offline";
+/// The server refused the saved edits (too big, a rule or a role): never "up to date" then.
+pub const NOT_SENT: &str = "Couldn't send the last save: the server refused it";
 const OLD: &str = "This Togeda is older than its services. Update Togeda to keep sharing.";
 
 /// Why a window's stay online ended.
@@ -242,12 +244,7 @@ async fn run(doc: WeakEntity<Doc>, project: String, o: Online, again: &AtomicBoo
             if st.server.vv.includes_vv(&saved) { want = false; }
             let came = matches!(x, Got::Fine { came: true }) || matches!(y, Got::Fine { came: true });
             if came && doc.update(cx, |d, cx| { d.edit_remote_changed(); d.online.look_now = true; d.changed(cx); }).is_err() { break End::Gone; }
-            let next = match (&x, &y) {
-                (Got::Old, _) | (_, Got::Old) => OLD,
-                (Got::Offline, _) | (_, Got::Offline) => OFFLINE,
-                _ if owner && want && !st.refused && !st.server.vv.includes_vv(&saved) => SENDING,
-                _ => UP_TO_DATE,
-            };
+            let next = line_for(&x, &y, owner && !st.server.vv.includes_vv(&saved), want, owner && st.refused);
             if next != line { line = next.to_string(); cx.update(|cx| say(cx, line.clone())); }
         }
         cx.background_executor().timer(Duration::from_millis(250)).await;
@@ -262,9 +259,28 @@ async fn run(doc: WeakEntity<Doc>, project: String, o: Online, again: &AtomicBoo
     end
 }
 
+/// The share line after a round: `waiting` is the owner's saved edits not on the server yet.
+fn line_for(x: &Got, y: &Got, waiting: bool, want: bool, refused: bool) -> &'static str {
+    match (x, y) {
+        (Got::Old, _) | (_, Got::Old) => OLD,
+        (Got::Offline, _) | (_, Got::Offline) => OFFLINE,
+        _ if refused => NOT_SENT,
+        _ if waiting && want => SENDING,
+        _ => UP_TO_DATE,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_save_never_reads_up_to_date() {
+        let fine = Got::Fine { came: false };
+        assert_eq!(line_for(&fine, &fine, true, true, true), NOT_SENT);
+        assert_eq!(line_for(&fine, &fine, true, true, false), SENDING);
+        assert_eq!(line_for(&fine, &fine, false, true, false), UP_TO_DATE);
+    }
 
     #[test]
     fn a_track_notes_its_docs_changes() {

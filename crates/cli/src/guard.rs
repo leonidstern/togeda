@@ -152,19 +152,37 @@ pub fn check_run(g: &Guard, argv: &[String], read_roots: &[PathBuf], linked: &[(
     let mut readable = writable.clone();
     for d in read_roots { readable.push(real(&expand(&d.to_string_lossy()))); }
     let asked = ask_links(&g.ask);
+    let mut pos: Vec<&str> = vec![]; // the positional words so far: which of them a command writes to
     for (i, v) in rest.iter().enumerate() {
         if v.starts_with("--") { continue; }
         let flag = if i > 0 && rest[i - 1].starts_with("--") { Some(&rest[i - 1][2..]) } else { None };
+        let k = pos.len();
+        if flag.is_none() { pos.push(v); }
         // 4: a web link only when the person's own ask has it.
         if is_link(v) {
             if !asked.contains(&norm(v)) { bail!("links are opened only when the person's own ask has them: {v} isn't in it. Ask them for it in your reply instead."); }
             continue;
         }
-        if !pathish(v) { continue; } // a name, a number, a bar
-        if v.starts_with('[') || v.starts_with('{') { continue; } // JSON (notes, a batch's args)
-        let p = real(&crate::util::resolve(&cwd.join(expand(v)).to_string_lossy()));
         // 3: writes only inside the project (and projects the ask links to); reads from the places sounds live.
-        let out = flag.is_some_and(|f| OUT_FLAGS.contains(&f)) || (cmd == "export" && i > 0);
+        // A file written to is checked even as a bare name (it lands in the current folder).
+        let file_out = match flag {
+            Some(f) => OUT_FLAGS.contains(&f),
+            None => match cmd.as_str() {
+                "export" | "bounce" | "midi-export" => k > 0, // <project> <out>
+                "device" => k == 4 && pos[2] == "export",  // device <p> <track> export <n> <file>
+                _ => false,
+            },
+        };
+        let out = file_out
+            || flag.is_none()
+                && match cmd.as_str() {
+                    "fold" => true,         // moves both projects
+                    "find-audio" => k == 0, // copies into the project's Audio Files
+                    _ => false,
+                };
+        if !pathish(v) && !out { continue; } // a name, a number, a bar
+        if !out && (v.starts_with('[') || v.starts_with('{')) { continue; } // JSON (notes, a batch's args)
+        let p = real(&crate::util::resolve(&cwd.join(expand(v)).to_string_lossy()));
         let ok = if out { writable.iter().any(|d| inside(&p, d)) } else { readable.iter().any(|d| inside(&p, d)) };
         if !ok {
             bail!("{GUARD_HELP}: {} ({v}).", if out { "it writes only inside the project's folder" } else { "it reads files only from the project, the projects folder, ~/Music, ~/Splice, the sound Places and ~/.togeda" });
@@ -215,5 +233,30 @@ mod tests {
         assert!(check_run(&guard("x"), &argv(&["info", "/proj/Song"]), &roots, &[]).is_ok());
         assert!(check_run(&guard("x"), &argv(&["info", "/proj/Other"]), &roots, &[]).is_err());
         assert!(check_run(&guard("x"), &argv(&["comments", "/proj/Song", "--csv", "/tmp/x.csv"]), &roots, &[]).is_err());
+    }
+    #[test]
+    fn commands_that_write_to_a_positional_path_keep_it_inside_the_project() {
+        let roots = vec![PathBuf::from("/music")];
+        let run = |l: &[&str]| check_run(&guard("x"), &argv(l), &roots, &[]);
+        assert!(run(&["bounce", "/proj/Song", "/music/kick.wav"]).is_err());
+        assert!(run(&["bounce", "/proj/Song", "/proj/Song/Bounced Files/mix.wav"]).is_ok());
+        assert!(run(&["midi-export", "/proj/Song", "/music/a.mid"]).is_err());
+        assert!(run(&["fold", "/proj/Song", "/music/Other"]).is_err());
+        assert!(run(&["fold", "/music/Other", "/proj/Song"]).is_err());
+        assert!(run(&["find-audio", "/music/Other", "/music"]).is_err());
+        assert!(run(&["find-audio", "/proj/Song", "/music"]).is_ok());
+        assert!(run(&["device", "/proj/Song", "Bass", "export", "1", "/music/x.togeda-device"]).is_err());
+        assert!(run(&["device", "/proj/Song", "Bass", "export", "1", "/proj/Song/x.togeda-device"]).is_ok());
+        // A bare file name lands in the current folder, which isn't the project here.
+        assert!(run(&["bounce", "/proj/Song", "mix.wav"]).is_err());
+        assert!(run(&["comments", "/proj/Song", "--csv", "notes.csv"]).is_err());
+        assert!(run(&["device", "/proj/Song", "Bass", "export", "1", "x.togeda-device"]).is_err());
+        assert!(run(&["bounce", "/proj/Song", "--bars", "1-8", "/proj/Song/mix.wav"]).is_ok());
+        // Written names that look like JSON, bare project names, a track named export.
+        assert!(run(&["bounce", "/proj/Song", "[out]/mix.wav"]).is_err());
+        assert!(run(&["device", "/proj/Song", "Bass", "export", "1", "{x.togeda-device"]).is_err());
+        assert!(run(&["fold", "/proj/Song", "Other"]).is_err());
+        assert!(run(&["device", "/proj/Song", "export", "export", "1", "/proj/Song/x.togeda-device"]).is_ok());
+        assert!(run(&["device", "/proj/Song", "export", "add", "/music/x.togeda-device"]).is_ok());
     }
 }

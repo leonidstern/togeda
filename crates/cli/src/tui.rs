@@ -66,21 +66,26 @@ fn pad_end(s: &str, n: usize) -> String { format!("{s}{}", " ".repeat(n.saturati
 fn slice(s: &str, n: usize) -> String { let u: Vec<u16> = s.encode_utf16().collect(); String::from_utf16_lossy(&u[..n.min(u.len())]) }
 fn cut(s: &str, n: usize) -> String { if u16len(s) > n { format!("{}…", slice(s, n.saturating_sub(1))) } else { s.to_string() } }
 /// A drawn line cut to the window's width, escapes kept.
+/// A frame line cut to `n` columns. Only our own colour escapes (ESC [ … m) reach the terminal: any other control
+/// character from the project's words (a name with an OSC clipboard write, a comment's line break) is dropped or,
+/// for a line break or tab, shown as a space.
 fn fit(s: &str, n: usize) -> String {
     let c: Vec<char> = s.chars().collect();
-    let (mut seen, mut i) = (0usize, 0usize);
+    let (mut seen, mut i, mut out) = (0usize, 0usize, String::with_capacity(s.len()));
     while i < c.len() {
         if c[i] == '\x1b' && c.get(i + 1) == Some(&'[') {
             let mut j = i + 2;
-            while j < c.len() && (c[j].is_ascii_digit() || c[j] == ';' || c[j] == '?') { j += 1; }
-            if j < c.len() && c[j].is_ascii_alphabetic() { i = j + 1; continue; }
+            while j < c.len() && (c[j].is_ascii_digit() || c[j] == ';') { j += 1; }
+            if c.get(j) == Some(&'m') { out.extend(&c[i..=j]); i = j + 1; continue; }
         }
+        let ch = match c[i] { '\n' | '\t' => ' ', x if x.is_control() => { i += 1; continue; } x => x };
         // (a letter that would pass the width isn't started: a wide one at the edge can't skip the cut)
-        if seen + c[i].len_utf16() > n { return format!("{}{RESET}", c[..i].iter().collect::<String>()); }
-        seen += c[i].len_utf16();
+        if seen + ch.len_utf16() > n { return format!("{out}{RESET}"); }
+        seen += ch.len_utf16();
+        out.push(ch);
         i += 1;
     }
-    s.to_string()
+    out
 }
 fn fixed1(x: f64) -> String { to_fixed(x, 1) }
 
@@ -1232,6 +1237,9 @@ mod tests {
         assert_eq!(cut("abcdef", 4), "abc…"); assert_eq!(cut("abc", 4), "abc");
         assert_eq!(pad("ab", 4), "ab  "); assert_eq!(pad_start("5", 3), "  5");
         assert_eq!(fit(&format!("{}abcdef", dim("")), 3), format!("{ESC}2m{ESC}22mabc{RESET}"));
+        assert_eq!(fit("\x1b]52;c;ZWNobyBoaQ==\x07Bass", 40), "]52;c;ZWNobyBoaQ==Bass", "a name's OSC sequence never reaches the terminal");
+        assert_eq!(fit("\x1b[2JKick", 40), "[2JKick", "nor a CSI other than colour");
+        assert_eq!(fit("a\nb", 40), "a b", "a comment's line break doesn't break the frame");
         assert_eq!(keys_of("a\x1b[Ab\x1bx\x1b"), vec!["a", "\x1b[A", "b", "\x1bx", "\x1b"]);
         assert_eq!(to256(255, 255, 255), 231); assert_eq!(to256(241, 135, 1), 16 + 36 * 5 + 6 * 2);
     }

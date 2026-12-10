@@ -524,3 +524,109 @@ async fn history_is_packed_versions_find_their_place_and_readers_reset() {
     let (s, v) = push_as(&app, "anna", &project, "project", add_clip(&anna, "after")).await;
     assert_eq!((s, v["seq"].as_i64()), (StatusCode::OK, Some(36)));
 }
+
+fn add_comment(doc: &LoroDoc, id: &str, author: &str) -> Vec<u8> {
+    let from = doc.oplog_vv();
+    let m = doc
+        .get_map("comments")
+        .insert_container(id, LoroMap::new())
+        .unwrap();
+    m.insert("author", author).unwrap();
+    doc.commit();
+    doc.export(ExportMode::updates(&from)).unwrap()
+}
+
+#[tokio::test]
+async fn a_comment_built_on_ops_the_server_lacks_is_missing_and_not_stored() {
+    let Some((app, db, _)) = setup(1000).await else {
+        return;
+    };
+    let project = new_project(&db).await;
+    let anna: String = sqlx::query_scalar("select md5('dev:anna')::uuid::text")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let d = LoroDoc::new();
+    d.set_peer_id(7201).unwrap();
+    let (s, v) = push_as(
+        &app,
+        "anna",
+        &project,
+        "comments",
+        add_comment(&d, "c1", &anna),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let server = v["vv"].clone();
+    // A comment the server never gets, then another peer's on top of it, sent twice.
+    add_comment(&d, "hidden", &anna);
+    d.set_peer_id(7202).unwrap();
+    let late = add_comment(&d, "late", &anna);
+    for _ in 0..2 {
+        let (s, v) = push_as(&app, "anna", &project, "comments", late.clone()).await;
+        assert_eq!(
+            (s, v["error"].as_str()),
+            (StatusCode::CONFLICT, Some("missing"))
+        );
+        assert_eq!(v["vv"], server, "missing names where the server stands");
+    }
+    let rows: i64 = sqlx::query_scalar("select count(*) from update_log where project = $1::uuid")
+        .bind(&project)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(rows, 1);
+}
+
+#[tokio::test]
+async fn the_owners_save_goes_up_one_peer_at_a_time_in_any_order() {
+    let Some((app, db, _)) = setup(1000).await else {
+        return;
+    };
+    let project = new_project(&db).await;
+    let d = LoroDoc::new();
+    d.set_peer_id(7302).unwrap();
+    let first = add_clip(&d, "first");
+    d.set_peer_id(7301).unwrap();
+    let second = add_clip(&d, "second");
+    // pieces() sends by peer id: the later peer's piece goes first.
+    for piece in [second, first] {
+        let (s, v) = push_as(&app, "anna", &project, "project", piece).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+    }
+    let a = LoroDoc::new();
+    pull_into(&app, "anna", &project, "project", 0, &a).await;
+    assert_eq!(a.get_map("clips").len(), 2);
+}
+
+#[tokio::test]
+async fn completing_a_failed_upload_is_not_answered_as_verifying() {
+    let Some((app, db, _)) = setup(1000).await else {
+        return;
+    };
+    let project = new_project(&db).await;
+    let (s, _) = push_as(
+        &app,
+        "anna",
+        &project,
+        "project",
+        add_clip(&LoroDoc::new(), "c1"),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    // Stop Sharing left it failed.
+    let (upload, user): (String, String) = sqlx::query_as(
+        "with b as (insert into blobs (hash, size) values (sha256(gen_random_uuid()::text::bytea), 10) returning hash)
+         insert into uploads (hash, project, \"user\", size, state)
+         select hash, $1::uuid, md5('dev:anna')::uuid, 10, 'failed' from b
+         returning id::text, \"user\"::text",
+    )
+    .bind(&project)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let err = crate::blobs::finish_upload(&db, &upload, &user)
+        .await
+        .unwrap_err();
+    assert_eq!(err.0, StatusCode::NOT_FOUND);
+}
