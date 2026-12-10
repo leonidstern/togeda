@@ -1509,8 +1509,6 @@ impl Render for DevicePanel {
             .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
             .hover(|s| s.text_color(theme::c(theme::FG)))
             .on_click(cx.listener(|p, _, w, cx| p.open_picker(Pick::Add, w, cx)))
-            // A pick waiting for the end of an empty chain: its edge in the accent, as a drop there shows.
-            .when(adding && t.fx.is_empty(), |d| d.border_color(theme::c(theme::ACCENT)))
             // While a pick waits for the chain's end the words stay lit, so what was pressed and the marked gap agree.
             .child(div().flex().items_center().h(px(theme::H_CTL)).px(theme::sp(1.)).rounded(px(theme::R1))
                 .when(adding, |d| d.bg(theme::c(theme::ACCENT_WASH)).text_color(theme::c(theme::FG)))

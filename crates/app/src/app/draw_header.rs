@@ -155,6 +155,16 @@ fn paint_across(window: &mut Window, cx: &mut App, lines: &[Line], xs: &[(f32, f
             Kind::Tail => {}
         }
     }
+    // A pick waiting for the chain's end on a short header with plug-ins (no "+" line there to light): a lit "+" after
+    // the last box, as on Track View's gap (no blue line: Leo 2026-12-10, "dont do blue line pls").
+    if lit && !lines.iter().any(|l| l.kind == Kind::Plus) {
+        if let Some((x, w)) = xs.last() {
+            let r = (ox + x + w + 2.0, y + y0, inserts::H, inserts::H);
+            boxed(window, r, hex(theme::ACCENT_WASH));
+            let pw = text_width(window, "+", T_XS);
+            text(window, cx, "+", r.0 + (r.2 - pw) / 2.0, r.1 + (r.3 - T_XS - 4.0) / 2.0, T_XS, hex(theme::FG));
+        }
+    }
     if let Some(p) = drop {
         // Before the box it lands in front of, or after the last.
         let x = match xs.get(p) { Some((x, _)) => x - 2.0, None => xs.last().map_or(hd::BODY_X, |(x, w)| x + w + 1.0) };
