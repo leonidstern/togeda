@@ -122,7 +122,13 @@ pub struct SessionView {
     typed: bool,
     /// Waveform summaries by sound hash, shared with the timeline (filled once the app hands the sounds over).
     peaks: crate::PeakStore,
+    /// The clips drawn in the slots, kept while the song, the columns and the peaks stay the same (a still frame
+    /// built them again: 2,600 allocations of a 14,600 a frame with 512 slots; waste benches, Leo 2026-12-07).
+    clips_kept: RefCell<Option<ClipsKept>>,
 }
+
+/// What `clips_kept` was built from: the song (the same Rc), the columns' ids in order and how many peaks there were.
+struct ClipsKept { song: Rc<Song>, cols: Vec<String>, peaks: usize, clips: Rc<HashMap<(usize, usize), ClipView>> }
 
 /// Columns a Session clip's waveform is drawn from (stretched to the slot's width).
 pub const WAVE_COLS: usize = 96;
@@ -185,6 +191,7 @@ impl SessionView {
             refocus: false,
             typed: false,
             peaks: Arc::default(),
+            clips_kept: RefCell::new(None),
         }
     }
     /// The focused slot and the selected Session clips (the glance's words).
@@ -289,15 +296,15 @@ impl SessionView {
     }
     fn editable(&self, _cx: &gpui::App) -> bool { true }
 
-    fn frame(&self, cx: &gpui::App) -> Frame {
-        let song = self.song(cx);
-        let mix = self.mix.read(cx);
-        let cols = self.cols(cx);
-        let scenes: Vec<String> = song.session.scenes.iter().map(|s| s.name.clone()).collect();
-        let col_ix: HashMap<&str, usize> = cols.iter().enumerate().map(|(i, c)| (c.id.as_str(), i)).collect();
-        let scene_ix: HashMap<&str, usize> = song.session.scenes.iter().enumerate().map(|(i, s)| (s.id.as_str(), i)).collect();
-        let mut clips = HashMap::new();
+    /// The clips in the slots by (column, scene): kept while nothing they're made of changed.
+    fn clips(&self, song: &Rc<Song>, cols: &[ColView], col_ix: &HashMap<&str, usize>, scene_ix: &HashMap<&str, usize>) -> Rc<HashMap<(usize, usize), ClipView>> {
         let peaks = self.peaks.lock().unwrap();
+        if let Some(k) = self.clips_kept.borrow().as_ref() {
+            if Rc::ptr_eq(&k.song, song) && k.peaks == peaks.len() && k.cols.len() == cols.len() && k.cols.iter().zip(cols).all(|(a, c)| *a == c.id) {
+                return k.clips.clone();
+            }
+        }
+        let mut clips = HashMap::new();
         for (k, id) in &song.session.slots {
             let Some((t, s)) = k.split_once('/') else { continue };
             let (Some(&ci), Some(&si)) = (col_ix.get(t), scene_ix.get(s)) else { continue };
@@ -317,6 +324,19 @@ impl SessionView {
             };
             clips.insert((ci, si), ClipView { id: c.id.clone(), name: c.name.clone(), notes, wave });
         }
+        let clips = Rc::new(clips);
+        *self.clips_kept.borrow_mut() = Some(ClipsKept { song: song.clone(), cols: cols.iter().map(|c| c.id.clone()).collect(), peaks: peaks.len(), clips: clips.clone() });
+        clips
+    }
+
+    fn frame(&self, cx: &gpui::App) -> Frame {
+        let song = self.song(cx);
+        let mix = self.mix.read(cx);
+        let cols = self.cols(cx);
+        let scenes: Vec<String> = song.session.scenes.iter().map(|s| s.name.clone()).collect();
+        let col_ix: HashMap<&str, usize> = cols.iter().enumerate().map(|(i, c)| (c.id.as_str(), i)).collect();
+        let scene_ix: HashMap<&str, usize> = song.session.scenes.iter().enumerate().map(|(i, s)| (s.id.as_str(), i)).collect();
+        let clips = self.clips(&song, &cols, &col_ix, &scene_ix);
         let pos = mix.transport.pos;
         let play: HashMap<usize, editor_core::session_view::launcher::TrackState> = cols.iter().enumerate().map(|(i, c)| (i, mix.launcher.state(&c.id, pos))).collect();
         // Track Status (motion rec 17): whole bars left on a clip that ends, counted at the tempo where it plays.
@@ -779,8 +799,8 @@ impl SessionView {
         crate::prefs::set("sessionWidths", serde_json::to_value(&self.widths).unwrap_or_default());
     }
     /// A click on a MIDI strip's instrument box: the instrument's window opens (a second click closes it, as an insert in
-    /// the track header does); with none, the device chain's plug-in picker opens under the box to add one, as the
-    /// header's "+ Add Plug-in" does.
+    /// the track header does); with none, the browser shows its plug-ins to add one, as the header's "+ Add Plug-in"
+    /// does.
     fn instrument_down(&mut self, col: &ColView, b: R, cx: &mut Context<Self>) {
         let id = col.id.clone();
         self.doc.update(cx, |d, cx| d.select_track(Some(id.clone()), cx));
@@ -1073,7 +1093,7 @@ impl SessionView {
         let delete = |label: String, ids: Vec<String>, step: &'static str| {
             let d = doc.clone();
             MenuItem::new(label, move |_: &mut Window, cx: &mut gpui::App| {
-                d.update(cx, |d, cx| { d.write(step, cx, |e| for x in &ids { e.delete_track(x) }); d.select_track(None, cx); });
+                d.update(cx, |d, cx| { d.write(step, cx, |e| for x in &ids { e.delete_track(x); }); d.select_track(None, cx); });
             }).disabled(!editable)
         };
         if ret {

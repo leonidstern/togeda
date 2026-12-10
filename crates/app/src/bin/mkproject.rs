@@ -9,6 +9,10 @@
 //!                                    a tempo ramp from 20 to 999, 7/8, nested groups; agentic UI testing option 11)
 //!        mkproject <dir> --big 100x50   (the benches' big project: tracks x clips of 2 s each, one made-up file; no
 //!                                        audio, for edit, read and drawing costs; web/scripts/perf-native.mjs)
+//!        mkproject <dir> --chat 1000    (the Demo Song with that many Chat messages: threads on the project, on
+//!                                        tracks' bars and on clips, two of five a reply; the Chat's frame bench)
+//!        mkproject <dir> --cards 12     (the Demo Song with that many plug-ins on Main, 24 named parameters each, so
+//!                                        Track View draws full cards with no engine; the Track View frame bench)
 //!        mkproject <dir> --views        (the view benches' project: 32 MIDI tracks x 16 scenes, every slot a clip, and
 //!                                        "Roll", one MIDI clip of 20,000 notes; web/scripts/perf-native.mjs)
 fn main() -> anyhow::Result<()> {
@@ -25,6 +29,12 @@ fn main() -> anyhow::Result<()> {
         big(std::path::Path::new(&dir), t, c)?
     } else if name == "--views" {
         views(std::path::Path::new(&dir))?
+    } else if name == "--chat" {
+        let n = a.next().and_then(|n| n.parse().ok()).unwrap_or(1000);
+        chat(std::path::Path::new(&dir), n)?
+    } else if name == "--cards" {
+        let n = a.next().and_then(|n| n.parse().ok()).unwrap_or(12);
+        cards(std::path::Path::new(&dir), n)?
     } else if name == "--stress" {
         stress(std::path::Path::new(&dir))?
     } else if name == "--hostile" {
@@ -34,6 +44,81 @@ fn main() -> anyhow::Result<()> {
     };
     println!("{}", file.display());
     Ok(())
+}
+
+/// `--chat N`: the Demo Song with `n` Chat messages, as a long-running project collects: three of five start a thread
+/// (on the project, a track's bars or a clip), the rest answer the thread before; every twentieth thread resolved.
+fn chat(root: &std::path::Path, n: usize) -> anyhow::Result<std::path::PathBuf> {
+    use project::edit::{Editor, Env};
+    let file = editor_core::demo::create(root)?;
+    let mut ed = Editor::open(&file, "bench", Env::real())?;
+    let song = ed.song();
+    let tracks: Vec<String> = song.tracks.iter().map(|t| t.id.clone()).collect();
+    let clips: Vec<String> = song.clips.iter().map(|c| c.id.clone()).collect();
+    drop(song);
+    let bar = 4.0 * project::PPQ;
+    let (mut threads, mut made) = (Vec::<String>::new(), 0);
+    while made < n {
+        let k = made % 5;
+        if k < 3 || threads.is_empty() {
+            let i = threads.len();
+            let anchor = match i % 3 {
+                0 => serde_json::json!({ "k": "song" }),
+                1 if !tracks.is_empty() => serde_json::json!({ "k": "time", "track": tracks[i % tracks.len()], "s": (i % 64) as f64 * bar, "e": ((i % 64) + 2) as f64 * bar }),
+                _ if !clips.is_empty() => serde_json::json!({ "k": "clip", "clip": clips[i % clips.len()], "dt": 0, "dl": null }),
+                _ => serde_json::json!({ "k": "song" }),
+            };
+            let body = format!("Note {}: the chorus lift feels late here, try the snare a little earlier and bring the pad down under the vocal.", i + 1);
+            if let Some(id) = ed.add_comment(&anchor, &body, &[], None) {
+                if i % 20 == 19 { ed.resolve_comment(&id); }
+                threads.push(id);
+            }
+        } else {
+            let t = threads[threads.len() - 1].clone();
+            ed.reply(&t, &format!("Answer {}: agreed, moved it and it sits better now.", made + 1), &[]);
+        }
+        made += 1;
+    }
+    let parts = project::file::read_parts(&file)?;
+    let at = ed.now();
+    ed.save(&file, parts.project.as_deref(), parts.name.as_deref().unwrap_or("Demo Song"), at, Default::default(), vec![])?;
+    Ok(file)
+}
+
+/// `--cards N`: the Demo Song with `n` made-up plug-ins on Main, each with 24 parameters' names, values and shown
+/// words kept in the project (what a plug-in's window leaves), so a click on Main shows full cards in Track View with no
+/// engine running.
+fn cards(root: &std::path::Path, n: usize) -> anyhow::Result<std::path::PathBuf> {
+    use project::edit::{Editor, Env, NewFx};
+    let file = editor_core::demo::create(root)?;
+    let mut ed = Editor::open(&file, "bench", Env::real())?;
+    let song = ed.song();
+    let main = song.main.as_ref().map(|t| t.id.clone()).or(song.master_id.clone()).unwrap_or_else(|| "master".into());
+    drop(song);
+    let names = ["Gain", "Threshold", "Ratio", "Attack", "Release", "Knee", "Makeup", "Mix", "Low Freq", "Low Gain", "Mid Freq",
+        "Mid Gain", "Mid Q", "High Freq", "High Gain", "Drive", "Tone", "Width", "Pre-Delay", "Decay", "Damping", "Size", "Output", "Bypass"];
+    let units = ["dB", "dB", ":1", "ms", "ms", "dB", "dB", "%", "Hz", "dB", "Hz", "dB", "", "Hz", "dB", "%", "", "%", "ms", "s", "%", "%", "dB", ""];
+    for i in 0..n {
+        let key = format!("c{i}");
+        let plugin = format!("cards.{key}");
+        ed.add_fx(&main, &NewFx { key: key.clone(), plugin: plugin.clone(), name: format!("Channel Strip {}", i + 1), vendor: "Bench Audio".into(), format: "VST3".into(), inst: false }, true);
+        let mut info = vec![];
+        let mut params = std::collections::BTreeMap::new();
+        for (j, (nm, u)) in names.iter().zip(units).enumerate() {
+            let v = ((i * 7 + j * 3) % 20) as f64 / 20.0;
+            let id = format!("p{j}");
+            let mut p = serde_json::json!({"id": id, "name": nm, "unit": u, "text": format!("{:.1}", v * 10.0)});
+            if *nm == "Bypass" { p["steps"] = 2.into(); }
+            info.push(p);
+            ed.set_fx_param(&main, &key, &id, v, true);
+            params.insert(id, v);
+        }
+        ed.set_fx_window_state(&main, &key, &plugin, None, &serde_json::Value::Array(info), &params);
+    }
+    let parts = project::file::read_parts(&file)?;
+    let at = ed.now();
+    ed.save(&file, parts.project.as_deref(), parts.name.as_deref().unwrap_or("Demo Song"), at, Default::default(), vec![])?;
+    Ok(file)
 }
 
 /// `--demo --tempo`: a ramp, a step and a 7/8 bar in the Demo Song.
@@ -217,6 +302,43 @@ fn hostile(root: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
         }
     });
     ed.commit();
+    // A big synth whose choices are long (the truncation rules, Leo 2026-12-07: a Bank preset on a card knob read
+    // "…om The Next Ro…"): its saved parameter list, as the plug-in reported it, so Track View shows the knobs with no
+    // Togeda app running.
+    if let Some(t) = ed.song().tracks.iter().find(|t| t.name.starts_with("Synth Lead MIDI")).map(|t| t.id.clone()) {
+        let synth = NewFx { key: "synth".into(), plugin: "AU:Hostile Audio:Very Long Synth".into(), name: "Very Long Synth Name With a Multi Setup".into(), vendor: "Hostile Audio".into(), format: "AU".into(), inst: true };
+        ed.tx("Add Plug-in", |e| { e.add_fx(&t, &synth, false); });
+        let p = |id: &str, name: &str, unit: &str, text: &str, steps: i64, v: f64| project::edit::FxParam { id: id.into(), name: name.into(), unit: unit.into(), text: text.into(), steps, v };
+        let params = [
+            // Choices a plug-in reports as plain knobs with words (a Bank turned like any knob), so the card draws
+            // knob cells; Voice Mode stays a list.
+            p("bank", "Bank", "", "Sounds From The Next Room", 0, 0.3),
+            p("patch", "Patch", "", "Warm Analog Pad With a Slow Filter Sweep", 0, 0.6),
+            p("cutoff", "Filter Cutoff Frequency", "Hz", "12500.0", 0, 0.8),
+            p("level", "Output Level", "dB", "-12.5", 0, 0.7),
+            p("mode", "Voice Mode", "", "Polyphonic Legato Glide", 0, 0.5),
+            p("attack", "Amp Envelope Attack Time", "ms", "1250", 0, 0.4),
+            p("mix", "Reverb Mix", "%", "35", 0, 0.35),
+            p("file", "Sample", "", "Felt Piano Close Mic Layer 3 Velocity 127.wav", 0, 0.1),
+        ];
+        ed.set_fx_state(&t, "synth", "AU:Hostile Audio:Very Long Synth", "", &params);
+        ed.commit();
+    }
+    // A plug-in of five knobs (the card's big knobs, as in Leo's screenshot), one turning through presets by name.
+    if let Some(t) = ed.song().tracks.iter().find(|t| t.name == "Choir").map(|t| t.id.clone()) {
+        let plug = NewFx { key: "texture".into(), plugin: "AU:Hostile Audio:Texture Box".into(), name: "Texture Box".into(), vendor: "Hostile Audio".into(), format: "AU".into(), inst: false };
+        ed.tx("Add Plug-in", |e| { e.add_fx(&t, &plug, false); });
+        let p = |id: &str, name: &str, unit: &str, text: &str, v: f64| project::edit::FxParam { id: id.into(), name: name.into(), unit: unit.into(), text: text.into(), steps: 0, v };
+        let params = [
+            p("bank", "Bank", "", "Sounds From The Next Room", 0.3),
+            p("texture", "Texture Amount", "%", "100", 0.9),
+            p("level", "Output Level", "dB", "-12.5", 0.7),
+            p("freq", "Frequency", "Hz", "12500.0", 0.8),
+            p("file", "Source", "", "Felt Piano Close Mic Layer 3 Velocity 127.wav", 0.1),
+        ];
+        ed.set_fx_state(&t, "texture", "AU:Hostile Audio:Texture Box", "", &params);
+        ed.commit();
+    }
     // A tempo ramp from 20 up to 999 BPM over bars 9 to 17, and a 7/8 bar.
     ed.set_tempo(20.0, 0.0);
     let _ = ed.edit_tempo(&[TempoPut { id: None, tick: Some(8.0 * 4.0 * 960.0), bpm: Some(20.0), ramp: Some(true) }, TempoPut { id: None, tick: Some(16.0 * 4.0 * 960.0), bpm: Some(999.0), ramp: Some(false) }], &[]);

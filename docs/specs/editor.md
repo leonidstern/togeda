@@ -28,6 +28,9 @@ Reference: Pro Tools Edit Modes (Grid, Relative Grid) and Nudge; Logic drag mode
 - **GRID-8** The arrow keys move selected clips by the Nudge amount: the grid, a note (1/16, 1/32, 1/64) or a time
   (1, 10, 100 ms). With nothing selected, they move the playhead by the same amount.
 - **GRID-9** Snap also catches nearby targets within 8 px: clip starts and ends, sections, the loop, the playhead.
+- **GRID-10** The grid drawn down the lanes, through clips, on the returns and Main and as notches on the ruler is the
+  grid edits snap to at that zoom (Snap off still draws it, as Live): bars a step stronger, a sub-bar grid counted from
+  each bar line, a fixed grid finer than 6 pt shown every second line (bars closer than 8 pt every second bar).
 
 ## CLIP: Clips
 
@@ -94,8 +97,8 @@ Reference: Live's loop brace and L; Pro Tools Loop Playback; Logic cycle area.
 - **LOOP-1** L with no loop set makes a 4-bar loop from the bar the playhead is in, and turns it on.
 - **LOOP-2** L with a loop set turns it on and off without changing it.
 - **LOOP-3** L with time selected loops exactly that time; L again on the same loop turns it off.
-- **LOOP-4** I sets the loop start, O the end; the other end stays if it can, else the loop keeps its length. An end
-  at the very start is refused.
+- **LOOP-4** I sets the loop start, O the end, on the grid drawn; the other end stays if it can, else the loop keeps
+  its length. An end at the very start is refused. A drag on the loop strip lands its ends on the grid drawn too.
 - **LOOP-5** The brace says whole bars as "4 bars" / "1 bar"; otherwise bars.beats.sixteenths.
 - **LOOP-6** The loop is this person's: it is never written into the shared project.
 - **LOOP-7** Zoom keeps the point under the pointer still. Zoom to selection (Z) and back (X) are a stack.

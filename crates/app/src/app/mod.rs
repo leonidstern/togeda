@@ -22,6 +22,7 @@ pub(crate) use draw::{paint_loop_corner, text as lab_text, vgroove};
 pub(crate) mod timeline;
 pub(crate) mod trace_hooks;
 mod shell;
+pub(crate) mod splitter;
 mod toolbar_view;
 mod loader;
 mod open;
@@ -35,6 +36,8 @@ mod hit_tests;
 #[cfg(test)]
 #[cfg(test)]
 mod canrun_tests;
+#[cfg(test)]
+mod edge_scroll_tests;
 
 pub use run::run;
 
@@ -54,6 +57,8 @@ pub(crate) fn opened_now(doc: &crate::panels::Doc) -> editor_core::session::Open
 mod shots;
 #[cfg(feature = "shots")]
 pub use shots::shots;
+#[cfg(feature = "shots")]
+pub use shots::Counting;
 #[cfg(feature = "shots")]
 mod guide_shots;
 #[cfg(feature = "shots")]
@@ -96,10 +101,11 @@ pub const TOOLBAR_H: f32 = theme::H_TOOLBAR; // --spacing-toolbar
 pub const RULER_H: f32 = theme::H_RULER; // --spacing-ruler: as tall as the bars level with it
 pub const TRACK_H: f32 = theme::H_TRACK; // --spacing-track
 /// A take lane header's Copy to Main button, from the header's left and the lane's top: x, y, w, h.
-pub const TAKE_COPY_BTN: (f32, f32, f32, f32) = (HEADER_W - 96.0, 4.0, 88.0, theme::H_CTL - 8.0);
+pub fn take_copy_btn() -> (f32, f32, f32, f32) { (header_w() - 96.0, 4.0, 88.0, theme::H_CTL - 8.0) }
 /// A take lane header's play button (hear this take throughout), the same way.
 pub const TAKE_PLAY_BTN: (f32, f32, f32, f32) = (10.0, 4.0, 20.0, theme::H_CTL - 8.0);
-pub const HEADER_W: f32 = theme::W_HEADER; // the web's track headers
+/// The track headers' width: the splitter between them and the lanes sizes it (`editor_core::header::w`).
+pub fn header_w() -> f32 { crate::header::w() }
 pub const BEATS_PER_BAR: f64 = 4.0;
 /// The quiet words in the drop area between the last track and the pinned returns and Main (Live's).
 pub const DROP_WORDS: &str = "Drop files and plug-ins here";
@@ -143,6 +149,8 @@ pub struct Overlay {
     pub sel: Arc<HashSet<String>>,
     /// This person's loop (beats): the brace, and lines down the tracks while it plays.
     pub looped: crate::looping::Loop,
+    /// The toolbar's grid: the lines drawn down the lanes, through clips and on the ruler are the ones edits snap to.
+    pub grid: crate::grid::Grid,
     /// The brace is picked (Live's keys): drawn with the accent's outline.
     pub brace: bool,
     /// Punch In/Out's range while it's on (beats): a red bar under the loop's place in the ruler and lines down the tracks.
@@ -181,6 +189,8 @@ pub struct Overlay {
     pub video: bool,
     /// Where a dragged insert or card would drop: the header's key in `inserts` (Main's `MAIN_ID`) and the place.
     pub ins_drop: Option<(String, usize)>,
+    /// The insert a plug-in picked in the browser will replace (Swap… waiting): the header's key and the unit.
+    pub ins_swap: Option<(String, String)>,
     /// The header volume or pan box a single click picked (its track, whether it is the pan): drawn with the ring (13a).
     pub box_picked: Option<(String, bool)>,
     /// Main's output level (left, right) on the fader's scale, for the meter in its header.
@@ -276,6 +286,8 @@ struct Drag {
     fine: bool,
     /// The view's left when the drag began: scrolling by the edge counts as the pointer moving on.
     x0_beats: f64,
+    /// The tracks' scroll when the drag began: scrolling by the top or bottom edge counts as the pointer moving on.
+    y0_px: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -293,7 +305,7 @@ impl View {
     /// Where the tracks start: under the ruler and the rows that stay put.
     pub fn top(&self) -> f32 { RULER_H + self.band_h }
     /// Where the lanes start: after the headers and the clip launcher.
-    pub fn lanes_x(&self) -> f32 { HEADER_W + self.launch_w }
+    pub fn lanes_x(&self) -> f32 { header_w() + self.launch_w }
 }
 
 /// A scene's column in the arrangement's clip launcher (Launcher.tsx CELL), and how many show before it scrolls.

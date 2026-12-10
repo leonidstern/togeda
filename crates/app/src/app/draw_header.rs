@@ -45,11 +45,11 @@ pub(super) fn value_box(window: &mut Window, cx: &mut App, r: (f32, f32, f32, f3
 /// (a red dot, white on red while armed, breathing while a take records on it): the grid's top row.
 #[allow(clippy::too_many_arguments)]
 fn number_and_solo(window: &mut Window, cx: &mut App, ox: f32, y: f32, label: &str, on: bool, solo: bool, safe: bool, arm: Option<bool>, taking: bool, cue: Option<bool>) {
-    let m = at(ox, y, hd::MUTE);
+    let m = at(ox, y, hd::mute());
     boxed(window, m, hex(if on { theme::WARNING } else { theme::FILL_2 }));
     crate::kit::hot::paint(window, m);
     centered(window, cx, label, m, T_XS, hex(if on { theme::LABEL } else { theme::FG_3 }));
-    let s = at(ox, y, hd::SOLO);
+    let s = at(ox, y, hd::solo());
     if let Some(cued) = cue {
         crate::kit::toggle::cue(window, cx, r4(s), cued); // Cue mode (G1): S is a headphone
     } else {
@@ -59,7 +59,7 @@ fn number_and_solo(window: &mut Window, cx: &mut App, ox: f32, y: f32, label: &s
         centered(window, cx, "S", s, T_XS, hex(if solo { theme::ON_ACCENT } else { theme::FG }));
     }
     if let Some(armed) = arm {
-        let a = at(ox, y, hd::ARM);
+        let a = at(ox, y, hd::arm());
         boxed(window, a, hex(if armed { theme::DANGER } else { theme::FILL_3 }));
         crate::kit::hot::paint(window, a);
         let d = 8.0;
@@ -140,12 +140,16 @@ fn insert_row(window: &mut Window, cx: &mut App, r: (f32, f32, f32, f32), l: &Li
 }
 
 /// Paints the one-line plug-ins of `across` at the row whose top is `y0` (from the header's top at `y`).
-fn paint_across(window: &mut Window, cx: &mut App, lines: &[Line], xs: &[(f32, f32)], ox: f32, y: f32, y0: f32, track_off: bool, drop: Option<usize>) {
+/// `swap`: the insert a plug-in picked in the browser will replace (Swap…), framed in the accent.
+fn paint_across(window: &mut Window, cx: &mut App, lines: &[Line], xs: &[(f32, f32)], ox: f32, y: f32, y0: f32, track_off: bool, drop: Option<usize>, swap: Option<&str>) {
     for (l, (x, w)) in lines.iter().zip(xs) {
         let r = (ox + x, y + y0, *w, inserts::H);
         let ty = r.1 + (r.3 - T_XS - 4.0) / 2.0;
         match l.kind {
-            Kind::Insert => insert_row(window, cx, r, l, l.off || track_off),
+            Kind::Insert => {
+                insert_row(window, cx, r, l, l.off || track_off);
+                if swap == Some(l.unit.as_str()) { framed(window, r, hex(theme::ACCENT)); }
+            }
             Kind::More => text(window, cx, &l.name, r.0 + 4.0, r.1 + (r.3 - T_MICRO - 4.0) / 2.0, T_MICRO, hex(theme::FG_2)),
             Kind::Plus => text(window, cx, &l.name, r.0 + 6.0, ty, T_XS, hex(theme::FG_3)),
             Kind::Tail => {}
@@ -161,7 +165,7 @@ fn paint_across(window: &mut Window, cx: &mut App, lines: &[Line], xs: &[(f32, f
 /// The lines under the name: inserts, "N more", the "+" and the lines after them (Inserts.tsx). `drop` is where a
 /// dragged insert would go. H6 (Leo 2026-12-02, "too much black lines in track header"): an insert is a light fill-1
 /// row (still a slot to drag), the "+" plain words, no frames or black inside the header.
-pub(super) fn paint_lines(window: &mut Window, cx: &mut App, lines: &[Line], ox: f32, y: f32, y0: f32, indent: f32, track_off: bool, drop: Option<usize>) {
+pub(super) fn paint_lines(window: &mut Window, cx: &mut App, lines: &[Line], ox: f32, y: f32, y0: f32, indent: f32, track_off: bool, drop: Option<usize>, swap: Option<&str>) {
     for (i, l) in lines.iter().enumerate() {
         let r = inserts::rect(ox, y, y0, lines, i, indent);
         let ty = r.1 + (r.3 - T_XS - 4.0) / 2.0;
@@ -171,6 +175,7 @@ pub(super) fn paint_lines(window: &mut Window, cx: &mut App, lines: &[Line], ox:
                 let tag_w = l.tag.as_ref().map_or(0.0, |t| text_width(window, t, T_MICRO));
                 let w = inserts::insert_w(text_width(window, &l.name, T_XS), tag_w, r.2);
                 insert_row(window, cx, (r.0, r.1, w, inserts::H), l, l.off || track_off);
+                if swap == Some(l.unit.as_str()) { framed(window, (r.0, r.1, w, inserts::H), hex(theme::ACCENT)); }
             }
             Kind::More => text(window, cx, &l.name, r.0 + 4.0, r.1 + (r.3 - T_MICRO - 4.0) / 2.0, T_MICRO, hex(theme::FG_2)),
             Kind::Plus => {
@@ -189,7 +194,7 @@ pub(super) fn paint_lines(window: &mut Window, cx: &mut App, lines: &[Line], ox:
         // A place past the shown inserts (after the hidden ones) shows under the "N more" line.
         let p = inserts::marker_index(lines, p);
         let ly = if p == 0 { y0 - 2.0 } else { inserts::place_line_y(y0, lines, p) };
-        window.paint_quad(fill(rect(ox + inserts::X + indent, y + ly, inserts::W - indent, 1.0), hex(theme::ACCENT)));
+        window.paint_quad(fill(rect(ox + inserts::X + indent, y + ly, inserts::w() - indent, 1.0), hex(theme::ACCENT)));
     }
 }
 
@@ -202,6 +207,8 @@ pub(super) struct HeadIn<'a> {
     /// The automation pickers under the name (the lane frame and its mode's word).
     pub auto: Option<(&'a lanes::paint::RowFrame, &'a str)>,
     pub drop: Option<usize>,
+    /// The insert a plug-in picked in the browser will replace (Swap… waiting).
+    pub swap: Option<&'a str>,
     pub takes_open: bool,
     /// A group: whether it is open (its members' rows show).
     pub group_open: bool,
@@ -253,7 +260,7 @@ pub(super) fn chat_button(window: &mut Window, _cx: &mut App, r: (f32, f32, f32,
 pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track, i: &HeadIn, ox: f32, y: f32, h: f32) -> Painted {
     let head = i.head;
     // Selected: a step lighter, as Live's (Leo 2026-12-03, "selecting track should be more visible").
-    window.paint_quad(fill(rect(ox, y, HEADER_W, h), hex(if head.sel { theme::FILL_2_TWICE_SOLID } else { theme::FILL_2_SOLID })));
+    window.paint_quad(fill(rect(ox, y, header_w(), h), hex(if head.sel { theme::FILL_2_TWICE_SOLID } else { theme::FILL_2_SOLID })));
     // Members sit indented under their group, a line in each group's color down their left (Logic's stacks).
     for (k, c) in head.groups.iter().enumerate() {
         window.paint_quad(fill(rect(ox + k as f32 * 12.0 + 4.0, y, 1.0, h), hex(*c)));
@@ -269,7 +276,7 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
     let name_x = hd::name_x(head.groups.len() as u32, folds);
     // The name: 12 px Medium on one line, cut with "…" where it meets its chips (Live, Bitwig, Logic: a long name never
     // moves the chips, automation or inserts; Leo 2026-12-03, "do not change panel bc of text"). The info bar names it whole.
-    let right = hd::CHAT.0 - 4.0;
+    let right = hd::chat().0 - 4.0;
     let tags = head.tags();
     let widths: Vec<f32> = tags.iter().map(|(_, l)| text_width(window, l, T_MICRO).ceil() + 12.0).collect();
     let chips_w: f32 = widths.iter().map(|w| w + 4.0).sum();
@@ -289,7 +296,7 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
         text(window, cx, label, ox + cx0 + 6.0, y + cy + (hd::CHIP_H - T_MICRO - 4.0) / 2.0, T_MICRO, hex(c));
     }
     let name_h = hd::name_h(&chips, 1);
-    chat_button(window, cx, at(ox, y, hd::CHAT), i.chat.0, i.chat.1);
+    chat_button(window, cx, at(ox, y, hd::chat()), i.chat.0, i.chat.1);
     // Automation on the track (A): what it shows and the mode, on the line under the name; the rows under move down one.
     let extra = name_h - hd::NAME_DY.1;
     if let Some((r, mode)) = i.auto { lanes::paint::picker(window, cx, r, mode, ox + indent, y + extra); }
@@ -303,46 +310,46 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
     // The plug-ins: one per line on a tall track (with the lines after them, but not Output and Input, which have
     // their choosers), else on one line when it fits.
     let tail: Vec<Line> = i.tail.iter().filter(|l| !matches!(l.unit.as_str(), "to" | "from")).cloned().collect();
-    let (lines, xs) = if let Some(st) = head.status.as_ref().filter(|_| !hd::tall(h) && y0 + inserts::H <= h - 2.0) {
+    let (lines, xs) = if let Some(st) = head.status.as_ref().filter(|_| !hd::tall(h) && y0 + inserts::H <= h - hd::TOP) {
         // The status slot (pick 12): the line takes the plug-ins' place, as a card's status takes its sound row.
-        let room = hd::BODY_R - hd::BODY_X - indent;
+        let room = hd::body_r() - hd::BODY_X - indent;
         let shown = crate::kit::glyph::ellipsize(st, room.max(0.0), |s| text_width(window, s, T_MICRO));
         text(window, cx, &shown, ox + hd::BODY_X + indent, y + y0 + (inserts::H - T_MICRO - 4.0) / 2.0, T_MICRO, hex(theme::FG_2));
         (vec![], vec![])
     } else if hd::tall(h) {
-        let lines = inserts::fit(i.inserts, &tail, inserts::room(h, y0), true, head.vca);
-        paint_lines(window, cx, &lines, ox, y, y0, indent, head.off, i.drop);
+        let lines = inserts::fit(i.inserts, &tail, inserts::room(h - hd::TOP, y0), true, head.vca);
+        paint_lines(window, cx, &lines, ox, y, y0, indent, head.off, i.drop, i.swap);
         (lines, vec![])
-    } else if y0 + inserts::H <= h - 2.0 {
-        let (lines, xs) = across(window, i.inserts, hd::BODY_X + indent, hd::BODY_R, head.vca);
-        paint_across(window, cx, &lines, &xs, ox, y, y0, head.off, i.drop);
+    } else if y0 + inserts::H <= h - hd::TOP {
+        let (lines, xs) = across(window, i.inserts, hd::BODY_X + indent, hd::body_r(), head.vca);
+        paint_across(window, cx, &lines, &xs, ox, y, y0, head.off, i.drop, i.swap);
         (lines, xs)
     } else { (vec![], vec![]) };
     // Right: Live's grid, the number, S and Record Enable over the volume and pan boxes.
     number_and_solo(window, cx, ox, y, &head.label, !head.mute, head.solo, head.safe, head.can_arm.then_some(head.armed), head.taking, head.cue);
     if h >= hd::BOXES_MIN_H {
-        value_box(window, cx, at(ox, y, hd::VOL), &crate::mixer::values::fmt_vol(i.vol), i.automated.0, i.picked == Some(false));
-        if !head.vca { value_box(window, cx, at(ox, y, hd::PAN), &crate::mixer::values::fmt_pan(i.pan), i.automated.1, i.picked == Some(true)); }
-        for (r, w) in [(hd::VOL, &i.washes[0]), (hd::PAN, &i.washes[1])] {
+        value_box(window, cx, at(ox, y, hd::vol()), &crate::mixer::values::fmt_vol(i.vol), i.automated.0, i.picked == Some(false));
+        if !head.vca { value_box(window, cx, at(ox, y, hd::pan()), &crate::mixer::values::fmt_pan(i.pan), i.automated.1, i.picked == Some(true)); }
+        for (r, w) in [(hd::vol(), &i.washes[0]), (hd::pan(), &i.washes[1])] {
             if let Some((by, a)) = w { crate::app::draw::wash(window, r4(at(ox, y, r)), by, *a, theme::R1); }
         }
     }
     if let Some(m) = i.map {
-        let mut boxes = vec![(hd::MUTE, format!("mute:{}", t.id)), (hd::SOLO, format!("solo:{}", t.id))];
+        let mut boxes = vec![(hd::mute(), format!("mute:{}", t.id)), (hd::solo(), format!("solo:{}", t.id))];
         if h >= hd::BOXES_MIN_H {
-            boxes.push((hd::VOL, format!("vol:{}", t.id)));
-            if !head.vca { boxes.push((hd::PAN, format!("pan:{}", t.id))); }
+            boxes.push((hd::vol(), format!("vol:{}", t.id)));
+            if !head.vca { boxes.push((hd::pan(), format!("pan:{}", t.id))); }
         }
         map_marks(window, cx, m, ox, y, &boxes);
     }
-    let (mx, my, mw) = hd::METER;
+    let (mx, my, mw) = hd::meter();
     crate::kit::meter::paint(window, rect(ox + mx, y + my, mw, (h - 2.0 * my).max(0.0)), i.meter);
     if let Some(by) = &head.at_work { at_work(window, cx, by, ox, y + h, indent); }
     if head.off {
         // Pro Tools' Make Inactive: the inserts and the controls at 40 % (a veil in the header's color).
         let veil = hex(theme::VEIL);
-        window.paint_quad(fill(rect(ox + body, y + y0 - 1.0, hd::BODY_R - body, (h - y0).max(0.0)), veil));
-        window.paint_quad(fill(rect(ox + hd::MUTE.0, y + 2.0, HEADER_W - hd::MUTE.0 - 2.0, h - 4.0), veil));
+        window.paint_quad(fill(rect(ox + body, y + y0 - 1.0, hd::body_r() - body, (h - y0).max(0.0)), veil));
+        window.paint_quad(fill(rect(ox + hd::mute().0, y + 2.0, header_w() - hd::mute().0 - 2.0, h - 4.0), veil));
     }
     Painted { indent, name: (name_x, name_w, name_h), chips, y0, lines, io, across: xs }
 }
@@ -351,7 +358,7 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
 /// along the bottom once a pulse) in the agent's color. With Reduce Motion it stands, the whole width.
 fn at_work(window: &mut Window, cx: &mut App, by: &str, ox: f32, bottom: f32, indent: f32) {
     let ink = hex(crate::app::draw::person_color(by));
-    let (x0, w) = (ox + indent, HEADER_W - indent);
+    let (x0, w) = (ox + indent, header_w() - indent);
     let y = bottom - theme::LINE_W;
     if cx.reduce_motion() { window.paint_quad(fill(rect(x0, y, w, theme::LINE_W), ink)); return; }
     let t = theme::motion_clock().elapsed().as_secs_f32() % theme::M_PULSE.as_secs_f32() / theme::M_PULSE.as_secs_f32();
@@ -363,7 +370,7 @@ fn at_work(window: &mut Window, cx: &mut App, by: &str, ox: f32, bottom: f32, in
 /// number and S, the volume box under Mono, then the meter. Its plug-ins are in Track View (a click on the header).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint_main(window: &mut Window, cx: &mut App, i: &HeadIn, checks: (bool, bool), cue: bool, loud: Option<[f64; 4]>, ox: f32, y: f32, h: f32) -> Painted {
-    window.paint_quad(fill(rect(ox, y, HEADER_W, h), hex(theme::FILL_2_SOLID)));
+    window.paint_quad(fill(rect(ox, y, header_w(), h), hex(theme::FILL_2_SOLID)));
     let (sx, sy, sw) = hd::STRIP;
     boxed(window, (ox + sx, y + sy, sw, (h - 2.0 * sy).max(0.0)), hex(theme::FG));
     text(window, cx, "Main", ox + hd::BODY_X, y + hd::NAME_DY.0 + 1.0, T_XS, hex(theme::FG));
@@ -382,7 +389,7 @@ pub(super) fn paint_main(window: &mut Window, cx: &mut App, i: &HeadIn, checks: 
     let y0 = inserts::Y0 + inserts::MAIN_EXTRA + if i.auto.is_some() { inserts::AUTO_EXTRA } else { 0.0 };
     // No plug-in lines (Leo 2026-12-03, "do same as live do"): Main's chain is in Track View, as Live's Main track.
     let lines = vec![];
-    for (r, on, word) in [(hd::MONO, checks.0, "Mono"), (hd::BYPASS, checks.1, "Bypass")] {
+    for (r, on, word) in [(hd::mono(), checks.0, "Mono"), (hd::bypass(), checks.1, "Bypass")] {
         let b = at(ox, y, r);
         // As the header's other buttons: fill-3 at rest, hover and pressed through kit::hot, words on blue ON_ACCENT
         // (improve-ui findings 1 and 3, Leo 2026-12-05 "fix it").
@@ -390,12 +397,12 @@ pub(super) fn paint_main(window: &mut Window, cx: &mut App, i: &HeadIn, checks: 
         crate::kit::hot::paint(window, b);
         centered(window, cx, word, b, T_XS, hex(if on { theme::ON_ACCENT } else { theme::FG }));
     }
-    value_box(window, cx, at(ox, y, hd::VOL), &crate::mixer::values::fmt_vol(i.vol), i.automated.0, i.picked == Some(false));
-    if let Some((by, a)) = &i.washes[0] { crate::app::draw::wash(window, r4(at(ox, y, hd::VOL)), by, *a, theme::R1); }
+    value_box(window, cx, at(ox, y, hd::vol()), &crate::mixer::values::fmt_vol(i.vol), i.automated.0, i.picked == Some(false));
+    if let Some((by, a)) = &i.washes[0] { crate::app::draw::wash(window, r4(at(ox, y, hd::vol())), by, *a, theme::R1); }
     // The Solo/Cue switch under Bypass (G1 of the cue options), as Live's Main track has it.
-    crate::kit::toggle::solo_cue_switch(window, cx, r4(at(ox, y, hd::CUE_SWITCH)), cue);
-    if let Some(m) = i.map { map_marks(window, cx, m, ox, y, &[(hd::VOL, "vol:master".to_string())]); }
-    let (mx, my, mw) = hd::METER;
+    crate::kit::toggle::solo_cue_switch(window, cx, r4(at(ox, y, hd::cue_switch())), cue);
+    if let Some(m) = i.map { map_marks(window, cx, m, ox, y, &[(hd::vol(), "vol:master".to_string())]); }
+    let (mx, my, mw) = hd::meter();
     crate::kit::meter::paint(window, rect(ox + mx, y + my, mw, (h - 2.0 * my).max(0.0)), i.meter);
     Painted { indent: 0.0, name: (hd::BODY_X, 30.0, hd::NAME_DY.1), chips: vec![], y0, lines, ..Default::default() }
 }

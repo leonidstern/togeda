@@ -23,6 +23,10 @@ thread_local! {
     static MADE: Cell<u64> = const { Cell::new(0) };
     /// Column ranges read from the peaks (not reused), for the shots glance (`wave_reads`).
     static READ: Cell<u64> = const { Cell::new(0) };
+    /// What each audio clip's waveform was drawn from this frame (true: the file's samples, false: its peaks), by
+    /// the clip's id, for `shots run:`'s wave flips (a clip drawn from one, then the other for a frame or two, then
+    /// the first again: the zoom flicker, Leo 2026-12-07).
+    static SOURCES: RefCell<Vec<(u64, bool)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// A new frame of the timeline: drop what the frame before didn't draw.
@@ -32,7 +36,16 @@ pub(super) fn frame() {
     WAVES.with(|m| m.borrow_mut().retain(|_, v| keep(v.1)));
     NAMES.with(|m| m.borrow_mut().retain(|_, v| keep(v.1)));
     COLS.with(|m| m.borrow_mut().retain(|_, v| keep(v.2)));
+    SOURCES.with(|v| v.borrow_mut().clear());
 }
+
+/// The clip `clip`'s waveform was drawn from the samples (`true`) or the peaks.
+pub(super) fn drew(clip: u64, samples: bool) {
+    SOURCES.with(|v| v.borrow_mut().push((clip, samples)));
+}
+
+/// What each audio clip's waveform was drawn from in the last frame (`drew`).
+pub(in crate::app) fn sources() -> Vec<(u64, bool)> { SOURCES.with(|v| v.borrow().clone()) }
 
 /// Columns `first..first+n` of the waveform kept under `k` (everything the values are read from: the audio, the zoom,
 /// the clip's place in the file; never where the clip is on screen), with the index of `first` in the slice. A scroll,

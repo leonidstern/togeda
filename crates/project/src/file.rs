@@ -86,10 +86,22 @@ pub fn read_parts(path: &Path) -> Result<Parts> {
         if !crate::schema::is_sha(hash) { continue; }
         let mut b = vec![];
         z.by_name(&n)?.read_to_end(&mut b)?;
+        let b = settings_part(hash, &b).unwrap_or(b);
         parts.plugins.insert(hash.to_string(), b);
     }
     if let Some(i) = &info { crate::backup::fill_shared(path, i, &mut parts.plugins); }
     Ok(parts)
+}
+
+/// A `plugins/<sha256>` part as the plug-ins take it: its own bytes when they hash to its name. `togeda` (until
+/// 2026-12-07) kept large settings as their base64 text under the hash of the decoded bytes; those are decoded here, so
+/// the plug-ins get their settings instead of the defaults (every Omnisphere an agent set up played its default patch).
+/// None when neither matches.
+pub fn settings_part(hash: &str, b: &[u8]) -> Option<Vec<u8>> {
+    if crate::audio::sha256_hex(b) == hash { return Some(b.to_vec()); }
+    let text = !b.is_empty() && b.iter().all(|c| c.is_ascii_alphanumeric() || b"+/=\r\n".contains(c));
+    let raw = if text { crate::util::b64_decode(std::str::from_utf8(b).ok()?)? } else { return None };
+    (crate::audio::sha256_hex(&raw) == hash).then_some(raw)
 }
 
 /// Opens a `.togeda` as a whole `Song`.
@@ -679,6 +691,26 @@ mod tests {
         let p = read_parts(&f).unwrap();
         assert_eq!(p.plugins.keys().collect::<Vec<_>>(), [&ok]);
         assert_eq!(p.plugins[&ok], b"ok");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn settings_an_older_togeda_kept_as_base64_text_open_as_the_plug_ins_bytes() {
+        // `togeda fx … patch` kept an Omnisphere's settings as base64 text named by the decoded bytes' hash: the window
+        // handed the text to the plug-in and the file check called it damaged, so every Omnisphere played its default.
+        let d = dir("b64part");
+        let f = d.join("p.togeda");
+        let raw: Vec<u8> = b"bplist00\x00\x01\xffOmnisphere multi".to_vec();
+        let h = crate::audio::sha256_hex(&raw);
+        let text = crate::util::b64_encode(&raw);
+        let ok = crate::audio::sha256_hex(b"plain");
+        zip_of(&f, &[("song.loro", &snapshot(120.0)), (&format!("plugins/{h}"), text.as_bytes()), (&format!("plugins/{ok}"), b"plain")]);
+        let p = read_parts(&f).unwrap();
+        assert_eq!(p.plugins[&h], raw, "decoded");
+        assert_eq!(p.plugins[&ok], b"plain", "bytes that match their name stay as they are");
+        let c = crate::check::salvage(&f).unwrap();
+        assert_eq!((c.found.plugins_bad, c.parts.plugins.get(&h)), (0, Some(&raw)), "not damaged");
+        assert_eq!(settings_part(&h, b"not it"), None);
         std::fs::remove_dir_all(&d).unwrap();
     }
 

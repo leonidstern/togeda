@@ -43,7 +43,8 @@ pub fn write_note(dir: &Path, n: &AltNote) -> Result<()> {
 
 /// The project folder an alternative's folder is in, else the folder itself.
 pub fn main_dir_of(dir: &Path) -> PathBuf {
-    match dir.parent() { Some(p) if base(p) == "Alternatives" => p.parent().map(Path::to_path_buf).unwrap_or_else(|| dir.to_path_buf()), _ => dir.to_path_buf() }
+    // (an alternative kept in Backups/Alternatives once it became a group opens as a project of its own)
+    match dir.parent() { Some(p) if base(p) == "Alternatives" && p.parent().is_some_and(|m| base(m) != "Backups") => p.parent().map(Path::to_path_buf).unwrap_or_else(|| dir.to_path_buf()), _ => dir.to_path_buf() }
 }
 
 pub struct Alt { pub name: String, pub dir: PathBuf, pub file: PathBuf, pub note: Option<AltNote>, pub at: f64 }
@@ -82,19 +83,6 @@ pub fn main_file_in(dir: &Path) -> Result<PathBuf> {
     match f.iter().find(|n| **n == own).or(f.first()) { Some(n) => Ok(dir.join(n)), None => bail!("no project in {}", dir.display()) }
 }
 
-/// --alt <name>: that alternative's .togeda, by its name or folder name (any case).
-pub fn alt_file(main_file: &Path, name: &str) -> Result<PathBuf> {
-    let main = main_dir_of(main_file.parent().unwrap_or(Path::new("")));
-    let want = name.trim().to_lowercase();
-    if want == "main" { return main_file_in(&main); }
-    let all = alternatives_in(&main);
-    let hit = all.iter().find(|a| a.name.to_lowercase() == want).or_else(|| all.iter().find(|a| base(&a.dir).to_lowercase() == want));
-    match hit {
-        Some(h) => Ok(h.file.clone()),
-        None => bail!("no alternative \"{name}\" in {}{}", base(&main), if all.is_empty() { " (it has none: togeda alt <project> new \"<name>\" makes one)".to_string() } else { format!(" (it has: {})", all.iter().map(|a| a.name.clone()).collect::<Vec<_>>().join(", ")) }),
-    }
-}
-
 /// A name no alternative of the project has ("Claude cut 2"), "Main" never.
 pub fn free_name(main: &Path, want: &str) -> String {
     let mut taken: HashSet<String> = alternatives_in(main).iter().flat_map(|a| [a.name.to_lowercase(), base(&a.dir).to_lowercase()]).collect();
@@ -109,8 +97,8 @@ pub fn free_name(main: &Path, want: &str) -> String {
 fn project_id_of(file: &Path) -> Option<String> { read_parts(file).ok().and_then(|p| p.project) }
 fn no_id(main: &Path) -> anyhow::Error { anyhow!("{} has no project id (an old .togeda): open it in Togeda once, then try again", base(main)) }
 
-/// togeda alt <project> new "<name>": the project as it is now (the Main, or the alternative `from_file`) as a new
-/// alternative with its history and comments; its versions start empty. Returns its name and file.
+/// An alternative as projects made before 2026-12-07 had them (`<Main>/Alternatives/<name>`): the project as it is
+/// now with its history and comments, versions empty. Only tests make one now, to check they become groups.
 pub fn new_alternative(from_file: &Path, want: &str) -> Result<(String, PathBuf)> {
     let from_dir = from_file.parent().unwrap_or(Path::new("")).to_path_buf();
     let main = main_dir_of(&from_dir);
@@ -132,20 +120,6 @@ pub fn new_alternative(from_file: &Path, want: &str) -> Result<(String, PathBuf)
     Ok((name, file))
 }
 
-/// togeda alt <project> rename "<old>" "<new>": its folder and file take the new name. `open`: the Togeda window has the folder open.
-pub fn rename_alternative(main_file: &Path, from: &str, to: &str, open: &dyn Fn(&Path) -> bool) -> Result<String> {
-    let file = alt_file(main_file, from)?;
-    let dir = file.parent().unwrap_or(Path::new("")).to_path_buf();
-    let main = main_dir_of(&dir);
-    if open(&dir) { bail!("Togeda has that alternative open: rename it there (its name in the toolbar › Rename Alternative…)"); }
-    let note = note_of(&dir);
-    let name = free_name(&main, to);
-    let nd = main.join("Alternatives").join(&name);
-    fs::rename(&file, dir.join(format!("{name}.togeda")))?;
-    fs::rename(&dir, &nd)?;
-    if let Some(n) = note { write_note(&nd, &AltNote { name: name.clone(), ..n })?; }
-    Ok(name)
-}
 
 pub fn hash_file(p: &Path) -> Result<String> { Ok(crate::audio::sha256_hex(&fs::read(p)?)) }
 
@@ -301,7 +275,7 @@ pub fn fold_line(s: &FoldStep, dry: bool) -> String {
     if s.bounced > 0 { bits.push(pl(s.bounced, "bounce")); }
     if s.picture > 0 { bits.push(pl(s.picture, "picture file")); }
     if s.alts > 0 { bits.push(format!("{} along", pl(s.alts, "alternative"))); }
-    format!("{} → alternative \"{}\" ({}){}", base(&s.from), s.name, bits.join(", "), if dry { "" } else { "; the rest of its folder is in the Trash" })
+    format!("{} → group \"{}\" ({}){}", base(&s.from), s.name, bits.join(", "), if dry { "" } else { "; the rest of its folder is in the Trash" })
 }
 
 /// togeda new: a name that starts like an existing project's ("labit kinetic v4") is a variant, not a new project.

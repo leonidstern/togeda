@@ -212,14 +212,21 @@ public:
     struct Preview {
         std::vector<float> l, r;  // at the engine's rate
         int64_t delay = 0;
+        int64_t from = 0;  // the first frame it plays (a click on the preview bar's line, Live's preview)
         uint64_t gen = 0;
     };
+    // The preview's loudest sample in each of `n` even slices, 0..255 (the preview bar's waveform). Any thread.
+    static std::vector<int> previewPeaks(const Preview& p, int n);
+    static constexpr int kPreviewPeaks = 400;
     // A file decoded for a preview: stereo at `rate`, at most kPreviewSeconds long. Any thread.
     static std::shared_ptr<Preview> decodePreview(const fs::path& file, int rate, std::string& error);
     static constexpr int64_t kPreviewSeconds = 10LL * 60;
     static constexpr float kPreviewGain = 0.7f;
     // Main thread: plays `p` (null stops the preview).
     void preview(std::shared_ptr<Preview> p);
+    // Main thread: the preview playing jumps to `fraction` (0..1) of its length (a click or drag on the preview bar's
+    // line). Nothing when none plays.
+    void previewSeek(double fraction);
     // Frames of the preview heard so far (before its start: negative).
     int64_t previewAt() const { return previewAtOut_.load(std::memory_order_relaxed); }
 
@@ -239,7 +246,9 @@ private:
     std::vector<std::shared_ptr<Preview>> previewKeep_;  // main thread
     uint64_t previewGen_ = 0;                            // main thread
     const Preview* previewCur_ = nullptr;                // audio thread
-    int64_t previewAt_ = 0;                              // audio thread
+    int64_t previewAt_ = 0;                              // audio thread: the next frame it plays
+    int64_t previewWait_ = 0;                            // audio thread: frames left before it starts
+    std::atomic<int64_t> previewSeek_{-1};               // a jump the main thread asked for (-1: none)
     std::atomic<std::atomic<uint64_t>*> clickOut_{nullptr};
     std::vector<std::shared_ptr<std::atomic<uint64_t>>> clickKeep_;
     int clickAt_ = kClickFrames;  // audio thread: the beep's next frame (kClickFrames: none)

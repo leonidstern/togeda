@@ -303,7 +303,8 @@ fn delete(o: &mut Open, a: &Args) -> Result<Out> {
     if !is_held(o, &own).is_empty() { bail!("{} has notes locked for agents, so it stays", tr.name); }
     let (id, name) = (tr.id.clone(), tr.name.clone());
     drop(sg);
-    o.ed.delete_track(&id);
+    // A project keeps one track, as in Live (Leo 2026-12-07).
+    if !o.ed.delete_track(&id) { bail!("{name} is the last track, so it stays: a project always keeps one"); }
     t(format!("track {name} deleted"))
 }
 fn mix(o: &mut Open, a: &Args) -> Result<Out> {

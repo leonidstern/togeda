@@ -272,7 +272,14 @@ impl W<'_> {
                 }
             }
             let mut state = String::new();
-            let saved: Option<String> = if s.state_hash.is_some() { s.state_hash.as_ref().and_then(|h| self.o.plugins.get(h)).map(|b| String::from_utf8_lossy(b).to_string()) } else { s.state.clone() };
+            let saved: Option<String> = match &s.state_hash {
+                Some(h) => {
+                    let kept = crate::ops_fx::kept_part(&self.o.plugins, h).map(crate::ops_fx::part_state);
+                    if kept.is_none() { self.report.push(format!("{}: the settings of {} weren't readable; it opens with its defaults.", t.name, s.name)); }
+                    kept
+                }
+                None => s.state.clone(),
+            };
             if let Some(saved) = saved.filter(|x| !x.is_empty()) {
                 let Some(raw) = crate::host::b64_decode(&saved) else { bail!("The string to be decoded is not correctly encoded.") };
                 let bytes = match &d.vst { Some(uid) => vst_preset_file(uid, &raw), None => Some(raw) };

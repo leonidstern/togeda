@@ -43,7 +43,7 @@ impl Timeline {
         let (x, y) = (f32::from(at.x) - ox, f32::from(at.y) - oy);
         let (onto, tick) = (self.track_at_xy(x, y), self.drop_tick(x, cx));
         let Some(files) = self.import_others(paths, onto.clone(), tick, cx) else { return };
-        if files.is_empty() { return self.status("Only audio, MIDI, AAF and DAWproject files go on the timeline."); }
+        if files.is_empty() { return self.status("Only audio, MIDI, AAF, DAWproject and Live Set files go on the timeline."); }
         let after = if onto.is_none() { self.rows().last().cloned() } else { None };
         self.import_audio(files, Where { onto, after, tick, paste: false }, cx);
     }
@@ -61,7 +61,7 @@ impl Timeline {
             .or_else(|| self.doc.as_ref().and_then(|d| d.read(cx).selected_track.clone()).filter(have));
         let tick = range.map(|r| r.s).unwrap_or_else(|| self.default_tick(cx));
         let Some(files) = self.import_others(paths, onto.clone(), tick, cx) else { return };
-        if files.is_empty() { return self.status("Paste: only audio, MIDI, AAF and DAWproject files can be pasted from the Finder."); }
+        if files.is_empty() { return self.status("Paste: only audio, MIDI, AAF, DAWproject and Live Set files can be pasted from the Finder."); }
         self.import_audio(files, Where { onto, after: None, tick, paste: true }, cx);
     }
 
@@ -71,7 +71,7 @@ impl Timeline {
         let tick = self.default_tick(cx);
         let Some(files) = self.import_others(paths, onto, tick, cx) else { return };
         if files.is_empty() {
-            return self.status("Import Audio: pick audio, MIDI, AAF or DAWproject files (WAV, AIFF, FLAC, MP3, M4A, CAF, .mid, .aaf or .dawproject).");
+            return self.status("Import Audio: pick audio, MIDI, AAF, DAWproject or Live Set files (WAV, AIFF, FLAC, MP3, M4A, CAF, .mid, .aaf, .dawproject or .als).");
         }
         let after = self.doc.as_ref().and_then(|d| d.read(cx).selected_track.clone()).filter(|t| self.rows().contains(t)).or_else(|| self.rows().last().cloned());
         let w = Where { onto: None, after, tick, paste: false };
@@ -317,6 +317,32 @@ impl Timeline {
             for (h, pk) in got { if let Some(pk) = pk { p.insert(h, pk); } }
         }
         self.refresh(cx);
+    }
+
+    /// Files that came into Audio Files after the window connected, such as an agent's import (Leo 2026-12-08, "audio
+    /// from freesounds not loading": the clips stayed "Loading audio…"): the engine gets them and their peaks are
+    /// drawn, as for a dropped file. Each file the song plays is looked for once (`sounds_tried`).
+    pub(in crate::app) fn take_new_sounds(&mut self, song: &project::Song, cx: &mut Context<Self>) {
+        let (Some(live), Some(doc)) = (self.live(), self.doc.clone()) else { return };
+        let want = {
+            let frames = live.frames.lock().unwrap();
+            session::new_sounds(song, |h| frames.contains_key(h), &self.sounds_tried)
+        };
+        if want.is_empty() { return; }
+        self.sounds_tried.extend(want.iter().cloned());
+        let folder = doc.read(cx).folder();
+        let rate = if song.rate > 0.0 { song.rate } else { 48000.0 };
+        cx.spawn(async move |this, cx| {
+            let found = cx.background_executor().spawn(async move { session::find_sounds(&folder, &want) }).await;
+            let mut got = vec![];
+            for (_, p) in found {
+                let at = p.clone();
+                let Ok(bytes) = cx.background_executor().spawn(async move { std::fs::read(at) }).await else { continue };
+                let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                if let Ok((h, _, pk)) = live.clone().import(name, bytes, rate).await { got.push((h, pk)); }
+            }
+            if !got.is_empty() { let _ = this.update(cx, |t, cx| t.took_files(got, cx)); }
+        }).detach();
     }
 
     /// Reads and keeps the files, then places them (`place_sounds`).

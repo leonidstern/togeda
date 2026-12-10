@@ -310,7 +310,7 @@ impl Render for VersionsPanel {
             let items = self.menu_items(&id, cx);
             let this = cx.entity().downgrade();
             let close = move |_: &mut Window, cx: &mut App| { let _ = this.update(cx, |p, cx| { p.menu = None; cx.notify(); }); };
-            deferred(anchored().position(point(px(at.0), px(at.1))).child(div().occlude().child(Menu::new("ver-menu", items).min_w(160.).on_close(close))))
+            deferred(anchored().position(point(px(at.0), px(at.1))).child(div().occlude().child(Menu::new("ver-menu", items).right_click().min_w(160.).on_close(close))))
         });
         let empty = rows.is_empty();
         div()

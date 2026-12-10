@@ -20,8 +20,8 @@ pub static PAGES: &[Page] = &[
         about: "One control's own sizes: knobs, icons, panels, columns and the timeline's marks, each drawn at its size.", draw: super::semantic::parts },
     Page { name: "Opacity, motion and layers", group: Group::Foundations, covers: &[], keys: "",
         about: "Dimming strengths on a button, durations, what draws over what, and the theme's track color uses.", draw: super::semantic::motion_layers },
-    Page { name: "Theme tuner", group: Group::Foundations, covers: &["theme_live"], keys: "Shift while dragging a value: finer",
-        about: "A theme's seeds as drag values: each move writes design/themes.live.json, and the lab and an open app redraw in it within a second (Settings › General › Theme › Live file). Track colors on clips and heads, WCAG contrast with low pairs marked; Save as Theme puts the seeds into design/tokens.json.", draw: super::theme_tuner::page },
+    Page { name: "Theme tuner", group: Group::Foundations, covers: &["theme_live", "theme_derive"], keys: "Shift while dragging a value: finer",
+        about: "A theme's seeds as drag values: the same controls as Togeda Settings › Theme; each move writes the custom theme, and the lab and an open app redraw in it. Track colors on clips and heads, WCAG contrast with low pairs marked; Save as Theme puts the seeds into design/tokens.json.", draw: super::theme_tuner::page },
     Page { name: "Icons", group: Group::Foundations, covers: &["icon", "glyph"], keys: "",
         about: "The icon set (1 px line drawings, filled for the transport) and the small glyphs of cards, plain, lit and grey.", draw: icons },
     Page { name: "Push", group: Group::Kit, covers: &["button"], keys: "Space or Return presses it once Tab reached it; Return presses a sheet's Main",
@@ -329,7 +329,7 @@ fn rows(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
     let list = div().w(px(theme::W_BROWSER)).flex().flex_col().bg(theme::c(theme::FILL_2))
         .child(GroupRow::new("g-open", "Projects", true).count("4"))
         .child(ListRow::new("r1", "Calm My Thoughts").sub("Today, 18:40").selected(true))
-        .child(ListRow::new("r2", "Heart Coherence").sub("Yesterday").right("2 alternatives"))
+        .child(ListRow::new("r2", "Heart Coherence").sub("Yesterday").right("12 tracks"))
         .child(ListRow::new("r3", "Slower Intro").indent(1).dim(true))
         .child(ListRow::new("r4", "07 Heart Coherence (Claude cut), the version Anna sent back").color(theme::TRACK[1]))
         .child(GroupRow::new("g-closed", "Trash", false).count("2"));

@@ -115,7 +115,8 @@ pub fn run() -> anyhow::Result<()> {
     app.run(move |cx: &mut App| {
         // Settings are written behind the window's thread (prefs::write): the last ones reach the disk before quitting.
         // A value drag's hidden pointer comes back on quitting mid-drag (CodeRabbit on #737).
-        cx.on_app_quit(|_| { crate::kit::value::scrub_pointer(false); async { editor_core::prefs::flush() } }).detach();
+        // Agents' runs end with Togeda, with whatever they started (crate::agents::stop_all).
+        cx.on_app_quit(|_| { crate::kit::value::scrub_pointer(false); crate::agents::stop_all(); async { editor_core::prefs::flush() } }).detach();
         #[cfg(feature = "native")]
         if let Some(n) = &native {
             native::in_app(n, cx);

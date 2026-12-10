@@ -260,9 +260,28 @@ pub fn edit(ed: &mut Editor, r: &mut Rng) -> &'static str {
         27 => {
             let slots: Vec<(String, String)> = s.tracks.iter().flat_map(|t| t.fx.iter().map(|f| (t.id.clone(), f.key.clone()))).collect();
             let Some((t, k)) = r.pick(&slots) else { return "none" };
-            match r.int(0, 4) {
+            // Card parameters as the device panel writes them (Leo 2026-12-07, Omnisphere's Part Levels): each gesture is
+            // one step whatever it touches.
+            let param = |r: &mut Rng| ["gain", "Part 1 Level", "Part 2 Level", "cutoff"][r.int(0, 3) as usize];
+            match r.int(0, 8) {
                 0 => { let b = r.chance(0.5); ed.tx("Bypass", |e| e.set_fx_bypass(&t, &k, b)); }
                 1 => { let v = r.f(); ed.tx("Knob", |e| e.set_fx_param(&t, &k, "gain", v, false)); }
+                // A knob, row or switch let go (knob_end, set_param): committed inside its step.
+                5 => { let (p, v) = (param(r), r.f()); ed.tx("Omnisphere: Part Level", |e| e.set_fx_param(&t, &k, p, v, true)); }
+                // An XY's two values, or A/B's swap of several.
+                6 => {
+                    let moves: Vec<(&str, f64)> = (0..r.int(2, 4)).map(|_| (param(r), r.f())).collect();
+                    ed.tx("Omnisphere: B", |e| { let n = moves.len(); for (i, (p, v)) in moves.iter().enumerate() { e.set_fx_param(&t, &k, p, *v, i + 1 == n); } });
+                }
+                // A read of the plug-in's own window: new settings and the kept values that follow them.
+                7 => {
+                    let hash = format!("{:064x}", r.int(0, 1_000_000));
+                    let params: std::collections::BTreeMap<String, f64> = (0..r.int(0, 3)).map(|_| (param(r).to_string(), r.f())).collect();
+                    let plugin = s.tracks.iter().chain(s.returns.iter()).chain(s.main.iter()).find(|x| x.id == t).and_then(|x| x.fx.iter().find(|f| f.key == k)).map(|f| f.plugin.clone()).unwrap_or_default();
+                    ed.tx("Omnisphere", |e| { e.set_fx_window_state(&t, &k, &plugin, Some(&hash), &serde_json::Value::Null, &params); });
+                }
+                // A drag's moves written as they go, then let go: still one step.
+                8 => { let p = param(r); let vs: Vec<f64> = (0..r.int(2, 6)).map(|_| r.f()).collect(); ed.tx("Knob Drag", |e| { let n = vs.len(); for (i, v) in vs.iter().enumerate() { e.set_fx_param(&t, &k, p, *v, i + 1 == n); } }); }
                 2 => { let i = r.int(0, 3) as usize; ed.tx("Move Plug-in", |e| e.place_fx(&t, &k, i, false)); }
                 3 => { ed.tx("Remove Plug-in", |e| e.remove_units(&t, &[k])); }
                 _ => {

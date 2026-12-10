@@ -1,0 +1,9 @@
+# The toolbar is as tall as a bar (40), with its controls in the middle (sasa's bold themes review, comment 8:
+# "useless and disproportional space above and below the content inside the top bar"). The window buttons follow it
+# (run.rs centres them on TOOLBAR_H).
+open: Demo Song
+size: 1440x900
+expect:cy@Play>19
+expect:cy@Play<21
+expect:cy@Stop>19
+expect:cy@Stop<21

@@ -263,6 +263,7 @@ pub fn guide_shots() -> Result<()> {
     if list {
         for s in &shots { println!("{}.png  {}", s.name, s.what); }
         println!("togeda-settings.png  Togeda Settings on its Plug-ins tab (its own window)");
+        println!("togeda-settings-theme.png  Togeda Settings on its Theme tab, Custom picked");
         return Ok(());
     }
     let w = Work::new("guide")?;
@@ -314,6 +315,33 @@ fn settings_picture(out: &Path) -> Result<()> {
     let img = cx.capture_screenshot(any)?;
     save_png(&img, &out.join("togeda-settings.png"))?;
     println!("togeda-settings.png {}x{} {} ms", img.width(), img.height(), t0.elapsed().as_millis());
+    settings_theme_picture(out)
+}
+
+/// Togeda › Settings… on its Theme tab with Custom picked (a custom theme from Paper, in a file of the picture's own).
+fn settings_theme_picture(out: &Path) -> Result<()> {
+    use crate::panels::app_settings::{AppSettings, Tab};
+    let t0 = Instant::now();
+    let file = std::env::temp_dir().join(format!("togeda-guide-theme-{}.json", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    // SAFETY: guide-shots draws one picture at a time; nothing else reads the environment meanwhile.
+    unsafe { std::env::set_var("TOGEDA_LIVE_THEME", &file) };
+    let was = crate::kit::theme::theme_key();
+    crate::kit::theme::set_theme("paper");
+    let text = gpui_platform::current_platform(true).text_system();
+    let mut cx = gpui::HeadlessAppContext::with_platform(text, std::sync::Arc::new(crate::kit::icon::Assets), gpui_platform::current_headless_renderer);
+    let win = cx.open_window(gpui::size(gpui::px(460.), gpui::px(400.)), move |_, cx| { // ds-ok: the Settings window's size (shell.rs)
+        crate::kit::init(cx);
+        cx.new(|cx| { let mut s = AppSettings::picture(mac_status(), Tab::Theme, cx); s.use_custom(cx); s })
+    })?;
+    cx.run_until_parked();
+    let any: gpui::AnyWindowHandle = win.into();
+    cx.update_window(any, |_, window, cx| { window.refresh(); window.draw(cx).clear(cx); })?;
+    let img = cx.capture_screenshot(any)?;
+    save_png(&img, &out.join("togeda-settings-theme.png"))?;
+    println!("togeda-settings-theme.png {}x{} {} ms", img.width(), img.height(), t0.elapsed().as_millis());
+    crate::kit::theme::set_theme(was);
+    let _ = std::fs::remove_file(&file);
     Ok(())
 }
 
@@ -327,7 +355,7 @@ fn mac_status() -> editor_core::audio::AudioStatus {
     let uad = HwDevice { id: "uad".into(), name: "Apollo Twin".into(), ins: 10, outs: 6, buffer: Some(256) };
     editor_core::audio::AudioStatus {
         out: Some(applink::msg::NativeOutInfo { buffer: 256, min: 32, max: 4096, rate: 48000.0, device_ms: 1.4, device: "Mac Studio Speakers".into(),
-            can_exclusive: None, exclusive: None, note: None, uid: "spk".into(), picked: String::new(), channels: 2, cue_pair: 0,
+            can_exclusive: None, exclusive: None, note: None, uid: "spk".into(), picked: String::new(), channels: 2, cue_pair: 0, wireless: false,
             devices: vec![OutDevice { uid: "spk".into(), name: "Mac Studio Speakers".into() }, OutDevice { uid: "uad".into(), name: "Apollo Twin".into() }] }),
         plugins: 214,
         hardware: Some(Hardware { devices: vec![uad.clone()], picked: "uad".into(), open: true, device: Some(uad), round_trip: Some(298.0), measured: true, ..Default::default() }),
@@ -426,13 +454,13 @@ fn some_plugins(sh: &mut Shooter) -> Result<()> {
 }
 fn browser_plugins(sh: &mut Shooter, _: &Ids) -> Result<()> {
     some_plugins(sh)?;
-    // Audio Effects picked in the filter column, Pro-Q 4 selected (its details at the foot).
+    // EQ picked in the filter column, Pro-Q 4 selected (its details at the foot).
     sh.with_browser(|b, cx| {
-        b.show_for_picture(Some((editor_core::plugin_filters::Which::Kind, "Audio Effects")), None, cx);
+        b.show_for_picture(Some((editor_core::plugin_filters::Which::Category, "EQ")), None, cx);
         b.select_for_picture("Pro-Q 4", cx);
     })
 }
-/// New Device… (rec 1 and 2 of the device onboarding page): Devices picked in Kind with two kept, a blank card on the
+/// New Device… (rec 1 and 2 of the device onboarding page): the plug-in list with New Device… on top and two kept, a blank card on the
 /// Bass with what it should do typed in.
 fn device_new(sh: &mut Shooter, _: &Ids) -> Result<()> {
     some_plugins(sh)?;
@@ -442,7 +470,7 @@ fn device_new(sh: &mut Shooter, _: &Ids) -> Result<()> {
     };
     sh.with_browser(|b, cx| {
         b.library().update(cx, |l, cx| { l.plugins.extend([dev("tape-wobble", "Tape Wobble", "Claude", "Effect"), dev("glass-pad", "Glass Pad", "Claude", "Instrument")]); cx.notify(); });
-        b.show_for_picture(Some((editor_core::plugin_filters::Which::Kind, "Devices")), None, cx);
+        b.show_for_picture(None, None, cx);
     })?;
     sh.with_devices(|d, cx| d.new_device(cx).map_err(anyhow::Error::msg))??;
     sh.settle(50);
@@ -816,7 +844,7 @@ fn shots() -> Vec<Shot> {
         shot("real-session", "Leo's window: eleven Omnisphere tracks in Session View", None, &["do:ToggleSessionView", "move:1300,1200"]).setup(leo_setup).size(2560.0, 1313.0).after(|sh, _| some_plugins(sh)),
         shot("real-audio-arrangement", "Leo's window with Drums and Bass audio above the eleven Omnisphere tracks", None, &["move:1300,1200"]).setup(leo_audio_setup).size(2560.0, 1313.0).after(|sh, _| some_plugins(sh)),
         shot("real-audio-session", "The same in Session View", None, &["do:ToggleSessionView", "move:1300,1200"]).setup(leo_audio_setup).size(2560.0, 1313.0).after(|sh, _| some_plugins(sh)),
-        shot("browser-plugins", "The browser's plug-ins, Audio Effects picked in Kind", Some((0.0, 52.0)), &["move:700,820"]).crop(560, 1300).after(browser_plugins),
+        shot("browser-plugins", "The browser's plug-ins, EQ picked in Category", Some((0.0, 52.0)), &["move:700,820"]).crop(560, 1300).after(browser_plugins),
         shot("device-new", "Devices in the browser and a blank New Device on the Bass, its words typed", None, &["click:310,240", "move:700,820"]).after(device_new),
         shot("device-change", "A device on the Bass with Change with Claude's chat beside it, the change typed", None, &["click:310,240", "move:700,820"]).after(device_change),
         shot("collections-browser", "The Favorites collection in the browser", Some((0.0, 52.0)), &["move:700,820"]).crop(560, 900).after(collections_browser),
@@ -844,7 +872,6 @@ fn shots() -> Vec<Shot> {
         shot("browser-sections", "The browser's Sections in their colors, the Chorus selected", Some((0.0, 50.0)), &["move:700,820"]).crop(560, 900).setup(sections_setup).after(show_sections),
         shot("feedback", "Send Feedback", Some((480.0, 326.0)), &["do:SendFeedback"]).crop(960, 416),
         shot("update-bar", "The update bar", Some((0.0, 8.0)), &["update:ready"]),
-        shot("app-alternatives", "The Alternatives window with Main and Claude cut", Some((508.0, 325.0)), &["do:Alternatives"]).crop(848, 416).setup(|p| p.edit("anna", |d, _| { let _ = editor_core::alternatives::create(d, "Claude cut"); })),
         shot("overview", "The overview", Some((540.0, 52.0)), &[]).crop(1800, 76),
         shot("fades-dialog", "The Fades dialog", Some((960.0, 100.0)), &["click:900,240", "do:FadesDialog"]),
         shot("quantize-audio", "Quantize Audio on the Drums", None, &["click:700,180", "do:QuantizeAudio"]),

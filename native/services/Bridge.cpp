@@ -1087,6 +1087,23 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
         return;
     }
 
+    if (t == "inside") {
+        // A device's Inside window (Leo 2026-12-08): Listen Here, Bypass Block and the taps it draws, on the playing
+        // slot only (an export's or Commit's copies never hear it). Block indices; -1 none. Quiet when the slot has gone.
+        auto it = s.tracks.find(track);
+        if (it == s.tracks.end() || !it->second.chain) return;
+        const std::string key = str(msg, "key", 100);
+        const auto idx = [&](const char* k) { return msg.contains(k) && msg[k].is_number_integer() ? int(std::clamp<int64_t>(msg[k].get<int64_t>(), -1, 255)) : -1; };
+        const bool tap = flag(msg, "tap");
+        for (auto& x : it->second.chain->slots()) {
+            if (x->key != key || !x->plugin) continue;
+            x->plugin->setInside(idx("listen"), idx("bypass"), idx("through"), idx("pick"), tap);
+            // Its taps ride the levels: metered while the window is open (the card's meters, if shown, keep theirs).
+            if (tap) x->metered = true;
+        }
+        return;
+    }
+
     // Commands on one slot.
     auto ts = s.tracks.find(track);
     if (ts == s.tracks.end() || !ts->second.chain) return fail("no-chain");
@@ -1501,7 +1518,7 @@ bool Bridge::handlePlaces(const SessionPtr& sp, const std::string& t, const json
 //                                 bus plays on (1 = outputs 3/4, 0 off; nativeOn's cue the same), and whether previews and
 //                                 the Click go there instead of Main; answers nativeOut {out}
 //   out: {buffer, min, max, rate, deviceMs, device, note, devices: [{uid, name}], uid,
-//   picked, channels, cuePair}, sent again as
+//   picked, channels, cuePair, wireless}, sent again as
 //   nativeOut when another output is picked
 //   nativeSong {snap (base64 ESN1), sources: [[engine source id, sha256], ...]}
 //   nativePlay {from}, nativeStop, nativeLoop {on, start, end}
@@ -1739,9 +1756,13 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
     if (t == "nativeLoudReset") return native_->resetLoudness(), true;
     // The browser panel's preview (web arrange/browser.ts Preview), heard only here: a project's or the app's file
     // by `hash`, or a file in Places (`place`, `path`), decoded off the main thread, from `delay` frames on.
-    //   nativePreview {req, hash | place+path, delay}  ->  nativePreview {req, frames}
+    //   nativePreview {req, hash | place+path, delay, at?}  ->  nativePreview {req, frames, rate, peaks}
     //   nativePreviewStop
+    //   nativePreviewSeek {at}
+    // `at` (0..1) is where in the file it plays from, and where a seek jumps to (a click or drag on the preview bar's
+    // line, as in Live's browser); `peaks` the bar's waveform (NativeEngine::previewPeaks).
     if (t == "nativePreviewStop") return native_->preview(nullptr), true;
+    if (t == "nativePreviewSeek") return native_->previewSeek(std::clamp(num(msg, "at", 0), 0.0, 1.0)), true;
     if (t == "nativePreview") {
         const auto refuse = [&](const std::string& text) {
             return send(s, {{"t", "error"}, {"code", "preview"}, {"for", t}, {"message", text}, {"req", req}}), true;
@@ -1761,18 +1782,23 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
         const int64_t delay = int64_t(std::clamp(num(msg, "delay", 0), 0.0, double(native_ ? native_->rate() : NativeEngine::kDefaultRate) * 10));
         std::weak_ptr<Session> weak = sp;
         const int previewRate = native_ ? native_->rate() : NativeEngine::kDefaultRate;
-        std::thread([weak, onMain = onMain_, file, delay, req, previewRate, this] {
+        const double at = std::clamp(num(msg, "at", 0), 0.0, 1.0);
+        std::thread([weak, onMain = onMain_, file, delay, at, req, previewRate, this] {
             std::string error;
             auto p = NativeEngine::decodePreview(file, previewRate, error);
-            if (p) p->delay = delay;
-            onMain([this, weak, p, error, req] {
+            if (p) {
+                p->delay = delay;
+                p->from = std::min(int64_t(std::llround(at * double(p->l.size()))), std::max<int64_t>(0, int64_t(p->l.size()) - 1));
+            }
+            auto peaks = p ? NativeEngine::previewPeaks(*p, NativeEngine::kPreviewPeaks) : std::vector<int>{};
+            onMain([this, weak, p, error, req, peaks = std::move(peaks)] {
                 auto s2 = weak.lock();
                 if (!s2) return;
                 if (!p || !native_)
                     return send(*s2, {{"t", "error"}, {"code", "preview"}, {"for", "nativePreview"}, {"message", p ? "Native playback isn't on." : kAppStart + " can't play that file (" + error + ")."}, {"req", req}});
                 const double frames = double(p->l.size());
                 native_->preview(p);
-                send(*s2, {{"t", "nativePreview"}, {"req", req}, {"frames", frames}, {"rate", native_->rate()}});
+                send(*s2, {{"t", "nativePreview"}, {"req", req}, {"frames", frames}, {"rate", native_->rate()}, {"peaks", peaks}});
             });
         }).detach();
         return true;
@@ -1913,7 +1939,8 @@ json Bridge::nativeOutJson() const {
     for (const auto& d : i.devices) devices.push_back({{"uid", d.uid}, {"name", d.name}});
     return {{"buffer", i.buffer}, {"min", i.min}, {"max", i.max}, {"rate", i.rate}, {"deviceMs", i.deviceMs}, {"device", i.device},
             {"devices", devices},
-            {"uid", i.uid}, {"picked", i.picked}, {"channels", i.channels}, {"cuePair", i.cuePair}};
+            {"uid", i.uid}, {"picked", i.picked}, {"channels", i.channels}, {"cuePair", i.cuePair},
+            {"wireless", i.wireless}};
 }
 
 void Bridge::nativeOff() {
@@ -4034,8 +4061,8 @@ void Bridge::flushLevels() {
             if (!ts.chain) continue;
             json slots = json::array();
             for (auto& [slot, levels] : ts.chain->takeLevels()) {
-                json w = json::array(), sp = json::array(), c = json::array(), d = json::array();
-                bool shows = false;
+                json w = json::array(), sp = json::array(), c = json::array(), d = json::array(), k_ = json::array();
+                bool shows = false, tapped = false;
                 for (const auto& l : levels) {
                     const float gr = std::isnan(l.gr) ? NAN : slot->plugin->meterDb(l.gr);
                     json g = std::isnan(gr) ? json(nullptr) : json(std::round(-std::fabs(gr) * 10.0) / 10.0);
@@ -4053,11 +4080,16 @@ void Bridge::flushLevels() {
                         one.push_back(std::isnan(l.shown[k]) ? json(nullptr) : json::array({l.shown[k], l.shown[k + 1]}));
                     shows = shows || l.nShown > 0;
                     d.push_back(one);
+                    // A device's Inside window taps (DeviceHost.cpp takeTaps), null for none this block.
+                    if (l.nTaps > 0) { json tp = json::array(); for (int k = 0; k < l.nTaps; ++k) tp.push_back(std::isnan(l.taps[k]) ? json(nullptr) : json(l.taps[k])); k_.push_back(tp); }
+                    else k_.push_back(nullptr);
+                    tapped = tapped || l.nTaps > 0;
                 }
                 json item = {{"key", slot->key}, {"w", w}};
                 if (slot->spectrumOn) item["s"] = sp;
                 if (slot->stereoOn) item["c"] = c;
                 if (shows) item["d"] = d;
+                if (tapped) item["k"] = k_;
                 slots.push_back(item);
             }
             if (!slots.empty()) send(*sp, {{"t", "levels"}, {"track", track}, {"slots", slots}});

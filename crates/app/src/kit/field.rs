@@ -151,6 +151,9 @@ pub struct TextField {
     /// The text is the picture's timecode at this many frames a second: a drag moves the part under the press
     /// (hours, minutes, seconds, frames) with carry, not the hours as a number (CodeRabbit on #737).
     pub tc_fps: Option<u32>,
+    /// Its number's step grows with it, at least this much (times in ms: fades, pads; `value_drag::scaled_step`), so a
+    /// 1318 ms fade drags by 50s, not 1s (Leo 2026-12-07). None: a step of its last decimal place.
+    pub scaled: Option<f64>,
     /// An Option-click reset went out: it sets the value, never steps it, even while the value is picked (#737); off
     /// again at the next press or arrow.
     resetting: bool,
@@ -337,7 +340,8 @@ impl TextField {
         if first { if let Some(h) = self.on_hold.clone() { h(true, cx); } }
         use editor_core::value_drag as vd;
         let next = self.tc_fps.and_then(|r| vd::tc_part_after(&base, i, vd::steps(dy, fine), r))
-            .or_else(|| vd::text_part_after(&base, i, vd::steps(dy, fine), self.length)).or_else(|| vd::text_number_after(&base, dy, fine));
+            .or_else(|| vd::text_part_after(&base, i, vd::steps(dy, fine), self.length))
+            .or_else(|| match self.scaled { Some(m) => vd::text_scaled_after(&base, dy, fine, m), None => vd::text_number_after(&base, dy, fine) });
         if let Some(t) = next.filter(|t| t.as_str() != self.content.as_ref()) {
             self.set_text(t.clone(), cx);
             // As typed: a sheet keeps its value from Changed (Enter there runs the sheet, so no Submit); a panel that
@@ -414,7 +418,8 @@ impl TextField {
         use editor_core::value_drag as vd;
         let t = self.content.to_string();
         let next = self.tc_fps.and_then(|r| vd::tc_part_after(&t, i, if shift { n * 10 } else { n }, r))
-            .or_else(|| vd::text_part_after(&t, if shift { 0 } else { i }, n, self.length)).or_else(|| vd::text_number_stepped(&t, n, shift));
+            .or_else(|| vd::text_part_after(&t, if shift { 0 } else { i }, n, self.length))
+            .or_else(|| match self.scaled { Some(m) => vd::text_scaled_stepped(&t, n, shift, m), None => vd::text_number_stepped(&t, n, shift) });
         if let Some(t) = next.filter(|x| x != &t) {
             self.set_text(t.clone(), cx);
             cx.emit(FieldEvent::Changed(t.clone()));
@@ -1025,6 +1030,7 @@ impl TextField {
             default: None,
             on_cancel: None,
             tc_fps: None,
+            scaled: None,
             resetting: false,
             owner: cx.entity_id().as_u64(),
             picked: None,
@@ -1328,7 +1334,11 @@ impl Render for TextField {
                 None => d.h(px(theme::H_CTL)).px(px(PAD_X)).text_size(px(TEXT)).line_height(px(LINE)),
             })
             .when_some(self.lead.clone(), |d, g| d.gap(px(6.)).child(div().flex_none().text_color(theme::c(theme::FG_3)).child(g)))
-            .when_some(self.lead_icon, |d, i| d.gap(px(6.)).child(super::icon::glyph(i, crate::kit::theme::ICON).text_color(theme::c(theme::FG_2))))
+            // A lead icon sits in a square as tall as the field, as a source icon in its 20 pt button, so the search's
+            // magnifier stands on the same x middle as the icons above it (sasa's bold themes review, comment 6).
+            .when_some(self.lead_icon, |d, i| d.when(self.inline.is_none(), |d| d.pl(px((theme::H_CTL - f32::from(theme::ICON)) / 2.0 - 1.0))).gap(px(4.))
+                .child(crate::targets::mark(div().id("lead-icon").flex_none().flex(), &format!("{} icon", self.placeholder), "words")
+                    .child(super::icon::glyph(i, crate::kit::theme::ICON).text_color(theme::c(theme::FG_2)))))
             .child(TextElement { input: cx.entity() })
             // Hover and pressed: a veil over the well (the words show through it).
             .relative()

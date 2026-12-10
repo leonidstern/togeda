@@ -124,7 +124,6 @@ pub fn schema_commands(rest: &[String]) -> Result<String> {
             ("--json", None, "answer {ok, command, result, changes}; a failure {ok: false, command, error, code, hint}"),
             ("--dry-run", None, "a write says what it would change and saves nothing"),
             ("--agent", Some("<name>"), "names the edits (or TOGEDA_AGENT)"),
-            ("--alt", Some("<name>"), "works in the project's alternative of that name"),
             ("--icon", Some("<svg|png>"), "your own picture for --agent in the person's toolbar (or TOGEDA_AGENT_ICON)"),
         ].into_iter().map(|(n, v, h)| obj(vec![("name", s(n)), ("value", v.map_or(J::Null, s)), ("help", s(h))])).collect())),
         ("exitCodes", arr(crate::EXIT_CODES.iter().map(|(c, e, h)| obj(vec![("code", s(*c)), ("exit", n(*e as f64)), ("hint", s(*h))])).collect())),

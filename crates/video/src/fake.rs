@@ -10,6 +10,8 @@ pub struct Probe {
     pub decoded: Vec<i64>,
     /// The threads that decoded.
     pub threads: Vec<ThreadId>,
+    /// Every `seek` asked of the source (seconds), in order: a real decoder starts over at each one.
+    pub seeks: Vec<f64>,
 }
 
 pub struct FakeSource {
@@ -130,7 +132,8 @@ impl FrameSource for FakeSource {
     fn info(&self) -> &Info {
         &self.info
     }
-    fn seek(&mut self, _: f64) -> Result<()> {
+    fn seek(&mut self, t: f64) -> Result<()> {
+        self.probe.lock().unwrap().seeks.push(t);
         Ok(())
     }
     fn frame_at(&mut self, t: f64) -> Result<Frame> {

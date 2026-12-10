@@ -130,6 +130,14 @@ pub fn save_theme(key: &str) {
     set_theme(key);
     editor_core::prefs::set("theme", key.into());
 }
+/// A track color most of the way to the page's light end (toward white on a light theme, black on a dark one): a
+/// person's messages in the Chat (Leo 2026-12-08, "light track colors"), dark words on it.
+pub fn track_light(rgb: u32) -> Hsla {
+    let c = track_now(rgb);
+    let (to, t) = if theme().light { (255.0, 0.72) } else { (0.0, 0.6) };
+    let ch = |s: u32| { let v = ((c >> s) & 255) as f32; (v + (to - v) * t).round() as u32 };
+    to_hsla((ch(16) << 16) | (ch(8) << 8) | ch(0), None, 1.0)
+}
 /// A track color (`project::PALETTE`) as the theme in use draws it.
 pub fn track_now(rgb: u32) -> u32 {
     theme().tracks.iter().find(|t| t.0 == rgb).map_or(rgb, |t| t.1)
@@ -243,7 +251,7 @@ pub const SEL_TIME: Col = Col::solid(0xa3d2e5).at(27); // selected time and clip
 pub const INSERT: Col = Col::solid(0x5cc8ee).at(28);
 pub const LINE_EDGE: Col = EDGE; // a line between regions: the toolbar's foot, the browser's edge, the Detail View's top (Leo 2026-12-04, line system L1)
 pub const LINE_DARK: Col = Col::black(0.45).at(30); // a debossed line's dark half, and a line down
-pub const LINE_LIGHT: Col = Col::white(0.06).at(31); // a debossed line's light half (lines across only)
+pub const LINE_LIGHT: Col = Col::white(0.06).at(31); // a debossed line's light half (lines across only); white at a medium opacity in a light theme (sasa's bold themes review, 2026-12-07)
 pub const LINE_GRID: Col = Col::black(0.08).at(32); // beat and row lines in the timeline and the roll
 pub const LINE_GRID_BAR: Col = Col::black(0.3).at(33); // bar lines in the timeline and the roll
 pub const LINE_OUTLINE: Col = Col::white(0.12).at(34); // the rare control that needs an edge (a field on a well)
@@ -311,7 +319,7 @@ pub const THEMES: &[Theme] = &[
         Col::solid(0x0993c1),
         Col::solid(0xa4a4a4),
         Col::black(0.14),
-        Col::white(0.7),
+        Col::white(0.5),
         Col::black(0.05),
         Col::black(0.14),
         Col::black(0.14),
@@ -356,9 +364,9 @@ pub const OKLCH: &[(&str, &str, &str)] = &[
 ];
 // The app uses four sizes (Leo 2026-12-04, "text size a)"): 8 for a name inside a drawn piano-roll note, the
 // strips' In/Out (Leo 2026-12-04, board pin 140, "go t2"; the browser's lists went back to 10 the same day: "way to
-// small"), 10 small words, 11 everything else, 13 titles and the big displays; Regular only (Leo 2026-12-04, "no
-// bold": emphasis is a color step). sm, title and display stay only for the web pages (listen, review, waitlist);
-// the app never reads them (ds-check).
+// small", and to 11 on 2026-12-08, "1pt bigger"), 10 small words, 11 everything else, 13 titles and the big
+// displays; Regular only (Leo 2026-12-04, "no bold": emphasis is a color step). sm, title and display stay only for
+// the web pages (listen, review, waitlist); the app never reads them (ds-check).
 pub const T_NANO: f32 = 8.0;
 pub const T_MICRO: f32 = 10.0;
 pub const T_XS: f32 = 11.0;
@@ -376,7 +384,7 @@ pub const H_CTL_XS: f32 = 14.0;
 pub const H_CTL_SM: f32 = 16.0;
 pub const H_CTL: f32 = 20.0;
 pub const H_BAR: f32 = 40.0;
-pub const H_TOOLBAR: f32 = 52.0;
+pub const H_TOOLBAR: f32 = 40.0;
 pub const H_RULER: f32 = 36.0;
 pub const H_TRACK: f32 = 64.0;
 
@@ -432,8 +440,7 @@ pub const INSET_CARD: f32 = 6.0;
 // Sheets on three widths (Leo 2026-12-04, "do recs"): a confirmation is panel-lg 340, a sheet 440, a big one
 // (Export, Keyboard Shortcuts) sheet-lg 780. hit: the smallest clickable size (Leo 2026-12-04, "do recs" 5): every
 // mark keeps its drawn size, its hit zone grows to at least this, centered on it, the nearest mark winning
-// (editor_core::hit::HIT). chain-list: Track View's two fixed columns left of the cards, the inserts list and the
-// track strip (Leo 2026-12-05, Track View picks 2 and 4b).
+// (editor_core::hit::HIT).
 pub const P_KNOB: f32 = 26.0;
 pub const P_KNOB_LG: f32 = 32.0;
 pub const P_KNOB_BOX: f32 = 28.0;
@@ -459,9 +466,8 @@ pub const P_LOOP_STRIP: f32 = 4.0;
 pub const P_SCROLLBAR: f32 = 4.0;
 pub const P_METER: f32 = 9.0;
 pub const P_STRIP: f32 = 22.0;
-pub const P_CHAIN_LIST: f32 = 200.0;
 pub const P_HIT: f32 = 16.0;
-pub const P_SYNC_CHIP: f32 = 140.0;
+pub const P_SYNC_CHIP: f32 = 180.0;
 
 // Durations in ms (S10, Leo 2026-12-04; trimmed to four the same day): waits show after fast and stay slow, a
 // launching clip blinks at base, an agent's edit and a wait's sweep at pulse. GPUI: theme::M_*.

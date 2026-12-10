@@ -397,7 +397,7 @@ impl DevicePanel {
                         })
                         .cursor(gpui::CursorStyle::ResizeUpDown) // drag up or down
                         .child(canvas(|_, _, _| (), move |b, _, window, _| knob::paint(window, b, v, 0.0, false)).size(px(KNOB))))
-                    .child(div().flex_1().min_w_0().text_size(px(theme::T_XS)).line_height(px(crate::kit::theme::TS_LABEL.lead)).text_color(theme::c(theme::FG)).line_clamp(2).child(text)))
+                    .child(div().flex_1().min_w_0().text_size(px(theme::T_XS)).line_height(px(crate::kit::theme::TS_LABEL.lead)).text_color(theme::c(theme::FG)).line_clamp(2).text_ellipsis().child(text)))
         }).collect::<Vec<_>>();
         let (this3, r3) = (this.clone(), rid.clone());
         div().id(SharedString::from(format!("fx-macros-{rid}"))).flex().flex_none().h_full().gap(theme::sp(2.)).p(theme::sp(1.5)).bg(theme::c(theme::FILL_2))
@@ -651,11 +651,10 @@ impl DevicePanel {
     /// The five collections as toggled colors: a square of the color and its name, lit grey while on.
     fn collections(&self, cx: &mut Context<Self>) -> AnyElement {
         let this = cx.entity().downgrade();
-        let colors = [theme::DANGER.rgb, theme::TRACK[0], theme::WARNING.rgb, theme::LEVEL.rgb, theme::ACCENT.rgb];
         div().flex().flex_wrap().gap(theme::sp(1.)).children(COLLECTIONS.iter().enumerate().map(|(i, name)| {
             let on = self.presets.colors & (1 << i) != 0;
             div().flex().items_center().gap(theme::sp(0.5))
-                .child(div().size(theme::sp(2.)).rounded(px(theme::R1)).bg(theme::c(colors[i])))
+                .child(div().size(theme::sp(2.)).rounded(px(theme::R1)).bg(theme::c(super::browser::COLLECTION_COLORS[i])))
                 .child(Push::new(format!("preset-color-{i}"), *name).small().tone(if on { Tone::Lit } else { Tone::Plain })
                     .on_click(on_toggle(&this, i)))
         })).into_any_element()

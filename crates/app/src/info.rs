@@ -3,6 +3,7 @@
 //! carries words (`tip`). On the right: where the pointer is on the timeline, the selection's Start, End and Length,
 //! the engine, whether the project is saved, and the Arrangement | Session switch. "?" hides the left side's words.
 //! Leo calls it the "text bar"; design rule 7 (no hover-only information) relies on it.
+use crate::kit::glyph::Fit as _;
 use crate::kit::theme;
 use crate::panels::state::Doc;
 use crate::timefmt;
@@ -331,7 +332,7 @@ impl Render for InfoBar {
             .min_w_0()
             .overflow_hidden()
             // Its own words wrap to a second line only when there is no room at all; the right side never shrinks.
-            .child(div().id("info-text").flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(text))
+            .child(div().id("info-text").flex_1().min_w_0().name_line().child(text))
             .when(!pointer.is_empty(), |d| d.child(part(pointer)))
             .when_some(sel, |d, (what, _, _, _, dur)| d.child(
                 div().id("info-sel").flex_none().flex().gap(theme::sp(3.)).whitespace_nowrap()

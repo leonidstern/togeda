@@ -24,10 +24,11 @@
   /* The app uses four sizes (Leo 2026-12-04, "text size a)"): 8 for a name
      inside a drawn piano-roll note, the strips' In/Out (Leo 2026-12-04, board
      pin 140, "go t2"; the browser's lists went back to 10 the same day: "way to
-     small"), 10 small words, 11 everything else, 13 titles and the big
-     displays; Regular only (Leo 2026-12-04, "no bold": emphasis is a color
-     step). sm, title and display stay only for the web pages (listen, review,
-     waitlist); the app never reads them (ds-check). */
+     small", and to 11 on 2026-12-08, "1pt bigger"), 10 small words, 11
+     everything else, 13 titles and the big displays; Regular only (Leo
+     2026-12-04, "no bold": emphasis is a color step). sm, title and display
+     stay only for the web pages (listen, review, waitlist); the app never reads
+     them (ds-check). */
   --text-*: initial;
   --text-nano: 8px;
   --text-micro: 10px;
@@ -62,7 +63,7 @@
   --spacing-ctl-sm: 16px;
   --spacing-ctl: 20px;
   --spacing-bar: 40px;
-  --spacing-toolbar: 52px;
+  --spacing-toolbar: 40px;
   --spacing-ruler: 36px;
   --spacing-track: 64px;
 
@@ -108,9 +109,7 @@
      is panel-lg 340, a sheet 440, a big one (Export, Keyboard Shortcuts)
      sheet-lg 780. hit: the smallest clickable size (Leo 2026-12-04, "do recs"
      5): every mark keeps its drawn size, its hit zone grows to at least this,
-     centered on it, the nearest mark winning (editor_core::hit::HIT).
-     chain-list: Track View's two fixed columns left of the cards, the inserts
-     list and the track strip (Leo 2026-12-05, Track View picks 2 and 4b). */
+     centered on it, the nearest mark winning (editor_core::hit::HIT). */
   --size-knob: 26px;
   --size-knob-lg: 32px;
   --size-knob-box: 28px;
@@ -136,9 +135,8 @@
   --size-scrollbar: 4px;
   --size-meter: 9px;
   --size-strip: 22px;
-  --size-chain-list: 200px;
   --size-hit: 16px;
-  --size-sync-chip: 140px;
+  --size-sync-chip: 180px;
 
   /* Durations in ms (S10, Leo 2026-12-04; trimmed to four the same day): waits
      show after fast and stay slow, a launching clip blinks at base, an agent's
@@ -204,7 +202,7 @@
   --color-insert: #5cc8ee;
   --color-line-edge: var(--color-edge); /* a line between regions: the toolbar's foot, the browser's edge, the Detail View's top (Leo 2026-12-04, line system L1) */
   --color-line-dark: rgb(0 0 0 / 45%); /* a debossed line's dark half, and a line down */
-  --color-line-light: rgb(255 255 255 / 6%); /* a debossed line's light half (lines across only) */
+  --color-line-light: rgb(255 255 255 / 6%); /* a debossed line's light half (lines across only); white at a medium opacity in a light theme (sasa's bold themes review, 2026-12-07) */
   --color-line-grid: rgb(0 0 0 / 8%); /* beat and row lines in the timeline and the roll */
   --color-line-grid-bar: rgb(0 0 0 / 30%); /* bar lines in the timeline and the roll */
   --color-line-outline: rgb(255 255 255 / 12%); /* the rare control that needs an edge (a field on a well) */

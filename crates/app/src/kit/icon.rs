@@ -22,6 +22,8 @@ pub enum Icon {
     Swap, Info, Save, Plus,
     // A device's on/off (Track View pick 7, Leo 2026-12-05) and its Look menu in its head (Bitwig's device toggles).
     Power, Look,
+    // Live's Show/Hide Plug-In Window on a card's head (Leo 2026-12-07).
+    Wrench, Send,
 }
 
 impl Icon {
@@ -35,7 +37,7 @@ impl Icon {
             Icon::ViewSession => "viewSession", Icon::UpDown => "updown", Icon::Chevron => "chevron", Icon::Headphones => "headphones",
             Icon::Projects => "projects", Icon::Wave => "wave", Icon::Mic => "mic", Icon::Plug => "plug", Icon::Section => "section",
             Icon::Library => "library", Icon::Folder => "folder", Icon::Close => "close", Icon::Dots => "dots", Icon::Pin => "pin",
-            Icon::Search => "search", Icon::PlaySm => "playSm", Icon::StopSm => "stopSm", Icon::Sparkle => "sparkle", Icon::Swap => "swap", Icon::Info => "info", Icon::Save => "save", Icon::Plus => "plus", Icon::Power => "power", Icon::Look => "look",
+            Icon::Search => "search", Icon::PlaySm => "playSm", Icon::StopSm => "stopSm", Icon::Sparkle => "sparkle", Icon::Swap => "swap", Icon::Info => "info", Icon::Save => "save", Icon::Plus => "plus", Icon::Power => "power", Icon::Look => "look", Icon::Wrench => "wrench", Icon::Send => "send",
         }
     }
 }
@@ -103,10 +105,25 @@ pub fn seg(id: impl Into<gpui::ElementId>) -> Stateful<Div> {
     div().id(id).flex_none().flex().items_center().px(px(theme::SPACE_INLINE)).gap(px(theme::SPACE_INLINE)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
 }
 
+/// A `seg` split into its buttons by a 1 pt gap the full height, in the color of what the pill sits on (sasa's bold
+/// themes review, comment 7, the toolbar's Play, Stop and Record: "1px full height divider with color of bg?"). Each
+/// button goes in with `split_part`, which gives it the pill's grey and the pill's outer corners.
+pub fn seg_split(id: impl Into<gpui::ElementId>) -> Stateful<Div> {
+    div().id(id).flex_none().flex().items_center().gap(px(theme::LINE_W))
+}
+/// One button of a `seg_split`, `i` of `n`: the pill's grey behind it, round only at the pill's two ends.
+pub fn split_part(button: impl IntoElement, i: usize, n: usize) -> Div {
+    let d = div().flex_none().flex().items_center().px(px(theme::SPACE_INLINE / 2.0)).bg(theme::c(theme::FILL_2));
+    let d = if i == 0 { d.rounded_l(px(theme::R2)).pl(px(theme::SPACE_INLINE)) } else { d };
+    let d = if i + 1 == n { d.rounded_r(px(theme::R2)).pr(px(theme::SPACE_INLINE)) } else { d };
+    d.child(button)
+}
+
 /// A pill hugging one icon, as the browser's source icons wrap theirs: square, no side padding (Leo 2026-12-04, pin
-/// 119: "wrap it same as in browser (smaller wrap)").
+/// 119: "wrap it same as in browser (smaller wrap)"). No fill at rest: the icon button inside takes its fill only on
+/// hover, pressed or while on, as the other toggles do (sasa's bold themes review, comment 2).
 pub fn seg_tight(id: impl Into<gpui::ElementId>) -> Stateful<Div> {
-    div().id(id).flex_none().flex().items_center().rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
+    div().id(id).flex_none().flex().items_center().rounded(px(theme::R2))
 }
 /// `seg_button_said` square, for a `seg_tight` pill.
 pub fn seg_icon_said(id: impl Into<gpui::ElementId>, icon: Icon, name: &'static str, on: Option<theme::Col>, color: theme::Col, words: impl Into<String>) -> Stateful<Div> {

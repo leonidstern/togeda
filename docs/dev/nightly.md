@@ -100,16 +100,56 @@ Numbers go into `perf.json` through `web/scripts/perf-lib.mjs`: `metric(value, u
 - `web/scripts/perf-engine.mjs`: the C++ engine (`player_bench` best of 7, `round2_bench` best of 3, and
   `engine_bench`'s JSON lines once it is in the tree: each `{"bench", "mean_us", "p99_us", "budget_us", "ok"}` becomes
   two numbers, and a missed budget is a warning). `round2_bench longpeaks` is a 2-hour stereo file's peaks, what a film
-  mix costs before its waveform shows. A new engine bench prints one row per measure and gets parsed here.
+  mix costs before its waveform shows. In a full native build (the nightly's `build-nightly`) `native-edit-bench` adds the
+  engine while editing: a snapshot every 30 ms on 5,000 clips played from disk (setSong, the output's cycles, CPU);
+  `native-load-bench` stays by hand, it takes every core. A new engine bench prints one row per measure and gets parsed here.
 - `web/scripts/perf-native.mjs`: the editor (opening a 100 x 50 project, one edit, a tempo change, the window
   offscreen: open, a frame's work, a frame to pixels). `bench --history` makes 2,000 edits, then times save and open
   and gives the file's size (a long history is what Loro's memory grows with). `mkproject --views` (32 MIDI tracks x 16
-  full scenes, a clip of 20,000 notes) gives Session View's and the piano roll's frames. A new editor measure is a
+  full scenes, a clip of 20,000 notes) gives Session View's and the piano roll's frames, `shots … plugins:2000` the
+  browser with a big studio's plug-ins and `mkproject --chat 1000` the Chat's. `bench --history` then adds 100 agent runs
+  and times what turning on an agent feature costs (the walk for agents' runs and `what_is_left`). A new editor measure is a
   `key=value` line from `bench` or `shots`, added to its `metrics`.
 - `web/scripts/perf-cli.mjs`: `togeda` for agents. `togeda info` on the big project alone (a new process opens the
   file) and through `togeda serve` (it stays open), first and median of 10. And two user devices' CPU (an effect, a
   four-voice synth with every voice sounding) from `togeda device test`, as microseconds a 128-sample block at 48 kHz:
-  devices run in the app's audio thread, so a slow one makes dropouts. Its server runs in a home folder of its own.
+  devices run in the app's audio thread, so a slow one makes dropouts. `togeda loop` on a minute of made-up drums,
+  `togeda similar` over 40 files cold and cached (one file's fingerprint from the two), `togeda export --dawproject` of
+  mkproject's demo, and `io_bench` (crates/editor_core/src/bin): opening that DAWproject and the big project's AAF round
+  trip (sequence, write, open). Its server runs in a home folder of its own.
+
+More (Leo 2026-12-07, "do recs" 1, 3, 4, 6, 9 on what still had no number): perf-native gives Track View's frame with
+12 full cards (`mkproject --cards 12`: 24 parameters each kept in the project, so no engine is needed), drags on the
+timeline press to drawn (`shots timed:drag…`: the session's first edit apart, then the median of 3 clip moves, fades,
+edge trims and Option-copies) and the app's start (`crates/app/macos/launch-bench.sh` on the Mac's Togeda Edge: size and
+time to main, plus first window, engine ready, project open and memory where there is a window server); perf-cli gives
+the Demo Song's mix bounced with no plug-ins, with two Apple AUs printed and Commit Track (with the headless plug-in
+host), and `listen`, `music` and `compare --deep` on it.
+
+Visual fluency (Leo 2026-12-07, "do recs" 1, 3, 5, 6 on the fluency profiles; not 2 pacing, 4 GPU time, 7 signposts):
+perf-native runs two-second motions through `shots run:<kind>`, one input a frame at 120 Hz with 8 ms of clock between
+frames: on the big project a scroll, a Cmd+wheel zoom in and out, a clip carried across the window and back, the Detail
+View's edge up and back and playing (the playhead moving, the page turning, the meters); on the full Session View a
+scroll and playing with a scene launched. Each frame is timed as the app pays for it (its input and what that queued,
+then the frame; work sent off the window's thread left out, as in `timed:`), giving p50, p99 and the frames over 8.3 ms
+(a 120 Hz frame). Jumps count frames where a control changed size when the motion doesn't size it or moved other than
+the rest that moved (Leo's no-layout-jumps rule as a number; words, clips, lanes and anything cut by a scroll are left
+out); a jump fails nothing yet but is flagged night to night. Wave flips: the big project's zoom again with
+`media:fake` (peaks as the media store writes them, samples on call), from 100 px a beat in past the finest peak and out:
+frames where a clip's waveform went from its samples to its peaks for a frame or two and back (the zoom flicker). The clock moves on without running work inline
+(`advance_clock` did, and waited there for real threads: a 26 ms frame that wasn't the app's). The steps' order fixes
+the fake clock, so the 5 s backup tick (housekeeping.rs, on the window's thread, about 20 ms on the big project) lands
+in the clip drag every night. The real window on a screen is a by-hand check: `node crates/app/macos/present-bench.mjs`
+with Togeda open records Instruments' Animation Hitches for 10 s while you do the motion and prints the refresh rate,
+the time between frames the display showed (p50/p95/p99), late frames and Togeda's hitches.
+
+Waste (Leo 2026-12-07, "write benches on speed, waste cleanup"): the shots binary counts allocations, so every `frame`
+also gives `frame.allocs` and `frame.alloc_kb` (what drawing one frame allocated); perf-native records them for the
+arrangement, Session View and the piano roll at rest, where a still frame should allocate little. `bench --leak` opens
+the big project 200 more times and makes 100 undo/redo rounds of 50 edits, and gives the memory each added (opens should
+add nothing; undo adds the history's own operations, about 1.5 MB). perf-engine adds the engine's CPU stopped and
+playing with no edits, what it costs doing nothing. The window's idle frames aren't measured: GPUI's redraw requests
+can't be read headless.
 
 A new script goes beside them as `perf-<part>.mjs` and gets a line in `tooling/nightly/run.sh`'s `perf` step and in
 `perf-stage.sh` (local-tests' own nightly). Give every metric a noise floor: a change smaller than that is never

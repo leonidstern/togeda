@@ -2,7 +2,7 @@
 //! `trackMenu`): on a clip, inside selected time, on an empty lane, on the ruler and on a track's header. Each lists
 //! what can be done there now, in Pro Tools' order, and ends with Add Comment… and Ask Agent… on that place.
 //! Comments go to the Chat's box (`Doc::compose`); an ask is sent to the agent with the comment (`Doc::ask_agent`).
-use super::{Timeline, HEADER_W, RULER_H};
+use super::{Timeline, header_w, RULER_H};
 use gpui::{AnyElement, App, Context, Pixels, Point, WeakEntity, Window, anchored, deferred, div, prelude::*};
 use crate::commands::key_label;
 use crate::edit;
@@ -163,7 +163,7 @@ impl Timeline {
     pub(crate) fn context_down(&mut self, x: f32, y: f32, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> bool {
         // Song Tempo drawn over Main's row has its menu; the rest of the returns' and Main's lanes have none yet.
         let on_tempo = self.in_tempo(x, y, cx);
-        if !on_tempo && self.in_pin(y) && x >= HEADER_W { return false; }
+        if !on_tempo && self.in_pin(y) && x >= header_w() { return false; }
         let lanes_x = self.view.lanes_x();
         let beat = |t: &Timeline| edit::snap((t.view.x_beats + (x - lanes_x) as f64 / t.view.ppb).max(0.0), t.grid_step());
         // A take lane's menu is its track's (Show Takes, Copy to Main).
@@ -187,7 +187,7 @@ impl Timeline {
             Ctx::Notes { tick: (self.view.x_beats + (x.max(lanes_x) - lanes_x) as f64 / self.view.ppb).max(0.0) * PPQ }
         } else if y < RULER_H && x >= lanes_x {
             Ctx::Ruler { tick: beat(self) * PPQ }
-        } else if x < HEADER_W && y >= self.view.top() {
+        } else if x < header_w() && y >= self.view.top() {
             let Some(t) = track else { return false };
             if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| d.select_track(Some(t.clone()), cx)); }
             Ctx::Header { track: t }
@@ -233,7 +233,7 @@ impl Timeline {
         let close = move |_: &mut Window, cx: &mut App| { me.update(cx, |t, cx| { t.ctx_menu = None; cx.notify(); }).ok(); };
         let menu = match m.drop {
             Some(w) => Menu::new("timeline-drop", items).min_w(w).text_size(crate::kit::theme::T_XS),
-            None => Menu::new("timeline-menu", items).min_w(200.),
+            None => Menu::new("timeline-menu", items).right_click().min_w(200.),
         };
         Some(deferred(anchored().position(m.at).snap_to_window_with_margin(gpui::px(8.)).child(div().occlude().child(menu.on_close(close)))).with_priority(crate::kit::theme::Z_POP).into_any_element())
     }
@@ -256,7 +256,7 @@ impl Timeline {
         let song = doc.read(cx).song.clone();
         let comment = |label: &str, anchor: serde_json::Value, place: String| -> Vec<MenuItem> {
             let ask = |a: bool| { let (doc, anchor, place) = (doc.clone(), anchor.clone(), place.clone()); move |_: &mut Window, cx: &mut App| doc.update(cx, |d, cx| d.compose(Draft { anchor: anchor.clone(), place: place.clone(), ask: a }, cx)) };
-            vec![MenuItem::new(label.to_string(), ask(false)), MenuItem::new("Ask Agent…", ask(true))]
+            vec![MenuItem::new(label.to_string(), ask(false)), MenuItem::new("Ask Agent…", ask(true)).command_key("Ask Agent")]
         };
         let at = |t: f64| song.tempo.as_ref().map_or_else(|| format!("{:.0}", t / PPQ), |m| timefmt::pos(m, t));
         let bars = |s: f64, e: Option<f64>| match e {

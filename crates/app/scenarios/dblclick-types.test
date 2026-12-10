@@ -4,16 +4,16 @@ open: Demo Song
 size: 1440x900
 frame
 expect:typing=no
-click:712,25  # the toolbar's tempo, 120
+click:712,20  # the toolbar's tempo, 120
 expect:typing=no
-dbl:712,25
+dbl:712,20
 expect:typing=bpm
 key:escape
 expect:typing=no
-click:457,159  # Drums' volume box, 0.0
+click:457,147  # Drums' volume box, 0.0
 expect:typing=no
 expect:mix_values=0.0/0.00 0.0/0.00 0.0/0.00 0.0/0.00 0.0/0.00
-dbl:457,159
+dbl:457,147
 expect:typing=box
 expect:mix_values=0.0/0.00 0.0/0.00 0.0/0.00 0.0/0.00 0.0/0.00
 key:escape

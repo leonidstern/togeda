@@ -78,10 +78,11 @@ pub fn build(inp: &SnapshotInput) -> Built {
     let vca_of = |t: &TrackIn| -> Option<&TrackIn> { t.vca_of.as_deref().and_then(|v| by_id.get(v)).copied().filter(|v| v.vca) };
     let solo_t = inp.tracks.iter().any(|t| !t.off && solo.contains(t.id.as_str()));
     let solo_r = inp.returns.iter().any(|t| !t.off && solo.contains(t.id.as_str()));
+    let lifted = solo_lifts(inp);
     for (i, t) in all.iter().enumerate() {
         let v = vca_of(t);
         let gain = if t.vca { 0.0 } else { db_to_gain(t.volume_db) };
-        let mute = t.mute || t.off || v.is_some_and(|v| v.mute);
+        let mute = t.off || (!lifted.contains(&t.id) && (t.mute || v.is_some_and(|v| v.mute)));
         let soloed = !t.off && (solo.contains(t.id.as_str())
             || v.is_some_and(|v| !v.off && solo.contains(v.id.as_str()))
             || (t.safe && if t.ret { solo_r } else { solo_t }));
@@ -399,4 +400,45 @@ pub fn audio_loops(inp: &SnapshotInput) -> Option<SnapshotInput> {
         }
     }
     Some(out)
+}
+
+/// Solo beats the activator (Leo 2026-12-08, "play solos even if group/track is off"; EB-R12): a soloed track and every
+/// group or track it plays into by its Output are heard even while muted, and a muted VCA doesn't hold them. Live keeps
+/// them silent; Togeda doesn't. An Inactive track stays silent (its plug-ins aren't loaded).
+pub fn solo_lifts(inp: &SnapshotInput) -> std::collections::HashSet<String> {
+    let to: HashMap<&str, &str> = inp.routes.iter().filter_map(|(id, to)| Some((id.as_str(), to.as_deref()?))).collect();
+    let mut lifted = std::collections::HashSet::new();
+    for t in inp.tracks.iter().chain(inp.returns.iter()).filter(|t| !t.off && inp.solo.contains(&t.id)) {
+        let mut at = Some(t.id.as_str());
+        while let Some(id) = at { if !lifted.insert(id.to_string()) { break; } at = to.get(id).copied(); }
+    }
+    lifted
+}
+
+#[cfg(test)]
+mod solo_tests {
+    use super::*;
+
+    fn empty() -> SnapshotInput { serde_json::from_str(r#"{"rate":48000,"bpm":120,"tracks":[]}"#).unwrap() }
+    fn track(id: &str, mute: bool) -> TrackIn { TrackIn { id: id.into(), mute, ..Default::default() } }
+
+    #[test]
+    fn a_soloed_track_is_heard_through_its_muted_group() {
+        let mut inp = empty();
+        inp.tracks = vec![track("tap", false), track("panel", false), track("ui", true), track("bus", true)];
+        inp.routes = vec![("tap".into(), Some("ui".into())), ("panel".into(), Some("ui".into())), ("ui".into(), Some("bus".into())), ("bus".into(), None)];
+        inp.solo = vec!["tap".into(), "ui".into()];
+        let l = solo_lifts(&inp);
+        assert!(l.contains("tap") && l.contains("ui") && l.contains("bus"), "the soloed track and every group it plays into: {l:?}");
+        assert!(!l.contains("panel"), "a sibling stays as it was");
+    }
+
+    #[test]
+    fn an_inactive_soloed_track_lifts_nothing() {
+        let mut inp = empty();
+        inp.tracks = vec![TrackIn { off: true, ..track("tap", true) }, track("ui", true)];
+        inp.routes = vec![("tap".into(), Some("ui".into()))];
+        inp.solo = vec!["tap".into()];
+        assert!(solo_lifts(&inp).is_empty());
+    }
 }

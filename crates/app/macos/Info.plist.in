@@ -50,6 +50,13 @@
       <key>LSHandlerRank</key><string>Alternate</string>
       <key>CFBundleTypeExtensions</key><array><string>aaf</string></array>
     </dict>
+    <!-- An Ableton Live Set opens as a new project (Leo 2026-12-09, "do 1-9"); Live stays the owner. -->
+    <dict>
+      <key>CFBundleTypeName</key><string>Ableton Live Set</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>CFBundleTypeExtensions</key><array><string>als</string></array>
+    </dict>
   </array>
   <key>UTExportedTypeDeclarations</key>
   <array>

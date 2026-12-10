@@ -1,0 +1,9 @@
+# A drop-down opens under its button, never over it (Leo 2026-12-07, Snap's menu covered Snap). In a short window the
+# Snap menu's 21 rows don't fit under the toolbar: it still starts under the button and its rows scroll.
+open: Demo Song
+size: 1440x360
+click:@Snap: Medium
+expect:popups=popup:select-menu
+expect:dy@Snap: Medium..popup:select-menu>19
+key:escape
+expect:popups=none

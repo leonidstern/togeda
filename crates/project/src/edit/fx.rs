@@ -249,6 +249,14 @@ impl Editor {
         Self::settle_note_fx(&d);
         if commit { self.commit(); } else { self.touch(); }
     }
+    /// Puts a slot into a rack (`Some(id)`) or out of any rack (`None`), keeping its place: a "+" inside a rack adds
+    /// there (Leo 2026-12-07, Bitwig's nested chains).
+    pub fn set_fx_rack(&mut self, track: &str, key: &str, rack: Option<&str>, commit: bool) {
+        let Some(d) = self.fx_node(track) else { return };
+        let Some(m) = Self::fx_map(&d, key) else { return };
+        match rack { Some(r) => { m.insert("rack", r).unwrap(); } None => { if m.get("rack").is_some() { m.delete("rack").unwrap(); } } }
+        if commit { self.commit(); } else { self.touch(); }
+    }
     /// Moves a slot, or a whole rack (`rack:<id>`), so it starts at `index` in the chain as it is without it. A slot
     /// dropped between two slots of one rack joins that rack; dropped anywhere else, it leaves its rack. A rack dropped
     /// inside another rack goes after it.

@@ -509,7 +509,7 @@ mod tests {
     }
 
     fn out(buffer: i64) -> NativeOutInfo {
-        NativeOutInfo { buffer, min: 64, max: 2048, rate: 48000.0, device_ms: 4.5, device: "MacBook Pro Speakers".into(), can_exclusive: None, exclusive: None, note: None, devices: vec![], uid: String::new(), picked: String::new(), channels: 2, cue_pair: 0 }
+        NativeOutInfo { buffer, min: 64, max: 2048, rate: 48000.0, device_ms: 4.5, device: "MacBook Pro Speakers".into(), can_exclusive: None, exclusive: None, note: None, devices: vec![], uid: String::new(), picked: String::new(), channels: 2, cue_pair: 0, wireless: false }
     }
 
     /// Cue Out (Leo 2026-12-04, G1): Off and the pairs after Main's; a 2-out device only has Off (the menu says it

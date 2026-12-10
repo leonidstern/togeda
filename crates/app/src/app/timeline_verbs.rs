@@ -353,8 +353,10 @@ impl Timeline {
         if self.verb_clips(cx).iter().all(|c| c.blob.is_none()) { return self.tell("Select clips first: Normalize sets their clip gain so they peak at a level you type"); }
         self.ask_open(AskKind::Normalize, window, cx);
     }
-    /// Rename Clip… (Option+Shift+N): the first picked clip's name.
+    /// Rename Clip… (Option+Shift+N): the first picked clip's name. With no clip and a track picked by its header,
+    /// the track's (Live's Cmd+R renames whatever is selected, Leo 2026-12-07 shortcut recs).
     pub(crate) fn rename_clip(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sel.ids().is_empty() && self.head_picked { return self.track_menu_cmd(TrackCmd::Rename, window, cx); }
         let Some(c) = self.verb_clips(cx).into_iter().next() else { return self.tell("Select a clip first") };
         if !self.rename_clip_in_place(&c.id, &c.name, window, cx) { self.ask_open(AskKind::RenameClip(c.id), window, cx); }
     }
@@ -484,7 +486,7 @@ impl Timeline {
     // ---------- The Track menu of the bar (the header's right-click items, on the selected track) ----------
 
     /// Duplicate Track on `id`, or on the selected tracks when it is one of them (Track menu, header menu).
-    pub(super) fn duplicate_tracks(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(in crate::app) fn duplicate_tracks(&mut self, id: &str, cx: &mut Context<Self>) {
         let ids = self.picked(id, cx);
         let made = self.write("Duplicate Track", cx, |e| e.duplicate_tracks(&ids)).unwrap_or_default();
         match made.first() {
@@ -499,8 +501,10 @@ impl Timeline {
     /// Delete Track on `id`, or on the selected tracks when it is one of them (Track menu, header menu).
     pub(super) fn delete_tracks(&mut self, id: &str, cx: &mut Context<Self>) {
         let ids = self.picked(id, cx);
-        self.write("Delete Track", cx, |e| for t in &ids { e.delete_track(t); });
-        if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| d.select_track(None, cx)); }
+        // One track always stays (Leo 2026-12-07, as Live): the last one asked for is kept, and says so.
+        let kept = self.write("Delete Track", cx, |e| ids.iter().filter(|t| !e.delete_track(t)).count()).unwrap_or(0);
+        if kept > 0 { self.tell("A project always keeps one track, so the last one stays"); }
+        if kept < ids.len() { if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| d.select_track(None, cx)); } }
     }
     /// The track the Track menu acts on: the selected one (a header click or a clip's).
     fn menu_track(&self, cx: &gpui::App) -> Option<String> {

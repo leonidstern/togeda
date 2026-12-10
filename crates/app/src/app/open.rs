@@ -76,7 +76,9 @@ pub(super) fn load(spec: &str) -> anyhow::Result<(Data, Option<Opened>, Duration
         let t_open = t0.elapsed();
         return Ok((data_of(project, HashMap::new(), true, Arc::new(Mutex::new(HashMap::new())), &HashSet::new(), &HashSet::new(), &Default::default(), &[], &HashMap::new()), None, t_open, t0.elapsed() - t_open));
     }
-    let p = Path::new(spec);
+    // A project that still has alternatives gets them as groups first (Leo 2026-12-07); an old alternative's own file
+    // opens its Main.
+    let p = &editor_core::alt_groups::on_open(Path::new(spec), &editor_core::account::id());
     // A damaged file is repaired (its original kept in Backups) and an older format copied before it converts.
     // After a launch that didn't quit cleanly: newer edits in its recovery copy are offered (Recover).
     if let Ok(f) = session::find_togeda(p) { editor_core::repair::on_open(&f); editor_core::crash::at_open(&f); }

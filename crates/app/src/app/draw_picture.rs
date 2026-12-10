@@ -48,7 +48,7 @@ pub(super) fn paint_picture(window: &mut Window, cx: &mut App, p: &PictureOv, v:
     }
     let (words, look, part) = &p.line3;
     let col = match look { PicLook::Dim => theme::FG_2, PicLook::Warn => theme::WARNING, PicLook::Add => theme::FG_3 };
-    let room = hd::PAN.0 + hd::PAN.2 - hd::BODY_X;
+    let room = hd::pan().0 + hd::pan().2 - hd::BODY_X;
     let shown = crate::kit::glyph::ellipsize(words, room, |s| text_width(window, s, T_XS));
     if part.is_some() { if let Some(b) = at(part.unwrap()) { crate::kit::hot::paint(window, b); } }
     text(window, cx, &shown, ox + hd::BODY_X + theme::SPACE_INLINE, y + pr::LINE3 + 2.0, T_XS, hex(col));
