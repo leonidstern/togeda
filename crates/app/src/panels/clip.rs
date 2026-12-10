@@ -27,6 +27,7 @@ const ROW_W: f32 = 50.0; // ds-ok: the loop field's width
 /// room for all eleven (the truncation rules, Leo 2026-12-07; it cut to "01:00:4").
 const TC_W: f32 = 74.0; // ds-ok: eleven tabular characters at the field's size and its padding
 const ROW_NUM_W: f32 = 40.0; // ds-ok: a 3-digit number in 11 pt
+// Fades take P_NUM: a fade can run for minutes, and its ms keep every digit (bug hunt 2026-12-10, "61250" cut).
 
 /// What the Clip FX column shows, from the timeline's Render with Plug-in (app/timeline_process.rs).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -556,7 +557,7 @@ impl Render for ClipPanel {
         let task_half: gpui::AnyElement = match task {
             Task::Gain => div().flex().flex_none().flex_wrap().items_center().gap(theme::sp(2.))
                 .child(slot_u("Gain", self.field(F::Gain), ROW_NUM_W, "dB")).child(steps)
-                .child(slot_u("Fade In", self.field(F::FadeIn), ROW_NUM_W, "ms")).child(slot_u("Fade Out", self.field(F::FadeOut), ROW_NUM_W, "ms")).child(shape_sel)
+                .child(slot_u("Fade In", self.field(F::FadeIn), theme::P_NUM, "ms")).child(slot_u("Fade Out", self.field(F::FadeOut), theme::P_NUM, "ms")).child(shape_sel)
                 .child(Push::new("clip-loop", "Loop").small().tone(if c.ml.is_some() { Tone::Lit } else { Tone::Plain })
                     .disabled(!has_audio || c.lock).info("Loop: drag the clip's end and its audio plays again and again")
                     .on_click(on(&me, Box::new(move |p, c, cx| p.toggle_loop(c, cx)))))
