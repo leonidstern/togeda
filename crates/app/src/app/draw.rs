@@ -1162,7 +1162,7 @@ fn paint_clip(
         if b > a {
             window.paint_quad(fill(rect(a, y0, b - a, ch), hex(theme::SEL_TIME)));
             for (edge, x) in [(s0, bx(s0).round()), (e0, bx(e0).round() - 1.0)] {
-                if edge > c.start_beats && edge < c.start_beats + c.len_beats && x >= vx0 && x < vx1 {
+                if edge >= c.start_beats && edge <= c.start_beats + c.len_beats && x >= vx0 && x < vx1 {
                     window.paint_quad(fill(rect(x, y0, 1.0, ch), hex(theme::ACCENT)));
                 }
             }
