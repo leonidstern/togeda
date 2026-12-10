@@ -5,7 +5,7 @@
 use super::state::{Doc, DocEvent};
 use editor_core::agent_ask::{self, Ask, Done, Sessions};
 use editor_core::agent_hold::{self, Busy, Cand, Held};
-use editor_core::agent_places::{edit_adds, edit_heard, edit_places, edit_settings, EditPlace};
+use editor_core::agent_places::{edit_adds, edit_places, edit_sounds, edit_settings, EditPlace};
 use editor_core::agent_say::group_runs;
 use gpui::{AppContext as _, Context};
 use project::edit::agent_edits::{traced, AgentEdit, Traced};
@@ -29,8 +29,8 @@ pub struct AgentState {
     seen: BTreeSet<String>,
     places: BTreeMap<String, Vec<EditPlace>>,
     adds: BTreeMap<String, (Vec<String>, Vec<String>)>,
-    /// Whether each edit changed something you can hear (cached as its places: a diff is fixed).
-    heard: BTreeMap<String, bool>,
+    /// What of each edit can be heard (cached as its places: a diff is fixed; whether its tracks play is read now).
+    heard: BTreeMap<String, project::edit::agent_edits::Sounds>,
     /// Plays muted or bypassed for this person while an agent builds it.
     pub held: Held,
     /// What of each run still shows, per message (its runs' ids), read while the runs stay the same.
@@ -209,18 +209,17 @@ impl Doc {
         self.agent.places.insert(e.id.clone(), p.clone());
         p
     }
-    /// Whether an edit can be heard (cached).
+    /// Whether an edit can be heard now (what it did is cached; whether its tracks play is read from the song).
     pub fn edit_heard(&mut self, e: &AgentEdit) -> bool {
-        if let Some(h) = self.agent.heard.get(&e.id) { return *h; }
-        let h = edit_heard(&self.edit.ed, e);
-        self.agent.heard.insert(e.id.clone(), h);
-        h
+        if !self.agent.heard.contains_key(&e.id) { let h = edit_sounds(&self.edit.ed, e); self.agent.heard.insert(e.id.clone(), h); }
+        self.agent.heard[&e.id].heard(&project::edit::agent_edits::playing_tracks(&self.song))
     }
     /// Whether a Chat message has anything to hear: one of its runs that still shows (all of them once reverted)
-    /// changed a sound, not only names, colors or the order of tracks. A run not read yet (`fill_places` reads the
-    /// newest messages first) counts as heard, so an older message never loses Listen it should have.
-    pub fn group_heard(&self, g: &EditGroup) -> bool {
-        g.edits.iter().zip(&g.left).any(|(e, l)| (*l || g.reverted) && self.agent.heard.get(&e.id).copied().unwrap_or(true))
+    /// changed a sound, not only names, colors or the order of tracks (`playing`: `playing_tracks` of the song now). A
+    /// run not read yet (`fill_places` reads the newest messages first) counts as heard, so an older message never
+    /// loses Listen it should have.
+    pub fn group_heard(&self, g: &EditGroup, playing: &std::collections::HashSet<String>) -> bool {
+        g.edits.iter().zip(&g.left).any(|(e, l)| (*l || g.reverted) && self.agent.heard.get(&e.id).is_none_or(|h| h.heard(playing)))
     }
     /// The cached bars of an edit (empty before `fill_places`).
     pub fn agent_places_cached(&self, id: &str) -> Vec<EditPlace> { self.agent.places.get(id).cloned().unwrap_or_default() }

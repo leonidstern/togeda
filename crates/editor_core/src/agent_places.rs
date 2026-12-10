@@ -35,8 +35,8 @@ pub fn edit_places(ed: &Editor, e: &AgentEdit) -> Vec<EditPlace> {
     project::edit::agent_edits::edit_places(&ed.doc, &ed.song(), e, false)
 }
 
-/// Whether the edit changed something you can hear (not only names, colors, order): the Chat's Listen and Before / After.
-pub fn edit_heard(ed: &Editor, e: &AgentEdit) -> bool { project::edit::agent_edits::edit_heard(&ed.doc, &ed.song(), e) }
+/// What of the edit can be heard (not only names, colors, order): the Chat's Listen and Before / After.
+pub fn edit_sounds(ed: &Editor, e: &AgentEdit) -> project::edit::agent_edits::Sounds { project::edit::agent_edits::edit_sounds(&ed.doc, &ed.song(), e) }
 
 /// The mix boxes an edit set: (track, "vol" | "pan") (motion rec 25).
 pub fn edit_settings(ed: &Editor, e: &AgentEdit) -> Vec<(String, &'static str)> { project::edit::agent_edits::edit_settings(&ed.doc, e) }

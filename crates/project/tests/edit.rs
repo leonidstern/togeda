@@ -347,9 +347,10 @@ fn only_edits_you_can_hear_count_as_heard() {
     run(&mut b, "pad down", &|e| e.set_track(&pad, TrackFields { volume_db: Some(-6.0), ..Default::default() }));
     run(&mut b, "lead down", &|e| e.set_track(&lead, TrackFields { volume_db: Some(-6.0), ..Default::default() }));
     run(&mut b, "keys", &|e| { let k = e.add_midi_track("Keys", None, None); e.set_track(&k, TrackFields { volume_db: Some(-3.0), ..Default::default() }); });
+    run(&mut b, "scene", &|e| { let id = e.add_scene("Verse", None, false); e.rename_scene(&id, "Chorus"); });
     run(&mut b, "pad notes", &|e| { e.add_midi_clip(&pad, 0.0, 3840.0, None, &[(64, 0.0, 480.0, 100)], None, true).unwrap(); });
     a.import(&b.export_snapshot()).unwrap();
     let song = a.song();
     let heard: Vec<(String, bool)> = agent_edits(&a.doc).iter().rev().map(|e| (e.what.clone(), edit_heard(&a.doc, &song, e))).collect();
-    assert_eq!(heard, vec![("rename".into(), false), ("new track".into(), false), ("pad down".into(), true), ("lead down".into(), true), ("keys".into(), false), ("pad notes".into(), true)]);
+    assert_eq!(heard, vec![("rename".into(), false), ("new track".into(), false), ("pad down".into(), true), ("lead down".into(), true), ("keys".into(), false), ("scene".into(), false), ("pad notes".into(), true)]);
 }

@@ -866,7 +866,7 @@ fn a_rename_alone_has_nothing_to_listen_to(cx: &mut TestAppContext) {
         d.fill_places(20, std::time::Duration::from_secs(5), cx);
         let g = d.agent_groups();
         assert_eq!(g.len(), 1);
-        d.group_heard(&g[0])
+        d.group_heard(&g[0], &project::edit::agent_edits::playing_tracks(&d.song))
     });
     heard(&doc, cx);
     cx.run_until_parked();
