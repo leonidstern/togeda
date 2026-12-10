@@ -1,0 +1,28 @@
+# The Chat panel's width (Leo 2026-12-10, issue #828): its left edge drags it from today's width up to half the
+# window, shows the left-right pointer, a double-click puts it back, and nothing keeps it.
+open: Demo Song
+size: 1440x900
+do:ShowComments
+frame
+frame
+expect:side=chat
+expect:side_w=280
+move:@Side panel edge
+frame
+expect:cursor=ResizeLeftRight
+drag:@Side panel edge>-120,+0
+frame
+expect:side_w=400
+drag:@Side panel edge>+400,+0
+frame
+expect:side_w=280  # never narrower than today's width
+drag:@Side panel edge>-1000,+0
+frame
+expect:side_w=720  # never wider than half the window
+dbl:@Side panel edge
+frame
+expect:side_w=280
+# A press that never moves keeps the width.
+click:@Side panel edge
+frame
+expect:side_w=280

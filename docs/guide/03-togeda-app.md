@@ -500,6 +500,11 @@ Words in the Chat can be copied: drag over them, double-click a word or
 triple-click a whole message, then press Cmd+C (Cmd+A takes the whole message),
 or right-click a message and choose **Copy**.
 
+**Wider when you need it.** Drag the Chat's left edge to the left to make it
+wider for long answers, up to half the window; drag it back, or double-click
+the edge, to return to its usual width. Each project opens with the Chat at its
+usual width.
+
 **Room for the whole ask.** The box grows with what you write, up to six
 lines, so you can read your ask back before you send it. Past six lines it
 stops growing and scrolls, with the scroll bar on its right. Return sends;

@@ -1718,6 +1718,9 @@ follow, add one line here in the same PR.
   newest ask the box's arrow is Stop (`stop_agent`; typing brings the arrow back); what it changed stays, with Revert.
   Only your last ask is editable: Edit in its right-click menu puts its words in the box, and sending replaces it (the
   old ask and Claude's unfinished answer leave the Chat; `Doc::drop_ask`).
+- The Chat panel's width (Leo 2026-12-10, "do them" on issue #828): its left edge drags it wider, from today's 280 up to
+  half the window (`Split::Side`, `splitter::clamp_side`), lit in the accent while held, double-click back; the width is
+  never kept: each project opens at 280.
 - Agents read on demand (Leo 2026-12-05, "agent read only when user activate any agent features first not before"): the
   window walks the history for agents' runs only once the person uses an agent feature (Ask Agent, the Chat, Review,
   Revert Last Agent Edit) or an agent's run comes in (`AgentState::on`, `Doc::agents_on`); before that the Claude marks,

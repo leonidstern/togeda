@@ -20,6 +20,12 @@ pub const HEADER_KEY: &str = "headerW";
 pub fn clamp(w: f32, min: f32, max: f32, dflt: f32) -> f32 { if w.is_finite() { w.round().clamp(min, max) } else { dflt } }
 pub fn clamp_browser(w: f32) -> f32 { clamp(w, BROWSER_MIN, BROWSER_MAX, theme::W_BROWSER) }
 
+/// The Chat and History panel's width (Leo 2026-12-10, "do them" on issue #828): its left edge drags it from today's
+/// width up to half the window, and nothing keeps it: each project opens with it at today's width.
+pub const SIDE_MIN: f32 = theme::W_SIDE;
+/// The side panel's width held to `SIDE_MIN..=` half the window `window_w` (never less than `SIDE_MIN`).
+pub fn clamp_side(w: f32, window_w: f32) -> f32 { clamp(w, SIDE_MIN, (window_w / 2.0).floor().max(SIDE_MIN), SIDE_MIN) }
+
 /// The browser's kept width.
 pub fn kept_browser() -> f32 { crate::prefs::get_f64(BROWSER_KEY).map_or(theme::W_BROWSER, |w| clamp_browser(w as f32)) }
 /// The header column's kept width, set for this thread's painting (`editor_core::header::set_w`).
@@ -32,6 +38,8 @@ pub struct Grab { pub x0: f32, pub w0: f32 }
 impl Grab {
     /// The width with the pointer at `x`, held to the range by `clamp`.
     pub fn width(&self, x: f32, clamp: impl Fn(f32) -> f32) -> f32 { clamp(self.w0 + x - self.x0) }
+    /// The width of a panel on the right whose left edge is held, with the pointer at `x`: wider as it goes left.
+    pub fn width_left(&self, x: f32, clamp: impl Fn(f32) -> f32) -> f32 { clamp(self.w0 - (x - self.x0)) }
     /// Whether letting go at `x` keeps the width: the pointer moved at least a point.
     pub fn moved(&self, x: f32) -> bool { (x - self.x0).abs() >= 1.0 }
 }
@@ -62,6 +70,17 @@ mod tests {
         assert_eq!(g.width(100.4, clamp_browser), 280.0, "on whole points");
         assert_eq!(clamp_browser(f32::NAN), theme::W_BROWSER);
         assert!(!g.moved(100.5) && g.moved(101.0), "a press that never moved keeps nothing");
+    }
+
+    #[test]
+    fn the_side_panel_grows_to_the_left_up_to_half_the_window() {
+        let g = Grab { x0: 1000.0, w0: SIDE_MIN };
+        let c = |w| clamp_side(w, 1440.0);
+        assert_eq!(g.width_left(900.0, c), SIDE_MIN + 100.0, "dragging left makes it wider");
+        assert_eq!(g.width_left(1200.0, c), SIDE_MIN, "never narrower than today's width");
+        assert_eq!(g.width_left(-500.0, c), 720.0, "never wider than half the window");
+        assert_eq!(clamp_side(500.0, 400.0), SIDE_MIN, "a window too narrow for half keeps today's width");
+        assert_eq!(clamp_side(f32::NAN, 1440.0), SIDE_MIN);
     }
 
     #[test]
