@@ -287,7 +287,7 @@ to the sound from before.
 | Zoom the waveforms | Option+Shift+scroll |
 | Set the loop | Hold on the bar numbers' bottom edge, then drag |
 | Reorder tracks | Drag a track header |
-| Resize the selected tracks | Option+Shift+drag a track's bottom edge |
+| Resize the selected tracks | Option+Shift+drag a track header's bottom edge |
 | Mute or solo every track | Option+click M or S |
 | Solo Safe (other solos never mute it) | Cmd+click S |
 | Select several tracks | Cmd+click track headers, or Shift+click for every track in between |

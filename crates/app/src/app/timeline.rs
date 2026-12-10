@@ -1513,10 +1513,17 @@ impl Timeline {
         ov.map = self.midimap.map.on.then(|| self.midimap.marks.clone()); // MIDI Map Mode's tints on the headers
         // A drag shows where it drops; else a "+" or Swap… waiting for the browser shows where its pick goes.
         let place = self.doc.as_ref().and_then(|d| d.read(cx).plugin_place.clone());
-        ov.ins_drop = self.ins_over.as_ref().map(|o| (o.key.clone(), o.place)).or_else(|| match &place {
-            Some(crate::panels::devices::Placing { track, at: crate::panels::devices::PlaceMark::Before(i), .. }) => Some((track.clone(), *i)),
+        // A drag's landing place is a 1 px accent line; a waiting pick draws no line on the header (Leo 2026-12-10, "what
+        // is this blue lines fix em"): Track View marks its place, and a pick at the chain's end lights the "+" words.
+        ov.ins_drop = self.ins_over.as_ref().map(|o| (o.key.clone(), o.place));
+        ov.ins_pick_end = match &place {
+            Some(crate::panels::devices::Placing { track, at: crate::panels::devices::PlaceMark::Before(i), .. })
+                // `i` counts the header's insert lines (a rack is one), as DevicePanel::placing does.
+                if self.doc.as_ref().is_some_and(|d| d.read(cx).song.tracks.iter().find(|t| &t.id == track).is_none_or(|t| {
+                    *i >= editor_core::inserts::lines(t).iter().filter(|l| l.kind == editor_core::inserts::Kind::Insert).count()
+                })) => Some(track.clone()),
             _ => None,
-        });
+        };
         ov.ins_swap = match place {
             Some(crate::panels::devices::Placing { track, at: crate::panels::devices::PlaceMark::Replace(u), .. }) => Some((track, u)),
             _ => None,

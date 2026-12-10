@@ -731,9 +731,10 @@ own line, as in the Pro Tools Edit window.
   and a double-click or **Return** puts it there. See
   [Plug-ins and racks](08-mixing.md#plug-ins-and-racks). You can also drag
   one in from the browser's **Plug-ins** section.
-- Drag a track's bottom edge down to see all its inserts and the **+** under
+- Drag a track header's bottom edge down to see all its inserts and the **+** under
   them. When they don't fit, the last line says how many more there are and opens Track View.
-  Double-click the bottom edge to go back to the standard height.
+  Double-click the header's bottom edge to go back to the standard height. Tracks size only from
+  their headers: on the timeline the line between tracks is just a line.
 - A rack takes one line, with the number of plug-ins in it.
 
 ## Recording

@@ -17,7 +17,7 @@ impl Timeline {
     /// The tracks' rows in canvas y (top, height), in order; only the ones near the view are exact, which is all a press can reach.
     fn track_rects(&self) -> Vec<(f32, f32)> { (0..self.data.project.tracks.len()).map(|i| (self.row_top(i), self.data.rows.track_h_of(i))).collect() }
 
-    /// A press on a track's bottom edge (headers and lanes alike). True when it was one.
+    /// A press on a track header's bottom edge. True when it was one.
     pub(super) fn height_down(&mut self, x: f32, y: f32, alt: bool, shift: bool, dbl: bool, cx: &mut Context<Self>) -> bool {
         let Some((i, h0)) = self.track_edge(x, y, cx) else { return false };
         let id = self.data.project.tracks[i].id.clone();
@@ -51,8 +51,10 @@ impl Timeline {
     /// The track whose bottom edge is at (x, y), with its height. The edge is a 1 px line: it takes presses `hit::REACH`
     /// either side (Leo 2026-12-04, hit size) where no other part does, and its old 3 px over a header's control or a
     /// clip, so it never takes a neighbor's zone.
+    /// Only in the headers' column (Leo 2026-12-10, "dont allow to expand track from arrangement, only from track
+    /// panel"): a press on the lanes there selects time or picks a clip as anywhere else.
     pub(super) fn track_edge(&self, x: f32, y: f32, cx: &gpui::App) -> Option<(usize, f32)> {
-        if y < self.view.top() || self.in_pin(y) { return None; }
+        if y < self.view.top() || self.in_pin(y) || x >= header_w() { return None; }
         let rects = self.track_rects();
         let near = tl::edge_at(&rects, y);
         if near.is_some() { return near; }
