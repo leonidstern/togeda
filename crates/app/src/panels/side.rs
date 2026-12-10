@@ -228,6 +228,11 @@ pub fn comment_items(doc: &Entity<Doc>, label: &str, anchor: Value, place: Strin
 
 /// The newest messages the Chat draws at first, and how many more each Show Earlier Messages adds.
 const CHAT_LIMIT: usize = 80;
+/// The most lines the Chat's box grows to before its words scroll inside (#825).
+pub const BOX_LINES: usize = 6;
+/// The arrow's column in the box's bottom-right corner: the arrow and the gap before it. The words wrap clear of it and
+/// the box's scroll bar runs down it above the arrow (Leo 2026-12-10, "825 why scrol on left?").
+const ARROW_COL: f32 = theme::H_CTL + 4.0;
 /// How long one frame may spend reading where Claude's edits landed (the Chat's places): the rest waits a frame.
 const PLACES_BUDGET: std::time::Duration = std::time::Duration::from_millis(6);
 
@@ -273,7 +278,8 @@ pub struct SidePanel {
 impl SidePanel {
     pub fn new(doc: Entity<Doc>, kind: Kind, cx: &mut Context<Self>) -> Self {
         // The box's words show wrapped under it (`composer`), so the field's own placeholder stays empty.
-        let field = cx.new(|cx| { let mut f = TextField::new("", cx); f.bare = true; f.breaks = crate::kit::Breaks::Keep; f });
+        // It grows with its words up to 6 lines, then scrolls inside (#825, Leo 2026-12-10).
+        let field = cx.new(|cx| { let mut f = TextField::new("", cx).multi(BOX_LINES); f.bare = true; f.corner = Some((ARROW_COL, theme::H_CTL)); f });
         let subs = vec![
             cx.observe(&doc, |_, _, cx| cx.notify()),
             cx.subscribe(&doc, |this: &mut Self, _, ev: &DocEvent, cx| {
@@ -715,8 +721,8 @@ impl SidePanel {
             .into_any_element()
     }
 
-    /// The Chat's box at the panel's foot (web ChatBox): the words wrap in a two-line box (its empty words on one line), a pin button for Pin a
-    /// Comment…, then Send and Ask Agent (Answer Claude while the agent's answer is the newest message).
+    /// The Chat's box at the panel's foot: one line that grows with its words up to `BOX_LINES` (#825), the arrow inside it
+    /// (Ask Agent, Answer Claude, answer a reviewer, or Send).
     fn composer(&self, ask_label: Option<String>, review_ask: Option<String>, review_note: Option<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         use crate::kit::icon::Icon;
         let empty = self.field.read(cx).text().is_empty();
@@ -740,7 +746,7 @@ impl SidePanel {
             // labit's box (Leo 2026-12-08, "send button rework it too pls make it similar to labit behaviour"): one
             // line, the words and the arrow side by side, the arrow on the words' last line; grey while empty, dark
             // (FG, not the accent: blue means on or selected) once there are words.
-            .child(div().id("chat-field").relative().flex().flex_row().items_end().gap(theme::sp(1.)).py(theme::sp(1.)).pl(theme::sp(1.)).pr(theme::sp(1.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_3)).border_1()
+            .child(crate::targets::mark(div().id("chat-field"), "Chat box", "control").relative().flex().flex_row().items_end().py(theme::sp(1.)).pl(theme::sp(1.)).pr(theme::sp(1.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_3)).border_1()
                 .border_color(if focused { theme::c(theme::ACCENT) } else { crate::kit::line::clear() })
                 .cursor_text()
                 .on_click(move |_, window, cx| { let h = field.read(cx).focus_handle(cx); window.focus(&h, cx); })
@@ -750,7 +756,8 @@ impl SidePanel {
                     // second line (Leo 2026-12-03, "same here"). Set as the typed words are (size, line, inset), so
                     // nothing jumps on the first key (inputs audit 16a, Leo 2026-12-05: the hint was 13 px over 11 px).
                     .when(empty, |d| d.child(crate::kit::field::hint(div().min_w_0().truncate().child(words)))))
-                .child({
+                // The arrow in the field's bottom-right corner, over the column the field keeps for it.
+                .child(div().absolute().right(theme::sp(1.)).bottom(theme::sp(1.)).debug_selector(|| "box-arrow".into()).child({
                         let (tip, what) = match (&review_ask, &ask_label) {
                             (Some(l), _) => (format!("{l} (Return)"), 2u8),
                             (None, Some(l)) if l.starts_with("Answer") => (format!("{l}: sends it to the agent, who goes on where it was (Return)"), 1),
@@ -768,7 +775,8 @@ impl SidePanel {
                                 if off { return; }
                                 match what { 2 => this.answer_review(cx), 1 => this.send(true, cx), _ => this.send(false, cx) }
                             }))
-                    }))
+                            .into_any_element()
+                    })))
             .into_any_element()
     }
 }
@@ -1136,6 +1144,39 @@ mod tests {
         assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()), Some("make this cooking video".to_string()), "Cmd+A takes the whole message");
         cx.simulate_keystrokes("escape");
         assert!(view.read_with(cx, |v, _| v.chat_sel.borrow().is_none()), "Esc lets go");
+    }
+
+    /// A project with a folder (the agent can be asked) and the Chat open on it.
+    fn chat_open(cx: &mut gpui::TestAppContext) -> (Entity<Doc>, Entity<SidePanel>, &mut gpui::VisualTestContext, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+        let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+        cx.update(crate::kit::init);
+        let (view, vcx) = cx.add_window_view(|_, cx| SidePanel::new(doc.clone(), Kind::Comments, cx));
+        view.update(vcx, |v, cx| v.show("chat", cx));
+        vcx.run_until_parked();
+        (doc, view, vcx, dir)
+    }
+
+    /// #825: the Chat's box grows up to 6 lines (the other fields stay one line, kit/field.rs's tests).
+    #[gpui::test]
+    fn the_chat_box_grows_up_to_six_lines(cx: &mut gpui::TestAppContext) {
+        let (_doc, view, cx, _dir) = chat_open(cx);
+        assert_eq!(view.read_with(cx, |v, cx| (v.field.read(cx).is_multi(), v.field.read(cx).lines)), (true, BOX_LINES));
+        assert_eq!(BOX_LINES, 6);
+    }
+
+    /// #825 (Leo 2026-12-10, "825 why scrol on left?"): the box's lines, and so its scroll bar at their right edge, run
+    /// down the arrow's column at the box's right, not beside the arrow in the middle of the box.
+    #[gpui::test]
+    fn the_box_scroll_bar_runs_down_the_right_edge_above_the_arrow(cx: &mut gpui::TestAppContext) {
+        let (_doc, view, cx, _dir) = chat_open(cx);
+        view.update(cx, |v, cx| v.field.update(cx, |f, cx| f.set_text("make the pad wider".to_string(), cx)));
+        cx.run_until_parked();
+        let (lines, arrow) = (cx.debug_bounds("field-lines").expect("the box's lines"), cx.debug_bounds("box-arrow").expect("the arrow"));
+        let mid = arrow.left() + arrow.size.width / 2.;
+        assert!(lines.right() > mid, "the lines' right edge (the bar) is in the arrow's column: {lines:?} {arrow:?}");
+        assert!(lines.right() <= arrow.right(), "and never past the box's right");
     }
 
     #[test]

@@ -1,0 +1,20 @@
+# The Chat's box grows with its words from one line up to six, then scrolls inside (#825, Leo 2026-12-10); Shift+Return
+# breaks a line, and emptied it is one line again. Other fields stay one line.
+open: Demo Song
+size: 1440x900
+do:ShowComments
+frame
+frame
+expect:side=chat
+expect:h@Chat box=28.0
+type:make the drums punchier
+expect:h@Chat box=28.0
+key:shift-enter
+type:and the bass warmer
+expect:h@Chat box=42.0
+type: then pull the pad back under the vocal and widen it, add a short plate on the snare, duck the pad under the kick, bring the hats down a touch and let the vocal ride a little higher in the chorus so it sits on top, then make the outro fade over eight bars instead of four
+expect:h@Chat box=98.0
+key:cmd-a
+key:backspace
+expect:chat_box=
+expect:h@Chat box=28.0

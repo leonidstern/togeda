@@ -7,8 +7,8 @@ use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity, EventEmitter,
     EntityInputHandler, FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
-    ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window,
-    actions, div, fill, point, prelude::*, px, relative, size,
+    ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, WrappedLine,
+    actions, deferred, anchored, div, fill, point, prelude::*, px, relative, size,
 };
 use unicode_segmentation::*;
 
@@ -56,6 +56,11 @@ actions!(
         Cancel,
         Undo,
         Redo,
+        Newline,
+        Up,
+        Down,
+        SelectUp,
+        SelectDown,
         WordLeft,
         WordRight,
         SelectWordLeft,
@@ -164,6 +169,56 @@ pub struct TextField {
     picked: Option<usize>,
     pick_focus: Option<FocusHandle>,
     pick_sub: Option<gpui::Subscription>,
+    /// The most lines it grows to, its words wrapping between words (the Chat's box, #825: Leo 2026-12-10, "do them"):
+    /// past them it stops growing and scrolls inside, the kit's scroll bar on the right. 1 (every other field): one
+    /// line that scrolls sideways. `multi` sets it.
+    pub lines: usize,
+    /// The lines as last laid out (`lines` above 1): each wrapped line and where its words start in the text.
+    wrapped: Option<Wrap>,
+    /// The caret and text length the last frame kept in view: a new one scrolls the lines to it, a wheel scroll alone
+    /// doesn't snap back.
+    caret_seen: Option<(usize, usize)>,
+    /// A control the owner puts in the field's bottom-right corner (the Chat's arrow, #825), its width and height: the
+    /// words wrap clear of its column and the scroll bar runs down the right edge above it.
+    pub corner: Option<(f32, f32)>,
+    /// Its right-click menu (#826): Cut, Copy, Paste, Delete, Select All, open where the press was (window px).
+    menu: Option<Point<Pixels>>,
+}
+
+/// A field's lines as laid out with their words wrapped: each hard line (between breaks) wrapped to the box's width,
+/// with the byte where it starts, and the line height they were laid out with.
+pub(crate) struct Wrap { lines: Vec<(usize, WrappedLine)>, lh: Pixels }
+
+impl Wrap {
+    fn rows_of(l: &WrappedLine) -> usize { l.wrap_boundaries().len() + 1 }
+    /// How many rows the words take on screen.
+    pub fn rows(&self) -> usize { self.lines.iter().map(|(_, l)| Self::rows_of(l)).sum::<usize>().max(1) }
+    /// Where byte `i` is drawn, from the words' top left.
+    pub fn pos(&self, i: usize) -> Point<Pixels> {
+        let mut y = px(0.);
+        for (start, l) in &self.lines {
+            if i <= start + l.len() && i >= *start {
+                if let Some(p) = l.position_for_index(i - start, self.lh) { return point(p.x, p.y + y); }
+            }
+            y += self.lh * Self::rows_of(l) as f32;
+        }
+        point(px(0.), (y - self.lh).max(px(0.)))
+    }
+    /// The byte nearest a point (from the words' top left).
+    pub fn index(&self, p: Point<Pixels>) -> usize {
+        if p.y < px(0.) { return 0; }
+        let mut y = px(0.);
+        let n = self.lines.len();
+        for (k, (start, l)) in self.lines.iter().enumerate() {
+            let h = self.lh * Self::rows_of(l) as f32;
+            if p.y < y + h || k + 1 == n {
+                let local = point(p.x.max(px(0.)), (p.y - y).max(px(0.)).min(h - px(1.)));
+                return start + l.closest_index_for_position(local, self.lh).unwrap_or_else(|e| e).min(l.len());
+            }
+            y += h;
+        }
+        0
+    }
 }
 
 impl TextField {
@@ -503,6 +558,79 @@ impl TextField {
         }
     }
 
+    /// Delete in its right-click menu: the selected words go, nothing goes to the clipboard.
+    fn delete_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.selected_range.is_empty() { self.replace_text_in_range(None, "", window, cx) }
+    }
+
+    /// Shift+Return in a field that grows (`multi`): a line break where the caret is. Elsewhere it does what Return does.
+    fn newline(&mut self, _: &Newline, window: &mut Window, cx: &mut Context<Self>) {
+        if self.marked_range.is_some() { return; }
+        if !self.is_multi() { return self.submit(&Submit, window, cx); }
+        self.replace_text_in_range(None, "\n", window, cx)
+    }
+    /// ↑/↓ in a field that grows: the caret a line up or down at the same x (past the first line, the start; past the
+    /// last, the end, as on a Mac). One line: the key goes on to whoever holds the field.
+    fn line_step(&mut self, down: bool, select: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(w) = self.wrapped.as_ref().filter(|_| self.is_multi()) else { return cx.propagate() };
+        let at = w.pos(self.cursor_offset());
+        let to = if down { w.index(point(at.x, at.y + w.lh + w.lh / 2.)) } else if at.y < w.lh / 2. { 0 } else { w.index(point(at.x, at.y - w.lh / 2.)) };
+        let to = if down && to == self.cursor_offset() { self.content.len() } else { to }.min(self.content.len());
+        if select { self.select_to(to, window, cx) } else { self.move_to(to, window, cx) }
+    }
+    fn up(&mut self, _: &Up, window: &mut Window, cx: &mut Context<Self>) { self.line_step(false, false, window, cx) }
+    fn down(&mut self, _: &Down, window: &mut Window, cx: &mut Context<Self>) { self.line_step(true, false, window, cx) }
+    fn select_up(&mut self, _: &SelectUp, window: &mut Window, cx: &mut Context<Self>) { self.line_step(false, true, window, cx) }
+    fn select_down(&mut self, _: &SelectDown, window: &mut Window, cx: &mut Context<Self>) { self.line_step(true, true, window, cx) }
+
+    /// A right-click opens the field's own menu (#826) where it was pressed, the field taking the keyboard: a press
+    /// inside the selection keeps it (Cut and Copy take it), anywhere else the caret goes there.
+    fn on_right_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.disabled || self.shown == Some(super::states::State::Disabled) { return; }
+        cx.stop_propagation();
+        self.unpick(cx);
+        window.focus(&self.focus_handle, cx);
+        let at = self.index_for_mouse_position(ev.position);
+        let r = self.selected_range.clone();
+        if r.is_empty() || at < r.start || at > r.end { self.move_to(at, window, cx); }
+        self.menu = Some(ev.position);
+        cx.notify();
+    }
+    /// The right-click menu is open.
+    pub fn menu_open(&self) -> bool { self.menu.is_some() }
+    /// The right-click menu's rows: Cut, Copy, Paste, Delete, then Select All (#826, Leo 2026-12-10: Select All too).
+    /// Cut, Copy and Delete are grey with nothing selected, Paste with no text on the clipboard (from any app); a
+    /// locked field only copies and selects.
+    pub fn menu_items(&self, cx: &mut Context<Self>) -> Vec<super::MenuItem> {
+        use super::MenuItem;
+        let me = cx.entity().downgrade();
+        let run = |f: fn(&mut TextField, &mut Window, &mut Context<TextField>)| {
+            let me = me.clone();
+            move |w: &mut Window, cx: &mut App| { me.update(cx, |t, cx| { t.menu = None; f(t, w, cx); cx.notify(); }).ok(); }
+        };
+        let none = self.selected_range.is_empty();
+        let clip = cx.read_from_clipboard().and_then(|c| c.text()).is_some_and(|t| !t.is_empty());
+        let all = self.selected_range.len() == self.content.len();
+        vec![
+            MenuItem::new("Cut", run(|t, w, cx| t.cut(&Cut, w, cx))).command_key("Cut").disabled(none || self.locked),
+            MenuItem::new("Copy", run(|t, w, cx| t.copy(&Copy, w, cx))).command_key("Copy").disabled(none),
+            MenuItem::new("Paste", run(|t, w, cx| t.paste(&Paste, w, cx))).command_key("Paste").disabled(!clip || self.locked),
+            MenuItem::new("Delete", run(|t, w, cx| t.delete_selection(w, cx))).disabled(none || self.locked),
+            MenuItem::Divider,
+            MenuItem::new("Select All", run(|t, w, cx| t.select_all(&SelectAll, w, cx))).command_key("Select All").disabled(self.content.is_empty() || all),
+        ]
+    }
+    /// The open menu, drawn over everything where the press was; a press outside only closes it (`menu::swallow`, in
+    /// the Menu itself).
+    fn menu_view(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let at = self.menu?;
+        let me = cx.entity().downgrade();
+        let close = move |_: &mut Window, cx: &mut App| { me.update(cx, |t, cx| { t.menu = None; cx.notify(); }).ok(); };
+        let id = SharedString::from(format!("field-menu-{}", cx.entity_id()));
+        Some(deferred(anchored().position(at).child(div().occlude().child(super::Menu::new(id, self.menu_items(cx)).right_click().min_w(180.).on_close(close))))
+            .with_priority(theme::Z_POP).into_any_element())
+    }
+
     fn move_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
         self.selected_range = offset..offset;
         self.selection_reversed = false;
@@ -523,6 +651,9 @@ impl TextField {
             return 0;
         }
 
+        if let (Some(b), Some(w)) = (self.last_bounds.as_ref(), self.wrapped.as_ref()) && self.is_multi() {
+            return w.index(position - b.origin).min(self.content.len());
+        }
         let (Some(bounds), Some(line)) = (self.last_bounds.as_ref(), self.last_layout.as_ref())
         else {
             return 0;
@@ -755,6 +886,14 @@ impl EntityInputHandler for TextField {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
+        if self.is_multi() {
+            // The input method's box (its candidates' place): where the range starts, one line high.
+            let w = self.wrapped.as_ref()?;
+            let range = self.range_from_utf16(&range_utf16);
+            let (a, b) = (w.pos(range.start), w.pos(range.end));
+            let b = if b.y == a.y { b } else { a };
+            return Some(Bounds::from_corners(bounds.origin + a, bounds.origin + point(b.x, b.y + w.lh)));
+        }
         let last_layout = self.last_layout.as_ref()?;
         if last_layout.text != self.content {
             return None;
@@ -791,6 +930,7 @@ impl EntityInputHandler for TextField {
         _cx: &mut Context<Self>,
     ) -> Option<usize> {
         let line_point = self.last_bounds?.localize(&point)?;
+        if self.is_multi() { let i = self.wrapped.as_ref()?.index(line_point); return Some(self.offset_to_utf16(i)); }
         let last_layout = self.last_layout.as_ref()?;
 
         if last_layout.text != self.content {
@@ -807,8 +947,48 @@ struct TextElement {
 
 struct PrepaintState {
     line: Option<ShapedLine>,
+    wrap: Option<Wrap>,
     cursor: Option<PaintQuad>,
-    selection: Option<PaintQuad>,
+    selection: Vec<PaintQuad>,
+}
+
+/// The scroll state of a growing field's lines (kit::scroll's key), by the field's entity.
+fn lines_key(id: gpui::EntityId) -> SharedString { SharedString::from(format!("field-lines-{id}")) }
+
+/// What a field shows: its words (the placeholder or the mixed dash while empty), in what color, as runs with the
+/// typed-but-not-chosen words (an input method's) underlined. One line shows a break as a space; a growing field keeps it.
+fn shown_words(input: &TextField, style: &gpui::TextStyle) -> (SharedString, Vec<TextRun>) {
+    let content = input.content.clone();
+    let mixed = input.mixed || input.shown == Some(super::states::State::Mixed);
+    let (display_text, text_color) = if content.is_empty() && mixed {
+        let l = super::states::look(super::states::Control::TextField, super::states::State::Mixed);
+        (SharedString::from(super::states::MIXED_WORD), theme::c(l.word.unwrap_or(theme::FG_3)))
+    } else if content.is_empty() {
+        (input.placeholder.clone(), theme::c(theme::FG_3))
+    } else if !input.is_multi() && content.contains(['\n', '\r']) {
+        // One line on screen: a break shows as a space (the same byte, so every offset stays right).
+        (SharedString::from(content.replace(['\n', '\r'], " ")), style.color)
+    } else {
+        (content, style.color)
+    };
+    let run = TextRun { len: display_text.len(), font: style.font(), color: text_color, background_color: None, underline: None, strikethrough: None };
+    let runs = match input.marked_range.as_ref().filter(|_| !input.content.is_empty()) {
+        Some(m) => vec![
+            TextRun { len: m.start, ..run.clone() },
+            TextRun { len: m.end - m.start, underline: Some(UnderlineStyle { color: Some(run.color), thickness: px(1.0), wavy: false }), ..run.clone() },
+            TextRun { len: display_text.len() - m.end, ..run },
+        ].into_iter().filter(|run| run.len > 0).collect(),
+        None => vec![run],
+    };
+    (display_text, runs)
+}
+
+/// The words laid out in lines `w` wide, each hard line with the byte it starts at.
+fn wrap_words(text: SharedString, runs: &[TextRun], font_size: Pixels, w: Pixels, lh: Pixels, window: &Window) -> Wrap {
+    let shaped = window.text_system().shape_text(text, font_size, runs, Some(w), None).unwrap_or_default();
+    let mut start = 0;
+    let lines = shaped.into_iter().map(|l| { let at = start; start += l.len() + 1; (at, l) }).collect();
+    Wrap { lines, lh }
 }
 
 impl Element for TextElement {
@@ -832,8 +1012,21 @@ impl Element for TextElement {
     ) -> (LayoutId, Self::RequestLayoutState) {
         let mut style = Style::default();
         style.size.width = relative(1.).into();
-        style.size.height = window.line_height().into();
-        (window.request_layout(style, [], cx), ())
+        let input = self.input.read(cx);
+        if !input.is_multi() {
+            style.size.height = window.line_height().into();
+            return (window.request_layout(style, [], cx), ());
+        }
+        // A growing field is as tall as its wrapped words, a line at least (the box round it stops at `lines`).
+        let ts = window.text_style();
+        let (text, runs) = shown_words(input, &ts);
+        let (size_px, lh) = (ts.font_size.to_pixels(window.rem_size()), window.line_height());
+        let id = window.request_measured_layout(style, move |known, avail, window, _| {
+            let w = known.width.or(match avail.width { gpui::AvailableSpace::Definite(w) => Some(w), _ => None }).unwrap_or(px(0.));
+            let rows = wrap_words(text.clone(), &runs, size_px, w, lh, window).rows();
+            size(w, lh * rows as f32)
+        });
+        (id, ())
     }
 
     fn prepaint(
@@ -846,105 +1039,59 @@ impl Element for TextElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let input = self.input.read(cx);
-        let content = input.content.clone();
         let selected_range = if input.shown == Some(super::states::State::On) && !input.content.is_empty() { 0..input.content.len() } else { input.selected_range.clone() };
         let cursor = input.cursor_offset();
         let style = window.text_style();
-
-        let mixed = input.mixed || input.shown == Some(super::states::State::Mixed);
-        let (display_text, text_color) = if content.is_empty() && mixed {
-            let l = super::states::look(super::states::Control::TextField, super::states::State::Mixed);
-            (SharedString::from(super::states::MIXED_WORD), theme::c(l.word.unwrap_or(theme::FG_3)))
-        } else if content.is_empty() {
-            (input.placeholder.clone(), theme::c(theme::FG_3))
-        } else if content.contains(['\n', '\r']) {
-            // One line on screen: a break shows as a space (the same byte, so every offset stays right).
-            (SharedString::from(content.replace(['\n', '\r'], " ")), style.color)
-        } else {
-            (content, style.color)
-        };
-
-        let run = TextRun {
-            len: display_text.len(),
-            font: style.font(),
-            color: text_color,
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        let runs = if let Some(marked_range) = input.marked_range.as_ref() {
-            vec![
-                TextRun {
-                    len: marked_range.start,
-                    ..run.clone()
-                },
-                TextRun {
-                    len: marked_range.end - marked_range.start,
-                    underline: Some(UnderlineStyle {
-                        color: Some(run.color),
-                        thickness: px(1.0),
-                        wavy: false,
-                    }),
-                    ..run.clone()
-                },
-                TextRun {
-                    len: display_text.len() - marked_range.end,
-                    ..run
-                },
-            ]
-            .into_iter()
-            .filter(|run| run.len > 0)
-            .collect()
-        } else {
-            vec![run]
-        };
-
+        let (display_text, runs) = shown_words(input, &style);
         let font_size = style.font_size.to_pixels(window.rem_size());
-        let line = window
-            .text_system()
-            .shape_line(display_text, font_size, &runs, None);
+        let focused = input.focus_handle.is_focused(window);
+        // Selected words: the contract's On for a field.
+        let pick = theme::c(super::states::look(super::states::Control::TextField, super::states::State::On).mark.unwrap_or(theme::ACCENT_PICK));
+        if input.is_multi() {
+            let lh = window.line_height();
+            let wrap = wrap_words(display_text, &runs, font_size, bounds.size.width, lh, window);
+            let at = |i: usize| bounds.origin + wrap.pos(i);
+            let (selection, cursor_q) = if selected_range.is_empty() {
+                (vec![], Some(fill(Bounds::new(at(cursor), size(px(1.), lh)), theme::c(theme::ACCENT))))
+            } else {
+                // Row by row: the first from its start to the line's end, whole rows between, the last up to its end.
+                let (a, b) = (at(selected_range.start), at(selected_range.end));
+                let (l, r) = (bounds.left(), bounds.right());
+                let mut q = vec![];
+                if a.y == b.y { q.push(Bounds::from_corners(a, point(b.x, b.y + lh))); } else {
+                    q.push(Bounds::from_corners(a, point(r, a.y + lh)));
+                    if b.y > a.y + lh { q.push(Bounds::from_corners(point(l, a.y + lh), point(r, b.y))); }
+                    q.push(Bounds::from_corners(point(l, b.y), point(b.x, b.y + lh)));
+                }
+                (q.into_iter().map(|b| fill(b, pick)).collect(), None)
+            };
+            // A new caret or new words: the lines scroll to show the caret (a wheel scroll alone stays where it is).
+            let seen = (cursor, input.content.len());
+            if focused && input.caret_seen != Some(seen) {
+                let h = super::scroll::handle(&lines_key(self.input.entity_id()));
+                let view = h.bounds().size.height;
+                if view > px(0.) {
+                    let (top, y) = (-h.offset().y, wrap.pos(cursor).y);
+                    let to = if y < top { Some(y) } else if y + lh > top + view { Some(y + lh - view) } else { None };
+                    if let Some(to) = to { h.set_offset(point(h.offset().x, -to)); window.refresh(); }
+                }
+            }
+            self.input.update(cx, |input, _| { input.scroll = px(0.); input.caret_seen = focused.then_some(seen); });
+            return PrepaintState { line: None, wrap: Some(wrap), cursor: cursor_q, selection };
+        }
+        let line = window.text_system().shape_line(display_text, font_size, &runs, None);
 
         // Longer than the box: scroll so the insertion point stays inside it (the Mac's one-line field), else none.
-        let focused = input.focus_handle.is_focused(window);
         let scroll = shown_scroll(scroll_for(line.width, bounds.size.width, line.x_for_index(cursor), input.scroll, focused), line.width, bounds.size.width, input.center);
         let cursor_pos = line.x_for_index(cursor) - scroll;
         let sel_x = |i: usize| line.x_for_index(i) - scroll;
         let (selection, cursor) = if selected_range.is_empty() {
-            (
-                None,
-                Some(fill(
-                    Bounds::new(
-                        point(bounds.left() + cursor_pos, bounds.top()),
-                        size(px(1.), bounds.bottom() - bounds.top()),
-                    ),
-                    theme::c(theme::ACCENT),
-                )),
-            )
+            (vec![], Some(fill(Bounds::new(point(bounds.left() + cursor_pos, bounds.top()), size(px(1.), bounds.bottom() - bounds.top())), theme::c(theme::ACCENT))))
         } else {
-            (
-                Some(fill(
-                    Bounds::from_corners(
-                        point(
-                            bounds.left() + sel_x(selected_range.start),
-                            bounds.top(),
-                        ),
-                        point(
-                            bounds.left() + sel_x(selected_range.end),
-                            bounds.bottom(),
-                        ),
-                    ),
-                    // Selected words: the contract's On for a field.
-                    theme::c(super::states::look(super::states::Control::TextField, super::states::State::On).mark.unwrap_or(theme::ACCENT_PICK)),
-                )),
-                None,
-            )
+            (vec![fill(Bounds::from_corners(point(bounds.left() + sel_x(selected_range.start), bounds.top()), point(bounds.left() + sel_x(selected_range.end), bounds.bottom())), pick)], None)
         };
         self.input.update(cx, |input, _| input.scroll = scroll);
-        PrepaintState {
-            line: Some(line),
-            cursor,
-            selection,
-        }
+        PrepaintState { line: Some(line), wrap: None, cursor, selection }
     }
 
     fn paint(
@@ -963,11 +1110,22 @@ impl Element for TextElement {
             ElementInputHandler::new(bounds, self.input.clone()),
             cx,
         );
+        if let Some(wrap) = prepaint.wrap.take() {
+            for q in prepaint.selection.drain(..) { window.paint_quad(q) }
+            let mut y = px(0.);
+            for (_, l) in &wrap.lines {
+                let _ = l.paint(point(bounds.origin.x, bounds.origin.y + y), wrap.lh, gpui::TextAlign::Left, None, window, cx);
+                y += wrap.lh * Wrap::rows_of(l) as f32;
+            }
+            if focus_handle.is_focused(window) && let Some(c) = prepaint.cursor.take() { window.paint_quad(c); }
+            self.input.update(cx, |input, _| { input.wrapped = Some(wrap); input.last_layout = None; input.last_bounds = Some(bounds); });
+            return;
+        }
         let line = prepaint.line.take().unwrap();
         let scroll = self.input.read(cx).scroll;
         // Nothing past the box: a long name never draws over what sits beside the field.
         window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-            if let Some(selection) = prepaint.selection.take() {
+            for selection in prepaint.selection.drain(..) {
                 window.paint_quad(selection)
             }
             line.paint(
@@ -1036,8 +1194,18 @@ impl TextField {
             picked: None,
             pick_focus: None,
             pick_sub: None,
+            lines: 1,
+            wrapped: None,
+            caret_seen: None,
+            corner: None,
+            menu: None,
         }
     }
+    /// A field that grows with its words up to `lines` lines, wrapping between words, then scrolls inside (#825): Return
+    /// still submits, Shift+Return puts in a line break, ↑/↓ move between its lines. Breaks in pasted text stay.
+    pub fn multi(mut self, lines: usize) -> Self { self.lines = lines.max(1); self.breaks = Breaks::Keep; self }
+    /// Grows and wraps (`multi`).
+    pub fn is_multi(&self) -> bool { self.lines > 1 }
     /// Keeps what is typed under `key` while it isn't sent, and starts with what was kept there (Feedback's words,
     /// Share's address): Esc or Cancel never throws typing away. The owner calls `forget_draft` once it is sent.
     pub fn keep_draft(&mut self, key: &'static str, cx: &mut Context<Self>) -> String {
@@ -1235,6 +1403,11 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-backspace", DeleteToStart, k),
         KeyBinding::new("shift-backspace", Backspace, k),
         KeyBinding::new("enter", Submit, k),
+        KeyBinding::new("shift-enter", Newline, Some("TextField && multi")),
+        KeyBinding::new("up", Up, Some("TextField && multi")),
+        KeyBinding::new("down", Down, Some("TextField && multi")),
+        KeyBinding::new("shift-up", SelectUp, Some("TextField && multi")),
+        KeyBinding::new("shift-down", SelectDown, Some("TextField && multi")),
         KeyBinding::new("escape", Cancel, k),
         KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, k),
     ]);
@@ -1259,7 +1432,8 @@ impl Render for TextField {
             .when_some(self.error.clone(), |d, e| d.aria_description(e))
             .flex()
             .items_center()
-            .key_context("TextField")
+            // A growing field's own keys (Shift+Return, ↑/↓ between its lines) bind under `multi` only.
+            .key_context(if self.is_multi() { "TextField multi" } else { "TextField" })
             // Fields are always Tab stops (as on every Mac app); Tab and Shift+Tab go to the next and the one before.
             .track_focus(&self.focus_handle(cx).tab_stop(!disabled))
             .on_action(cx.listener(|f, _: &super::focus::FocusNext, w, cx| f.tab(false, w, cx)))
@@ -1296,6 +1470,11 @@ impl Render for TextField {
             .on_action(cx.listener(Self::cancel))
             .on_action(cx.listener(Self::undo))
             .on_action(cx.listener(Self::redo))
+            .on_action(cx.listener(Self::newline))
+            .on_action(cx.listener(Self::up))
+            .on_action(cx.listener(Self::down))
+            .on_action(cx.listener(Self::select_up))
+            .on_action(cx.listener(Self::select_down))
             // Edit's items reach the field that has the keyboard, not the project behind it (Undo and Redo only while
             // the field has its own step).
             .on_action(cx.listener(|f, _: &crate::commands::Undo, w, cx| f.menu_history(false, w, cx)))
@@ -1305,6 +1484,7 @@ impl Render for TextField {
             .on_action(cx.listener(|f, _: &crate::commands::Paste, w, cx| f.paste(&Paste, w, cx)))
             .on_action(cx.listener(|f, _: &crate::commands::SelectAll, w, cx| f.select_all(&SelectAll, w, cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
@@ -1331,6 +1511,8 @@ impl Render for TextField {
             .map(|d| match self.inline {
                 // In place: the words keep their size and place (1 px edge + 2 px in), the box hugs their line.
                 Some(i) => d.h(px(i.h)).px(px(theme::SPACE_INLINE)).text_size(px(i.text)).line_height(px((i.text + 2.).min(i.h - 2.))),
+                // Growing: a line at least, its first line where a one-line field's sits (the same inset in the 1 px edge).
+                None if self.is_multi() => d.min_h(px(theme::H_CTL)).items_start().py(px((theme::H_CTL - 2. - LINE) / 2.)).px(px(PAD_X)).text_size(px(TEXT)).line_height(px(LINE)),
                 None => d.h(px(theme::H_CTL)).px(px(PAD_X)).text_size(px(TEXT)).line_height(px(LINE)),
             })
             .when_some(self.lead.clone(), |d, g| d.gap(px(6.)).child(div().flex_none().text_color(theme::c(theme::FG_3)).child(g)))
@@ -1339,7 +1521,24 @@ impl Render for TextField {
             .when_some(self.lead_icon, |d, i| d.when(self.inline.is_none(), |d| d.pl(px((theme::H_CTL - f32::from(theme::ICON)) / 2.0 - 1.0))).gap(px(4.))
                 .child(crate::targets::mark(div().id("lead-icon").flex_none().flex(), &format!("{} icon", self.placeholder), "words")
                     .child(super::icon::glyph(i, crate::kit::theme::ICON).text_color(theme::c(theme::FG_2)))))
-            .child(TextElement { input: cx.entity() })
+            .map(|d| if self.is_multi() {
+                // Up to `lines` lines, then they scroll inside; the kit's bar on the right (as on a Mac) over the room
+                // kept clear for it, so the words never reflow when it shows.
+                use super::ScrollBar;
+                // With a control in the corner the words keep clear of its column and the bar runs down that column
+                // above it (Leo 2026-12-10, "825 why scrol on left?": it was beside the arrow, mid-box).
+                let (room, clear) = match self.corner {
+                    // From the lines' right edge: the field's inset and edge, then the corner's column; its top from
+                    // the lines' foot, with a 2 pt gap.
+                    Some((w, h)) => ((w - PAD_X - 1.).max(super::scroll::BAR_W + 2.), (h + 2. - 1. - (theme::H_CTL - 2. - LINE) / 2.).max(0.)),
+                    None => (super::scroll::BAR_W + 2., 0.),
+                };
+                d.child(div().id("field-lines").debug_selector(|| "field-lines".into()).flex_1().min_w_0().max_h(px(LINE * self.lines as f32)).overflow_y_scroll()
+                    .pr(px(room))
+                    .child(TextElement { input: cx.entity() })
+                    .scroll_bar_clear(lines_key(cx.entity_id()), clear))
+            } else { d.child(TextElement { input: cx.entity() }) })
+            .children(self.menu_view(cx))
             // Hover and pressed: a veil over the well (the words show through it).
             .relative()
             .group("kit-field")
@@ -1487,6 +1686,114 @@ mod tests {
             super::super::value::scrub_pointer(false);
         }
     }
+    fn host(cx: &mut gpui::TestAppContext, make: impl FnOnce(&mut Context<TextField>) -> TextField + 'static) -> (Entity<TextField>, &mut gpui::VisualTestContext) {
+        cx.update(super::super::init);
+        let (host, vcx) = cx.add_window_view(|_, cx| Host { field: cx.new(make), focus: cx.focus_handle() });
+        vcx.run_until_parked();
+        let field = host.read_with(vcx, |h, _| h.field.clone());
+        (field, vcx)
+    }
+    fn menu_rows(field: &Entity<TextField>, cx: &mut gpui::VisualTestContext) -> Vec<String> {
+        field.update(cx, |f, cx| super::super::menu::labels(&f.menu_items(cx)))
+    }
+    fn run_row(field: &Entity<TextField>, row: &str, cx: &mut gpui::VisualTestContext) {
+        let items = field.update(cx, |f, cx| f.menu_items(cx));
+        let (grey, act) = super::super::menu::find(&items, row).expect("a row");
+        assert!(!grey, "{row} is greyed");
+        cx.update(|w, cx| act(w, cx));
+        cx.run_until_parked();
+    }
+
+    /// #826 (Leo 2026-12-10, "do them"): a right-click in a field opens our own menu, Cut, Copy, Paste, Delete, then Select
+    /// All; with nothing selected Cut, Copy and Delete are grey, and Paste is grey while the clipboard holds no text.
+    #[gpui::test]
+    fn a_right_click_opens_the_fields_own_edit_menu(cx: &mut gpui::TestAppContext) {
+        let (field, cx) = host(cx, |cx| { let mut t = TextField::new("Name", cx); t.set_text("Bass DI", cx); t });
+        cx.write_to_clipboard(ClipboardItem::new_string(String::new()));
+        let b = cx.debug_bounds("host-field").expect("drawn");
+        cx.simulate_mouse_down(b.origin + gpui::point(px(150.), px(6.)), MouseButton::Right, gpui::Modifiers::default());
+        cx.run_until_parked();
+        assert!(field.read_with(cx, |f, _| f.menu_open()), "the menu is open");
+        assert_eq!(menu_rows(&field, cx), ["Cut (grey)", "Copy (grey)", "Paste (grey)", "Delete (grey)", "Select All"]);
+        cx.write_to_clipboard(ClipboardItem::new_string("Keys".into()));
+        assert_eq!(menu_rows(&field, cx)[2], "Paste", "text on the clipboard (from any app): Paste");
+    }
+
+    /// #826: the menu's rows do what the keys do: Select All, Cut puts the words on the clipboard, Paste brings words
+    /// copied anywhere, Delete takes the selection without the clipboard.
+    #[gpui::test]
+    fn the_edit_menu_cuts_copies_pastes_and_deletes(cx: &mut gpui::TestAppContext) {
+        let (field, cx) = host(cx, |cx| { let mut t = TextField::new("Name", cx); t.set_text("Lead Vox", cx); t });
+        let text = |cx: &mut gpui::VisualTestContext| field.read_with(cx, |f, _| f.text().to_string());
+        run_row(&field, "Select All", cx);
+        assert_eq!(field.read_with(cx, |f, _| f.selection()), 0..8);
+        assert_eq!(menu_rows(&field, cx)[0], "Cut");
+        run_row(&field, "Copy", cx);
+        assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some("Lead Vox"));
+        run_row(&field, "Cut", cx);
+        assert_eq!(text(cx), "");
+        cx.write_to_clipboard(ClipboardItem::new_string("Pad from Notes".into()));
+        run_row(&field, "Paste", cx);
+        assert_eq!(text(cx), "Pad from Notes", "words copied outside Togeda paste in");
+        field.update(cx, |f, cx| { f.selected_range = 0..4; cx.notify(); });
+        run_row(&field, "Delete", cx);
+        assert_eq!(text(cx), "from Notes");
+        assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some("Pad from Notes"), "Delete leaves the clipboard");
+    }
+
+    /// #825: a growing field (the Chat's box) is one line while its words fit, wraps them between words as they grow, and
+    /// stops at its lines (then scrolls inside); a one-line field stays one line whatever it holds.
+    #[gpui::test]
+    fn a_growing_field_wraps_up_to_its_lines_and_a_plain_one_stays_one_line(cx: &mut gpui::TestAppContext) {
+        let long = "make the drums punchier and the bass a bit warmer, then pull the pad back under the vocal ".repeat(4);
+        let (field, cx) = host(cx, |cx| TextField::new("", cx).multi(6));
+        let long = long.clone();
+        let h = |cx: &mut gpui::VisualTestContext| f32::from(cx.debug_bounds("host-field").expect("drawn").size.height);
+        let one = h(cx);
+        assert_eq!(one, theme::H_CTL, "empty: one line, a one-line field's height");
+        field.update(cx, |f, cx| f.set_text("louder", cx));
+        cx.run_until_parked();
+        assert_eq!(h(cx), one, "short words: still one line");
+        field.update(cx, |f, cx| f.set_text(long.clone(), cx));
+        cx.run_until_parked();
+        let rows = field.read_with(cx, |f, _| f.wrapped.as_ref().map(Wrap::rows)).unwrap();
+        assert!(rows > 6, "the words take {rows} lines");
+        assert_eq!(h(cx), one + LINE * 5.0, "it stops at 6 lines");
+        field.update(cx, |f, cx| f.set_text("one\ntwo", cx));
+        cx.run_until_parked();
+        assert_eq!(h(cx), one + LINE, "a break is a line of its own");
+        field.update(cx, |f, cx| f.set_text("", cx));
+        cx.run_until_parked();
+        assert_eq!(h(cx), one, "emptied (sent): one line again");
+    }
+    #[gpui::test]
+    fn a_plain_field_stays_one_line_whatever_it_holds(cx: &mut gpui::TestAppContext) {
+        let long = "make the drums punchier and the bass a bit warmer ".repeat(8);
+        let (field, cx) = host(cx, move |cx| { let mut t = TextField::new("", cx); t.set_text(long, cx); t });
+        assert!(!field.read_with(cx, |f, _| f.is_multi()));
+        assert_eq!(f32::from(cx.debug_bounds("host-field").expect("drawn").size.height), theme::H_CTL);
+    }
+
+    /// #825: Return still sends, Shift+Return puts in a line break; ↑ and ↓ move between the lines.
+    #[gpui::test]
+    fn shift_return_breaks_the_line_and_return_sends(cx: &mut gpui::TestAppContext) {
+        let (field, cx) = host(cx, |cx| TextField::new("", cx).multi(6));
+        let sent = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+        let s2 = sent.clone();
+        cx.update(|_, cx| cx.subscribe(&field, move |_, ev: &FieldEvent, _| if let FieldEvent::Submit(t) = ev { s2.borrow_mut().push(t.clone()) }).detach());
+        let b = cx.debug_bounds("host-field").expect("drawn");
+        cx.simulate_click(b.origin + gpui::point(px(8.), px(6.)), gpui::Modifiers::default());
+        cx.simulate_keystrokes("a b shift-enter c d");
+        assert_eq!(field.read_with(cx, |f, _| f.text().to_string()), "ab\ncd");
+        assert!(sent.borrow().is_empty(), "Shift+Return sends nothing");
+        cx.simulate_keystrokes("up");
+        assert!(field.read_with(cx, |f, _| f.caret()) <= 2, "↑ goes to the first line");
+        cx.simulate_keystrokes("down");
+        assert!(field.read_with(cx, |f, _| f.caret()) >= 3, "↓ back to the second");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(*sent.borrow(), ["ab\ncd".to_string()], "Return sends the words, breaks and all");
+    }
+
     #[gpui::test]
     fn one_click_in_a_text_field_takes_typing_whatever_holds_it(cx: &mut gpui::TestAppContext) {
         let (host, cx) = cx.add_window_view(|_, cx| Host { field: cx.new(|cx| TextField::new("Name", cx)), focus: cx.focus_handle() });

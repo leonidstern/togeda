@@ -1464,7 +1464,8 @@ mod tests {
         // Keys the timeline reads itself rather than through the table: A (automation), 1 to 9 (sections).
         const RAW: [&str; 1] = ["A"];
         // Rows the editor handles outside the table, each with why.
-        const ELSEWHERE: [&str; 5] = [
+        const ELSEWHERE: [&str; 6] = [
+            "in the Chat's box", // the box's own key (kit TextField's "TextField && multi" bindings)
             "in the piano roll", // the roll's own keys (roll/mod.rs)
             "Go to Section", // 1 to 9, read by the timeline
             "Solo Safe", // Cmd-click S

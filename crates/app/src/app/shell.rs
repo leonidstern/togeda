@@ -153,6 +153,10 @@ pub(super) struct Shell {
     split_grab: Option<(Split, super::splitter::Grab)>,
     /// The splitter edge under the pointer (the glance's cursor: the timeline under it keeps its own).
     split_hover: Option<Split>,
+    /// The side panel's width (its left edge drags it, `Split::Side`); never kept, so a project opens at today's.
+    side_w: f32,
+    /// The window's width when last drawn: the side panel's widest is half of it.
+    window_w: f32,
 }
 
 impl Shell {
@@ -338,7 +342,7 @@ impl Shell {
         timeline.update(cx, |t, _| { t.browser_open = browser_open; t.side_open = side_open; });
         // The side panel opens on the tab it was closed on.
         if let (Some(tab), Some((_, _, side))) = (side_open, &panels) { side.update(cx, |s, cx| s.show(tab, cx)); }
-        let shell = Shell { was_active: false, browser_for_pick: false, focus_back: None, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, picture_shown: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, load_poll: false, warm: 0, loader_wait: Default::default(), missing_closed: false, missing_list: false, conform_ask, win: None, behind: false, detail_grab: None, detail_drawn: 0.0, sheet_focus: cx.focus_handle(), sheet_new: false, browser_w: super::splitter::kept_browser(), split_grab: None, split_hover: None };
+        let shell = Shell { was_active: false, browser_for_pick: false, focus_back: None, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, picture_shown: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, load_poll: false, warm: 0, loader_wait: Default::default(), missing_closed: false, missing_list: false, conform_ask, win: None, behind: false, detail_grab: None, detail_drawn: 0.0, sheet_focus: cx.focus_handle(), sheet_new: false, browser_w: super::splitter::kept_browser(), split_grab: None, split_hover: None, side_w: super::splitter::SIDE_MIN, window_w: 0.0 };
         Self::watch_qwerty(cx);
         shell.claim_sign_in(cx);
         shell
@@ -1236,6 +1240,8 @@ impl Shell {
             Split::Browser => ("browser-edge", "Browser edge", "Browser's edge: drag left or right to size it · double-click: back to its first width", self.browser_w, x - theme::P_HIT / 2.0),
             // Over the header's right margin (only the meter there), so a clip's edge at the lanes' left stays a trim.
             Split::Header => ("header-edge", "Track headers edge", "Track headers' edge: drag left or right to size them · double-click: back to their first width", crate::header::w(), x - theme::P_HIT * 0.75),
+            // Mostly over the timeline, so the panel's own words and buttons keep their presses.
+            Split::Side => ("side-edge", "Side panel edge", "Side panel's edge: drag left to widen it, up to half the window · double-click: back to its first width", self.side_w, x - theme::P_HIT * 0.75),
         };
         super::splitter::edge(id, name, words, left)
             .on_hover(cx.listener(move |this, over: &bool, window, cx| {
@@ -1286,7 +1292,7 @@ impl Shell {
     fn split_moved(&mut self, ev: &gpui::MouseMoveEvent, cx: &mut Context<Self>) {
         let Some((which, g)) = self.split_grab else { return };
         if ev.pressed_button != Some(gpui::MouseButton::Left) { return self.split_let_go(None, cx); }
-        let w = g.width(f32::from(ev.position.x), |w| which.clamp(w));
+        let w = self.split_width(which, g, f32::from(ev.position.x));
         if w != which.now(self) { self.set_split_w(which, w, false, cx); }
     }
     /// Letting go of an edge at x keeps the width; with no x (a missed release, a new press) or a press that never
@@ -1295,15 +1301,28 @@ impl Shell {
         let Some((which, g)) = self.split_grab.take() else { return };
         crate::info::drag(cx, "");
         match x.filter(|&x| g.moved(x)) {
-            Some(x) => self.set_split_w(which, g.width(x, |w| which.clamp(w)), true, cx),
-            None => self.set_split_w(which, which.kept(), false, cx),
+            Some(x) => { let w = self.split_width(which, g, x); self.set_split_w(which, w, true, cx) }
+            // The side panel keeps nothing: it goes back to where the press found it.
+            None => { let w = if which == Split::Side { g.w0 } else { which.kept() }; self.set_split_w(which, w, false, cx) }
         }
+    }
+    /// The width a held edge gives with the pointer at `x`: the browser and headers grow to the right, the side panel
+    /// (its edge on its left) to the left.
+    fn split_width(&self, which: Split, g: super::splitter::Grab, x: f32) -> f32 {
+        match which {
+            Split::Side => g.width_left(x, |w| self.clamp_split(which, w)),
+            _ => g.width(x, |w| self.clamp_split(which, w)),
+        }
+    }
+    fn clamp_split(&self, which: Split, w: f32) -> f32 {
+        if which == Split::Side { super::splitter::clamp_side(w, self.window_w) } else { which.clamp(w) }
     }
     /// Sizes the browser or the header column; `keep` saves it in this Mac's prefs.
     pub(in crate::app) fn set_split_w(&mut self, which: Split, w: f32, keep: bool, cx: &mut Context<Self>) {
-        let w = which.clamp(w);
+        let w = self.clamp_split(which, w);
         match which {
             Split::Browser => self.browser_w = w,
+            Split::Side => { self.side_w = w; cx.notify(); return; }
             Split::Header => {
                 crate::header::set_w(w);
                 self.timeline.update(cx, |_, cx| cx.notify());
@@ -1316,15 +1335,17 @@ impl Shell {
 
 /// The two splitters across the row under the toolbar: the browser's right edge and the track headers' right edge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::app) enum Split { Browser, Header }
+pub(in crate::app) enum Split { Browser, Header, Side }
 
 impl Split {
-    fn clamp(self, w: f32) -> f32 { match self { Split::Browser => super::splitter::clamp_browser(w), Split::Header => crate::header::clamp_w(w) } }
-    fn first(self) -> f32 { match self { Split::Browser => theme::W_BROWSER, Split::Header => crate::header::DEFAULT_W } }
-    fn key(self) -> &'static str { match self { Split::Browser => super::splitter::BROWSER_KEY, Split::Header => super::splitter::HEADER_KEY } }
-    fn now(self, s: &Shell) -> f32 { match self { Split::Browser => s.browser_w, Split::Header => crate::header::w() } }
+    /// The browser's and headers' range (the side panel's depends on the window: `Shell::clamp_split`).
+    fn clamp(self, w: f32) -> f32 { match self { Split::Browser => super::splitter::clamp_browser(w), Split::Header => crate::header::clamp_w(w), Split::Side => w } }
+    fn first(self) -> f32 { match self { Split::Browser => theme::W_BROWSER, Split::Header => crate::header::DEFAULT_W, Split::Side => super::splitter::SIDE_MIN } }
+    fn key(self) -> &'static str { match self { Split::Browser => super::splitter::BROWSER_KEY, Split::Header => super::splitter::HEADER_KEY, Split::Side => "" } }
+    fn now(self, s: &Shell) -> f32 { match self { Split::Browser => s.browser_w, Split::Header => crate::header::w(), Split::Side => s.side_w } }
     fn kept(self) -> f32 {
         match self {
+            Split::Side => super::splitter::SIDE_MIN,
             Split::Browser => super::splitter::kept_browser(),
             Split::Header => crate::prefs::get_f64(super::splitter::HEADER_KEY).map_or(crate::header::DEFAULT_W, |w| crate::header::clamp_w(w as f32)),
         }
@@ -1464,6 +1485,11 @@ impl Render for Shell {
         let browser_x = (self.browser_open || map_on).then_some(self.browser_w);
         let browser_edge = browser_x.map(|x| self.split_edge(Split::Browser, x, cx));
         let header_edge = (!self.in_session).then(|| self.split_edge(Split::Header, browser_x.unwrap_or(0.0) + crate::header::w(), cx));
+        // The side panel's left edge: up to half the window, held there when the window gets narrower.
+        self.window_w = f32::from(window.viewport_size().width);
+        let side_w = super::splitter::clamp_side(self.side_w, self.window_w);
+        let side_held = matches!(self.split_grab, Some((Split::Side, _)));
+        let side_edge = self.side_open.is_some().then(|| self.split_edge(Split::Side, self.window_w - side_w, cx));
         let (split_layer, split_follow) = (self.split_drag_layer(cx), self.split_follow(cx));
         super::trace_hooks::hooks(self.timeline.downgrade(), div()
             .size_full().ui_type()
@@ -1604,12 +1630,14 @@ impl Render for Shell {
                         // The Chat and History float over the timeline's right edge (Leo 2026-12-02, "Float over the
                         // timeline"): the tracks keep their width, so opening the Chat never looks like a zoom.
                         // It takes the mouse (occlude): a scroll, click or hover over it never reaches the tracks under it.
-                        .when(self.side_open.is_some(), |d| d.child(div().absolute().top_0().right_0().bottom_0().w(px(theme::W_SIDE)).occlude().bg(theme::c(theme::PAGE))
+                        .when(self.side_open.is_some(), |d| d.child(div().absolute().top_0().right_0().bottom_0().w(px(side_w)).occlude().bg(theme::c(theme::PAGE))
                             .border_l_1().border_color(crate::kit::line::edge_color()).shadow(theme::shadow_pop())
-                            .child(super::trace_hooks::region("#side", 0.0, 0.0)).child(crate::targets::cover()).child(side.clone().cached(kept())).child(crate::targets::cover_end()))), cx))
+                            .child(super::trace_hooks::region("#side", 0.0, 0.0)).child(crate::targets::cover()).child(side.clone().cached(kept())).child(crate::targets::cover_end())
+                            // Its edge lit while held, as a drop mark: 1 pt of the accent on the edge, over the panel's own view.
+                            .when(side_held, |d| d.child(div().absolute().top_0().bottom_0().left_0().w(px(theme::LINE_W)).bg(theme::c(theme::ACCENT)))))), cx))
             )
             // The browser's edge over both sides of the line between it and the tracks.
-            .relative().children(browser_edge).children(header_edge)
+            .relative().children(browser_edge).children(header_edge).children(side_edge)
             )
             .when(!detail_hidden, |d| d.child(
                 div().flex_none().h(px(detail_h)).relative().flex().flex_col().bg(theme::c(theme::PAGE)).shadow(theme::shadow_up())
@@ -1801,6 +1829,7 @@ impl Shell {
             ("placing", self.panels.as_ref().and_then(|p| p.0.read(cx).placing().map(str::to_string)).unwrap_or_default()),
             ("browser_w", format!("{:.0}", self.browser_w)),
             ("header_w", format!("{:.0}", crate::header::w())),
+            ("side_w", format!("{:.0}", super::splitter::clamp_side(self.side_w, self.window_w))),
             ("picture_window", yes(tl.picture_window_shown(cx))),
             ("playing", yes(tl.want_playing)),
             ("playhead", format!("{:.2}", tl.view.playhead)),

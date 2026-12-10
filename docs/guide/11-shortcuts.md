@@ -134,6 +134,7 @@ On Windows Ctrl+Page Up / Page Down switch tabs.
 | Back or Forward One Frame, or move selected clips one frame (with a picture track) | Shift+, Shift+. |
 | Go to Previous / Next Cut Mark (with a picture track) | Option+Shift+, / Option+Shift+. |
 | Ask Agent (the Chat, on the selected track) | Cmd+Shift+K |
+| New line in the Chat's box (Return sends) | Shift+Return |
 | Go to Previous / Next Comment (selects its bars and opens it) | Control+Option+, / Control+Option+. (Windows: Ctrl+Alt+, / Ctrl+Alt+.) |
 
 ## Edit

@@ -1711,6 +1711,16 @@ follow, add one line here in the same PR.
   Ask Agent is Cmd+Shift+K in every key set; the plug-in chat card has the side strip. Queue recs 1-3: asks on the same
   track (or the whole project) wait in the Chat (`AgentState::queue`), others run side by side; Claude gets the Agent
   tool for one worker per track; parts are written whole in one command. The browser's words are 11.
+- Chat input (Leo 2026-12-10, "do them" on issues #825 and #826; #827 dropped): the Chat's box grows with its words from 1 to 6 lines
+  (`TextField::multi`, every other field stays one line), then scrolls inside with the kit scroll bar on the right as on
+  a Mac, down the arrow's column above the arrow (Leo 2026-12-10, "825 why scrol on left?": not beside the arrow); Return sends, Shift+Return breaks the line. Every kit TextField's right-click is our own menu (`kit::menu`):
+  Cut, Copy, Paste, Delete, Select All, greyed with no selection or no clipboard text. Not built (#827, Leo 2026-12-10,
+  "edit doesnt make sense", "just make text selectable and copy with shortcuts", "no need" to the arrow as Stop): no
+  edit-and-resend, no right-click menu on Chat messages (their words select and copy with Cmd+C) and the arrow is always
+  Send (Stop stays on Claude's working message).
+- The Chat panel's width (Leo 2026-12-10, "do them" on issue #828): its left edge drags it wider, from today's 280 up to
+  half the window (`Split::Side`, `splitter::clamp_side`), lit in the accent while held, double-click back; the width is
+  never kept: each project opens at 280.
 - Agents read on demand (Leo 2026-12-05, "agent read only when user activate any agent features first not before"): the
   window walks the history for agents' runs only once the person uses an agent feature (Ask Agent, the Chat, Review,
   Revert Last Agent Edit) or an agent's run comes in (`AgentState::on`, `Doc::agents_on`); before that the Claude marks,

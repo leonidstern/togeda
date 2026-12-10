@@ -498,6 +498,17 @@ To ask about one piece, right-click it (some notes, a track, a plug-in, an
 automation lane) and choose **Ask Agent…**: the agent works on just that.
 Words in the Chat can be copied: drag over them, double-click a word or
 triple-click a whole message, then press Cmd+C (Cmd+A takes the whole message).
+
+**Wider when you need it.** Drag the Chat's left edge to the left to make it
+wider for long answers, up to half the window; drag it back, or double-click
+the edge, to return to its usual width. Each project opens with the Chat at its
+usual width.
+
+**Room for the whole ask.** The box grows with what you write, up to six
+lines, so you can read your ask back before you send it. Past six lines it
+stops growing and scrolls, with the scroll bar on its right. Return sends;
+Shift+Return starts a new line. After sending, it is one line again.
+
 What it changes for one ask is one message under your ask, in plain words
 ("Added the Pad track, set Bass to −3 dB"), with **Listen**, **Before** and
 **After**, **Revert**, and a link to each pin it left on the tracks. While it

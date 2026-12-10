@@ -85,8 +85,10 @@ The Comments panel has two tabs:
   chat app: the ones about the whole project and the pins on a clip, a
   track or some bars. A pin's message says where it is ("5.1.1 to 9.1.1 ·
   Bass"); click it to open the pin's card on the track. Type in the box at
-  its foot and choose the arrow inside it (or press Return). In the Togeda
-  app the arrow asks the agent. Yours sit on the right, everyone else's on
+  its foot and choose the arrow inside it (or press Return; Shift+Return starts
+  a new line, and the box grows up to six lines). Right-click the box for **Cut**,
+  **Copy**, **Paste**, **Delete** and **Select All**, as in any text field in
+  Togeda. In the Togeda app the arrow asks the agent. Yours sit on the right, everyone else's on
   the left, each person's in their own light color; a message on a track has
   that track's color down its edge. An answer quotes the message it answers
   (click the quote to go there), and your message gets a ✓ once someone
