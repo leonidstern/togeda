@@ -79,6 +79,11 @@ pub fn page_follow(x_beats: f64, span: f64, playhead: f64) -> Option<f64> {
     if playhead > right - (span * 0.1).min(1.0) || playhead < x_beats { Some((playhead - (span * 0.1).min(2.0)).max(0.0)) } else { None }
 }
 
+/// Whether the view was scrolled or zoomed since Follow Playback left it at `at` (x_beats, ppb).
+pub fn view_moved(at: (f64, f64), now: (f64, f64)) -> bool {
+    (at.0 - now.0).abs() > 1e-9 || (at.1 / now.1 - 1.0).abs() > 1e-9
+}
+
 /// Center Playhead (Option+C): the view that puts `playhead` in the middle.
 pub fn centered(span: f64, playhead: f64) -> f64 { (playhead - span / 2.0).max(0.0) }
 
@@ -143,6 +148,13 @@ mod tests {
         assert_eq!(bar_step(Some(&m), 4.0, true, 4.0), 6.0, "bars of 3 beats");
         assert_eq!(bar_step(Some(&m), 4.0, false, 4.0), 3.0);
         assert_eq!(bar_step(Some(&m), 3.0, false, 4.0), 0.0);
+    }
+
+    #[test]
+    fn a_scroll_or_zoom_since_follow_left_the_view_counts_as_moved() {
+        assert!(!view_moved((8.0, 40.0), (8.0, 40.0)));
+        assert!(view_moved((8.0, 40.0), (9.5, 40.0)), "scrolled");
+        assert!(view_moved((8.0, 40.0), (8.0, 52.0)), "zoomed");
     }
 
     #[test]

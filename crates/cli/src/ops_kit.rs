@@ -343,6 +343,7 @@ pub fn kit(o: &mut Open, a: &Args) -> Result<Out> {
         let spec = crate::ops_edit::cut_spec(o, a, "kit")?;
         let sg = song(o);
         let cut = togeda_project::edit::cutting::pieces_at(&sg, spec.cs.iter(), |c| spec.at(c), spec.r);
+        if let Some(m) = togeda_project::edit::cutting::too_many(&cut, &format!("kit {}", spec.what), "Pick fewer clips, a range or a wider --every.") { bail!("{m}"); }
         for c in &spec.cs {
             let whole = vec![(c.span.o, c.span.o + c.span.n)];
             let list = cut.iter().find(|x| x.0 == c.id).map_or(&whole, |x| &x.1);

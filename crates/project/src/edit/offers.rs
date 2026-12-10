@@ -1,4 +1,4 @@
-//! Sound options (model.ts setSlotOffers, setClipOffers, setOfferAudio; web/src/arrange/offers.ts): other sounds an
+//! Sound options (model.ts setSlotOffers, setClipOffers, setOfferAudio; crates/editor_core/src/offers.rs): other sounds an
 //! agent offered for one place, kept as a list value on a clip (`offers`, `offerOn`) or on a plug-in slot (`offers`,
 //! `padOn`). The offers are the checked JSON the reader gives.
 use super::*;

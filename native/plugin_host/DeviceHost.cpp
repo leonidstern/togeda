@@ -20,6 +20,12 @@
 
 namespace bridge {
 
+// Constants the audio thread reads, at namespace scope: a function marked DAW_NONBLOCKING may hold no static locals.
+static constexpr std::array<double, 2> kNoBlock{0.0, 0.0};  // a modulator has no output block (maybe no blocks)
+// The frequency shifter's two allpass chains 90 degrees apart (Olli Niemitalo's coefficients).
+static constexpr double kShiftA[4] = {0.6923878, 0.9360654322959, 0.9882295226860, 0.9987488452737};
+static constexpr double kShiftB[4] = {0.4021921162426, 0.8561710882420, 0.9722909545651, 0.9952884791278};
+
 // A sample line's audio (base64), decoded here so togeda-render needs nothing more than this file.
 static bool unbase64(const std::string& s, std::vector<uint8_t>& out) {
     out.clear();
@@ -862,6 +868,11 @@ public:
     }
     std::shared_ptr<const Program> prog;
     std::array<std::atomic<float>, kMaxParams> vals{};  // normalised, set by the main thread
+    // The card's Inside window (Leo 2026-12-08, recs 1-4 after Bitwig's The Grid), for the person only and never a
+    // print's: hear the device as it is at one block (`listen`), pass one block's input through (`bypass`, its input
+    // `through`, else silence), and with `tap` each block's peak and the picked block's inputs and output. Node
+    // indices; -1 none. The plug-in sets it before each block (audio thread).
+    struct Inside { int listen = -1, bypass = -1, through = -1, pick = -1; bool tap = false; } inside;
 
     void reset() {
         for (size_t v = 0; v < st_.size(); ++v) clearVoice(v);
@@ -961,8 +972,9 @@ public:
                     v.press = chPress_[size_t(lastCh_)];
                     v.slide = chSlide_[size_t(lastCh_)];
                 }
-                const auto& o = step(p, v, st_[0], out_[0], 0, p.nodes.size(), p.output);  // a modulator has no output block: `o` isn't its
-                if (p.modulator) {
+                const int heard = inside.listen >= 0 && size_t(inside.listen) < p.nodes.size() ? inside.listen : p.output;
+                const auto& o = step(p, v, st_[0], out_[0], 0, p.nodes.size(), heard);  // a modulator has no output block: `o` isn't its
+                if (p.modulator && heard < 0) {
                     l = v.in[0], r = v.in[1];
                 } else {
                     // A state gone past numbers (a filter pushed too far): start its blocks again, not stay silent.
@@ -989,7 +1001,9 @@ public:
             } else {
                 ++clock_;
                 const size_t voiceEnd = p.post >= 0 ? size_t(p.post) : p.nodes.size();
-                const int voiceOut = p.post >= 0 ? p.voiceOut : p.output;
+                // Listen Here on a voice block: the voices play it and the post stage is left out.
+                const bool voiceHeard = inside.listen >= 0 && size_t(inside.listen) < voiceEnd;
+                const int voiceOut = voiceHeard ? inside.listen : p.post >= 0 ? p.voiceOut : p.output;
                 int on = 0;
                 for (const Voice& x : vox_) on += x.on;
                 v.voices = on;
@@ -1026,11 +1040,12 @@ public:
                 if (std::fabs(steal_[0]) + std::fabs(steal_[1]) < 1e-7) steal_[0] = steal_[1] = 0;
             }
             // The post stage: once, on the voices' sum (its `in`), after them; it rings on when every voice is free.
-            if (p.post >= 0) {
+            if (p.post >= 0 && !(inside.listen >= 0 && inside.listen < p.post)) {
                 v.in[0] = std::isfinite(l) ? l : 0.0;
                 v.in[1] = std::isfinite(r) ? r : 0.0;
                 v.nodes = postOut_.data();
-                const auto& o = step(p, v, postSt_, postOut_, size_t(p.post), p.nodes.size(), p.output);
+                const int heard = inside.listen >= p.post && size_t(inside.listen) < p.nodes.size() ? inside.listen : p.output;
+                const auto& o = step(p, v, postSt_, postOut_, size_t(p.post), p.nodes.size(), heard);
                 if (!std::isfinite(o[0]) || !std::isfinite(o[1])) { clearState(postSt_, postOut_); l = r = 0; }
                 else l = o[0], r = o[1];
             }
@@ -1067,6 +1082,37 @@ public:
             shown_[d][0] = INFINITY, shown_[d][1] = -INFINITY;
         }
         return 2 * n;
+    }
+    // The Inside window's taps since the last call: [blocks n, each block's peak…, inputs k, each input's lowest and
+    // highest…, the output's lowest and highest] (NaN for a pick that didn't run). Returns the floats written.
+    int takeTaps(float* out, int max) DAW_NONBLOCKING {
+        const int n = int(prog->nodes.size()), k = nPickIn_;
+        if (max < n + 5 + 2 * k) return 0;
+        int w = 0;
+        out[w++] = float(n);
+        for (int i = 0; i < n; ++i) { out[w++] = tapPeak_[i]; tapPeak_[i] = 0; }
+        out[w++] = float(k);
+        const bool ran = pickOut_[0] <= pickOut_[1];
+        for (int j = 0; j < k; ++j) { out[w++] = ran ? pickIn_[j][0] : NAN; out[w++] = ran ? pickIn_[j][1] : NAN; pickIn_[j][0] = INFINITY, pickIn_[j][1] = -INFINITY; }
+        out[w++] = ran ? pickOut_[0] : NAN, out[w++] = ran ? pickOut_[1] : NAN;
+        pickOut_[0] = INFINITY, pickOut_[1] = -INFINITY;
+        nPickIn_ = 0;
+        // Then each block's values as they are now, for the numbers beside its math and its picture: [blocks m, then
+        // per block: inputs k, its output, each input…] (NaN for a block that didn't run since the last call). As
+        // many blocks as fit.
+        const int mAt = w++;
+        int m = 0;
+        for (int i = 0; i < n; ++i) {
+            const int ki = tapK_[i];
+            if (w + 2 + ki > max) break;
+            out[w++] = float(ki);
+            out[w++] = tapRan_[i] ? tapVal_[i][0] : NAN;
+            for (int j = 0; j < ki; ++j) out[w++] = tapRan_[i] ? tapVal_[i][1 + j] : NAN;
+            tapRan_[i] = false;
+            ++m;
+        }
+        out[mAt] = float(m);
+        return w;
     }
     int takeMods(float* out, int nMods, int maxSteps) DAW_NONBLOCKING {
         const int n = std::min(nStep_, maxSteps), nm = std::min(nMods, int(prog->mods.size()));
@@ -1278,13 +1324,13 @@ private:
                 // The order: held notes sorted (or as played), over `octaves`.
                 Held sorted[32];
                 for (int i = 0; i < nHeld_; ++i) sorted[i] = held_[i];
-                if (arp->option != "played") std::sort(sorted, sorted + nHeld_, [](const Held& a, const Held& b) { return a.pitch < b.pitch; });
+                if (!daw::rtIs(arp->option, "played")) std::sort(sorted, sorted + nHeld_, [](const Held& a, const Held& b) { return a.pitch < b.pitch; });
                 const int oct = int(std::clamp(std::lround(evalExpr(arp->in[1], v, 0)), 1L, 4L));
                 const int len = nHeld_ * oct;
                 int i;
-                if (arp->option == "random") i = int(rnd01() * len) % len;
-                else if (arp->option == "down") i = len - 1 - arpAt_ % len;
-                else if (arp->option == "updown" && len > 1) { const int c = arpAt_ % (2 * len - 2); i = c < len ? c : 2 * len - 2 - c; }
+                if (daw::rtIs(arp->option, "random")) i = int(rnd01() * len) % len;
+                else if (daw::rtIs(arp->option, "down")) i = len - 1 - arpAt_ % len;
+                else if (daw::rtIs(arp->option, "updown") && len > 1) { const int c = arpAt_ % (2 * len - 2); i = c < len ? c : 2 * len - 2 - c; }
                 else i = arpAt_ % len;
                 v.step = double(arpAt_);
                 ++arpAt_;
@@ -1364,6 +1410,14 @@ private:
     float modVals_[kMaxMods][kModSteps] = {};
     float shown_[8][2] = {{INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY},
                           {INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY}};
+    float tapPeak_[kMaxNodes] = {};
+    float tapVal_[kMaxNodes][kMaxSlots + 1] = {};  // each block's output and inputs, last sample (Inside's numbers)
+    uint8_t tapK_[kMaxNodes] = {};
+    bool tapRan_[kMaxNodes] = {};
+    float pickIn_[kMaxSlots][2] = {{INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY},
+                                   {INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY}};
+    float pickOut_[2] = {INFINITY, -INFINITY};
+    int nPickIn_ = 0;
     int nStep_ = 0;
     bool sustain_ = false;
     double bend_ = 0;  // semitones, ±2
@@ -1392,6 +1446,7 @@ private:
         // A delay plays what it was given before: its output comes first, so blocks may feed back through it.
         for (size_t n = from; n < nn; ++n) {
             NodeState& ns = st[n];
+            if (int(n) == inside.bypass) continue;  // bypassed: what read it hears last sample's input, not its delay
             if (p.nodes[n].kind == kDelay) for (int c = 0; c < 2; ++c) out[n][c] = read(ns, c, ns.last[c]);
             if (p.nodes[n].kind == kHistory) out[n] = {ns.last[0], ns.last[1]};
         }
@@ -1410,10 +1465,23 @@ private:
                     }
                 }
                 run(nd, st[n], inv, out[n]);
+                if (int(n) == inside.bypass) {
+                    const int th = inside.through;
+                    out[n] = th >= 0 && th < k ? std::array<double, 2>{inv[th][0], inv[th][1]} : std::array<double, 2>{0.0, 0.0};
+                }
+                if (inside.tap) {
+                    tapPeak_[n] = std::max(tapPeak_[n], float(std::max(std::fabs(out[n][0]), std::fabs(out[n][1]))));
+                    tapK_[n] = uint8_t(k), tapRan_[n] = true, tapVal_[n][0] = float(out[n][0]);
+                    for (int j = 0; j < k; ++j) tapVal_[n][1 + j] = float(inv[j][0]);
+                    if (int(n) == inside.pick) {
+                        nPickIn_ = k;
+                        for (int j = 0; j < k; ++j) { pickIn_[j][0] = std::min(pickIn_[j][0], float(inv[j][0])); pickIn_[j][1] = std::max(pickIn_[j][1], float(inv[j][0])); }
+                        pickOut_[0] = std::min(pickOut_[0], float(out[n][0])), pickOut_[1] = std::max(pickOut_[1], float(out[n][0]));
+                    }
+                }
             }
         }
-        static const std::array<double, 2> none{0.0, 0.0};  // a modulator has no output block (maybe no blocks)
-        return output >= 0 && size_t(output) < out.size() ? out[size_t(output)] : none;
+        return output >= 0 && size_t(output) < out.size() ? out[size_t(output)] : kNoBlock;
     }
 
     void clearVoice(size_t k) DAW_NONBLOCKING { clearState(st_[k], out_[k]); }
@@ -1638,19 +1706,19 @@ private:
         s.fc = fc; s.fq = q; s.fdb = db;
         const double A = std::pow(10.0, db / 40.0);
         double g = std::tan(kPi * fc / sr_), k = 1.0 / q;
-        if (type == "lowshelf") g /= std::sqrt(A);
-        else if (type == "highshelf") g *= std::sqrt(A);
-        else if (type == "peak") k = 1.0 / (q * A);
+        if (daw::rtIs(type, "lowshelf")) g /= std::sqrt(A);
+        else if (daw::rtIs(type, "highshelf")) g *= std::sqrt(A);
+        else if (daw::rtIs(type, "peak")) k = 1.0 / (q * A);
         s.a1 = 1.0 / (1.0 + g * (g + k));
         s.a2 = g * s.a1;
         s.a3 = g * s.a2;
         s.m0 = 0; s.m1 = 0; s.m2 = 1;  // lp
-        if (type == "hp") { s.m0 = 1; s.m1 = -k; s.m2 = -1; }
-        else if (type == "bp") { s.m0 = 0; s.m1 = 1; s.m2 = 0; }
-        else if (type == "notch") { s.m0 = 1; s.m1 = -k; s.m2 = 0; }
-        else if (type == "peak") { s.m0 = 1; s.m1 = k * (A * A - 1); s.m2 = 0; }
-        else if (type == "lowshelf") { s.m0 = 1; s.m1 = k * (A - 1); s.m2 = A * A - 1; }
-        else if (type == "highshelf") { s.m0 = A * A; s.m1 = k * (1 - A) * A; s.m2 = 1 - A * A; }
+        if (daw::rtIs(type, "hp")) { s.m0 = 1; s.m1 = -k; s.m2 = -1; }
+        else if (daw::rtIs(type, "bp")) { s.m0 = 0; s.m1 = 1; s.m2 = 0; }
+        else if (daw::rtIs(type, "notch")) { s.m0 = 1; s.m1 = -k; s.m2 = 0; }
+        else if (daw::rtIs(type, "peak")) { s.m0 = 1; s.m1 = k * (A * A - 1); s.m2 = 0; }
+        else if (daw::rtIs(type, "lowshelf")) { s.m0 = 1; s.m1 = k * (A - 1); s.m2 = A * A - 1; }
+        else if (daw::rtIs(type, "highshelf")) { s.m0 = A * A; s.m1 = k * (1 - A) * A; s.m2 = 1 - A * A; }
     }
 
     void run(const NodeDesc& nd, NodeState& s, const double (*in)[2], std::array<double, 2>& out) DAW_NONBLOCKING {
@@ -1717,10 +1785,10 @@ private:
                 ph += in[2][0];
                 ph -= std::floor(ph);
                 double y;
-                if (nd.option == "tri") y = 4 * std::fabs(ph - 0.5) - 1;
-                else if (nd.option == "saw") y = 2 * ph - 1;
-                else if (nd.option == "square") y = ph < 0.5 ? 1 : -1;
-                else if (nd.option == "random") { if (ph < s.prevTrig) s.held = rnd(s); y = s.held; }
+                if (daw::rtIs(nd.option, "tri")) y = 4 * std::fabs(ph - 0.5) - 1;
+                else if (daw::rtIs(nd.option, "saw")) y = 2 * ph - 1;
+                else if (daw::rtIs(nd.option, "square")) y = ph < 0.5 ? 1 : -1;
+                else if (daw::rtIs(nd.option, "random")) { if (ph < s.prevTrig) s.held = rnd(s); y = s.held; }
                 else y = std::sin(2 * kPi * ph);
                 s.prevTrig = ph;
                 out[0] = out[1] = y;
@@ -1748,8 +1816,8 @@ private:
                 const double g = std::pow(10.0, std::clamp(in[1][0], -24.0, 48.0) / 20.0);
                 for (int c = 0; c < 2; ++c) {
                     const double x = in[0][c] * g;
-                    if (nd.option == "hard") out[c] = std::clamp(x, -1.0, 1.0);
-                    else if (nd.option == "tube") out[c] = x >= 0 ? std::tanh(x) : std::tanh(0.7 * x) / 0.7 * 0.9;
+                    if (daw::rtIs(nd.option, "hard")) out[c] = std::clamp(x, -1.0, 1.0);
+                    else if (daw::rtIs(nd.option, "tube")) out[c] = x >= 0 ? std::tanh(x) : std::tanh(0.7 * x) / 0.7 * 0.9;
                     else out[c] = std::tanh(x);
                 }
                 break;
@@ -2015,8 +2083,6 @@ private:
             case kFreqshift: {
                 // Two allpass chains 90 degrees apart over the audio band (Olli Niemitalo's coefficients): the
                 // sound and its quadrature, turned by a sine and cosine at the shift.
-                static constexpr double kA[4] = {0.6923878, 0.9360654322959, 0.9882295226860, 0.9987488452737};
-                static constexpr double kB[4] = {0.4021921162426, 0.8561710882420, 0.9722909545651, 0.9952884791278};
                 const double shift = std::clamp(in[1][0], -0.45 * sr_, 0.45 * sr_), mix = std::clamp(in[2][0], 0.0, 1.0);
                 const double cs = std::cos(2 * kPi * s.phase), sn = std::sin(2 * kPi * s.phase);
                 s.phase += shift / sr_;
@@ -2028,7 +2094,7 @@ private:
                         for (int k = 0; k < 4; ++k) {
                             double* z = h + path * 16 + k * 4;  // x1 x2 y1 y2
                             double& x = path == 0 ? pa : pb;
-                            const double a = path == 0 ? kA[k] * kA[k] : kB[k] * kB[k];
+                            const double a = path == 0 ? kShiftA[k] * kShiftA[k] : kShiftB[k] * kShiftB[k];
                             const double y = a * (x + z[3]) - z[1];
                             z[1] = z[0], z[0] = x, z[3] = z[2], z[2] = std::isfinite(y) ? y : 0.0;
                             x = z[2];
@@ -2223,6 +2289,10 @@ public:
     }
     int modOut(float* out, int nMods, int maxSteps) DAW_NONBLOCKING override { return cur_->takeMods(out, nMods, maxSteps); }
     int shown(float* out, int max) DAW_NONBLOCKING override { return cur_->takeShown(out, max); }
+    int taps(float* out, int max) DAW_NONBLOCKING override { return inTap_.load(std::memory_order_relaxed) ? cur_->takeTaps(out, max) : 0; }
+    void setInside(int listen, int bypass, int through, int pick, bool tap) override {
+        inListen_.store(listen), inBypass_.store(bypass), inThrough_.store(through), inPick_.store(pick), inTap_.store(tap);
+    }
     double tailSeconds() override { return latest_->prog->tail; }
     void reset() override {
         cur_->reset();
@@ -2243,6 +2313,10 @@ public:
         }
         int clipped = 0;
         const int len = std::max(1, int(rate_ * 0.02));
+        // The Inside window's settings go to whichever program plays (a fading one keeps none: it's on its way out).
+        cur_->inside = {inListen_.load(std::memory_order_relaxed), inBypass_.load(std::memory_order_relaxed), inThrough_.load(std::memory_order_relaxed),
+                        inPick_.load(std::memory_order_relaxed), inTap_.load(std::memory_order_relaxed)};
+        if (old_) old_->inside = {};
         // Faded out but not handed off yet (the main thread hasn't freed the last one): it no longer plays.
         if (old_ && fade_ >= len && retire(old_)) old_ = nullptr;
         if (old_ && fade_ < len) {
@@ -2346,6 +2420,8 @@ private:
     std::atomic<Runtime*> pending_{nullptr};
     std::atomic<Runtime*> dead_{nullptr};
     std::atomic<int> clipped_{0};
+    std::atomic<int> inListen_{-1}, inBypass_{-1}, inThrough_{-1}, inPick_{-1};  // the Inside window's (Runtime::Inside)
+    std::atomic<bool> inTap_{false};
     std::atomic<bool> instrument_{false};  // read by the chain's thread too
     std::atomic<bool> midi_{false};
     std::atomic<int> mods_{0};

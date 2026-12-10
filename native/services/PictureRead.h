@@ -2,7 +2,7 @@
 // cut marks and frame fingerprints (Conform) read from the picture file by the platform's own
 // decoders (the Mac: AVFoundation, services/ReadPicture.mm) instead of the page's WebCodecs, so an editor's ProRes
 // .mov, HEVC or any file the Mac plays works, and a long film reads at the hardware decoder's speed. What is
-// found follows web/src/arrange/video-worker.ts (cuts, printer); togeda-picture (agents) uses this code too:
+// found follows web/src/arrange/video-worker.ts (deleted with the web editor) (cuts, printer); togeda-picture (agents) uses this code too:
 //
 //   - each frame is 32×18 cells (each the mean of its pixels), at its play time (edits applied);
 //   - its fingerprint: 16×9 brightness, each the mean of a 2×2 block (luma 0.299, 0.587, 0.114);

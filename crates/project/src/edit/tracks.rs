@@ -5,6 +5,35 @@ use loro::{LoroValue, TreeID, TreeParentId};
 #[derive(Default, Clone)]
 pub struct TrackFields { pub name: Option<String>, pub volume_db: Option<f64>, pub pan: Option<f64>, pub mute: Option<bool>, pub color: Option<i64> }
 
+fn name_taken(s: &Song, name: &str) -> bool {
+    s.tracks.iter().chain(s.returns.iter()).any(|t| t.name.to_lowercase() == name.to_lowercase())
+}
+/// "Audio 6": `prefix` and the first number from `from` on that no track or return is named (New Audio Track counts
+/// its kind's tracks + 1, Cmd+G the groups + 1; a deleted "Audio 3" never makes a second "Audio 6").
+pub fn numbered_name(s: &Song, prefix: &str, from: usize) -> String {
+    (from.max(1)..).map(|k| format!("{prefix} {k}")).find(|n| !name_taken(s, n)).unwrap()
+}
+/// New Audio Track / New MIDI Track's name: "Audio N" or "MIDI N", counting that kind's tracks, the first free from there.
+pub fn new_track_name(s: &Song, midi: bool) -> String {
+    numbered_name(s, if midi { "MIDI" } else { "Audio" }, s.tracks.iter().filter(|t| t.midi == midi && t.kind == "audio").count() + 1)
+}
+/// Cmd+G's name: "Group N", counting the groups, the first free from there.
+pub fn new_group_name(s: &Song) -> String { numbered_name(s, "Group", s.tracks.iter().filter(|t| t.group).count() + 1) }
+/// The name a new track gets: itself when free, else the next free number ("Kick" gives "Kick 2", then "Kick 3").
+/// Names count as taken whatever their case, so one name finds one track.
+pub fn free_track_name(s: &Song, name: &str) -> String {
+    if !name_taken(s, name) { return name.to_string(); }
+    match name.rsplit_once(' ').and_then(|(b, n)| n.parse::<usize>().ok().filter(|k| *k >= 2 && !b.is_empty()).map(|k| (b, k + 1))) {
+        Some((base, k)) => numbered_name(s, base, k),
+        None => numbered_name(s, name, 2),
+    }
+}
+/// A new return's name: "Return A" to "Return D", the first letter no return has.
+pub fn free_return_name(s: &Song) -> String {
+    let name = ["A", "B", "C", "D"].iter().map(|l| format!("Return {l}")).find(|n| !s.returns.iter().any(|r| r.name.to_lowercase() == n.to_lowercase())).unwrap_or_else(|| "Return".into());
+    free_track_name(s, &name)
+}
+
 impl Editor {
     fn new_node(&mut self) -> TreeID {
         let n = self.tree().create(TreeParentId::Root).expect("create a node");
@@ -23,9 +52,10 @@ impl Editor {
     /// A new audio track, at the end or right after track `after`. Returns its id.
     pub fn add_track(&mut self, name: &str, color: Option<i64>, after: Option<&str>) -> String {
         let node = self.new_node();
-        let count = self.count_tracks() as i64 + 1; // the model counts after the new node exists, kindless as it is // the model counts after the new node exists, kindless as it is
+        let count = self.count_tracks() + 1; // the model counts after the new node exists, kindless as it is
         if let Some(prev) = after.and_then(|a| self.node(a)) { let _ = self.tree().mov_after(node, prev); }
-        self.base_fields(&self.data(node), "audio", name, color.unwrap_or(count % 12));
+        // Never a retired slot (3, 9): those paint as slot 1.
+        self.base_fields(&self.data(node), "audio", name, color.unwrap_or_else(|| crate::kept_color(count)));
         self.commit();
         node.to_string()
     }
@@ -36,7 +66,7 @@ impl Editor {
         if rets.len() >= MAX_RETURNS { return None; }
         let node = self.new_node();
         if let Some(last) = rets.last() { if let Some(p) = self.node(&last.id) { let _ = self.tree().mov_after(node, p); } }
-        self.base_fields(&self.data(node), "return", name, 8 + rets.len() as i64);
+        self.base_fields(&self.data(node), "return", name, crate::kept_color(8 + rets.len()));
         self.commit();
         Some(node.to_string())
     }
@@ -86,13 +116,13 @@ impl Editor {
     /// Make Inactive / Active.
     pub fn set_inactive(&mut self, ids: &[String], off: bool) {
         for id in ids {
-            if let Some(n) = self.node(id) { let d = self.data(n); if off { d.insert("off", true).unwrap(); } else { d.delete("off").unwrap(); } }
+            if let Some(n) = self.node(id) { let d = self.data(n); if off { d.insert("off", true).unwrap(); } else if d.get("off").is_some() { d.delete("off").unwrap(); } }
         }
         self.commit();
     }
     pub fn set_solo_safe(&mut self, ids: &[String], on: bool) {
         for id in ids {
-            if let Some(n) = self.node(id) { let d = self.data(n); if on { d.insert("safe", true).unwrap(); } else { d.delete("safe").unwrap(); } }
+            if let Some(n) = self.node(id) { let d = self.data(n); if on { d.insert("safe", true).unwrap(); } else if d.get("safe").is_some() { d.delete("safe").unwrap(); } }
         }
         self.commit();
     }
@@ -129,9 +159,16 @@ impl Editor {
         }
         self.commit();
     }
-    /// Soft delete (CD-24).
-    pub fn delete_track(&mut self, id: &str) {
-        let Some(n) = self.node(id) else { return };
+    /// Soft delete (CD-24). The last track stays, as in Live (Leo 2026-12-07, "make one track always there"): false,
+    /// and nothing changes, when `id` is it, or a group holding every track. Returns can always go.
+    pub fn delete_track(&mut self, id: &str) -> bool {
+        if self.node(id).is_none() || !self.leaves_a_track(&[id]) { return false; }
+        self.drop_track(id)
+    }
+    /// `delete_track` without keeping the last one: for a step that puts tracks back itself (a template's tracks
+    /// replacing the genesis ones).
+    pub(crate) fn drop_track(&mut self, id: &str) -> bool {
+        let Some(n) = self.node(id) else { return false };
         // A deleted VCA leaves its members at their own faders.
         for m in self.song().tracks.iter().filter(|t| t.vca_of.as_deref() == Some(id)) {
             if let Some(mn) = self.node(&m.id) { self.data(mn).insert("vcaOf", LoroValue::Null).unwrap(); }
@@ -139,7 +176,10 @@ impl Editor {
         let at = self.now();
         self.data(n).insert("deleted", lobj(vec![("by", LoroValue::from(self.user.as_str())), ("at", lnum(at))])).unwrap();
         self.commit();
+        true
     }
+    /// Whether a track (not a return) is left once `ids` and everything inside them go: one always stays.
+    pub fn leaves_a_track(&self, ids: &[&str]) -> bool { self.song().leaves_a_track(ids) }
 
     // ---------- order and groups ----------
 
@@ -172,7 +212,12 @@ impl Editor {
         let (Some(node), Some(target)) = (node, target) else { return };
         if before == Some(id) || self.inside(before.unwrap_or(""), id) { return; }
         if is_true(&self.data(node), "vca") && self.parent_of(target).is_some() { return; } // a VCA stays at the top
+        // It lands at the target's level: groups nest at most MAX_DEPTH deep, as Move Into Group keeps them.
+        if self.level_of(target) + self.height_below(node) > MAX_DEPTH { return; }
+        let was = self.parent_of(node);
         let _ = if before.is_some() { self.tree().mov_before(node, target) } else { self.tree().mov_after(node, target) };
+        let now = self.parent_of(node);
+        self.settle_out(node, now.is_some() && now != was);
         self.commit();
     }
     /// Moves a track into a group, as its last member (`group` None: out to the top, after its group).
@@ -185,8 +230,9 @@ impl Editor {
                 if self.level_of(gn) + 1 + self.height_below(node) > MAX_DEPTH { return; }
                 let n = self.tree().children(TreeParentId::Node(gn)).map_or(0, |c| c.len());
                 let _ = self.tree().mov_to(node, TreeParentId::Node(gn), n);
+                self.settle_out(node, true);
             }
-            None => { let Some(p) = self.parent_of(node) else { return }; let _ = self.tree().mov_after(node, p); }
+            None => { let Some(p) = self.parent_of(node) else { return }; let _ = self.tree().mov_after(node, p); self.settle_out(node, false); }
         }
         self.commit();
     }
@@ -215,8 +261,7 @@ impl Editor {
         for (i, t) in picked.iter().enumerate() {
             let n = self.node(&t.id).unwrap();
             let _ = self.tree().mov_to(n, TreeParentId::Node(g), i);
-            let nd = self.data(n);
-            if getstr(&nd, "out").as_deref() == Some(g.to_string().as_str()) { nd.insert("out", LoroValue::Null).unwrap(); }
+            self.settle_out(n, true);
         }
         self.commit();
         Some(g.to_string())
@@ -252,6 +297,12 @@ impl Editor {
         match vca { Some(v) => self.data(n).insert("vcaOf", v).unwrap(), None => self.data(n).insert("vcaOf", LoroValue::Null).unwrap() }
         self.commit();
     }
+    /// A moved track's Output › Main (`out` = MAIN_OUT, Main past its groups) after the move: a track that joined a
+    /// group sums into it, and one at the top plays to Main plainly, so the mark never outlives the group it skipped.
+    fn settle_out(&self, n: TreeID, joined: bool) {
+        let d = self.data(n);
+        if getstr(&d, "out").as_deref() == Some(MAIN_OUT) && (joined || self.parent_of(n).is_none()) { d.insert("out", LoroValue::Null).unwrap(); }
+    }
     pub fn ungroup(&mut self, id: &str) {
         let Some(g) = self.node(id) else { return };
         if !is_true(&self.data(g), "group") { return; }
@@ -260,6 +311,7 @@ impl Editor {
             let _ = self.tree().mov_after(n, after);
             let nd = self.data(n);
             if getstr(&nd, "out").as_deref() == Some(id) { nd.insert("out", LoroValue::Null).unwrap(); }
+            self.settle_out(n, false);
             after = n;
         }
         let at = self.now();
@@ -293,5 +345,23 @@ mod tests {
         assert_eq!(bass.volume_db, -30.0, "the fader moves");
         assert_eq!(s.markers.iter().find(|m| m.id == mk).map(|m| m.tick), Some(8.0 * PPQ), "a song-wide time edit goes ahead");
         assert!(!bass.extra.contains_key("protect") && !s.meta_extra.contains_key("tempoProtect"), "the old keys are left out");
+    }
+}
+
+impl Song {
+    /// Whether a track (not a return) is left once `ids` and everything inside them go: a project keeps one, as in
+    /// Live (Leo 2026-12-07). Returns, or ids already gone, leave the tracks as they are.
+    pub fn leaves_a_track(&self, ids: &[&str]) -> bool {
+        if !self.tracks.iter().any(|t| ids.contains(&t.id.as_str())) { return true; }
+        let inside = |t: &str| {
+            let mut x = Some(t.to_string());
+            for _ in 0..16 {
+                let Some(cur) = x else { break };
+                if ids.contains(&cur.as_str()) { return true; }
+                x = find_track(self, &cur).and_then(|t| t.parent.clone());
+            }
+            false
+        };
+        self.tracks.iter().any(|t| !inside(&t.id))
     }
 }

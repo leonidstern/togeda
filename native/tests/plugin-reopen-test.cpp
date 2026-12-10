@@ -99,15 +99,6 @@ void pump() {
 #endif
 }
 
-std::vector<std::string> dirsFrom(const char* var) {
-    std::vector<std::string> dirs;
-    const char* v = std::getenv(var);
-    std::stringstream ss(v ? v : "");
-    for (std::string d; std::getline(ss, d, kPathListSeparator);)
-        if (!d.empty()) dirs.push_back(d);
-    return dirs;
-}
-
 std::unique_ptr<Host> hostFor(const std::string& format, const fs::path& data) {
     (void)data;
     if (format == "Test") return makeTestHost();
@@ -115,10 +106,10 @@ std::unique_ptr<Host> hostFor(const std::string& format, const fs::path& data) {
     if (format == "AU") return makeAuHost();
 #endif
 #ifdef DAW_BRIDGE_VST3
-    if (format == "VST3") return makeVst3Host(data, dirsFrom("DAW_BRIDGE_VST3_PATH"));
+    if (format == "VST3") return makeVst3Host(data, pathListFrom("DAW_BRIDGE_VST3_PATH"));
 #endif
 #ifdef DAW_BRIDGE_CLAP
-    if (format == "CLAP") return makeClapHost(data, dirsFrom("DAW_BRIDGE_CLAP_PATH"), post);
+    if (format == "CLAP") return makeClapHost(data, pathListFrom("DAW_BRIDGE_CLAP_PATH"), post);
 #endif
     return nullptr;
 }

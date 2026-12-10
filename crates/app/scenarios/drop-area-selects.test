@@ -1,0 +1,13 @@
+# A drag in the empty area under the last track selects time, as in Live: it starts on the last track and takes the
+# tracks above as it goes up; a click there leaves no insert line (Leo 2026-12-07, "allow to start selections from here").
+open: Demo Song
+size: 1440x900
+frame
+drag:@drop area|5>@drop area|9  # bars 5 to 9 under Guitar
+expect:range=16.00-32.00 on 1
+expect:insert=
+drag:@drop area|5>@lane:Keys|9  # up to Keys: Keys, Vocals and Guitar
+expect:range=16.00-32.00 on 3
+click:@drop area|7
+expect:range=
+expect:insert=

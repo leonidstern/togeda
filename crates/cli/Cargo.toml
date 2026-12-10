@@ -22,9 +22,7 @@ libc = "0.2"
 getrandom = "0.2"
 sha2 = "0.10"
 flate2 = "1"
+# `new --from <set.als>`: the app's own Live Set import (only als and dawproject's apply_plan are reached; LTO drops the rest).
+togeda-editor-core = { path = "../editor_core" }
 # The allocator: a command is a short run of many small allocations (Loro decode), measured on a Mac.
 mimalloc = { version = "0.1", default-features = false }
-
-[dev-dependencies]
-# Tests read an exported .dawproject back through the app's own import.
-togeda-editor-core = { path = "../editor_core" }

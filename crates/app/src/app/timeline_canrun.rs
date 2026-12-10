@@ -12,7 +12,7 @@ impl Timeline {
         self.drag.is_some() || self.range_drag.is_some() || self.loop_drag.is_some() || self.sec_drag.is_some()
             || self.ov_drag.is_some() || self.tempo_drag.is_some() || self.lane_drag.is_some() || self.take_edit.is_some()
             || self.reorder.is_some() || self.ins_drag.is_some() || self.height_drag.is_some() || self.launch_drag.is_some()
-            || self.knob.as_ref().is_some_and(|k| k.moved) || self.tb.nav.grab.is_some()
+            || self.knob.as_ref().is_some_and(|k| k.moved) || self.tb.nav.grab.is_some() || self.tb.vdrag.is_some()
             || self.lanes.read(cx).dragging()
     }
 
@@ -24,12 +24,14 @@ impl Timeline {
         if let Some(d) = self.loop_drag.take() { self.set_loop(d.loop0, false, cx); }
         if let Some(d) = self.ov_drag.take() { self.set_view(d.view0.0, d.view0.1); }
         if let Some(k) = self.knob.take().filter(|k| k.moved) {
+            crate::kit::value::scrub_pointer(false);
             let key = Self::knob_key(&k);
             if let Some(doc) = self.doc.clone() {
                 let song = doc.read(cx).song.clone();
                 self.mix.update(cx, |m, cx| { m.auto_drop(&song, &key); m.set_live(&key, None, cx); });
             }
         }
+        self.tb_drag_cancel(true, cx);
         self.height_cancel(cx);
         (self.sec_drag, self.tempo_drag, self.reorder, self.ins_drag, self.launch_drag, self.tb.nav.grab) = (None, None, None, None, None, None);
         self.lanes.update(cx, |l, _| l.cancel());
@@ -44,7 +46,7 @@ impl Timeline {
         let song = &d.song;
         let (undos, redos) = d.editor().undo_steps();
         let range = self.range(cx).filter(|r| r.e > r.s);
-        let picked = self.verb_clips(cx);
+        let picked = self.verb_clips_shared(cx);
         let midi: Vec<_> = picked.iter().filter(|c| c.notes.is_some()).collect();
         let track = d.selected_track.as_ref().and_then(|id| song.tracks.iter().find(|t| &t.id == id)).map(|t| TrackNow {
             group: t.group, vca: t.vca, ret: false, holds_clips: !t.group && !t.vca,
@@ -62,12 +64,14 @@ impl Timeline {
             picked_main: picked.iter().filter(|c| c.lane.is_none()).count(),
             picked_midi: midi.len(),
             aliased: midi.iter().any(|c| c.alias.is_some()),
-            stamped: editor_core::clip_edit::any_stamped(song, &picked.iter().collect::<Vec<_>>()),
+            stamped: editor_core::clip_edit::any_stamped(song, &picked.iter().map(|c| &**c).collect::<Vec<_>>()),
             range: range.is_some(),
             insert: d.insert.is_some(),
             take_sel: self.lane_sel.is_some(),
-            other_sel: self.tempo_sel.is_some() || self.lanes.read(cx).any_sel(),
+            other_sel: (self.tempo_sel.is_some() && self.tempo_area(cx).is_some()) || self.lanes.read(cx).any_sel(),
             clipboard: !self.clipboard.is_empty() || finder(),
+            track_picked: self.head_picked && track.is_some(),
+            last_track: !selected.is_empty() && !song.leaves_a_track(&selected.iter().map(String::as_str).collect::<Vec<_>>()),
             track,
             tracks_selected: selected.len(),
             groupable: selected.iter().filter(|x| song.tracks.iter().any(|t| &t.id == *x && !t.vca)).count(),
@@ -76,9 +80,9 @@ impl Timeline {
                 locked: pic.locked, cuts: pic.versions.len(), marks: pic.cuts.len(), pops: pic.pops.is_some(),
                 guide: pic.guide.is_some(), shared: pic.copy.is_some(),
             }),
-            agent_edits: !d.open_agent_edits().is_empty(),
+            // Before agent features are in use the history isn't read: Revert Last Agent Edit stays on, and turns them on.
+            agent_edits: !d.agent.on || !d.open_agent_edits().is_empty(),
             wave_zoomed: (editor_core::navgrab::wave_zoom() - 1.0).abs() > 1e-3,
-            alternative: editor_core::alternatives::is_alternative(&d.edit.path),
             kits: super::timeline_kit::kits_here(),
         }
     }

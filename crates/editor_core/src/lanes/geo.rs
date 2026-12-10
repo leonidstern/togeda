@@ -1,4 +1,4 @@
-//! Where a lane sits and what a pointer is over (web/src/arrange/autoEdit.ts pointAt, onLine, yOf). The lane of a track is
+//! Where a lane sits and what a pointer is over (web/src/arrange/autoEdit.ts (deleted with the web editor) pointAt, onLine, yOf). The lane of a track is
 //! drawn over the track's own row; x and y here are relative to the arrangement's top-left corner (right of the headers,
 //! under the ruler), as `edit::hit` takes them. Pure: no window.
 use super::values::{to_frac, value_at};
@@ -12,14 +12,14 @@ use std::sync::Arc;
 pub const MAIN: usize = usize::MAX;
 /// Space above and below the lane's range inside a track row.
 pub const BOX_PAD: f32 = 6.0;
-/// A point is grabbed within this many px.
-pub const GRAB: f32 = 8.0;
+/// A point is grabbed within this many px (`hit::REACH`).
+pub const GRAB: f32 = crate::hit::REACH;
 /// A press this close to the line is on it.
-pub const ONLINE: f32 = 5.0;
+pub const ONLINE: f32 = crate::hit::REACH;
 /// The pickers in a track header while automation shows (Headers.tsx AutoControls, from the header's left and the
 /// row's top, on the line under the name; the inserts move down one): what the lane automates, and the mode.
-pub const PICKER: (f32, f32, f32, f32) = (crate::header::BODY_X, 24.0, 72.0, 18.0);
-pub const MODE: (f32, f32, f32, f32) = (crate::header::BODY_X + 73.0, 24.0, 66.0, 18.0);
+pub const PICKER: (f32, f32, f32, f32) = (crate::header::BODY_X, 24.0, 70.0, 18.0);
+pub const MODE: (f32, f32, f32, f32) = (crate::header::BODY_X + 72.0, 24.0, 62.0, 18.0);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Geo {
@@ -33,8 +33,8 @@ impl Geo {
     pub fn new(x_beats: f64, y_px: f32, ppb: f64, rows: Arc<Rows>) -> Geo { Geo { x_beats, y_px, ppb, rows, focus: None } }
     /// This geometry for track `ti`'s own automation row `k`.
     pub fn own(&self, ti: usize, k: usize) -> Geo { Geo { focus: Some((self.rows.auto_top(ti, k), self.rows.auto_h())), ..self.clone() } }
-    /// This geometry for a row of Main's block, `top` px under the arrangement's top (Main sits at the bottom or under
-    /// the last track, wherever the view is scrolled) and `h` tall: Main's own row, or one of its own automation rows.
+    /// This geometry for a row of Main's block, `top` px under the arrangement's top (Main is pinned at the foot under the
+    /// returns, wherever the view is scrolled) and `h` tall: Main's own row, or one of its own automation rows.
     pub fn main_row(&self, top: f32, h: f32) -> Geo { Geo { focus: Some((top + self.y_px, h)), ..self.clone() } }
     pub fn is_own(&self) -> bool { self.focus.is_some() }
     pub fn x_of(&self, tick: f64) -> f32 { ((tick / PPQ - self.x_beats) * self.ppb) as f32 }
@@ -177,7 +177,7 @@ mod tests {
         let pts = vec![p("a", 0.0, 0.0)];
         let y = m.y_of(MAIN, to_frac("vol", 0.0));
         assert_eq!(hit(&m, MAIN, &pts, "vol", 0.0, 0.0, y), LaneHit::Point("a".into()));
-        assert!(matches!(hit(&m, MAIN, &[], "vol", 0.0, 40.0, 345.0), LaneHit::Empty { .. }));
+        assert!(matches!(hit(&m, MAIN, &[], "vol", 0.0, 40.0, 392.0), LaneHit::Empty { .. }));
     }
     #[test]
     fn own_header_buttons_do_not_overlap() {
@@ -229,6 +229,6 @@ mod tests {
         let r = picker_rect(0.0, 128.0);
         assert!(in_rect(r, 30.0, 160.0) && !in_rect(r, 200.0, 160.0));
         let m = mode_rect(0.0, 128.0);
-        assert!(m.0 > r.0 + r.2 && m.0 + m.2 <= crate::header::BODY_R, "both under the name, left of the boxes");
+        assert!(m.0 > r.0 + r.2 && m.0 + m.2 <= crate::header::body_r(), "both under the name, left of the boxes");
     }
 }

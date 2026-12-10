@@ -68,7 +68,7 @@ pub struct Preset {
     body: Value,
     #[serde(default)]
     colors: i16,
-    /// A preset saved with no network (web/src/outbox.ts): its own id, so the
+    /// A preset saved with no network (crates/sync/src/outbox.rs): its own id, so the
     /// page uses it at once and a retry makes no second one.
     #[serde(default)]
     id: Option<String>,

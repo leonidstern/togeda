@@ -341,7 +341,7 @@ function ReviewTab({ review, name: song, close }: { review: ReviewSender; name: 
         // Design A (Leo 2026-10-28, https://claude.ai/artifact/RKf5TyqrgY6A7Jw5Sm87mE): no separate card;
         // the new people are marked in the list below, with Copy Link in blue (no Copy Message: Leo 13:36).
         <div data-review-sent={sent.n} className="px-2.5 py-2 rounded-2 bg-accent/15 shadow-[inset_0_0_0_1px_rgba(10,132,255,0.35)] flex flex-col gap-0.5">
-          <span className="text-base font-medium">{album ? `${title(sent)} is ready for ${album.name}.` : `${title(sent)} is ready to send.`}</span>
+          <span className="text-base">{album ? `${title(sent)} is ready for ${album.name}.` : `${title(sent)} is ready to send.`}</span>
           <span className={cx(muted, "text-sm")}>{album ? `Back to ${album.name} sends the album with it.` : "Togeda doesn't email reviewers yet. Copy each link and send it yourself."}</span>
         </div>
       ) : (
@@ -424,7 +424,7 @@ function ReviewTab({ review, name: song, close }: { review: ReviewSender; name: 
           {open.map((r) => (
             <div key={r.id} data-review={r.n}>
               <div className="flex gap-2 items-center">
-                <span className="flex-1 font-medium">{title(r)}</span>
+                <span className="flex-1">{title(r)}</span>
                 <Push small data-add-to={r.n} isDisabled={busy} onPress={() => addTo(r.id)}>Add Reviewer to v{r.n}</Push>
               </div>
               <div className={muted}>Sent {whenAt(r.at * 1000)}{r.by ? ` by ${r.by}` : ""} · Links work until {dateOf(r.expires)}</div>
@@ -439,7 +439,7 @@ function ReviewTab({ review, name: song, close }: { review: ReviewSender; name: 
                   <div key={p.id} data-reviewer={p.id} className={cx("flex gap-2 items-center py-1 -mx-1.5 px-1.5 rounded-2", isNew && "bg-accent/15")}>
                     <Avatar name={p.name} color={personColor(p.name)} className={p.off ? "opacity-50" : ""} />
                     <span className={cx("flex-1 min-w-0 flex flex-col", p.off && "text-fg-3")}>
-                      <span className="break-words">{p.name}{isNew && <span data-new className="ml-1.5 px-1 rounded-2 bg-accent text-white text-micro font-medium align-[1px]">New</span>}</span>
+                      <span className="break-words">{p.name}{isNew && <span data-new className="ml-1.5 px-1 rounded-2 bg-accent text-white text-micro align-[1px]">New</span>}</span>
                       <small className={cx(muted, "break-words")}>{sub}</small>
                     </span>
                     <Push small primary={isNew} data-copy-review={p.id} isDisabled={p.off} onPress={() => copyText(`l${p.id}`, reviewUrl(song, r.n, p))}>{copied === `l${p.id}` ? "Copied" : "Copy Link"}</Push>

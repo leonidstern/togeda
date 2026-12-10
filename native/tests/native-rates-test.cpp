@@ -180,7 +180,8 @@ int main() {
                 // And the same in playback.
                 NativeEngine e1(locate, {}, R);
                 e1.setSong(one.bytes(), sources);
-                ntest::waitHeld(e1, 1);
+                // Its own wait, not the default 4 s: a sanitizer build resamples several times slower (2026-12-04).
+                expect(ntest::waitHeld(e1, 1, 60000), "…the playback engine decodes the file");
                 const Planar p1 = play(e1, int64_t(step) + 1024, false);
                 const float pb4 = peak(p1.l, blk - 400, blk), pa4 = peak(p1.l, blk + 128, blk + 528);
                 std::snprintf(line, sizeof line, "…and in playback: %.3f before, %.5f after", pb4, pa4);

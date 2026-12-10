@@ -1,6 +1,6 @@
 //! Torture tests for MIDI (Leo 2026-11-28, "write some torture tests and run them headless"): random edits by the
 //! thousand against the editor's rules, two people's edits merging, aliases, and big clips against the clock. The
-//! checks of web/scripts/midi-torture-test.mjs, on the Rust editor the app and `togeda` use (web removal step 5).
+//! checks of web/scripts/midi-torture-test.mjs (deleted with the web editor), on the Rust editor the app and `togeda` use (web removal step 5).
 //! `TORTURE_SEED` and `TORTURE_ROUNDS` rerun a failure (it says its seed).
 
 use std::time::Instant;

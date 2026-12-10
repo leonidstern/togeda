@@ -11,6 +11,28 @@ pub const MIN_PIECE: f64 = 480.0;
 pub const PRE_HIT: f64 = 96.0;
 /// The rate hits and levels are measured at.
 pub const RATE: f64 = 48000.0;
+/// The most pieces one Separate Clip or Slice to MIDI Track (On Grid, At Transients) or `togeda split`/`kit` makes:
+/// past it nothing changes and the person is told (Leo 2026-12-04, "refuse"; an hour-long clip on a fine grid made
+/// tens of thousands and the editor stopped answering).
+pub const MAX_PIECES: usize = 1000;
+
+/// How many pieces `pieces_at`'s answer cuts the clips into.
+pub fn piece_count(pieces: &[(String, Vec<(f64, f64)>)]) -> usize { pieces.iter().map(|(_, p)| p.len()).sum() }
+
+/// Why a cut into these pieces is refused, or None: "On Grid would make 18,400 pieces; the limit is 1,000. Select less
+/// or widen the grid." `how` names the cut ("On Grid", "At Transients"), `fix` ends the sentence.
+pub fn too_many(pieces: &[(String, Vec<(f64, f64)>)], how: &str, fix: &str) -> Option<String> {
+    let n = piece_count(pieces);
+    (n > MAX_PIECES).then(|| format!("{how} would make {} pieces; the limit is {}. {fix}", thousands(n), thousands(MAX_PIECES)))
+}
+
+/// 18400 as "18,400".
+pub fn thousands(n: usize) -> String {
+    let d = n.to_string();
+    let mut out = String::new();
+    for (i, c) in d.chars().enumerate() { if i > 0 && (d.len() - i) % 3 == 0 { out.push(','); } out.push(c); }
+    out
+}
 
 /// A hit in a track's audio: where it is heard (ticks) and how loud its attack is (dB).
 #[derive(Clone, Debug, PartialEq)]

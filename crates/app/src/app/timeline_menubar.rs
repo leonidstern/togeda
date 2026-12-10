@@ -218,7 +218,7 @@ impl Timeline {
     pub(super) fn set_buffer_menu(&mut self, n: u32, cx: &mut Context<Self>) {
         match self.live() {
             Some(l) => { l.set_buffer(n); self.tell(format!("Buffer size {n} samples")); }
-            None => self.tell("The Togeda app isn't connected: the buffer size is set there"),
+            None => self.tell(crate::panels::audio::needs_engine("Buffer Size")),
         }
         cx.notify();
     }
@@ -240,7 +240,7 @@ impl Timeline {
     pub(super) fn rescan_menu(&mut self, cx: &mut Context<Self>) {
         match self.live() {
             Some(l) => { l.rescan(); self.tell("Scanning for plug-ins"); }
-            None => self.tell("The Togeda app isn't connected: it scans for plug-ins"),
+            None => self.tell(crate::panels::audio::needs_engine("Rescan")),
         }
         cx.notify();
     }

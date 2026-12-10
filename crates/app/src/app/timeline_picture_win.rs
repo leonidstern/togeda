@@ -28,7 +28,9 @@ const EDGES: [(&str, CursorStyle); 8] = [
     ("n", CursorStyle::ResizeUpDown), ("s", CursorStyle::ResizeUpDown), ("e", CursorStyle::ResizeLeftRight), ("w", CursorStyle::ResizeLeftRight),
     ("ne", CursorStyle::ResizeUpRightDownLeft), ("nw", CursorStyle::ResizeUpLeftDownRight), ("se", CursorStyle::ResizeUpLeftDownRight), ("sw", CursorStyle::ResizeUpRightDownLeft),
 ];
-const GRIP: f32 = 6.0;
+/// How far each side of the window's edge a press sizes it: `hit::REACH`, so the 1 px edge takes presses over
+/// `hit::HIT` (Leo 2026-12-04, hit size), half over the picture and half outside it.
+const GRIP: f32 = editor_core::hit::REACH;
 
 impl Timeline {
     fn picture_aspect(&self, cx: &gpui::App) -> f32 {
@@ -58,6 +60,11 @@ impl Timeline {
     }
 
     /// The floating window, when the picture shows and isn't docked or in a window of its own.
+    /// Whether the picture floats in the window now (the glance's `picture_window`).
+    pub(crate) fn picture_window_shown(&self, cx: &gpui::App) -> bool {
+        self.picture.as_ref().filter(|_| self.picture_on && self.picture_top.is_none()).is_some_and(|pv| { let v = pv.read(cx); !v.docked() || v.full() })
+    }
+
     pub(super) fn picture_window(&mut self, view: (f32, f32), cx: &mut Context<Self>) -> Option<AnyElement> {
         let pv = self.picture.clone().filter(|_| self.picture_on && self.picture_top.is_none())?;
         let (docked, full) = { let v = pv.read(cx); (v.docked(), v.full()) };
@@ -99,9 +106,12 @@ impl Timeline {
                 }).ok();
             });
         }).absolute().size_0();
-        let mut win = div()
+        let inner = div()
             .id("picture-window")
             .occlude()
+            // Over everything (it floats, drawn last): the Chat or History under it too (monkey 2026-12-04, a real
+            // project: History's Undo read as overlapping the picture's Set Offset…, Pin and Dock).
+            .child(crate::targets::cover_all())
             .relative()
             .w(px(w))
             .h(px(h))
@@ -109,31 +119,34 @@ impl Timeline {
             .overflow_hidden()
             .bg(theme::c(theme::FLOAT))
             .border_1()
-            .border_color(theme::ca(theme::WHITE, 0.08))
+            .border_color(crate::kit::line::outline())
             .shadow(theme::shadow_pop())
             .child(follow)
-            .child(pv);
+            .child(pv)
+            // A 1 px mark in the corner says it sizes; every edge and corner does.
+            .child(div().absolute().right(theme::sp(1.)).bottom(theme::sp(1.)).size(theme::sp(2.)).border_r_1().border_b_1().border_color(theme::ca(theme::WHITE, 0.5))); // ds-ok: the size grip drawn over the picture
+        // The edges' zones straddle the window's edge, so they sit on a frame round it that doesn't clip.
+        let mut win = div().relative().w(px(w)).h(px(h)).child(inner);
         for (edge, cursor) in EDGES {
             let m = me.clone();
             let (l, t, gw, gh) = match edge {
-                "n" => (GRIP, 0.0, w - 2.0 * GRIP, GRIP),
-                "s" => (GRIP, h - GRIP, w - 2.0 * GRIP, GRIP),
-                "e" => (w - GRIP, GRIP, GRIP, h - 2.0 * GRIP),
-                "w" => (0.0, GRIP, GRIP, h - 2.0 * GRIP),
-                "ne" => (w - GRIP, 0.0, GRIP, GRIP),
-                "nw" => (0.0, 0.0, GRIP, GRIP),
-                "se" => (w - GRIP * 2.0, h - GRIP * 2.0, GRIP * 2.0, GRIP * 2.0),
-                _ => (0.0, h - GRIP, GRIP, GRIP),
+                "n" => (GRIP, -GRIP, w - 2.0 * GRIP, 2.0 * GRIP),
+                "s" => (GRIP, h - GRIP, w - 2.0 * GRIP, 2.0 * GRIP),
+                "e" => (w - GRIP, GRIP, 2.0 * GRIP, h - 2.0 * GRIP),
+                "w" => (-GRIP, GRIP, 2.0 * GRIP, h - 2.0 * GRIP),
+                "ne" => (w - GRIP, -GRIP, 2.0 * GRIP, 2.0 * GRIP),
+                "nw" => (-GRIP, -GRIP, 2.0 * GRIP, 2.0 * GRIP),
+                "se" => (w - GRIP * 2.0, h - GRIP * 2.0, GRIP * 3.0, GRIP * 3.0),
+                _ => (-GRIP, h - GRIP, 2.0 * GRIP, 2.0 * GRIP),
             };
-            win = win.child(div().id(edge).absolute().left(px(l)).top(px(t)).w(px(gw)).h(px(gh)).cursor(cursor)
+            win = win.child(div().id(edge).absolute().left(px(l)).top(px(t)).w(px(gw)).h(px(gh)).occlude().cursor(cursor)
                 .on_mouse_down(MouseButton::Left, move |ev, _, cx| {
                     cx.stop_propagation();
                     m.update(cx, |t, cx| { t.pic_win.grab = Some(Grab { edge, x0: f32::from(ev.position.x), y0: f32::from(ev.position.y), start: (x, y, w, h), now: (x, y, w), moved: false }); cx.notify(); }).ok();
                 }));
         }
-        // A 1 px mark in the corner says it sizes; every edge and corner does.
-        win = win.child(div().absolute().right(theme::sp(1.)).bottom(theme::sp(1.)).size(theme::sp(2.)).border_r_1().border_b_1().border_color(theme::ca(theme::WHITE, 0.5)));
-        Some(gpui::deferred(gpui::anchored().position(gpui::point(px(room.0 + x), px(room.1 + y))).child(win)).with_priority(0).into_any_element())
+        let win = win.child(crate::targets::cover_end());
+        Some(gpui::deferred(gpui::anchored().position(gpui::point(px(room.0 + x), px(room.1 + y))).child(win)).with_priority(crate::kit::theme::Z_FLOAT).into_any_element())
     }
 
     /// What the picture's window asks: move (its title held), fill the screen and back (a double-click), hide, dock or
@@ -167,17 +180,12 @@ impl Timeline {
     pub(super) fn picture_window_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.pic_win.offset) { window.dispatch_action(Box::new(commands::PictureOffset), cx); }
         if let Some(at) = self.pic_win.menu.take() {
-            if crate::kit::menu::native(cx) {
-                let items = self.picture_window_menu(cx);
-                crate::kit::menu::pop(items, at, window, cx, |_, _| {});
-            } else {
-                self.ctx_menu = Some(super::timeline_menu::CtxMenu { at, what: super::timeline_menu::Ctx::PictureWindow });
-            }
+            self.ctx_menu = Some(super::timeline_menu::CtxMenu { at, what: super::timeline_menu::Ctx::PictureWindow, drop: None });
         }
     }
 
     /// The picture window's menu (pictureEdit.ts windowItems): its sizes, Full Screen, Pin a Spot, the timecode
-    /// overlay, Keep on Top, Dock or Float, Hide.
+    /// overlay, Keep on Top, Set Offset… (off the bar since D3, Leo 2026-12-05), Dock or Float, Hide.
     pub(super) fn picture_window_menu(&self, cx: &Context<Self>) -> Vec<MenuItem> {
         let me = cx.entity().downgrade();
         let v = self.picture.as_ref().map(|p| p.read(cx));
@@ -195,6 +203,7 @@ impl Timeline {
             MenuItem::new("Pin a Spot", move |_, cx| { m1.update(cx, |t, cx| if let Some(p) = t.picture.clone() { p.update(cx, |v, cx| v.toggle_pin(cx)); }).ok(); }).checked(pinning),
             MenuItem::new("Timecode Overlay", dispatch(|| Box::new(commands::PictureOverlay))).checked(overlay),
             MenuItem::new("Keep Picture on Top", dispatch(|| Box::new(commands::PictureOnTop))).checked(self.picture_top.is_some()),
+            MenuItem::new("Set Offset…", dispatch(|| Box::new(commands::PictureOffset))),
             MenuItem::Divider,
             MenuItem::new(if docked { "Float Picture Window" } else { "Dock in Detail View" }, move |_, cx| { m2.update(cx, |t, cx| t.dock_picture(!docked, cx)).ok(); }),
             MenuItem::new("Hide Picture Window", move |_, cx| { m3.update(cx, |t, cx| if t.picture_on { t.toggle_picture(cx) }).ok(); }).command_key("Show Picture Window"),

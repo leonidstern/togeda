@@ -30,7 +30,6 @@ mod sys {
         pub fn togeda_shell_clear_recent();
         pub fn togeda_shell_open_panel(ctx: *mut c_void, done: Str);
         pub fn togeda_shell_reveal(path: *const c_char);
-        pub fn togeda_shell_popup(spec: *const c_char, x: f64, y: f64, ctx: *mut c_void, done: Bool);
         pub fn togeda_shell_window_place_name(ctx: *mut c_void, out: Str);
         pub fn togeda_shell_about();
         pub fn togeda_shell_start_watchdog(data_dir: *const c_char, seconds: f64);
@@ -291,29 +290,6 @@ pub fn open_panel(done: impl FnOnce(Option<PathBuf>) + 'static) {
     done(None)
 }
 
-/// A context menu (NSMenu) at (x, y) in the key window, in points from its top left. `spec` has a line per row (the
-/// editor's kit::menu::flatten): `I\t<checked>\t<disabled>\t<modifier flags>\t<key>\t<label>`, `-`, `H\t<label>`,
-/// `S\t<label>` … `E`. `done` gets the picked item's number (items counted in order) or None, from AppKit's run loop
-/// after the menu closes. False without a Mac (`done` is dropped).
-pub fn popup(spec: &str, x: f64, y: f64, done: Box<dyn FnOnce(Option<usize>)>) -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        unsafe extern "C" fn tramp(ctx: *mut c_void, picked: i32) {
-            let f = Box::from_raw(ctx as *mut Box<dyn FnOnce(Option<usize>)>);
-            f((picked >= 0).then_some(picked as usize));
-        }
-        let boxed: Box<Box<dyn FnOnce(Option<usize>)>> = Box::new(done);
-        let s = c(spec);
-        unsafe { sys::togeda_shell_popup(s.as_ptr(), x, y, Box::into_raw(boxed) as *mut c_void, Some(tramp)) }
-        true
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (spec, x, y, done);
-        false
-    }
-}
-
 /// Show in Finder.
 pub fn reveal(path: &Path) {
     #[cfg(target_os = "macos")]
@@ -520,4 +496,67 @@ pub fn last_key_code() -> Option<u16> {
     }
     #[allow(unreachable_code)]
     None
+}
+
+/// The pointer while a value drags (Live; Leo 2026-12-05, value drags option 4): hidden from the press's first move,
+/// and back where it was then when it lets go. CoreGraphics, no Swift.
+#[cfg(target_os = "macos")]
+mod pointer_sys {
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct CGPoint { pub x: f64, pub y: f64 }
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        pub fn CGMainDisplayID() -> u32;
+        pub fn CGDisplayHideCursor(display: u32) -> i32;
+        pub fn CGDisplayShowCursor(display: u32) -> i32;
+        pub fn CGWarpMouseCursorPosition(p: CGPoint) -> i32;
+        pub fn CGAssociateMouseAndMouseCursorPosition(connected: i32) -> i32;
+        pub fn CGEventCreate(source: *const std::ffi::c_void) -> *const std::ffi::c_void;
+        pub fn CGEventGetLocation(event: *const std::ffi::c_void) -> CGPoint;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        pub fn CFRelease(cf: *const std::ffi::c_void);
+    }
+}
+
+/// Where the pointer was when it was hidden (global points), to put it back.
+#[cfg(target_os = "macos")]
+static POINTER_AT: std::sync::Mutex<Option<(f64, f64)>> = std::sync::Mutex::new(None);
+
+/// Keeps where the pointer is now, at a press that may become a drag: `pointer_show` puts it back exactly there
+/// (CodeRabbit on #737: kept at the first move, it came back a few points off).
+pub fn pointer_mark() {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        let e = pointer_sys::CGEventCreate(std::ptr::null());
+        if !e.is_null() {
+            let p = pointer_sys::CGEventGetLocation(e);
+            pointer_sys::CFRelease(e);
+            *POINTER_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some((p.x, p.y));
+        }
+    }
+}
+
+/// Hides the pointer (once per `pointer_show`); where it goes back is the press's (`pointer_mark`), else here.
+pub fn pointer_hide() {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        if POINTER_AT.lock().unwrap_or_else(|e| e.into_inner()).is_none() { pointer_mark(); }
+        pointer_sys::CGDisplayHideCursor(pointer_sys::CGMainDisplayID());
+    }
+}
+
+/// Puts the pointer back where `pointer_hide` found it and shows it. A warp holds the mouse still for a moment unless
+/// it is joined to the pointer again at once.
+pub fn pointer_show() {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        if let Some((x, y)) = POINTER_AT.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            pointer_sys::CGWarpMouseCursorPosition(pointer_sys::CGPoint { x, y });
+            pointer_sys::CGAssociateMouseAndMouseCursorPosition(1);
+        }
+        pointer_sys::CGDisplayShowCursor(pointer_sys::CGMainDisplayID());
+    }
 }

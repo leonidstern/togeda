@@ -8,23 +8,11 @@
 //! one line on what it is, the keys it takes, and `draw`. `draw` lays its states out with `Grid`, which also writes
 //! each cell's words ("Push · Main · Off") for `--words` and for agents that check without pixels.
 mod pages;
+mod states_page;
 pub(super) mod waves;
-mod ruler_opts;
-mod line_opts;
-mod bar_opts;
-mod color_opts;
-mod roll_opts;
-mod sess_opts;
-mod canvas_opts;
-mod map_opts;
-mod line_deboss;
-mod select_opts;
-mod playhead_opts;
-mod header_opts;
-mod overview_opts;
-mod browser_rows;
-mod panels_light;
-mod card_system;
+mod lines;
+mod semantic;
+pub mod theme_tuner;
 
 use crate::kit::theme::UiType;
 use crate::kit::{self, theme};
@@ -62,6 +50,8 @@ pub struct Lab {
     pub said: Vec<String>,
     /// The text fields of the Text field page (fields keep state, so they live here).
     pub fields: Vec<(&'static str, Entity<kit::TextField>)>,
+    /// The States page's text fields, one per state.
+    pub state_fields: Vec<Entity<kit::TextField>>,
     /// Checkboxes, segments and selects that change when clicked.
     pub checks: [bool; 4],
     pub seg: SharedString,
@@ -71,6 +61,8 @@ pub struct Lab {
     pub knob_from: Option<(f32, f32)>,
     /// Drawn for a picture: the page grows instead of scrolling and the keys line is left out (the gallery says them).
     pub fit: bool,
+    /// The Theme tuner's seeds and drag.
+    pub tuner: crate::panels::theme_tuner::Tuner,
 }
 
 impl Lab {
@@ -90,7 +82,8 @@ impl Lab {
             ("Long", field(cx, "Bring Back Tracks from Before Anna's notes, version 3", |_, _| {})),
         ];
         cx.observe_global::<crate::info::Info>(|_, cx| cx.notify()).detach();
-        Lab { page: 0, said: vec![], fields, checks: [false, true, false, true], seg: "16".into(), select: "Bar".into(), knob: 0.35, knob_from: None, fit: false }
+        let state_fields = states_page::fields(cx);
+        Lab { page: 0, said: vec![], fields, state_fields, checks: [false, true, false, true], seg: "16".into(), select: "Bar".into(), knob: 0.35, knob_from: None, fit: false, tuner: crate::panels::theme_tuner::Tuner::new(cx) }
     }
 
     pub fn open(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
@@ -103,7 +96,7 @@ impl Lab {
 
     fn list(&self, cx: &mut Context<Self>) -> AnyElement {
         let mut col = div().id("lab-list").flex().flex_col().w(px(theme::W_HEADER * 0.75)).flex_none().h_full().overflow_y_scroll()
-            .bg(theme::c(theme::FILL_1)).border_r_1().border_color(theme::c(theme::EDGE)).py(theme::sp(1.5));
+            .bg(theme::c(theme::FILL_2)).border_r_1().border_color(theme::c(theme::EDGE)).py(theme::sp(1.5));
         let mut group = None;
         for (i, p) in PAGES.iter().enumerate() {
             if group != Some(p.group) {
@@ -131,9 +124,9 @@ impl Render for Lab {
             .child(div().flex().flex_col().flex_1().min_w_0().h_full()
                 .child(div().flex().flex_none().items_center().justify_between().gap(theme::sp(3.)).h(px(theme::H_BAR)).px(theme::sp(4.))
                     .bg(theme::c(theme::FILL_2)).border_b_1().border_color(theme::c(theme::EDGE))
-                    .child(div().text_size(px(theme::T_TITLE)).font_weight(FontWeight::MEDIUM).child(page.name))
+                    .child(div().text_size(px(theme::T_BASE)).font_weight(FontWeight::MEDIUM).child(page.name))
                     .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(covers)))
-                .child(div().px(theme::sp(4.)).pt(theme::sp(3.)).text_color(theme::c(theme::FG_2)).text_size(px(theme::T_SM)).child(page.about))
+                .child(div().px(theme::sp(4.)).pt(theme::sp(3.)).text_color(theme::c(theme::FG_2)).text_size(px(theme::T_XS)).child(page.about))
                 .child(div().id("lab-page").when(!self.fit, |d| d.flex_1().min_h_0().overflow_y_scroll()).p(theme::sp(4.)).child(body))
                 .when(!self.fit, |d| d.child(div().flex().flex_none().flex_wrap().gap_x(theme::sp(4.)).px(theme::sp(4.)).py(theme::sp(1.5))
                     .bg(theme::c(theme::FILL_2)).border_t_1().border_color(theme::c(theme::EDGE)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
@@ -184,7 +177,7 @@ fn cell(e: AnyElement, w: f32) -> gpui::Div { div().w(px(w)).flex_none().flex().
 /// A titled block of a page, for parts that aren't a grid.
 pub fn section(title: &str, body: impl IntoElement) -> AnyElement {
     div().flex().flex_col().gap(theme::sp(2.)).pb(theme::sp(6.))
-        .child(div().text_size(px(theme::T_SM)).font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG_2)).child(title.to_string()))
+        .child(div().text_size(px(theme::T_XS)).font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG_2)).child(title.to_string()))
         .child(body).into_any_element()
 }
 

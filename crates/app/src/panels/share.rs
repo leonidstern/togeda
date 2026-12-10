@@ -4,6 +4,7 @@
 //! listening with Copy Link. Nobody else edits a project (Leo 2026-12-03): no invites, roles or member list. The
 //! sentences and the work are `editor_core::share`; this file is the sheet. Review is Send for Review's sheet. An online project's owner also gets Stop Sharing… (`editor_core::stop_sharing`):
 //! a confirm with the online copy to Trash or deleted now, what this Mac lacks coming down, then the project is local.
+use crate::kit::ScrollBar;
 use crate::kit::{sheet, theme, Checkbox, Push, Select, Tone};
 use crate::panels::audio::LiveOf;
 use crate::panels::Doc;
@@ -23,10 +24,8 @@ pub enum ShareEvent {
     Moved(Placed, String),
     /// Stop Sharing worked: the project is local again in this window; the line says so.
     Stopped(String),
-    /// The project can't go online (an alternative, or locked): Send for Review… instead.
+    /// The project can't go online (locked): Send for Review… instead.
     Review,
-    /// An alternative: Use as Main… (its confirm), the way to put it online.
-    UseAsMain,
 }
 
 /// Where a togeda-bridge://auth link goes when the system hands it to this program: on to the app's sign-in
@@ -45,10 +44,8 @@ struct Local {
     /// Put Online is running: its step in words.
     going: Option<Arc<Mutex<String>>>,
     error: Option<String>,
-    /// Locked to this Mac, or an alternative: why it can't go online.
+    /// Locked to this Mac: why it can't go online.
     blocked: Option<&'static str>,
-    /// An alternative: the sheet offers Use as Main….
-    alt: bool,
 }
 
 /// Stop Sharing, from the button or File › Stop Sharing….
@@ -92,24 +89,17 @@ pub struct ShareSheet {
 }
 impl EventEmitter<ShareEvent> for ShareSheet {}
 
-fn grey(s: impl Into<SharedString>) -> gpui::Div { div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(s.into()) }
-fn head(s: &'static str) -> gpui::Div { div().font_weight(FontWeight::MEDIUM).text_size(px(theme::T_BASE)).child(s) }
-fn danger(s: impl Into<SharedString>) -> gpui::Div { div().text_size(px(theme::T_SM)).text_color(theme::c(theme::DANGER)).child(s.into()) }
+pub(super) fn grey(s: impl Into<SharedString>) -> gpui::Div { div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(s.into()) }
+fn head(s: &'static str) -> gpui::Div { div().font_weight(FontWeight::NORMAL).text_size(px(theme::T_BASE)).child(s) }
+pub(super) fn danger(s: impl Into<SharedString>) -> gpui::Div { div().text_size(px(theme::T_XS)).text_color(theme::c(theme::DANGER)).child(s.into()) }
 /// An address in full, wrapping anywhere.
-fn linkbox(s: impl Into<SharedString>) -> gpui::Div { div().flex_1().min_w_0().text_size(px(theme::T_SM)).child(s.into()) }
+fn linkbox(s: impl Into<SharedString>) -> gpui::Div { div().flex_1().min_w_0().text_size(px(theme::T_XS)).child(s.into()) }
 
 impl ShareSheet {
     pub fn new(doc: Entity<Doc>, live: LiveOf, cx: &mut Context<Self>) -> Self {
-        let alt = editor_core::alternatives::is_alternative(doc.read(cx).path());
         let mut s = ShareSheet { doc, live, site: Site::from_env(), stage: Stage::Loading, msg: None, copied: None, linking: false, stop: Stop::default(), stop_when_ready: false, focus: cx.focus_handle() };
-        // An alternative never goes online, so there is nothing to sign in to or look up: its ways on show at once.
-        if alt { s.stage = Stage::Local(Local { blocked: Some(share::ALT_TEXT), alt: true, ..Default::default() }); } else { s.load(None, cx); }
+        s.load(None, cx);
         s
-    }
-    /// Why it can't go online, and whether Use as Main… shows, for tests.
-    #[cfg(test)]
-    pub(crate) fn blocked_seen(&self) -> Option<(&'static str, bool)> {
-        match &self.stage { Stage::Local(l) => l.blocked.map(|b| (b, l.alt)), _ => None }
     }
     pub fn focus_handle(&self) -> &FocusHandle { &self.focus }
     /// Tests put the sheet where the app's answers would: only here with a plan, or online.
@@ -139,20 +129,13 @@ impl ShareSheet {
 
     /// Runs `work` on the app connection's runtime and hands its answer back to the sheet.
     fn run<T: Send + 'static, F: Future<Output = T> + Send + 'static>(&mut self, cx: &mut Context<Self>, work: impl FnOnce(applink::Client, Site) -> F, then: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static) {
-        let Some(live) = (self.live)(cx) else {
-            self.stage = Stage::Problem("Sharing needs the Togeda app, which isn't connected.".into());
-            return cx.notify();
-        };
-        let job = live.handle.spawn(work(live.client.clone(), self.site.clone()));
-        cx.spawn(async move |this, cx| {
-            if let Ok(v) = job.await { let _ = this.update(cx, |s, cx| { then(s, v, cx); cx.notify(); }); }
-        }).detach();
+        if !run_linked(&self.live, &self.site, cx, work, then) {
+            self.stage = Stage::Problem(super::audio::needs_engine("Sharing"));
+            cx.notify();
+        }
     }
 
-    fn project(&self, cx: &App) -> String {
-        let d = self.doc.read(cx);
-        d.edit.project_id().map(String::from).or_else(|| (self.live)(cx).map(|l| l.project.clone())).unwrap_or_default()
-    }
+    fn project(&self, cx: &App) -> String { project_of(&self.doc, &self.live, cx) }
 
     /// Where the project stands: signed out, only here, or online. `note`: what just happened (it went up, or its copy
     /// couldn't open), kept whatever the answer.
@@ -360,15 +343,7 @@ impl ShareSheet {
         });
     }
 
-    fn copy(&mut self, key: &str, text: String, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
-        self.copied = Some(key.to_string());
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(1500)).await;
-            let _ = this.update(cx, |s, cx| { s.copied = None; cx.notify(); });
-        }).detach();
-    }
+    fn copy(&mut self, key: &str, text: String, cx: &mut Context<Self>) { copy_marked(self, cx, text, |s| &mut s.copied, key.to_string()); }
     fn copy_button(&self, key: &str, text: String, main: bool, cx: &mut Context<Self>) -> Push {
         let label = if self.copied.as_deref() == Some(key) { "Copied" } else { "Copy Link" };
         let k = key.to_string();
@@ -397,17 +372,17 @@ impl ShareSheet {
         let mut body = div().flex().flex_col().gap(theme::sp(2.5)).child(grey(l.blocked.unwrap_or(share::put_online_text(clean))));
         if let (None, Some(plan)) = (l.blocked, &l.plan) {
             if clean {
-                body = body.child(div().text_size(px(theme::T_SM)).child(plan.sends_line(&l.keep)));
+                body = body.child(div().text_size(px(theme::T_XS)).child(plan.sends_line(&l.keep)));
                 if plan.sent_bytes(&l.keep) > 5_000_000_000 { body = body.child(grey(share::BIG_TEXT)); }
                 if !plan.unused.is_empty() {
                     body = body.child(div().flex().items_center().gap(theme::sp(2.))
-                        .child(div().flex_1().min_w_0().text_size(px(theme::T_SM)).child(plan.not_sent_line(&l.keep).unwrap_or_else(|| "Every file in the project is sent.".into())))
+                        .child(div().flex_1().min_w_0().text_size(px(theme::T_XS)).child(plan.not_sent_line(&l.keep).unwrap_or_else(|| "Every file in the project is sent.".into())))
                         .child(Push::new("choose", if l.choosing { "Done Choosing" } else { "Choose Files…" }).small().disabled(going.is_some())
                             .on_click(cx.listener(|this, _, _, cx| { if let Stage::Local(l) = &mut this.stage { l.choosing = !l.choosing; } cx.notify(); }))));
                 }
                 if l.choosing {
                     let mut list = div().id("share-files").flex().flex_col().gap(theme::sp(1.)).max_h(theme::sp(50.)).overflow_y_scroll()
-                        .p(theme::sp(1.5)).rounded(px(theme::R2)).border_1().border_color(theme::c(theme::EDGE));
+                        .p(theme::sp(1.5)).rounded(px(theme::R2)).border_1().border_color(crate::kit::line::edge_color());
                     for (i, f) in plan.unused.iter().enumerate() {
                         let (hash, view) = (f.hash.clone(), view.clone());
                         list = list.child(Checkbox::new(("share-file", i), SharePlan::file_label(f), l.keep.contains(&f.hash)).on_toggle(move |on, _, cx| {
@@ -418,7 +393,7 @@ impl ShareSheet {
                             }).ok();
                         }));
                     }
-                    body = body.child(list);
+                    body = body.child(list.scroll_bar(format!("share-files-{}", cx.entity_id())));
                 }
             }
             let missing = if clean { plan.missing().len() } else { plan.all().iter().filter(|f| f.path.is_none()).count() };
@@ -438,10 +413,8 @@ impl ShareSheet {
                 .child(div().flex_1())
                 .child(Push::new("cancel", if going.is_some() { "Close" } else { "Cancel" }).on_click(cx.listener(|_, _, _, cx| cx.emit(ShareEvent::Close))))
                 // Can't go online: the ways on instead of a sheet that only explains (Leo 2026-12-03).
-                .when(l.blocked.is_some(), |d| d.child(Push::new("send-review", "Send for Review…").tone(if l.alt { Tone::Plain } else { Tone::Main })
+                .when(l.blocked.is_some(), |d| d.child(Push::new("send-review", "Send for Review…").tone(Tone::Main)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ShareEvent::Review)))))
-                .when(l.alt, |d| d.child(Push::new("use-as-main", "Use as Main…").tone(Tone::Main)
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ShareEvent::UseAsMain)))))
                 .when(l.blocked.is_none(), |d| d.child(Push::new("put-online", if going.is_some() { "Putting Online…" } else { "Put Online and Share" }).tone(Tone::Main)
                     .disabled(going.is_some() || l.plan.is_none()).on_click(cx.listener(|this, _, _, cx| this.put_online(cx))))))
     }
@@ -489,7 +462,7 @@ impl ShareSheet {
                 let now = v.as_ref() == "delete";
                 view.update(cx, |s, cx| { s.stop.delete_now = now; cx.notify(); }).ok();
             });
-        div().flex().flex_col().gap(theme::sp(2.)).p(theme::sp(2.5)).rounded(px(theme::R2)).border_1().border_color(theme::c(theme::EDGE))
+        div().flex().flex_col().gap(theme::sp(2.)).p(theme::sp(2.5)).rounded(px(theme::R2)).border_1().border_color(crate::kit::line::edge_color())
             .child(head("Stop sharing this project?"))
             .child(grey("The link and review links stop. Togeda first copies everything the project plays that isn't on this Mac, then the project is only here, with its history, comments and versions."))
             .child(pick)
@@ -505,10 +478,8 @@ impl ShareSheet {
 
 impl Render for ShareSheet {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // An alternative's sheet names it as its tab does ("o11 Spot · V6"), so it reads apart from the Main's.
         let name = match &self.stage {
             Stage::Online { info, .. } => info.name.clone(),
-            Stage::Local(l) if l.alt => { let d = self.doc.read(cx); editor_core::alternatives::tab_name(d.name(), d.path()) }
             _ => self.doc.read(cx).name().to_string(),
         };
         let cancel = |cx: &mut Context<Self>| div().flex().child(div().flex_1()).child(Push::new("cancel", "Cancel").on_click(cx.listener(|_, _, _, cx| cx.emit(ShareEvent::Close))));
@@ -524,6 +495,36 @@ impl Render for ShareSheet {
         self.stage = stage;
         div().size_full().track_focus(&self.focus)
             .on_key_down(cx.listener(|_, ev: &gpui::KeyDownEvent, _, cx| if ev.keystroke.key == "escape" { cx.emit(ShareEvent::Close) }))
-            .child(sheet::sheet(format!("Share “{name}”"), 480.0, body))
+            .child(sheet::sheet(format!("Share “{name}”"), theme::P_SHEET, body))
     }
+}
+
+// ---------- Shared with Send for Review ----------
+
+/// Runs `work` on the app connection's runtime and hands its answer to the sheet `V`; false when the engine isn't
+/// running (nothing started).
+pub(super) fn run_linked<V: 'static, T: Send + 'static, F: Future<Output = T> + Send + 'static>(live: &LiveOf, site: &Site, cx: &mut Context<V>, work: impl FnOnce(applink::Client, Site) -> F, then: impl FnOnce(&mut V, T, &mut Context<V>) + 'static) -> bool {
+    let Some(live) = live(cx) else { return false };
+    let job = live.handle.spawn(work(live.client.clone(), site.clone()));
+    cx.spawn(async move |this, cx| {
+        if let Ok(v) = job.await { let _ = this.update(cx, |s, cx| { then(s, v, cx); cx.notify(); }); }
+    }).detach();
+    true
+}
+
+/// The project a sheet speaks for: the window's own id, else the engine's.
+pub(super) fn project_of(doc: &Entity<Doc>, live: &LiveOf, cx: &App) -> String {
+    let d = doc.read(cx);
+    d.edit.project_id().map(String::from).or_else(|| live(cx).map(|l| l.project.clone())).unwrap_or_default()
+}
+
+/// Copies `text` and marks which Copy did it (`mark` in the slot `at` picks) for 1.5 s.
+pub(super) fn copy_marked<V: 'static, K: 'static>(view: &mut V, cx: &mut Context<V>, text: String, at: fn(&mut V) -> &mut Option<K>, mark: K) {
+    cx.write_to_clipboard(ClipboardItem::new_string(text));
+    *at(view) = Some(mark);
+    cx.notify();
+    cx.spawn(async move |this, cx| {
+        cx.background_executor().timer(Duration::from_millis(1500)).await;
+        let _ = this.update(cx, |s, cx| { *at(s) = None; cx.notify(); });
+    }).detach();
 }

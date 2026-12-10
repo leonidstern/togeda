@@ -215,6 +215,7 @@ pub fn split_cut(o: &mut Open, a: &Args) -> Result<Out> {
     let pieces = togeda_project::edit::cutting::pieces_at(&sg, spec.cs.iter(), |c| spec.at(c), spec.r);
     let what = spec.what.clone();
     if pieces.is_empty() { bail!("split: nothing to cut {what} (cuts within 10 ms of an edge are left out)"); }
+    if let Some(m) = togeda_project::edit::cutting::too_many(&pieces, &format!("split {what}"), "Pick fewer clips, a range or a wider --every.") { bail!("{m}"); }
     drop(sg);
     let n = pieces.len();
     let ids = o.ed.cut_into(&pieces);

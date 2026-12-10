@@ -70,6 +70,7 @@ pub fn reopen_closed(cx: &mut App) {
     let Some(p) = cx.try_global::<OpenProject>().and_then(|o| o.path.clone()).or_else(|| last_project().map(PathBuf::from)) else { return };
     ANSWERED.store(true, Ordering::Relaxed);
     reopen_on(&p);
+    crate::agents::stop_all();
     cx.quit();
 }
 
@@ -209,29 +210,9 @@ pub fn boot(Booter(slot, tx): &Booter, app_data: &Path) {
     let started = engine.is_some();
     *slot.lock().unwrap() = engine;
     // The editor reaches its own engine directly (step 9c); one that couldn't start leaves it the running Togeda's socket.
-    applink::conn::set_local(started.then(|| opener(slot.clone())));
+    applink::conn::set_local(started.then(|| togeda_engine::opener(slot.clone())));
 }
 
-/// Direct connections to the engine in `slot` (togeda_engine.h `togeda_engine_connect`): what it sends goes to the
-/// connection's channel; none once the engine is gone.
-fn opener(slot: Arc<Mutex<Option<togeda_engine::Engine>>>) -> applink::Opener {
-    struct Pipe(togeda_engine::Conn);
-    impl applink::Pipe for Pipe {
-        fn send_text(&self, t: &str) { self.0.send_text(t) }
-        fn send_bytes(&self, b: &[u8]) { self.0.send_bytes(b) }
-    }
-    Arc::new(move |window, tx| {
-        let engine = slot.lock().unwrap();
-        let conn = engine.as_ref()?.connect(window, move |f| {
-            let _ = tx.send(match f {
-                togeda_engine::Frame::Text(t) => applink::Frame::Text(t),
-                togeda_engine::Frame::Bytes(b) => applink::Frame::Bytes(b),
-                togeda_engine::Frame::Closed => applink::Frame::Closed,
-            });
-        });
-        Some(Box::new(Pipe(conn)) as Box<dyn applink::Pipe>)
-    })
-}
 
 /// Inside `application().run`, before any window: the Mac shell and where files and links go.
 pub fn in_app(native: &Native, cx: &mut App) {
@@ -256,10 +237,6 @@ pub fn in_app(native: &Native, cx: &mut App) {
             let _ = tx.send(Req::Open(path));
         }),
     );
-    // Right-click menus are the Mac's own (kit::menu::pop).
-    if cfg!(target_os = "macos") {
-        cx.set_global(crate::kit::menu::NativePopup(std::rc::Rc::new(|spec, x, y, done| mac::popup(spec, x, y, done))));
-    }
     if let Some(dir) = std::env::var_os("HOME").map(|h| Path::new(&h).join("Library/Application Support/DAW Bridge")) {
         mac::start_watchdog(&dir, 4.0);
     }
@@ -277,7 +254,7 @@ pub fn in_app(native: &Native, cx: &mut App) {
     mac::on_should_quit(move || {
         if tx.send(Req::Quit).is_err() {
             editor_core::crash::clean_quit();
-            mac::reply_quit(true);
+            reply_quit(true);
         }
     });
 }
@@ -297,19 +274,32 @@ fn handle(r: Req, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, c
             }
         }
         Req::Open(path) => {
-            // A .dawproject opens as a new local project made from it.
-            let path = if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("dawproject")) {
-                match editor_core::dawproject::import_new(&path, &crate::panels::state::Library::projects_root()) {
-                    Ok(r) => { let line = r.line(); mac::note_recent(&r.file); super::tabs::say_front(cx, line); r.file }
-                    Err(e) => { super::tabs::say_front(cx, format!("Couldn't open {}: {e}", path.display())); return; }
-                }
-            } else if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("aaf")) {
-                // An .aaf (Premiere, Media Composer, Resolve, Pro Tools) too: a new local project, the status line says what was left out.
-                match editor_core::aaf::import_new(&path, &crate::panels::state::Library::projects_root()) {
-                    Ok(r) => { let line = r.line(); mac::note_recent(&r.file); super::tabs::say_front(cx, line); r.file }
-                    Err(e) => { super::tabs::say_front(cx, format!("Couldn't open {}: {e}", path.display())); return; }
-                }
-            } else { path };
+            // A .dawproject, an Ableton Live Set (its samples found on this Mac and copied in) or an .aaf (Premiere,
+            // Media Composer, Resolve, Pro Tools) opens as a new local project. The import reads and copies off the
+            // window's thread; the project it made then opens as any file does, and the status line says what was left out.
+            let ext = path.extension().map(|x| x.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+            if matches!(ext.as_str(), "dawproject" | "als" | "aaf") {
+                let tx = tx.clone();
+                cx.spawn(async move |cx| {
+                    let root = crate::panels::state::Library::projects_root();
+                    let from = path.clone();
+                    let made = cx.background_executor().spawn(async move {
+                        // One import at a time: two picking the same free folder name would write over each other.
+                        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+                        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+                        match ext.as_str() {
+                            "dawproject" => editor_core::dawproject::import_new(&from, &root).map(|r| (r.line(), r.file)),
+                            "als" => editor_core::als::import_new(&from, &root).map(|r| (r.line(), r.file)),
+                            _ => editor_core::aaf::import_new(&from, &root).map(|r| (r.line(), r.file)),
+                        }
+                    }).await;
+                    let _ = cx.update(|cx| match made {
+                        Ok((line, file)) => { mac::note_recent(&file); super::tabs::say_front(cx, line); let _ = tx.send(Req::Open(file)); }
+                        Err(e) => super::tabs::say_front(cx, format!("Couldn't open {}: {e}", path.display())),
+                    });
+                }).detach();
+                return;
+            }
             // A project opens in a tab of the window (or comes to its tab); nothing closes, so no save question.
             if super::tabs::open_path(cx, path.clone()) {
                 return;
@@ -346,7 +336,7 @@ fn handle(r: Req, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, c
         }
         Req::Restart => close_then(Then::Restart, tx, engine, cx),
         // Sparkle quits Togeda to install the update the person chose to restart for: already asked.
-        Req::Quit if INSTALLING.load(Ordering::Relaxed) => { editor_core::crash::clean_quit(); mac::reply_quit(true) }
+        Req::Quit if INSTALLING.load(Ordering::Relaxed) => { editor_core::crash::clean_quit(); reply_quit(true) }
         Req::Quit => {
             if ANSWERED.load(Ordering::Relaxed) {
                 finish(Then::Quit, engine, cx);
@@ -440,6 +430,14 @@ fn close_then(then: Then, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engi
     });
 }
 
+/// Answers the shell's Quit question. A yes ends the process right after (NSApp's terminate), with no GPUI quit hooks:
+/// agents' runs, with everything they started, end here first (Leo 2026-12-07, "when quit stop running in backgroud
+/// what ever u run"; a run went on after Quit in Togeda Dev while only `on_app_quit` stopped them).
+fn reply_quit(go: bool) {
+    if go { crate::agents::stop_all(); }
+    mac::reply_quit(go)
+}
+
 fn finish(then: Then, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, cx: &mut App) {
     match then {
         Then::Quit => {
@@ -451,7 +449,7 @@ fn finish(then: Then, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, cx: &m
                 } else {
                     editor_core::crash::clean_quit(); // a clean quit: the next launch offers no recovery
                 }
-                mac::reply_quit(go)
+                reply_quit(go)
             });
         }
         Then::Restart => {
@@ -479,6 +477,7 @@ fn finish(then: Then, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, cx: &m
             ANSWERED.store(true, Ordering::Relaxed);
             reopen_on(&path);
             editor_core::crash::clean_quit();
+            crate::agents::stop_all();
             cx.quit();
         }
     }

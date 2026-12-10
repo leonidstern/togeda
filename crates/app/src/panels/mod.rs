@@ -5,7 +5,7 @@
 
 pub mod agent_cards;
 pub mod agent_state;
-pub mod alternatives;
+pub mod ask;
 pub mod app_settings;
 pub mod audio;
 pub mod browser;
@@ -26,10 +26,12 @@ pub mod presets;
 pub mod review;
 pub mod review_back;
 pub mod surf;
+pub mod theme_tuner;
 pub mod settings;
 pub mod shortcuts;
 pub mod share;
 pub mod side;
+pub mod chat_text;
 pub mod state;
 pub mod tabs;
 pub mod versions;

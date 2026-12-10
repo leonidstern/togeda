@@ -1,0 +1,7 @@
+# A selected clip keeps its colors; its track's header and lane light up instead, as in Live. Select All lights every
+# track holding a clip (Vocals has none), not only the picked one.
+open: Demo Song
+click:@clip:Bass
+expect:lit_tracks=Bass
+key:cmd-a
+expect:lit_tracks=Bass, Drums, Keys, Guitar

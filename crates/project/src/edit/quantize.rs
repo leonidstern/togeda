@@ -241,7 +241,7 @@ mod tests {
         assert_eq!(moves(&[230.0, 250.0, 500.0], |_| 0.0, &s), vec![Move { from: 230.0, to: 240.0 }, Move { from: 500.0, to: 480.0 }]);
     }
 
-    // The rest of web/scripts/quantize-test.mjs.
+    // The rest of web/scripts/quantize-test.mjs (deleted with the web editor).
     #[test]
     fn the_grid_counts_from_the_bar_and_swing_moves_only_off_beats() {
         let (s16, bar) = (PPQ / 4.0, 4.0 * PPQ);

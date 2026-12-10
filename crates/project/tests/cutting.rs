@@ -128,3 +128,24 @@ fn slice_to_midi_track_on_grid_makes_a_kit_track_playing_where_the_audio_was() {
     notes.sort_by(|a, b| a.1.total_cmp(&b.1));
     assert_eq!(notes, vec![(36, 0.0), (36, 0.0), (37, BAR / 2.0), (38, 3.0 * BAR / 4.0)]);
 }
+
+#[test]
+fn a_cut_past_the_limit_is_refused_with_the_count_and_changes_nothing() {
+    // Leo 2026-12-04, "refuse": an hour-long clip on a fine grid made tens of thousands of clips (monkey 2026-12-04).
+    let mut ed = fresh();
+    let t = ed.add_track("Long", None, None);
+    ed.add_clip(NewClip::audio(&t, 0.0, "h", 600.0 * 48000.0, "long"), true); // 300 bars
+    let song = ed.song();
+    let c = song.clips.iter().find(|c| c.span.t == t).unwrap().clone();
+    let lines = cutting::grid_lines(&song, 0.0, 300.0 * BAR, BAR / 16.0);
+    let pieces = cutting::pieces_at(&song, [&*c], |_| lines.clone(), None);
+    assert_eq!(cutting::piece_count(&pieces), 4800);
+    assert_eq!(cutting::too_many(&pieces, "On Grid", "Select less or widen the grid.").as_deref(),
+        Some("On Grid would make 4,800 pieces; the limit is 1,000. Select less or widen the grid."));
+    let small = cutting::pieces_at(&song, [&*c], |_| lines.iter().copied().take(cutting::MAX_PIECES).collect(), None);
+    assert_eq!(cutting::too_many(&small, "On Grid", ""), None, "1,000 pieces is still fine");
+    assert_eq!(cutting::thousands(18400), "18,400");
+    assert_eq!(cutting::thousands(999), "999");
+    // The callers check before cutting: the song is as it was.
+    assert_eq!(ed.song().clips.len(), 1);
+}

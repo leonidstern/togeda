@@ -7,7 +7,7 @@
 use super::theme;
 use gpui::{App, BoxShadow, ElementId, FocusHandle, Global, KeyBinding, MouseButton, Stateful, Div, Window, actions, point, prelude::*, px};
 
-actions!(togeda_focus, [FocusNext, FocusPrev, Press]);
+actions!(togeda_focus, [FocusNext, FocusPrev, Press, MenuRun]);
 
 /// Keyboard Navigation, as the Mac's settings say (the Swift shell tells it at start and when Togeda comes to front).
 #[derive(Clone, Copy, Default)]
@@ -27,17 +27,31 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-tab", FocusPrev, Some("Control")),
         KeyBinding::new("space", Press, Some("Control")),
         KeyBinding::new("enter", Press, Some("Control")),
+        // An open drop-down's menu (menu.rs `Menu` keys) sits inside its button's "Control": its own context is
+        // deeper, so Return and Space run its row instead of pressing the button again.
+        KeyBinding::new("enter", MenuRun, Some("DropMenu")),
+        KeyBinding::new("space", MenuRun, Some("DropMenu")),
+        // Tab closes an open drop-down's menu (menu.rs), a timeline header's too, which has no "Control" round it.
+        KeyBinding::new("tab", FocusNext, Some("DropMenu")),
+        KeyBinding::new("shift-tab", FocusPrev, Some("DropMenu")),
         KeyBinding::new("tab", FocusNext, Some("TextField")),
         KeyBinding::new("shift-tab", FocusPrev, Some("TextField")),
         KeyBinding::new("tab", FocusNext, Some("Sheet")),
         KeyBinding::new("shift-tab", FocusPrev, Some("Sheet")),
     ]);
+    // An open menu's own keys (menu.rs): the arrows, Esc and typed letters reach its key handler, not the bindings of what
+    // it opened over (the timeline's Up and Down pick tracks, its letters are tools): a NoAction in "DropMenu" hides them.
+    const OWN: &[&str] = &["up", "down", "escape", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o",
+        "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+    cx.bind_keys(OWN.iter().map(|k| KeyBinding::new(k, gpui::NoAction, Some("DropMenu"))).collect::<Vec<_>>());
+    super::value::bind_keys(cx);
 }
 
-/// The ring a control shows while the keyboard is on it: 1 px of the accent just outside its edge, drawn as a
-/// shadow so nothing moves.
+/// The ring a control shows while the keyboard is on it: a 1 px accent rim on its edge, drawn as an inset shadow so
+/// nothing moves. Inset (the States page, 2026-12-04): a shadow outside the edge sits behind the control, and a
+/// translucent control (a Push's grey, a Seg, a list row) showed it as a blue fill instead of a ring.
 pub fn ring() -> Vec<BoxShadow> {
-    vec![BoxShadow { color: theme::c(theme::ACCENT), offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(1.), inset: false }]
+    vec![BoxShadow { color: theme::c(theme::ACCENT), offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(1.), inset: true }]
 }
 
 /// A focus handle a stateless control keeps between frames, under its own id.
@@ -49,8 +63,8 @@ pub fn handle(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle 
 /// focused from the keyboard, Space and Return run `press`. A mouse press doesn't take the focus.
 pub fn control(el: Stateful<Div>, h: &FocusHandle, window: &Window, cx: &App, press: Option<std::rc::Rc<dyn Fn(&mut Window, &mut App)>>) -> Stateful<Div> {
     let id = wid(window);
-    STATE.with(|s| s.borrow_mut().entry(id).or_default().drawn.push(h.clone()));
-    tabbing(el.track_focus(&h.clone().tab_stop(full_keyboard(cx))))
+    let sheet = STATE.with(|s| { let mut s = s.borrow_mut(); let w = s.entry(id).or_default(); w.drawn.push(h.clone()); w.trap.is_some() });
+    tabbing(el.track_focus(&h.clone().tab_stop(stops(full_keyboard(cx), sheet))))
         .key_context("Control")
         .focus_visible(|s| s.shadow(ring()))
         // Registered after GPUI's own focus-on-press listener, so it runs first (bubble runs last to first): the
@@ -58,6 +72,11 @@ pub fn control(el: Stateful<Div>, h: &FocusHandle, window: &Window, cx: &App, pr
         .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
         .when_some(press, |d, f| d.on_action(move |_: &Press, w, cx| f(w, cx)))
 }
+
+/// Whether a kit control is a Tab stop: with Keyboard Navigation on, and always while a sheet is open, so Tab walks
+/// every control of the sheet in reading order (inputs audit 18a, Leo 2026-12-05: in Export, Tab reached only File
+/// name). Controls behind the sheet stay out of reach (`next_inside`).
+pub fn stops(full_keyboard: bool, sheet_open: bool) -> bool { full_keyboard || sheet_open }
 
 /// What the keyboard needs of one window: each window keeps its own, so a sheet or a Return in one project's window
 /// never reaches another's.
@@ -163,3 +182,14 @@ pub fn press_default(window: &mut Window, cx: &mut App) -> bool {
 }
 /// This window's sheet closed: Return presses nothing until the next one draws its button.
 pub fn clear_default(window: &Window) { set_default(window, None); }
+
+#[cfg(test)]
+mod tests {
+    /// 18a: every kit control is a Tab stop while a sheet is open, Keyboard Navigation on or off.
+    #[test]
+    fn a_sheet_makes_every_control_a_tab_stop() {
+        assert!(super::stops(false, true));
+        assert!(super::stops(true, false));
+        assert!(!super::stops(false, false), "outside a sheet the Mac's setting decides");
+    }
+}

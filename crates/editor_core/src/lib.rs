@@ -3,13 +3,16 @@
 //! the piano roll and the Session View, the mixer's values, timecode and position text, sample pages, imports and
 //! per-person settings. No window, no drawing: it builds and tests on any computer, and `crates/app` (the GPUI
 //! editor) re-exports each module under its old path.
-pub mod alternatives;
+pub mod alt_groups;
+pub mod spot;
+pub mod value_drag;
 pub mod autosave;
 pub mod bringin;
 pub mod browse;
 pub mod devices;
 pub mod aaf;
 pub mod dawproject;
+pub mod als;
 pub mod audio;
 pub mod chains;
 pub mod cli_shim;
@@ -55,6 +58,7 @@ pub mod surf;
 pub mod tempo_track;
 pub mod picture_row;
 pub mod edit;
+pub mod hit;
 pub mod gain_env;
 pub mod drag_modes;
 pub mod fade_dialog;
@@ -77,6 +81,7 @@ pub mod fixture;
 pub mod demo;
 pub mod import;
 pub mod inserts;
+pub mod inside_taps;
 pub mod missing;
 pub mod kitpads;
 pub mod lock;

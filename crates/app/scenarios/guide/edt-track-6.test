@@ -1,0 +1,9 @@
+# Make Inactive: the header says "Inactive"; Make Active takes it away.
+# covers: EDT-TRACK-6
+open: Demo Song
+expect:header_tags=
+click:@track:Bass
+do:MakeInactive
+expect:header_tags~Bass: Inactive
+do:MakeInactive
+expect:header_tags=

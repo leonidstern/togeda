@@ -10,8 +10,8 @@ use std::collections::HashMap;
 /// Left edge and width of the lines (the header's body), the first line's top under the name line, a line's height
 /// and the gap between lines: 18 + 2, level with the boxes on the right (Leo 2026-10-28).
 pub const X: f32 = crate::header::BODY_X;
-pub const W: f32 = crate::header::BODY_R - crate::header::BODY_X;
-pub const Y0: f32 = 24.0;
+pub fn w() -> f32 { crate::header::body_r() - crate::header::BODY_X }
+pub const Y0: f32 = crate::header::TOP + crate::header::ROW; // under the name line (was 24 before the 3 px inset)
 pub const H: f32 = 18.0;
 pub const GAP: f32 = 2.0;
 pub const STEP: f32 = H + GAP;
@@ -22,6 +22,14 @@ pub const AUTO_EXTRA: f32 = STEP;
 pub const SQUARE: f32 = 8.0;
 pub const SQUARE_X: f32 = 5.0;
 pub const NAME_X: f32 = 20.0;
+
+/// One plug-in row's box, the same on a short header's one line and a tall header's list (Leo 2026-12-04, "plugin
+/// shown different depends on track header size"): H tall, the square at SQUARE_X, the name at NAME_X, as wide as
+/// its name (and tag, 6 px after it) plus 6 px, never past `room`. A tall header only adds rows.
+pub fn insert_w(name_w: f32, tag_w: f32, room: f32) -> f32 {
+    let tag = if tag_w > 0.0 { tag_w + 6.0 } else { 0.0 };
+    (NAME_X + name_w.ceil() + tag + 6.0).min(room).max(NAME_X)
+}
 
 /// One thing in the chain: a plug-in, or a rack standing for its plug-ins.
 #[derive(Clone, Debug, PartialEq)]
@@ -110,13 +118,16 @@ pub fn lines(t: &Track) -> Vec<Line> {
 }
 
 /// The lines after the inserts (Headers.tsx `tail`), in the web's order: where it plays when that isn't Main (a member
-/// playing into its own group needs none), a feedback loop, its mix group, its VCA, what it records from.
+/// playing into its own group needs none, one playing past it says Main), a feedback loop, its mix group, its VCA, what it records from.
 pub fn tail(song: &Song, t: &Track) -> Vec<Line> {
     let mut v = vec![];
     let name_of = |id: &str| song.tracks.iter().chain(&song.returns).find(|x| x.id == id).map(|x| x.name.clone());
     let route = song.routes.iter().find(|(id, _)| id == &t.id).map(|(_, r)| r);
     if let Some(to) = route.and_then(|r| r.to.as_deref()).filter(|to| Some(*to) != t.parent.as_deref()).and_then(name_of) {
         v.push(Line::new(Kind::Tail, "to", format!("→ {to}")));
+    } else if t.parent.is_some() && route.is_some_and(|r| r.to.is_none() && r.problem.is_none()) {
+        // A group member set to Output › Main plays past its group.
+        v.push(Line::new(Kind::Tail, "to", "→ Main".into()));
     }
     if route.is_some_and(|r| r.problem.as_deref() == Some("loop")) {
         v.push(Line { warn: true, ..Line::new(Kind::Tail, "loop", "Loop: plays to Main".into()) });
@@ -173,6 +184,22 @@ pub fn place_at(rel_y: f32, y0: f32, lines: &[Line]) -> usize {
     (0..lines.len()).filter(|i| y0 + top(lines, *i) + line_h(&lines[*i]) / 2.0 < rel_y).count()
 }
 
+/// `place_at` over a header's whole line list, where `total` counts every unit: on or below the "N more" line (the
+/// plug-ins a header hides) it is after them all, at the end of the chain.
+pub fn place_at_all(rel_y: f32, y0: f32, lines: &[Line], total: usize) -> usize {
+    let ins = inserts_in(lines);
+    let p = place_at(rel_y, y0, ins);
+    let more = lines.get(ins.len()).is_some_and(|l| l.kind == Kind::More);
+    if p == ins.len() && more && rel_y >= y0 + top(lines, ins.len()) { total } else { p }
+}
+
+/// The line index whose gap shows a drop at `place` among every unit: past the shown inserts it is under the "N more"
+/// line when there is one (after the hidden plug-ins), else under the last insert.
+pub fn marker_index(lines: &[Line], place: usize) -> usize {
+    let n = inserts_in(lines).len();
+    if place <= n { place } else if lines.get(n).is_some_and(|l| l.kind == Kind::More) { n + 1 } else { n }
+}
+
 /// The y (relative to the header) of the 1 px line that shows `place`: in the gap above that insert, or under the last.
 pub fn place_line_y(y0: f32, lines: &[Line], place: usize) -> f32 { y0 + top(lines, place) - GAP / 2.0 }
 
@@ -211,7 +238,7 @@ pub fn refused(from: &Track, unit: &str, to: &Track) -> Option<String> {
 /// A header's height for `n` lines (inserts, the "+" and the tail lines it grows for): the default `base`, or what
 /// the name line and the lines need when that is more (web `autoHeight`; Main has its loudness line too).
 pub fn height(base: f32, n: usize, main: bool) -> f32 {
-    base.max(Y0 - GAP + if main { MAIN_EXTRA } else { 0.0 } + n as f32 * STEP)
+    base.max(Y0 - GAP + crate::header::TOP + if main { MAIN_EXTRA } else { 0.0 } + n as f32 * STEP) // the last line TOP off the bottom, as the first row off the top
 }
 
 /// Main's header height, the same whatever its chain holds (Leo 2026-12-03, "do same as live do"): as in Live, Main's
@@ -236,17 +263,35 @@ pub fn counts(song: &Song) -> HashMap<String, usize> {
 /// A line's rectangle (x, y, w, h) in a header whose top-left is (x, y) and whose first line is `y0` down.
 /// `indent` is a group member's (12 px a group it sits in): its lines move right and narrow, as the web's body does.
 pub fn rect(x: f32, y: f32, y0: f32, lines: &[Line], i: usize, indent: f32) -> (f32, f32, f32, f32) {
-    (x + X + indent, y + y0 + top(lines, i), W - indent, lines.get(i).map_or(H, line_h))
+    (x + X + indent, y + y0 + top(lines, i), w() - indent, lines.get(i).map_or(H, line_h))
 }
 /// Rows the lines take (a wrapped name two).
 pub fn rows(lines: &[Line]) -> usize { lines.iter().map(|l| l.rows.max(1) as usize).sum() }
 /// How far line `i` is below the first (the rows above it).
 fn top(lines: &[Line], i: usize) -> f32 { rows(&lines[..i.min(lines.len())]) as f32 * STEP + i.saturating_sub(lines.len()) as f32 * STEP }
 fn line_h(l: &Line) -> f32 { l.rows.max(1) as f32 * STEP - GAP }
+/// What a press at (px, py) lands on when a short track's plug-ins share one line at `y0`, each line at `xs`' (x,
+/// width): the line, and whether it was its on/off square.
+pub fn hit_across(px: f32, py: f32, y0: f32, xs: &[(f32, f32)]) -> Option<(usize, bool)> {
+    if py < y0 || py >= y0 + H { return None; }
+    let i = xs.iter().position(|(x, w)| px >= *x && px < x + w)?;
+    Some((i, px < xs[i].0 + SQUARE_X + SQUARE + 2.0))
+}
+/// Where a dragged insert dropped at `px` goes on that one line: before the first box whose middle is right of it.
+pub fn place_across(px: f32, xs: &[(f32, f32)]) -> usize { xs.iter().position(|(x, w)| px < x + w / 2.0).unwrap_or(xs.len()) }
+
+/// The place among all `total` units a drop at `px` goes to on a one-line header showing the first `shown` of them:
+/// on or past the "+N" box (the hidden ones) it is after them all, at the end of the chain.
+pub fn place_across_all(px: f32, xs: &[(f32, f32)], shown: usize, total: usize) -> usize {
+    let shown = shown.min(xs.len());
+    let p = place_across(px, &xs[..shown]);
+    match xs.get(shown) { Some((x, _)) if p == shown && px >= *x => total, _ => p }
+}
+
 /// What a press at (px, py), relative to the header's top-left, lands on: the line, and whether it was the square.
 pub fn hit(px: f32, py: f32, y0: f32, lines: &[Line], indent: f32) -> Option<(usize, bool)> {
     let px = px - indent;
-    if px < X || px >= X + W - indent || py < y0 { return None; }
+    if px < X || px >= X + w() - indent || py < y0 { return None; }
     let i = (0..lines.len()).find(|i| { let t = top(lines, *i); py - y0 >= t && py - y0 < t + line_h(&lines[*i]) })?;
     Some((i, px - X < NAME_X - 2.0))
 }
@@ -256,13 +301,17 @@ pub fn hit(px: f32, py: f32, y0: f32, lines: &[Line], indent: f32) -> Option<(us
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Add { Audio, Midi, Automation, Video }
 pub const ADD_X: f32 = 10.0;
-pub const ADD_H: f32 = 22.0;
+/// 16 pt, as the small pills in the track headers (Leo 2026-12-04, "smaller like in header").
+pub const ADD_H: f32 = 16.0;
 pub const ADD_GAP: f32 = 4.0;
 /// The Automation button is an icon (Leo 2026-12-02, A4: a line through points, lit grey while lanes show); the
 /// info bar names it; it sits after + Video (Leo 2026-12-02, "maybe after video").
-pub const ADD: [(Add, &str, f32); 4] = [(Add::Audio, "+ Audio", 52.0), (Add::Midi, "+ MIDI", 46.0), (Add::Video, "+ Video", 53.0), (Add::Automation, "", 28.0)];
-/// The buttons' top in a corner `h` tall (centered, as the web's column).
-pub fn add_y(h: f32) -> f32 { ((h - ADD_H) / 2.0).floor() }
+pub const ADD: [(Add, &str, f32); 4] = [(Add::Audio, "+ Audio", 46.0), (Add::Midi, "+ MIDI", 40.0), (Add::Video, "+ Video", 47.0), (Add::Automation, "", 22.0)];
+/// The buttons' top in a corner `h` tall: on the browser's search row beside it, centered on the search field (Leo
+/// 2026-12-04, pin 110 "align … audio midi etc with search"), `ADD_LIFT` above the corner's middle.
+pub fn add_y(h: f32) -> f32 { ((h - ADD_H) / 2.0 - ADD_LIFT).floor() }
+/// How far the corner's middle sits below the browser search field's middle.
+pub const ADD_LIFT: f32 = 11.0;
 
 /// A button's rectangle (x, y, w, h) in a corner whose top-left is (x, y) and which is `h` tall.
 pub fn add_rect(x: f32, y: f32, h: f32, i: usize) -> (f32, f32, f32, f32) {
@@ -290,19 +339,54 @@ pub fn add_at(px: f32, py: f32, h: f32, video: bool) -> Option<Add> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn one_line_plug_ins_hit_by_x() {
+        let xs = [(16.0, 50.0), (69.0, 40.0)];
+        assert_eq!(super::hit_across(20.0, 50.0, 44.0, &xs), Some((0, true)), "the first box's square");
+        assert_eq!(super::hit_across(95.0, 50.0, 44.0, &xs), Some((1, false)));
+        assert_eq!(super::hit_across(80.0, 30.0, 44.0, &xs), None, "above the line");
+        assert_eq!((super::place_across(10.0, &xs), super::place_across(70.0, &xs), super::place_across(140.0, &xs)), (0, 1, 2));
+    }
+
+    #[test]
+    fn a_drop_on_a_tall_headers_more_line_goes_after_the_hidden_plug_ins() {
+        use super::*;
+        let ins = |n: &str| Line { unit: n.into(), name: n.into(), off: false, rack: false, plus: false, tag: None, warn: false, kind: Kind::Insert, rows: 1 };
+        let more = Line { unit: String::new(), name: "2 more".into(), off: false, rack: false, plus: false, tag: None, warn: false, kind: Kind::More, rows: 1 };
+        let lines = vec![ins("a"), ins("b"), more];
+        let y0 = 40.0;
+        assert_eq!(place_at_all(y0 + 1.0, y0, &lines, 4), 0, "on the first insert's top half");
+        assert_eq!(place_at_all(y0 + STEP + STEP * 0.75, y0, &lines, 4), 2, "on the second insert's lower half");
+        assert_eq!(place_at_all(y0 + 2.0 * STEP + 2.0, y0, &lines, 4), 4, "on the N more line");
+        assert_eq!(place_at_all(y0 + 6.0 * STEP, y0, &lines, 4), 4, "below it");
+        assert_eq!((marker_index(&lines, 1), marker_index(&lines, 2), marker_index(&lines, 4)), (1, 2, 3), "after the hidden ones the mark is under N more");
+        assert_eq!(marker_index(&lines[..2], 4), 2, "no N more line: under the last insert");
+    }
+
+    #[test]
+    fn a_drop_on_or_past_the_more_box_goes_after_the_hidden_plug_ins() {
+        // One insert shown, then "+3" for the three hidden ones: four units in all.
+        let xs = [(16.0, 60.0), (79.0, 20.0)];
+        assert_eq!(super::place_across_all(20.0, &xs, 1, 4), 0, "before the shown insert");
+        assert_eq!(super::place_across_all(60.0, &xs, 1, 4), 1, "between the shown insert and +3");
+        assert_eq!(super::place_across_all(85.0, &xs, 1, 4), 4, "on +3");
+        assert_eq!(super::place_across_all(140.0, &xs, 1, 4), 4, "past +3");
+        assert_eq!(super::place_across_all(140.0, &xs[..1], 1, 1), 1, "no hidden ones: after the last");
+    }
+
+    #[test]
     fn the_corner_buttons_are_found() {
         use super::*;
         let (h, y) = (56.0, add_y(56.0) + 3.0);
         assert_eq!(add_at(ADD_X + 3.0, y, h, false), Some(Add::Audio));
-        assert_eq!(add_at(ADD_X + 52.0 + ADD_GAP + 3.0, y, h, false), Some(Add::Midi));
+        assert_eq!(add_at(ADD_X + ADD[0].2 + ADD_GAP + 3.0, y, h, false), Some(Add::Midi));
         let v = add_rect(0.0, 0.0, h, 2);
         let a = add_rect(0.0, 0.0, h, 3);
         assert_eq!(add_at(a.0 + 3.0, y, h, false), Some(Add::Automation), "Automation after + Video");
         assert_eq!(add_at(v.0 + 3.0, y, h, false), Some(Add::Video));
         assert_eq!(add_at(v.0 + 3.0, y, h, true), None, "the track count, once there is a picture");
-        assert_eq!(add_at(ADD_X + 52.0 + 1.0, y, h, false), None); // the gap
+        assert_eq!(add_at(ADD_X + ADD[0].2 + 1.0, y, h, false), None); // the gap
         assert_eq!(add_at(ADD_X + 3.0, 2.0, h, false), None);
-        assert!(a.0 + a.2 <= crate::header::W, "all four fit in the corner");
+        assert!(a.0 + a.2 <= crate::header::w(), "all four fit in the corner");
     }
     #[test]
     fn mains_row_is_as_tall_as_a_track_with_one_line() {
@@ -325,8 +409,8 @@ mod tests {
         let to = vec![Line::new(Kind::Tail, "to", "→ Drums".into())];
         assert_eq!(kinds(fit(&[], &to, 2, true, false)), [(Kind::Plus, "+ Add Plug-in".into()), (Kind::Tail, "→ Drums".into())]);
         assert_eq!(height(64.0, 1, false), 64.0);
-        assert_eq!(height(64.0, 3, false), 82.0, "two plug-ins and the +: as the guide's Drums");
-        assert_eq!(height(64.0, 3, true), 95.0);
+        assert_eq!(height(64.0, 3, false), 84.0, "two plug-ins and the +: as the guide's Drums, the last 3 px off the bottom");
+        assert_eq!(height(64.0, 3, true), 97.0);
     }
     use super::*;
     use project::types::{FxRack, FxSlot};
@@ -373,7 +457,7 @@ mod tests {
         assert_eq!(l.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["A", "B", "C"]);
         assert_eq!(inserts_in(&fit(&l, &[], 4, true, false)).len(), 3);
         assert_eq!(height(64.0, 1, false), 64.0, "an empty track keeps the default: its \"+ Add Plug-in\" fits");
-        assert_eq!(height(64.0, 4, false), Y0 - GAP + 4.0 * STEP);
+        assert_eq!(height(64.0, 4, false), Y0 - GAP + crate::header::TOP + 4.0 * STEP);
         // the last line ends inside the header
         let r = rect(0.0, 0.0, Y0, &l, 3, 0.0);
         assert!(r.1 + r.3 <= height(64.0, 4, false));
@@ -402,7 +486,7 @@ mod tests {
         assert_eq!(hit(X - 1.0, Y0 + 2.0, Y0, &two, 0.0), None);
         assert_eq!(hit(X + 3.0, Y0 + 2.0, Y0, &two, 12.0), None, "a member's lines start 12 px further in");
         assert_eq!(hit(X + 15.0, Y0 + 2.0, Y0, &two, 12.0), Some((0, true)));
-        assert_eq!(rect(0.0, 0.0, Y0, &two, 0, 12.0).2, W - 12.0);
+        assert_eq!(rect(0.0, 0.0, Y0, &two, 0, 12.0).2, w() - 12.0);
     }
     #[test]
     fn a_two_row_line_takes_both_rows() {
@@ -456,5 +540,22 @@ mod tests {
         assert_eq!(drop_kind("t1", "t1", false), Drop::Within);
         assert_eq!(drop_kind("t1", "t2", false), Drop::Move);
         assert_eq!(drop_kind("t1", "t1", true), Drop::Copy);
+    }
+}
+
+#[cfg(test)]
+mod insert_box_tests {
+    use super::*;
+
+    /// The row's box and the name's place are one rule at every header height.
+    #[test]
+    fn a_plug_in_row_is_the_same_box_short_or_tall() {
+        let name_w = 62.0; // "Omnisphere" at 10 pt, about
+        let short = insert_w(name_w, 0.0, w());
+        let tall = insert_w(name_w, 0.0, w());
+        assert_eq!(short, tall);
+        assert!(short < w(), "a short name doesn't fill the header");
+        assert_eq!(insert_w(500.0, 0.0, w()), w(), "a long one stops at the edge");
+        assert!(insert_w(name_w, 20.0, w()) > short, "a tag widens it");
     }
 }

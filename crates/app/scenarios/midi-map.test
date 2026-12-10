@@ -5,9 +5,9 @@ expect:map_mode=no
 key:cmd-m
 expect:map_mode=yes
 expect:midi_menu=no
-click:458,243  # Bass's volume box: picked, not moved
+click:@Bass volume  # Bass's volume box: picked, not moved
 expect:map_picked~vol:
-click:458,243  # again: let go of
+click:@Bass volume  # again: let go of
 expect:map_picked=
 key:escape
 expect:map_mode=no

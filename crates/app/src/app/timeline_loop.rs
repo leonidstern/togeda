@@ -140,7 +140,7 @@ impl Timeline {
         self.mix.update(cx, |m, cx| m.jump(f, t, cx));
     }
     /// The loop changed: drawn, heard, and (when `keep`) remembered.
-    pub(super) fn set_loop(&mut self, l: Loop, keep: bool, cx: &mut Context<Self>) {
+    pub(in crate::app) fn set_loop(&mut self, l: Loop, keep: bool, cx: &mut Context<Self>) {
         self.looped = l;
         *self.shared.looped.lock().unwrap() = l;
         let want = self.heard_loop(cx);
@@ -168,14 +168,14 @@ impl Timeline {
         }
         cx.notify();
     }
-    /// A window opened from another alternative of the project: the same playhead, view and loop, playing if it played.
-    pub(in crate::app) fn apply_spot(&mut self, s: &editor_core::alternatives::Spot, cx: &mut Context<Self>) {
+    /// A window opened from another (a clean copy Put Online made): the same playhead, view and loop, playing if it played.
+    pub(in crate::app) fn apply_spot(&mut self, s: &editor_core::spot::Spot, cx: &mut Context<Self>) {
         self.view.x_beats = s.x_beats;
         self.view.y_px = s.y_px as f32;
         self.view.ppb = s.ppb;
         self.view.playhead = s.playhead;
         self.stopped_at = s.playhead;
-        // The other window's place wins over this alternative's saved insert line and Play start.
+        // The other window's place wins over this project's saved insert line and Play start.
         self.set_marks(None, None, cx);
         self.play_from = None;
         if let Some(l) = Loop::from_json(&s.looped) { self.set_loop(l, true, cx); }
@@ -193,26 +193,34 @@ impl Timeline {
     /// I and O: at the insert line while stopped, the playhead while playing.
     pub(super) fn loop_edge(&mut self, start: bool, cx: &mut Context<Self>) {
         let at = if self.want_playing { self.view.playhead } else { self.insert(cx).map(|i| i.tick / PPQ).unwrap_or_else(|| self.position()) };
-        let at = edit::snap(at, self.grid_step() / 4.0); // whole sixteenths at least, as the web's rounding
+        let at = self.loop_snap(at, cx); // on the grid drawn, as a drag lands (Leo 2026-12-08)
         if let Some(l) = self.looped.edge(start, at, self.bar()) { self.set_loop(l, true, cx); }
     }
     /// A press at `x` (canvas) in the play strip.
-    pub(super) fn loop_down(&mut self, x: f32) {
+    /// `beat` on the grid's nearest drawn line (`grid::snap_in`: counted from each bar line, as the lanes draw it).
+    pub(super) fn loop_snap(&self, beat: f64, cx: &gpui::App) -> f64 { crate::grid::snap_in(&self.song_bars(cx), beat.max(0.0), self.grid_step()).max(0.0) }
+    /// The project's bars (its signature changes), or 4/4 without a song.
+    pub(super) fn song_bars(&self, cx: &gpui::App) -> crate::ruler::Bars {
+        match self.song_now(cx).as_ref().and_then(|s| s.tempo.as_ref()) { Some(m) => crate::ruler::Bars::of_map(m), None => crate::ruler::Bars::steady(super::BEATS_PER_BAR) }
+    }
+    pub(super) fn loop_down(&mut self, x: f32, cx: &gpui::App) {
         let lx = self.view.lanes_x();
         let beat = (self.view.x_beats + (x - lx) as f64 / self.view.ppb).max(0.0);
-        let snapped = edit::snap(beat, self.grid_step());
+        let snapped = self.loop_snap(beat, cx);
         let (xb, ppb) = (self.view.x_beats, self.view.ppb);
         let grab = looping::grab(self.looped, x, beat, snapped, |b| lx + ((b - xb) * ppb) as f32);
         self.loop_drag = Some(LoopDrag { grab, loop0: self.looped, at: Instant::now(), x0: x, moved: false });
     }
     pub(super) fn loop_move(&mut self, x: f32, cx: &mut Context<Self>) {
-        let step = self.grid_step();
+        if self.loop_drag.is_none() { return; }
+        let (bars, step) = (self.song_bars(cx), self.grid_step());
+        let snap = move |b: f64| crate::grid::snap_in(&bars, b, step);
         let Some(d) = self.loop_drag.as_mut() else { return };
         // A new loop waits for a hold or a real move, so a quick click still plays from there.
         if matches!(d.grab, Grab::New { .. }) && !d.moved && (x - d.x0).abs() < 3.0 && d.at.elapsed().as_millis() < looping::HOLD_MS { return; }
         let beat = self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb;
         let (grab, loop0) = (d.grab, d.loop0);
-        if let Some(l) = looping::drag(loop0, grab, beat, |b| edit::snap(b, step)) {
+        if let Some(l) = looping::drag(loop0, grab, beat, snap) {
             d.moved = true;
             self.set_loop(l, false, cx);
         }
@@ -229,7 +237,8 @@ impl Timeline {
             return;
         }
         let beat = (self.view.x_beats + (d.x0 - self.view.lanes_x()) as f64 / self.view.ppb).max(0.0);
-        self.relocate(edit::snap(beat, self.grid_step()));
+        let at = self.loop_snap(beat, cx);
+        self.relocate(at);
         if !self.want_playing { self.toggle_play(); }
     }
     /// Select Loop Contents (Live's Cmd+Shift+L, or a click on the brace with Live's keys): the loop's time on every track.
@@ -285,12 +294,13 @@ impl Timeline {
     /// 2026-12-03, "loop slightly below", "smaller and filled"). Its ends and body drag there, and a drag on it where
     /// there is no brace draws a new loop; the numbers above it are the playhead's.
     pub(super) fn in_play_strip(&self, x: f32, y: f32) -> bool {
-        let lx = self.view.lanes_x();
-        (RULER_H - looping::LOOP_BAND..RULER_H).contains(&y) && x >= lx
+        let (lx, xb, ppb) = (self.view.lanes_x(), self.view.x_beats, self.view.ppb);
+        let x_of = |b: f64| lx + ((b - xb) * ppb) as f32;
+        let brace = self.looped.has().then(|| (x_of(self.looped.s), x_of(self.looped.e)));
+        x >= lx && looping::in_strip(RULER_H - y, x, brace)
     }
 }
 
-use crate::edit;
 
 /// How Live's Cmd+arrows size the loop.
 #[derive(Clone, Copy)]

@@ -16,14 +16,14 @@ use crate::panels::browser::FileFrom;
 pub struct Where { pub onto: Option<String>, pub after: Option<String>, pub tick: f64, pub paste: bool }
 
 impl Timeline {
-    /// The track under the pointer when it is over a track's row (not Main, not below the tracks).
+    /// The track under the pointer when it is over a track's row (not the returns or Main, not below the tracks).
     pub(super) fn track_under_pointer(&self) -> Option<String> {
         let (x, y) = self.pointer?;
         self.track_at_xy(x, y)
     }
     fn track_at_xy(&self, x: f32, y: f32) -> Option<String> {
         let _ = x;
-        if y < self.view.top() || self.in_main(y) { return None; }
+        if y < self.view.top() || self.in_pin(y) { return None; }
         let row = self.data.rows.track_at((y - self.view.top() + self.view.y_px).max(0.0))?;
         self.data.project.tracks.get(row).map(|t| t.id.clone())
     }
@@ -43,7 +43,7 @@ impl Timeline {
         let (x, y) = (f32::from(at.x) - ox, f32::from(at.y) - oy);
         let (onto, tick) = (self.track_at_xy(x, y), self.drop_tick(x, cx));
         let Some(files) = self.import_others(paths, onto.clone(), tick, cx) else { return };
-        if files.is_empty() { return self.status("Only audio, MIDI, AAF and DAWproject files go on the timeline."); }
+        if files.is_empty() { return self.status("Only audio, MIDI, AAF, DAWproject and Live Set files go on the timeline."); }
         let after = if onto.is_none() { self.rows().last().cloned() } else { None };
         self.import_audio(files, Where { onto, after, tick, paste: false }, cx);
     }
@@ -61,7 +61,7 @@ impl Timeline {
             .or_else(|| self.doc.as_ref().and_then(|d| d.read(cx).selected_track.clone()).filter(have));
         let tick = range.map(|r| r.s).unwrap_or_else(|| self.default_tick(cx));
         let Some(files) = self.import_others(paths, onto.clone(), tick, cx) else { return };
-        if files.is_empty() { return self.status("Paste: only audio, MIDI, AAF and DAWproject files can be pasted from the Finder."); }
+        if files.is_empty() { return self.status("Paste: only audio, MIDI, AAF, DAWproject and Live Set files can be pasted from the Finder."); }
         self.import_audio(files, Where { onto, after: None, tick, paste: true }, cx);
     }
 
@@ -71,7 +71,7 @@ impl Timeline {
         let tick = self.default_tick(cx);
         let Some(files) = self.import_others(paths, onto, tick, cx) else { return };
         if files.is_empty() {
-            return self.status("Import Audio: pick audio, MIDI, AAF or DAWproject files (WAV, AIFF, FLAC, MP3, M4A, CAF, .mid, .aaf or .dawproject).");
+            return self.status("Import Audio: pick audio, MIDI, AAF, DAWproject or Live Set files (WAV, AIFF, FLAC, MP3, M4A, CAF, .mid, .aaf, .dawproject or .als).");
         }
         let after = self.doc.as_ref().and_then(|d| d.read(cx).selected_track.clone()).filter(|t| self.rows().contains(t)).or_else(|| self.rows().last().cloned());
         let w = Where { onto: None, after, tick, paste: false };
@@ -182,7 +182,7 @@ impl Timeline {
     }
     /// Downloads a My Library file from the project it came in (checked by its SHA-256) into a scratch folder; then it goes in as a dropped file does (kept in Audio Files, one Undo step).
     fn fetch_then_import(&mut self, name: String, from: FileFrom, w: Where, cx: &mut Context<Self>) {
-        let Some(live) = self.live() else { return self.status("Adding files from My Library needs the Togeda app, which isn't connected.") };
+        let Some(live) = self.live() else { return self.status(crate::panels::audio::needs_engine("Adding files from My Library")) };
         self.status(format!("Getting {name}…"));
         let dir = crate::panels::browser::scratch_dir();
         let job = self.shared.job("An import");
@@ -194,7 +194,7 @@ impl Timeline {
                     let l = live.clone();
                     live.handle.spawn(async move {
                         let api = sync::Api::new(site.api.clone(), editor_core::share::credentials(&l.client, &site));
-                        editor_core::browse::fetch_library_file(&api, &sync::Edge::new(site.media.clone()), &f, &dir).await
+                        editor_core::browse::library_file(&api, &sync::Edge::new(site.media.clone()), &f, &dir, &crate::panels::state::Library::project_roots()).await
                     }).await.unwrap_or_else(|e| Err(anyhow::anyhow!("{e}")))
                 }
             };
@@ -236,7 +236,7 @@ impl Timeline {
         let (ox, oy, _, _) = self.area.get();
         Some(gpui::deferred(gpui::anchored().position(gpui::point(gpui::px(ox + x), gpui::px(oy + y))).child(
             gpui::div().w(gpui::px(crate::kit::theme::LINE_W)).h(gpui::px(h)).bg(crate::kit::theme::c(crate::kit::theme::ACCENT)),
-        )).with_priority(1).into_any_element())
+        )).with_priority(crate::kit::theme::Z_POP).into_any_element())
     }
 
     /// File › Find Missing Audio… (deeper recs 10): the project's files missing from Audio Files are looked for under
@@ -319,6 +319,32 @@ impl Timeline {
         self.refresh(cx);
     }
 
+    /// Files that came into Audio Files after the window connected, such as an agent's import (Leo 2026-12-08, "audio
+    /// from freesounds not loading": the clips stayed "Loading audio…"): the engine gets them and their peaks are
+    /// drawn, as for a dropped file. Each file the song plays is looked for once (`sounds_tried`).
+    pub(in crate::app) fn take_new_sounds(&mut self, song: &project::Song, cx: &mut Context<Self>) {
+        let (Some(live), Some(doc)) = (self.live(), self.doc.clone()) else { return };
+        let want = {
+            let frames = live.frames.lock().unwrap();
+            session::new_sounds(song, |h| frames.contains_key(h), &self.sounds_tried)
+        };
+        if want.is_empty() { return; }
+        self.sounds_tried.extend(want.iter().cloned());
+        let folder = doc.read(cx).folder();
+        let rate = if song.rate > 0.0 { song.rate } else { 48000.0 };
+        cx.spawn(async move |this, cx| {
+            let found = cx.background_executor().spawn(async move { session::find_sounds(&folder, &want) }).await;
+            let mut got = vec![];
+            for (_, p) in found {
+                let at = p.clone();
+                let Ok(bytes) = cx.background_executor().spawn(async move { std::fs::read(at) }).await else { continue };
+                let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                if let Ok((h, _, pk)) = live.clone().import(name, bytes, rate).await { got.push((h, pk)); }
+            }
+            if !got.is_empty() { let _ = this.update(cx, |t, cx| t.took_files(got, cx)); }
+        }).detach();
+    }
+
     /// Reads and keeps the files, then places them (`place_sounds`).
     pub(in crate::app) fn import_audio(&mut self, paths: Vec<PathBuf>, w: Where, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
@@ -380,7 +406,7 @@ impl Timeline {
 /// decoders read (M4A, AAC, ALAC, CAF) comes in as the app's 24-bit FLAC of it, kept as "<name>.flac" (web
 /// media/index.ts importFiles). Reading, parsing and keeping run on `bg`, off the window's thread, and the bytes are
 /// held once. Each failure is "<file>: <why>".
-pub(super) async fn ingest(paths: &[PathBuf], folder: &std::path::Path, rate: f64, live: Option<Arc<Live>>, peaks: Arc<Mutex<HashMap<String, Peaks>>>, bg: &gpui::BackgroundExecutor) -> (Vec<imp::Sound>, Vec<String>) {
+pub(super) async fn ingest(paths: &[PathBuf], folder: &std::path::Path, rate: f64, live: Option<Arc<Live>>, peaks: crate::PeakStore, bg: &gpui::BackgroundExecutor) -> (Vec<imp::Sound>, Vec<String>) {
     let (mut sounds, mut fails) = (vec![], vec![]);
     for p in paths {
         let got: anyhow::Result<imp::Sound> = async {

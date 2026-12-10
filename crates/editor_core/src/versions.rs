@@ -1,4 +1,4 @@
-//! Versions of a project on this Mac (web/src/arrange/localVersions.ts and collab.ts saveVersion, renameVersion,
+//! Versions of a project on this Mac (web/src/arrange/localVersions.ts (deleted with the web editor) and collab.ts saveVersion, renameVersion,
 //! deleteVersion, restoreHere): versions are marks in the project's own history (`LocalVersion::vv`),
 //! kept in the .togeda's versions.json. Preview reads the project at a mark; Restore writes that state forward as
 //! one undo step "Restore Version" (history is never rewound) after saving a "Before restoring" version of now;

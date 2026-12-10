@@ -2,9 +2,7 @@
 use super::*;
 
 pub const AUTO_PTS_MAX: usize = 10_000;
-pub fn auto_clamp(target: &str, v: f64) -> f64 {
-    match target { "pan" => v.clamp(-1.0, 1.0), "vol" => v.clamp(-60.0, 6.0), _ => v.clamp(0.0, 1.0) }
-}
+pub use crate::read::auto_clamp;
 
 /// A point to put: `id` None is a new one.
 #[derive(Clone)]

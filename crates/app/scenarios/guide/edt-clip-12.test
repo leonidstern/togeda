@@ -1,0 +1,10 @@
+# Delete removes a clip; Cmd+Z brings it back exactly.
+# covers: EDT-CLIP-12
+open: Demo Song
+click:@clip:Bass
+keep:song_sig
+key:delete
+expect:clips=6
+key:cmd-z
+expect:clips=7
+same:song_sig

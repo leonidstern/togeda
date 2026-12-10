@@ -1,0 +1,13 @@
+# A pan drag let go outside Session View ends there: Undo after the next knob press takes back that press, not the pan (monkey 2026-12-04).
+open: Demo Song
+size: 960x600
+do:NewReturnTrack
+do:ToggleSessionView
+drag:@Bass pan>+300,400
+keep:undo_steps
+keep:song_sig
+alt:@Bass send A
+changed:song_sig
+expect:last_step=Send
+do:Undo
+same:song_sig

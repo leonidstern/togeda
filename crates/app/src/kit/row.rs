@@ -6,6 +6,7 @@
 //! browser's since Leo 2026-12-03 ("do 2, but list should be much smaller"): Live's dense lines, 18 px (28 with a
 //! second line), 12 px words, no fill at rest, fill-3 when selected, the color bar kept; rows touch.
 use super::{OnClick, theme};
+use super::states::{self, Control, State};
 use gpui::{AnyElement, App, ElementId, FontWeight, SharedString, Window, div, prelude::*, px};
 use std::rc::Rc;
 
@@ -28,13 +29,15 @@ pub struct ListRow {
     pill: bool,
     compact: bool,
     tall: bool,
+    disabled: bool,
+    shown: Option<State>,
 }
 
 impl ListRow {
     pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>) -> Self {
         ListRow { id: id.into(), title: title.into(), sub: None, right: None, color: None, glyph: None, indent: 0,
             selected: false, dim: false, leading: vec![], trailing: vec![], on_click: None, on_double: None, pos: None,
-            pill: false, compact: false, tall: false }
+            pill: false, compact: false, tall: false, disabled: false, shown: None }
     }
     /// Its place in the list, `i` from 0 of `n` (VoiceOver says "3 of 12", UI SDK's aria-posinset).
     pub fn pos(mut self, i: usize, n: usize) -> Self { self.pos = Some((i, n)); self }
@@ -53,6 +56,10 @@ impl ListRow {
     pub fn indent(mut self, n: u8) -> Self { self.indent = n; self }
     pub fn selected(mut self, s: bool) -> Self { self.selected = s; self }
     pub fn dim(mut self, d: bool) -> Self { self.dim = d; self }
+    /// Can't be picked now: dimmed further, a press does nothing (the state contract's disabled).
+    pub fn disabled(mut self, d: bool) -> Self { self.disabled = d; self }
+    /// Drawn as in state `s` whatever the pointer does (the lab's States page).
+    pub fn shown(mut self, s: State) -> Self { self.shown = Some(s); self }
     pub fn trailing(mut self, e: impl IntoElement) -> Self { self.trailing.push(e.into_any_element()); self }
     /// Before the color square: a tickbox (the Tracks list's shown or hidden).
     pub fn leading(mut self, e: impl IntoElement) -> Self { self.leading.push(e.into_any_element()); self }
@@ -66,7 +73,17 @@ impl ListRow {
 }
 
 impl RenderOnce for ListRow {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if self.shown == Some(State::Disabled) { self.disabled = true; }
+        if self.shown == Some(State::On) { self.selected = true; }
+        if self.disabled { self.on_click = None; self.on_double = None; }
+        let still = self.shown.filter(|s| matches!(s, State::Hover | State::Pressed)).and_then(|s| states::look(Control::ListRow, s).layer);
+        let ring = self.shown == Some(State::Focus);
+        let picked = states::look(Control::ListRow, State::On);
+        let (picked_fill, picked_bar) = (picked.layer.unwrap_or(theme::FILL_3), picked.mark.unwrap_or(theme::ACCENT));
+        let hover = states::layer(Control::ListRow, State::Hover);
+        let pressed = states::layer(Control::ListRow, State::Pressed);
+        let live = !self.selected && !self.disabled;
         let (one, two) = (self.on_click, self.on_double);
         let fh = super::focus::handle(&self.id, window, cx);
         // From the keyboard, Space or Return does what a double-click does (open or add), else what a click does.
@@ -83,7 +100,7 @@ impl RenderOnce for ListRow {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(8.))
+            .gap(px(theme::SPACE_GAP))
             .when(!self.compact, |d| d.min_h(px(if self.sub.is_some() || self.tall { theme::H_BAR } else { theme::H_ROW })).rounded(px(theme::R2)))
             // Compact: Live's lines. The color bar stays at the left edge; a fill only when selected.
             .when(self.compact, |d| {
@@ -93,34 +110,38 @@ impl RenderOnce for ListRow {
                     .ml(px(6. * self.indent as f32))
                     .pr(px(6.))
                     .pl(px(if self.color.is_some() { 0. } else { 8. }))
-                    .when(self.selected, |d| d.bg(theme::c(theme::FILL_3)))
-                    .when(!self.selected, |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.04))))
+                    .when(self.selected, |d| d.bg(theme::c(picked_fill)))
                     .when_some(self.color, |d, c| d.child(div().w(px(2.)).flex_none().self_stretch()
-                        .bg(if self.selected { theme::c(theme::ACCENT) } else { theme::c(c) })))
+                        .bg(if self.selected { theme::c(picked_bar) } else { theme::c(c) })))
             })
             .when(!self.pill && !self.compact, |d| {
-                d.py(px(2.))
+                d.py(px(theme::SPACE_ROW_Y))
                     .pl(px(8. + 14. * self.indent as f32))
                     .pr(px(8.))
-                    .when(self.selected, |d| d.bg(theme::c(theme::FILL_2)))
-                    .when(!self.selected, |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.04))))
+                    .when(self.selected, |d| d.bg(theme::c(picked_fill)))
             })
             // R5: the block, its fill by state, its color as a thin bar (blue when selected); text where a bar's row puts it.
             .when(self.pill, |d| {
-                let lift = theme::ca(theme::WHITE, theme::FILL_2.a + 0.03); // one subtle step over fill-2
                 d.ml(px(14. * self.indent as f32))
                     .pr(px(8.))
                     .pl(px(if self.color.is_some() { 0. } else { 10. }))
-                    .bg(theme::c(if self.selected { theme::FILL_3 } else { theme::FILL_2 }))
-                    .when(!self.selected, |d| d.hover(move |s| s.bg(lift)))
+                    .bg(theme::c(if self.selected { picked_fill } else { theme::FILL_2 }))
                     .when_some(self.color, |d, c| d.child(div().w(px(2.)).flex_none().self_stretch()
-                        .bg(if self.selected { theme::c(theme::ACCENT) } else { theme::c(c) })))
+                        .bg(if self.selected { theme::c(picked_bar) } else { theme::c(c) })))
             })
+            // Hover and pressed: a veil over the row's own fill (row-hover over fill-2 is the pill's old lift).
+            .relative()
+            .group("kit-row")
+            .child(div().id("veil").absolute().inset_0().map(|d| if self.compact { d.rounded(px(theme::R1)) } else { d.rounded(px(theme::R2)) })
+                .when_some(still, |d, c| d.bg(theme::c(c)))
+                .when(live, |d| d.group_hover("kit-row", move |s| s.bg(hover)).group_active("kit-row", move |s| s.bg(pressed))))
+            .when(ring, |d| d.shadow(super::focus::ring()))
             .children(self.leading)
-            .when(self.dim, |d| d.opacity(0.5))
+            .when(self.dim && !self.disabled, |d| d.opacity(theme::O_DIM))
+            .when(self.disabled, |d| d.opacity(states::look(Control::ListRow, State::Disabled).opacity))
             .when_some(self.color.filter(|_| !self.pill && !self.compact), |d, c| d.child(div().flex_none().size(px(10.)).rounded(px(theme::R1)).bg(theme::c(c))))
             .when_some(self.glyph, |d, g| {
-                d.child(div().flex_none().min_w(px(14.)).text_color(theme::c(theme::FG_2)).text_size(px(theme::T_SM)).child(g))
+                d.child(div().flex_none().min_w(px(14.)).text_color(theme::c(theme::FG_2)).text_size(px(theme::T_XS)).child(g))
             })
             .child(
                 div()
@@ -130,12 +151,12 @@ impl RenderOnce for ListRow {
                     .min_w_0()
                     .when(self.pill, |d| d.pl(px(6.)))
                     .when(self.compact && self.color.is_some(), |d| d.pl(px(6.)))
-                    .child(div().text_size(px(if self.compact { theme::T_XS } else { theme::T_BASE })).text_color(theme::c(theme::FG))
-                        .when((self.pill || self.compact) && self.selected, |d| d.font_weight(FontWeight::MEDIUM)).child(self.title))
-                    .when_some(self.sub, |d, s| d.child(div().text_size(px(if self.compact { theme::T_MICRO } else { theme::T_XS })).text_color(theme::c(theme::FG_2)).child(s))),
+                    .child(div().text_size(px(if self.compact { theme::T_XS } else { theme::T_BASE })) /* compact = the browser: its heading's size (Leo 2026-12-04, pin 87) (back from 8: Leo 2026-12-04, "way to small"; 11 since Leo 2026-12-08, "1pt bigger") */.text_color(theme::c(theme::FG))
+                        .when((self.pill || self.compact) && self.selected, |d| d.font_weight(FontWeight::NORMAL)).child(self.title))
+                    .when_some(self.sub, |d, s| d.child(div().text_size(px(if self.compact { theme::T_XS } else { theme::T_XS })).text_color(theme::c(theme::FG_2)).child(s))),
             )
             .when_some(self.right, |d, r| {
-                d.child(div().flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(r))
+                d.child(div().flex_none().text_size(px(if self.compact { theme::T_XS } else { theme::T_XS })).text_color(theme::c(theme::FG_2)).child(r))
             })
             .children(self.trailing)
             .on_click(move |e, w, cx| {
@@ -185,10 +206,10 @@ impl RenderOnce for GroupRow {
             .gap(px(6.))
             .h(px(if self.compact { theme::H_CTL_XS } else { theme::H_ROW }))
             .px(px(if self.compact { 4. } else { 8. }))
-            .text_size(px(if self.compact { theme::T_XS } else { theme::T_SM }))
+            .text_size(px(if self.compact { theme::T_XS } else { theme::T_XS }))
             .text_color(theme::c(theme::FG_2))
             .child(div().w(px(10.)).child(if self.open { "▾" } else { "▸" }))
-            .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(self.title))
+            .child(div().flex_1().font_weight(FontWeight::NORMAL).child(self.title))
             .when_some(self.count, |d, c| d.child(c))
             .when_some(self.on_toggle, |d, f| d.on_click(move |e, w, cx| f(e, w, cx)))
     }

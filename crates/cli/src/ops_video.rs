@@ -1,6 +1,6 @@
-//! `video` (web/scripts/headless/cut.ts, Leo 2026-12-01): the project's picture as a cut list an agent edits like
+//! `video` (web/scripts/headless/cut.ts (deleted with the web editor), Leo 2026-12-01): the project's picture as a cut list an agent edits like
 //! code: shots from Picture/ and layers over them, looked at as stills, sheets and words, checked, and exported with
-//! togeda-picture (Mac). The list's reading, text and motion are in cut_list.rs (web/src/arrange/cutList.ts).
+//! togeda-picture (Mac). The list's reading, text and motion are in cut_list.rs (crates/cli/src/cut_list.rs).
 use crate::args::Args;
 use crate::cut_list::*;
 use crate::json::{arr, n, num, obj, quote, s, J};
@@ -17,7 +17,7 @@ const RATE: f64 = 48000.0;
 pub const CUT_USAGE: &str = "video <project> [show | shots [<video>…] [--min s] | grid [<from> <to>] [--by bar|beat|half|cue] | snap [--to bar|beat|half|cue] [--what cuts|layers|keys|all] [--max s] | fit <shot> <from> <to> [--stretch] | spot <t> <x>,<y>[,<w>,<h>] | file <list.cut> | add <video> [--in s] [--out s] [--at t] [--xf s] [--fit] [--zoom a,b] [--speed n] | set shot|layer <n> <key>=<value>… | remove shot|layer <n> | move shot|layer <n> <to> | layer <text|box|shape|image|adjust> <key>=<value>… | title \"<words>\" --from t --to t [<key>=<value>…] | key <layer> t=<s> <prop>=<v>… [ease=…] | follow <layer> <prop> <loudness|low|mid|high> <amount> [--mix <wav>] | env --mix <wav> | frames --at t,t… [--out dir] | sheet [--at t,t… | --every s] [--cols n] [--out jpg] | strip <from> <to> [--n 8] [--out jpg] | describe <t> | check [--mix <wav>] | diff [<other.cut>] | proxies | export [<out.mov>] [--codec h264|prores] [--mix <wav>]]";
 pub const CUT_HELP: &str = "the picture as a cut list an agent edits like code (Mac draws it): shots from Picture/ (crossfades, fit or fill, zoom, speed) and layers over them (text by letter or word, boxes, shapes drawn on, images, effects: blur, glow, grade, vignette, LUT; blend modes, masks, track mattes; keys with easing; values following the mix); frames, sheet and strip are JPEGs to look at, describe says what's on screen in words, check finds black and flash frames, text off frame, too small or hard to read, and cuts off the beat; export renders once and keeps each stretch, so the next one renders only what changed. shots finds the shots in raw footage (still, brightness, moving or not); grid, snap and fit cut to the music (bars, beats, the score plan's cues); spot says what's at a point of the frame (as a pin on it means). Times: seconds, \"bar 9\", \"beat 33\" or \"cue <name>\". togeda schema video for the format";
 
-fn dry() -> bool { crate::frames::DRY.load(std::sync::atomic::Ordering::Relaxed) }
+use crate::frames::dry;
 fn sec(x: f64) -> String { format!("{} s", num(r3(x))) }
 fn is_video(t: &str) -> bool { let l = t.to_lowercase(); l.ends_with(".mov") || l.ends_with(".mp4") || l.ends_with(".m4v") }
 fn u16_slice(t: &str, k: usize) -> String { String::from_utf16_lossy(&t.encode_utf16().take(k).collect::<Vec<_>>()) }

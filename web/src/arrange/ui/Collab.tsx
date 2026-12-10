@@ -128,7 +128,7 @@ export function SidePanel() {
   if (!c || !c.panel) return null;
   return (
     // In the listen view a phone has it under the mix, not over it (./Listen.tsx).
-    <aside id="panel" className={cx("w-[300px] flex-none flex flex-col bg-fill-1 border-l border-edge min-h-0 max-[699px]:w-auto max-[699px]:border-l-0",
+    <aside id="panel" className={cx("w-[300px] flex-none flex flex-col bg-fill-2 border-l border-edge min-h-0 max-[699px]:w-auto max-[699px]:border-l-0",
       "max-[699px]:flex-1 max-[699px]:border-t")}>
       {c.panel === "comments" ? (c.commentsTab === "notes" ? <Notes c={c} /> : <Comments c={c} />) : <History c={c} />}
     </aside>
@@ -139,7 +139,7 @@ export function SidePanel() {
 function PanelHead({ c, title, children }: { c: Collab; title: string; children?: React.ReactNode }) {
   return (
     <div className="ph flex items-center gap-1.5 pt-2.5 pr-2.5 pb-1.5 pl-3">
-      <h2 className="m-0 text-base font-medium">{title}</h2><span className="flex-1" />
+      <h2 className="m-0 text-base">{title}</h2><span className="flex-1" />
       {children}
       <Tool dim small data-close aria-label="Close" className="close" onPress={() => c.closePanel()}><Icon name="close" /></Tool>
     </div>
@@ -288,7 +288,7 @@ function ChatMsg({ c, t, m, end, fresh }: { c: Collab; t: Thread; m: Thread | Re
         <Icon name="pin" className="flex-none" /><span className="min-w-0 [overflow-wrap:anywhere]">{placeOf(c, t)}{t.resolved ? " · Resolved" : ""}</span>
       </Button>}
       <div className="mh flex items-center gap-1.5 min-h-4">
-        {!mine && <b className="font-medium min-w-0 truncate">{who(c, m.author)}</b>}
+        {!mine && <b className="min-w-0 truncate">{who(c, m.author)}</b>}
         <small className={cx(small, "flex-none", mine && "ml-auto")} title={new Date(m.at).toLocaleString()}>{time}{root && (m as Thread).editedAt ? " · edited" : ""}</small>
         {mine && answered && <span className="tick text-fg text-xs leading-none" role="img" aria-label="Answered" data-answered>✓</span>}
         {own && !isEditing && (
@@ -303,7 +303,7 @@ function ChatMsg({ c, t, m, end, fresh }: { c: Collab; t: Thread; m: Thread | Re
       </div>
       {to && <Button className="quote self-stretch text-left border-0 border-l-2 border-fg-3 bg-transparent pl-1.5 py-0 text-xs text-fg-2 min-w-0" data-chat-quote={to.id}
         onPress={() => goTo(document.getElementById("chat-list"), to.id)}>
-        <b className="font-medium text-fg">{who(c, to.author)}</b> {spoken(to.body, to.voice).replace(/\s+/g, " ").slice(0, 90) || "Voice note"}
+        <b className="text-fg">{who(c, to.author)}</b> {spoken(to.body, to.voice).replace(/\s+/g, " ").slice(0, 90) || "Voice note"}
       </Button>}
       {isEditing ? <>
         <MentionBox c={c} className={cx(textarea, "min-h-[4.5em]")} id="edit-body" rows={3} autoFocus value={text}
@@ -319,7 +319,7 @@ function ChatMsg({ c, t, m, end, fresh }: { c: Collab; t: Thread; m: Thread | Re
     {pick && <Choices pick={pick} className="self-start w-[88%]" />}
     {end && t.edits?.length ? <div className={chatEdits}><EditGroup c={c} edits={t.edits} pins={c.threads().filter((x) => x.askedIn === t.id)} /></div> : null}
     {end && liveProgress && (
-      <div className={cx("agent-run self-start", small)} data-agent-progress={t.id}><b className="font-medium">{agentName(liveProgress.by)}</b> · {liveProgress.text}</div>
+      <div className={cx("agent-run self-start", small)} data-agent-progress={t.id}><b>{agentName(liveProgress.by)}</b> · {liveProgress.text}</div>
     )}
   </>;
 }
@@ -527,7 +527,7 @@ function Versions({ c }: { c: Collab }) {
       <div className={panelBody}>
         {list.map((v) => (
           <div key={v.id} className={cx(card, "version gap-1", v.kind)}>
-            <div className="vt">{v.kind === "named" ? <b className="font-medium">{v.name ?? ""}</b> : v.kind === "restore" ? <b className="font-medium">{v.name ?? "Restored"}</b> : <span>{whenAt(v.at)}</span>}</div>
+            <div className="vt">{v.kind === "named" ? <b>{v.name ?? ""}</b> : v.kind === "restore" ? <b>{v.name ?? "Restored"}</b> : <span>{whenAt(v.at)}</span>}</div>
             {/* Who and when only (Leo 2026-10-27): an edit count says little. */}
             <small className={small}>{v.kind === "auto" ? "" : `${whenAt(v.at)} · `}{v.authors.length ? v.authors.join(", ") : v.summary.split(":")[0]}</small>
             {v.note && <p className="my-0.5 text-fg-2">{v.note}</p>}
@@ -569,7 +569,7 @@ function AgentRuns({ c, x }: { c: Collab; x: Extract<ChatEntry, { kind: "agent" 
   return (
     <div className={cx("agent-runs", chatEdits)} data-agent-runs={x.id} data-chat-msg={x.id}>
       <div className="mh flex items-center gap-1.5 min-h-4">
-        <b className="font-medium">{name}</b><small className={small}>{chatTime(at)}{x.edits.length > 1 ? ` · ${x.edits.length} runs` : ""}</small>
+        <b>{name}</b><small className={small}>{chatTime(at)}{x.edits.length > 1 ? ` · ${x.edits.length} runs` : ""}</small>
       </div>
       <EditGroup c={c} edits={x.edits} pins={x.pins} />
     </div>

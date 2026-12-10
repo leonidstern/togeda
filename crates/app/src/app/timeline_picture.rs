@@ -140,7 +140,7 @@ impl Timeline {
 // ---------- adding, replacing and removing the video ----------
 
 use crate::import as imp;
-use editor_core::panels::timecode::{frames_to_tc, nominal, tc_to_frames, Rate};
+use editor_core::panels::timecode::{frames_to_tc, tc_to_frames, Rate};
 use project::edit::NewClip;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -672,10 +672,6 @@ impl Timeline {
             });
         }).detach();
     }
-
-    /// The nominal frames a second of the picture (Go to Timecode, nudging by a frame).
-    #[allow(dead_code)]
-    pub(in crate::app) fn picture_nominal(&self, cx: &App) -> Option<i64> { self.facts(cx).map(|f| nominal(f.rate.fps)) }
 }
 
 /// The two files hold the same bytes (read in blocks, so a long video isn't held in memory).

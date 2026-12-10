@@ -1,0 +1,15 @@
+# Trim End to Next Clip meets the neighbor: Bass cut at bars 9 and 13, the middle deleted, the first trimmed across the gap.
+# covers: EDT-CLIP-10
+open: Demo Song
+click:@lane:Bass|9
+do:Split
+click:@lane:Bass|13
+do:Split
+click:@lane:Bass|11
+do:Delete
+expect:clips=8
+click:@lane:Bass|7
+expect:selected_clip_lengths=16.00
+do:TrimToNextClip
+expect:selected_clip_starts=16.00
+expect:selected_clip_lengths=32.00
