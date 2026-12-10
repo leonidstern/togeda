@@ -10,7 +10,7 @@ const BAR: f64 = 4.0 * PPQ;
 const STEP: f64 = PPQ / 4.0;
 
 fn note(id: &str, p: i64, t: f64, d: f64) -> Note { Note { id: id.into(), p, t, d, v: 100, lk: false, c: None, r: None, off: false, op: None } }
-fn geom() -> Geom { Geom { w: 1200.0, h: 400.0, row: 10.0, v0: 0.0, ppt: 0.25, list: (0..=127u8).rev().collect(), top: 127 - 72, lane_h: 52.0, lanes: 1, shift: 0.0 } }
+fn geom() -> Geom { Geom { w: 1200.0, h: 400.0, row: 10.0, v0: 0.0, ppt: 0.25, list: (0..=127u8).rev().collect(), top: 127 - 72, lane_h: 52.0, lanes: 1, shift: 0.0, keys: 0.0 } }
 fn open() -> Editor {
     let doc = LoroDoc::new();
     doc.set_peer_id(1).unwrap();
