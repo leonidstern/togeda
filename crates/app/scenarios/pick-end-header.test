@@ -1,0 +1,13 @@
+# A pick waiting for the end of a chain lights a "+" after a short header's plug-ins, and a press on it stops the pick
+# (CodeRabbit on PR #822: the "+" had no room kept and took no press).
+# project: hostile
+open: Demo Song
+size: 1600x900
+show:Choir
+click:@track:Choir
+expect:fx_order=Texture Box
+click:@Insert Plug-in at the end
+expect:placing=Add to the end of Choir
+click:396,296
+expect:placing=
+expect:fx_pick=
