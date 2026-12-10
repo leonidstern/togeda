@@ -830,9 +830,8 @@ impl DevicePanel {
                 // A MIDI device's new track is a MIDI track, named after it as an instrument's is.
                 let inst = inst || dev.as_ref().is_some_and(|d| d.2);
                 let t = self.doc.update(cx, |d, cx| {
-                    let n = d.song.tracks.iter().filter(|t| t.midi == inst && t.kind == "audio").count() + 1;
                     // Live names a new instrument's track after it.
-                    let name = if inst { p.name.clone() } else { format!("Audio {n}") };
+                    let name = if inst { project::edit::free_track_name(&d.song, &p.name) } else { project::edit::new_track_name(&d.song, false) };
                     let last = d.song.tracks.iter().filter(|t| t.kind == "audio").last().map(|t| t.id.clone());
                     let t = d.write(&format!("Add {} on New Track", p.name), cx, |e| {
                         let t = if inst { e.add_midi_track(&name, None, last.as_deref()) } else { e.add_track(&name, None, last.as_deref()) };
@@ -933,18 +932,9 @@ impl DevicePanel {
         self.sel.clear();
     }
     fn move_by(&mut self, card: &Card, dir: i32, cx: &mut Context<Self>) {
-        let Some(t) = self.track(cx) else { return };
         let what = format!("Move {} {}", card.name(), if dir < 0 { "Left" } else { "Right" });
-        match card {
-            Card::Rack { id, .. } => { let r = id.clone(); self.write(&what, cx, |e, t| e.move_rack(t, &r, dir)); }
-            Card::Slot { key, .. } => {
-                let Some(i) = t.fx.iter().position(|s| &s.key == key) else { return };
-                let j = i as i64 + dir as i64;
-                if j < 0 || j as usize >= t.fx.len() { return; }
-                let k = key.clone();
-                self.write(&what, cx, |e, t| e.place_unit(t, &k, j as usize));
-            }
-        }
+        let unit = match card { Card::Rack { id, .. } => format!("rack:{id}"), Card::Slot { key, .. } => key.clone() };
+        self.write(&what, cx, |e, t| e.move_unit(t, &unit, dir));
     }
     /// A card dropped in the chain: it moves there; Option copies it there, settings and all. A card from another
     /// track's chain moves to this one (Option: a copy), as a drop on a track header's inserts does (timeline_inserts.rs).

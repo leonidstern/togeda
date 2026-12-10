@@ -567,7 +567,7 @@ impl SessionView {
                 self.doc.update(cx, |d, cx| d.select_track(Some(id), cx));
             }
             Hit::AddReturn => {
-                self.doc.update(cx, |d, cx| { d.write("New Return Track", cx, |e| e.add_return("Return")); });
+                self.doc.update(cx, |d, cx| { d.write("New Return Track", cx, |e| e.add_return(&project::edit::free_return_name(&e.song()))); });
             }
             Hit::MainHead => {
                 if self.mix.read(cx).launcher.overriding() { self.mix.update(cx, |m, cx| m.back_to_arrangement(cx)); }
@@ -1056,8 +1056,8 @@ impl SessionView {
     fn group_selected(&mut self, cx: &mut Context<Self>) {
         let ids: Vec<String> = { let d = self.doc.read(cx); d.selected_tracks().into_iter().filter(|x| d.song.tracks.iter().any(|t| &t.id == x && !t.vca)).collect() };
         if ids.is_empty() { self.info = "Select tracks to group first.".into(); return; }
-        let n = self.doc.read(cx).song.tracks.iter().filter(|t| t.group).count() + 1;
-        let id = self.doc.update(cx, |d, cx| d.write("Group", cx, |e| e.group_tracks(&ids, &format!("Group {n}"), false)));
+        let name = project::edit::new_group_name(&self.doc.read(cx).song);
+        let id = self.doc.update(cx, |d, cx| d.write("Group", cx, |e| e.group_tracks(&ids, &name, false)));
         let Some(id) = id else { self.info = "These tracks can't be grouped (groups nest at most a few levels deep).".into(); return };
         self.mix.update(cx, |m, _| { m.folds.remove(&id); });
         self.doc.update(cx, |d, cx| d.select_track(Some(id), cx));

@@ -67,6 +67,9 @@ pub const PALETTE: [u32; 12] = [
 pub const KEPT: [i64; 10] = [0, 1, 2, 4, 5, 6, 7, 8, 10, 11];
 /// The color index the n-th new track takes.
 pub fn next_color(n: usize) -> i64 { KEPT[n % KEPT.len()] }
+/// Slot `c` (mod 12) for a new track or return, a retired slot moved on to the next kept one, so a third new track never
+/// paints as the first. Other slots stay what the model gave (the TypeScript replicas' colors, crates/fixtures).
+pub fn kept_color(c: usize) -> i64 { let c = (c % 12) as i64; if KEPT.contains(&c) { c } else { c + 1 } }
 
 #[derive(Debug, Clone, Default)]
 pub struct Project {

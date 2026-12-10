@@ -113,7 +113,7 @@ fn place_moves_a_slot_into_and_out_of_a_rack() {
     // A rack moves whole.
     ed.place_unit(KICK, "rack:68ITZswU-DBlgqaw", 1);
     assert_eq!(keys(&ed, KICK), ["9@lim", "9@eq", "9@comp"]);
-    ed.move_rack(KICK, "68ITZswU-DBlgqaw", -1);
+    ed.move_unit(KICK, "rack:68ITZswU-DBlgqaw", -1);
     assert_eq!(keys(&ed, KICK), ["9@eq", "9@comp", "9@lim"]);
     ed.place_fx(VOX, "51lim", 0, true);
     assert_eq!(keys(&ed, VOX), ["51lim", "51eq", "51comp"]);

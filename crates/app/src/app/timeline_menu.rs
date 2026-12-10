@@ -566,8 +566,7 @@ impl Timeline {
     /// New Audio Track / New MIDI Track: after the selected track (else at the end), named as the page names them.
     pub(super) fn new_track(&mut self, midi: bool, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
-        let (after, n) = { let d = doc.read(cx); (d.selected_track.clone(), d.song.tracks.iter().filter(|t| t.midi == midi && t.kind == "audio").count() + 1) };
-        let name = format!("{} {n}", if midi { "MIDI" } else { "Audio" });
+        let (after, name) = { let d = doc.read(cx); (d.selected_track.clone(), project::edit::new_track_name(&d.song, midi)) };
         let id = self.write(if midi { "New MIDI Track" } else { "New Track" }, cx, |e| {
             if midi { e.add_midi_track(&name, None, after.as_deref()) } else { e.add_track(&name, None, after.as_deref()) }
         });
@@ -578,7 +577,7 @@ impl Timeline {
         if self.doc.as_ref().is_some_and(|d| d.read(cx).song.returns.len() >= project::edit::MAX_RETURNS) {
             return self.status(format!("A project has at most {} return tracks.", project::edit::MAX_RETURNS));
         }
-        self.write("New Return Track", cx, |e| e.add_return("Return"));
+        self.write("New Return Track", cx, |e| e.add_return(&project::edit::free_return_name(&e.song())));
     }
     fn select_track_clips(&mut self, id: &str, cx: &mut Context<Self>) {
         let ids: Vec<String> = self.data.project.tracks.iter().filter(|t| t.id == id).flat_map(|t| t.clips.iter().map(|c| c.id.clone())).collect();
