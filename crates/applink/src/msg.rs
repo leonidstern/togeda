@@ -50,6 +50,9 @@ pub struct NativeOutInfo {
     /// The pair Cue Out plays on now (1 = outputs 3/4), 0 when none.
     #[serde(default)]
     pub cue_pair: i64,
+    /// Bluetooth or AirPlay: Togeda leaves its rate and buffer size to macOS (2026-12-10). False from an older app.
+    #[serde(default)]
+    pub wireless: bool,
 }
 
 /// One output device: its Core Audio UID and name.

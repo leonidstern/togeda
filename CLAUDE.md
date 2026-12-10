@@ -2200,6 +2200,10 @@ auto-numbered split names, and pencil waveform repair.
   (`TOGEDA_SERVE_OWNER`), and `togeda tui` quits, with its player, when its terminal closes. A new background process
   follows the same rule.
 - Never stretch or scan plug-ins on a real-time or main thread.
+- Wireless outputs (2026-12-10, a Sony WH-1000XM5 stuttering every app's sound on macOS 26.2 until coreaudiod restarted):
+  Togeda never sets a Bluetooth or AirPlay output's rate or buffer size, nor opens one as the Hardware Interface; a
+  wired device's rate is asked once per device (no ping-pong with another Togeda) and given back at Quit; the output's
+  reopen tries back off to 8 s (io/DevicePick.h `output`, `retryAfter`).
 - AppKit calls that spin the run loop while they wait (NSWorkspace Reveal, runModal) go through Shell.swift's `later`
   (2026-12-08, Togeda Edge crashed on Reveal in Finder): run inside a GPUI update they let GPUI's tasks find the app
   borrowed and abort; crates/macshell/tests/runloop.rs fails a bare one.

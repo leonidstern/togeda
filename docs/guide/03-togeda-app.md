@@ -777,7 +777,8 @@ To use your gear on a track:
   its latency is just the round trip: about 7 ms at a 128-sample buffer and
   13 ms at 256.
 - Togeda opens the interface while a track has hardware on it. Pick the one
-  you use in the **Audio** menu, under **Hardware Interface**.
+  you use in the **Audio** menu, under **Hardware Interface**. Bluetooth
+  headsets aren't listed: opening one would drop it to call quality.
 
 ![Hardware Insert on a track](images/hardware-insert.png)
 

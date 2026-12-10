@@ -1518,7 +1518,7 @@ bool Bridge::handlePlaces(const SessionPtr& sp, const std::string& t, const json
 //                                 bus plays on (1 = outputs 3/4, 0 off; nativeOn's cue the same), and whether previews and
 //                                 the Click go there instead of Main; answers nativeOut {out}
 //   out: {buffer, min, max, rate, deviceMs, device, note, devices: [{uid, name}], uid,
-//   picked, channels, cuePair}, sent again as
+//   picked, channels, cuePair, wireless}, sent again as
 //   nativeOut when another output is picked
 //   nativeSong {snap (base64 ESN1), sources: [[engine source id, sha256], ...]}
 //   nativePlay {from}, nativeStop, nativeLoop {on, start, end}
@@ -1939,7 +1939,8 @@ json Bridge::nativeOutJson() const {
     for (const auto& d : i.devices) devices.push_back({{"uid", d.uid}, {"name", d.name}});
     return {{"buffer", i.buffer}, {"min", i.min}, {"max", i.max}, {"rate", i.rate}, {"deviceMs", i.deviceMs}, {"device", i.device},
             {"devices", devices},
-            {"uid", i.uid}, {"picked", i.picked}, {"channels", i.channels}, {"cuePair", i.cuePair}};
+            {"uid", i.uid}, {"picked", i.picked}, {"channels", i.channels}, {"cuePair", i.cuePair},
+            {"wireless", i.wireless}};
 }
 
 void Bridge::nativeOff() {

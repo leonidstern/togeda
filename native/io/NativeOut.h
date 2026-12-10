@@ -49,6 +49,7 @@ public:
         std::string picked;           // setDevice's UID ("" follows the system's output)
         int channels = 2;             // the playing device's output channels (pairs = channels / 2)
         int cuePair = 0;              // the pair Cue Out plays on now (1 = outputs 3/4, ...), 0 when none
+        bool wireless = false;        // Bluetooth or AirPlay: its rate and buffer size are macOS's (DevicePick.h `output`)
     };
     // Cue Out (Leo 2026-12-04, G1 of the cue options): a second pair of the same device for the cue bus. setCue
     // (before start) gives the function that hands out the cue pair for the frames render just made (on the audio
