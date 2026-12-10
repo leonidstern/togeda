@@ -1,7 +1,7 @@
 //! An agent's edits in the Chat (Leo 2026-12-03, quieter agent chat, picks 1, 3 and 5): one message per ask, or per
 //! terminal agent's runs until the person writes, in time order with the other messages. It says what changed in one
 //! line (only what still shows: runs the ask took back are left out), the bars it changed (a click shows them), and
-//! Listen, Before / After and Revert. No Keep: an edit stays unless you revert it. Revert turns the message into
+//! Listen, Before / After (only when it changed something you can hear: not for names or colors) and Revert. No Keep: an edit stays unless you revert it. Revert turns the message into
 //! "Reverted" in place. No ··· menu and no command lines (Leo 2026-12-08: "no need details", "remove it").
 use super::agent_state::EditGroup;
 use super::side::{author_name, chat_clock, place_of, track_color};
@@ -55,6 +55,9 @@ fn card(doc: &Entity<Doc>, g: &EditGroup, cx: &App) -> gpui::AnyElement {
     }).collect();
     let line = format!("{}{}", rows.join(", "), if more > 0 { format!(", and {more} more.") } else { ".".into() });
     let before = d.hear_before.as_deref() == Some(key.as_str());
+    // Listen and Before / After only where there is something to hear; a rename or a color keeps Revert alone (Leo
+    // 2026-12-10, "if its names or so just keep revert").
+    let heard = d.group_heard(g);
     // Where it changed notes or clips (a track's own settings have no bars to point at).
     let places: Vec<(String, f64, Option<u32>)> = if g.reverted { vec![] } else {
         g.edits.iter().zip(&g.left).filter(|(_, l)| **l).flat_map(|(e, _)| d.agent_places_cached(&e.id)).filter(|p| !p.whole).map(|p| {
@@ -97,8 +100,9 @@ fn card(doc: &Entity<Doc>, g: &EditGroup, cx: &App) -> gpui::AnyElement {
         .when(g.reverted, |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("Reverted")))
         .when(!g.reverted, |d| d.child(
             div().flex().items_center().gap(theme::sp(1.5)).pt(theme::sp(0.5))
-                .child(Push::new(SharedString::from(format!("listen-{key}")), "Listen").small().on_click(move |_, _, cx| doc_l.update(cx, |d, cx| d.listen_edits(&ids_l, cx))))
-                .child(Push::new(SharedString::from(format!("hear-{key}")), if before { "After" } else { "Before" }).small().on_click(move |_, _, cx| doc_b.update(cx, |d, cx| d.hear(&key_b, !before, cx))))
+                .when(heard, |r| r
+                    .child(Push::new(SharedString::from(format!("listen-{key}")), "Listen").small().on_click(move |_, _, cx| doc_l.update(cx, |d, cx| d.listen_edits(&ids_l, cx))))
+                    .child(Push::new(SharedString::from(format!("hear-{key}")), if before { "After" } else { "Before" }).small().on_click(move |_, _, cx| doc_b.update(cx, |d, cx| d.hear(&key_b, !before, cx)))))
                 .child(Push::new(SharedString::from(format!("revert-{key}")), "Revert").small().on_click(move |_, _, cx| { doc_r.update(cx, |d, cx| { d.revert_edits(&ids_r, cx); }) })),
         ))
         .into_any_element()

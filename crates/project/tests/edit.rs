@@ -330,3 +330,26 @@ fn the_last_track_always_stays() {
     let r = ed.add_return("Return").expect("a return");
     assert!(ed.delete_track(&r));
 }
+
+#[test]
+fn only_edits_you_can_hear_count_as_heard() {
+    use togeda_project::edit::agent_edits::{agent_edits, edit_heard};
+    let mut a = open(1);
+    let lead = a.add_midi_track("Lead", None, None);
+    a.add_midi_clip(&lead, 0.0, 3840.0, None, &[(60, 0.0, 480.0, 100)], None, true).unwrap();
+    a.doc.commit();
+    let mut b = open(2);
+    b.import(&a.export_snapshot()).unwrap();
+    let run = |b: &mut Editor, what: &str, f: &dyn Fn(&mut Editor)| { b.doc.set_next_commit_message(&format!("Claude: {what}")); f(b); b.doc.commit(); };
+    run(&mut b, "rename", &|e| e.set_track(&lead, TrackFields { name: Some("Lead 2".into()), color: Some(3), ..Default::default() }));
+    run(&mut b, "new track", &|e| { e.add_midi_track("Pad", None, None); });
+    let pad = b.song().tracks.iter().find(|t| t.name == "Pad").unwrap().id.clone();
+    run(&mut b, "pad down", &|e| e.set_track(&pad, TrackFields { volume_db: Some(-6.0), ..Default::default() }));
+    run(&mut b, "lead down", &|e| e.set_track(&lead, TrackFields { volume_db: Some(-6.0), ..Default::default() }));
+    run(&mut b, "keys", &|e| { let k = e.add_midi_track("Keys", None, None); e.set_track(&k, TrackFields { volume_db: Some(-3.0), ..Default::default() }); });
+    run(&mut b, "pad notes", &|e| { e.add_midi_clip(&pad, 0.0, 3840.0, None, &[(64, 0.0, 480.0, 100)], None, true).unwrap(); });
+    a.import(&b.export_snapshot()).unwrap();
+    let song = a.song();
+    let heard: Vec<(String, bool)> = agent_edits(&a.doc).iter().rev().map(|e| (e.what.clone(), edit_heard(&a.doc, &song, e))).collect();
+    assert_eq!(heard, vec![("rename".into(), false), ("new track".into(), false), ("pad down".into(), true), ("lead down".into(), true), ("keys".into(), false), ("pad notes".into(), true)]);
+}
