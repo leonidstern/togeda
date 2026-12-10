@@ -1119,7 +1119,8 @@ impl Shooter {
             "media" if v == "fake" => self.fake_media()?,
             // Live states a picture has no engine for (motion recs): `motion:meters` (every meter loud, then quieter, so
             // the peak marks hold above), `motion:play@<beat>` (the transport playing there), `motion:agent@<track>`
-            // (an agent's run just changed the track's first clip), `motion:hit@<target key>` (a controller moved it).
+            // (an agent's run just changed the track's first clip), `motion:hit@<target key>` (a controller moved it),
+            // `motion:ask@<words>` (your ask, Claude working on it).
             "motion" => {
                 let v = v.trim().to_string();
                 self.with_timeline(move |t, cx| {
@@ -1146,6 +1147,8 @@ impl Shooter {
                             let id = song.tracks.iter().find(|x| x.name == name).map(|x| x.id.clone()).unwrap_or_else(|| name.to_string());
                             if let Some(d) = t.doc.clone() { d.update(cx, |d, _| d.shot_box_flash("Claude", &format!("{w}:{id}"))); }
                         }
+                        // `motion:ask@<words>`: your ask from the Chat's box, Claude at work on it (no Claude Code runs).
+                        Some(("ask", words)) => if let Some(d) = t.doc.clone() { let w = words.to_string(); d.update(cx, |d, cx| d.shot_asking(&w, cx)); },
                         Some(("work", name)) => {
                             // `motion:work@<track name>`: Claude is at work on that track now (motion rec 27).
                             let Some(id) = song.tracks.iter().find(|x| x.name == name).map(|x| x.id.clone()) else { return };

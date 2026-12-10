@@ -497,7 +497,27 @@ the Chat, while Claude's answer is the newest message, the button says
 To ask about one piece, right-click it (some notes, a track, a plug-in, an
 automation lane) and choose **Ask Agent…**: the agent works on just that.
 Words in the Chat can be copied: drag over them, double-click a word or
-triple-click a whole message, then press Cmd+C (Cmd+A takes the whole message).
+triple-click a whole message, then press Cmd+C (Cmd+A takes the whole message),
+or right-click a message and choose **Copy**.
+
+**Room for the whole ask.** The box grows with what you write, up to six
+lines, so you can read your ask back before you send it. Past six lines it
+stops growing and scrolls, with the scroll bar on its right. Return sends;
+Shift+Return starts a new line. After sending, it is one line again.
+
+**Changed your mind? Stop it.** While Claude works on your last ask, the arrow
+in the box is **Stop**. Stop ends the run right away: what Claude already
+changed stays, with **Revert** in its message. Start typing and the arrow is
+back, so a click never stops a run when you meant to send.
+
+**Fix the ask, send it again.** To change your last ask:
+
+1. Right-click it in the Chat and choose **Edit**. Its words go back in the box.
+2. Change them and press Return.
+
+The new ask takes the old one's place: the old ask and Claude's unfinished
+answer leave the Chat, and its run stops if it was still going. Only your last
+ask can be edited.
 What it changes for one ask is one message under your ask, in plain words
 ("Added the Pad track, set Bass to −3 dB"), with **Listen**, **Before** and
 **After**, **Revert**, and a link to each pin it left on the tracks. While it

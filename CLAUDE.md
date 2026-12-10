@@ -1711,6 +1711,13 @@ follow, add one line here in the same PR.
   Ask Agent is Cmd+Shift+K in every key set; the plug-in chat card has the side strip. Queue recs 1-3: asks on the same
   track (or the whole project) wait in the Chat (`AgentState::queue`), others run side by side; Claude gets the Agent
   tool for one worker per track; parts are written whole in one command. The browser's words are 11.
+- Chat input (Leo 2026-12-10, "do them" on issues #825-#827): the Chat's box grows with its words from 1 to 6 lines
+  (`TextField::multi`, every other field stays one line), then scrolls inside with the kit scroll bar on the right as on
+  a Mac; Return sends, Shift+Return breaks the line. Every kit TextField's right-click is our own menu (`kit::menu`):
+  Cut, Copy, Paste, Delete, Select All, greyed with no selection or no clipboard text. While Claude works on your
+  newest ask the box's arrow is Stop (`stop_agent`; typing brings the arrow back); what it changed stays, with Revert.
+  Only your last ask is editable: Edit in its right-click menu puts its words in the box, and sending replaces it (the
+  old ask and Claude's unfinished answer leave the Chat; `Doc::drop_ask`).
 - Agents read on demand (Leo 2026-12-05, "agent read only when user activate any agent features first not before"): the
   window walks the history for agents' runs only once the person uses an agent feature (Ask Agent, the Chat, Review,
   Revert Last Agent Edit) or an agent's run comes in (`AgentState::on`, `Doc::agents_on`); before that the Claude marks,

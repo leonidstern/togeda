@@ -1,0 +1,20 @@
+# A right-click in a text field opens our own edit menu (#826, Leo 2026-12-10): Cut, Copy, Paste, Delete, Select All, the
+# ones that can't act grey. Here the Chat's box: Select All then Delete empty it, the keys walking the menu as in any menu.
+# (No clipboard here: a shots run must not touch the Mac's own; kit/field.rs's tests run Cut, Copy and Paste.)
+open: Demo Song
+size: 1440x900
+do:ShowComments
+type:make the drums punchier
+right:@Chat box
+expect:popups~field-menu
+# ↑ from nothing lit: the last row that can act, Select All (Paste depends on the Mac's clipboard, so never ↓ here).
+key:up
+key:enter
+expect:popups=none
+expect:chat_box=make the drums punchier
+right:@Chat box
+expect:popups~field-menu
+# All selected: Select All is grey, so ↑ lands on Delete.
+key:up
+key:enter
+expect:chat_box=

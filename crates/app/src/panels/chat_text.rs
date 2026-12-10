@@ -1,7 +1,7 @@
 //! A Chat message's words as text you can select and copy (Leo 2026-12-07, "text in chat pls align it and make it
 //! copyable"): drag over them, double-click a word or triple-click the whole message, then Cmd+C (the Chat keeps the
-//! keys while a selection is there; Esc or a press elsewhere lets go). A right-click copies the selection, or the
-//! whole message when nothing is selected. One selection in the whole Chat at a time, kept by the side panel.
+//! keys while a selection is there; Esc or a press elsewhere lets go). A right-click opens the message's menu, whose
+//! Copy takes the selection, or the whole message when nothing is selected (side.rs `msg_items`). One selection in the whole Chat at a time, kept by the side panel.
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use gpui::{div, prelude::*, ClipboardItem, FocusHandle, HighlightStyle, MouseButton, StyledText};

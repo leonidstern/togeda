@@ -57,6 +57,20 @@ pub struct AgentState {
     /// agent's run came in: only then is the history read for agents' runs (Leo 2026-12-05, "agent read only when user
     /// activate any agent features first not before"). Off, nothing here walks the history.
     pub on: bool,
+    /// The ask this window sent last (#827): the one ask Edit can put back in the box.
+    pub last_ask: Option<LastAsk>,
+    /// Asks taken out by Edit while their run was still ending: the agent's words that still come in after the ask
+    /// (from `at` on) go too, once the run is over.
+    dropped: BTreeMap<String, f64>,
+}
+
+/// An ask as sent (#827): its thread, its reply's id when it answered in a thread (None: it started the thread), its
+/// words, where it was pinned and when.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LastAsk { pub thread: String, pub reply: Option<String>, pub body: String, pub anchor: serde_json::Value, pub at: f64 }
+impl LastAsk {
+    /// The Chat message it is (a reply's id, or the thread's).
+    pub fn msg(&self) -> &str { self.reply.as_deref().unwrap_or(&self.thread) }
 }
 
 /// The track an anchor is on: a track's own, or its clip's; None for the whole project or a section.
@@ -179,6 +193,48 @@ impl Doc {
         self.held_refresh(cx);
         cx.notify();
     }
+    /// The ask just sent from this window (`id`: its thread; `reply`: whether it answered in it): kept for Edit.
+    pub fn note_ask(&mut self, thread: &str, reply: bool, body: &str, anchor: serde_json::Value) {
+        let t = self.edit.ed.threads().into_iter().find(|t| t.id == thread);
+        let (reply, at) = match (reply, t) {
+            (true, Some(t)) => match t.replies.iter().rev().find(|r| project::comments::is_me(&r.author, &self.user)) { Some(r) => (Some(r.id.clone()), r.at), None => return },
+            (false, Some(t)) => (None, t.at),
+            (_, None) => return,
+        };
+        self.agent.last_ask = Some(LastAsk { thread: thread.to_string(), reply, body: body.to_string(), anchor, at });
+    }
+    /// The last ask, while it is still in the Chat: Edit shows on it.
+    pub fn editable_ask(&self) -> Option<&LastAsk> {
+        let a = self.agent.last_ask.as_ref()?;
+        let t = self.threads_kept();
+        let t = t.iter().find(|t| t.id == a.thread)?;
+        (a.reply.is_none() || t.replies.iter().any(|r| Some(&r.id) == a.reply.as_ref())).then_some(a)
+    }
+    /// The thread Claude works on (or waits to) for the newest ask: the box's arrow is Stop for it.
+    pub fn newest_ask_working(&self) -> Option<String> {
+        let a = self.editable_ask()?;
+        self.agent_working(&a.thread).then(|| a.thread.clone())
+    }
+    /// Takes an ask out for Edit's resend (#827, Leo 2026-12-10): its run stops (what it changed stays, with Revert), and
+    /// the ask and the agent's words after it leave the Chat; an ask that started its thread takes the thread with it.
+    pub fn drop_ask(&mut self, a: &LastAsk, cx: &mut Context<Self>) {
+        let running = self.agent.working.contains_key(&a.thread);
+        self.stop_agent(&a.thread);
+        if running { self.agent.dropped.insert(a.thread.clone(), a.at); }
+        match &a.reply {
+            None => self.edit.ed.edit_comment(&a.thread, None, None, &[]),
+            Some(r) => { self.edit.ed.edit_comment(&a.thread, Some(r), None, &[]); self.drop_agent_words(&a.thread, a.at); }
+        }
+        self.agent.failed.remove(&a.thread);
+        if self.agent.last_ask.as_ref() == Some(a) { self.agent.last_ask = None; }
+        self.edit.dirty = true;
+        self.changed(cx);
+    }
+    /// The agent's replies in `thread` from `at` on go (an edited ask's unfinished answer).
+    fn drop_agent_words(&mut self, thread: &str, at: f64) {
+        let Some(t) = self.edit.ed.threads().into_iter().find(|t| t.id == thread) else { return };
+        for r in t.replies.iter().filter(|r| r.author.starts_with("agent:") && r.at >= at) { self.edit.ed.edit_comment(thread, Some(&r.id), None, &[]); }
+    }
     /// Stop: ends a run, or takes a waiting ask out of the queue.
     pub fn stop_agent(&mut self, thread: &str) {
         if let Some(c) = self.agent.working.get(thread) { c.store(true, Ordering::SeqCst); }
@@ -186,6 +242,7 @@ impl Doc {
     }
     fn agent_done(&mut self, thread: &str, done: Done, cx: &mut Context<Self>) {
         self.agent.working.remove(thread);
+        let dropped = self.agent.dropped.remove(thread);
         if let Some(s) = &done.session { let folder = self.folder(); self.sessions().keep(&folder, thread, s); }
         if done.ok { self.agent.failed.remove(thread); } else {
             let why = done.message.unwrap_or_else(|| "The agent stopped.".into());
@@ -193,6 +250,8 @@ impl Doc {
             self.agent.failed.insert(thread.to_string(), why);
         }
         let _ = self.bring_in(cx); // its last edits and its reply, now
+        // An ask taken out by Edit: what its run still wrote goes too, and its stop isn't a failure to show.
+        if let Some(at) = dropped { self.drop_agent_words(thread, at); self.agent.failed.remove(thread); self.edit.dirty = true; self.changed(cx); }
         self.start_queued(cx); // what waited on it
         self.held_refresh(cx);
         cx.notify();
@@ -425,6 +484,17 @@ impl Doc {
         self.held_refresh(cx);
     }
 
+    /// An ask sent from the Chat's box that Claude works on now, with no Claude Code started (shots: `motion:ask@<words>`):
+    /// the box's Stop and the ask's Edit as a picture.
+    #[cfg(feature = "shots")]
+    pub fn shot_asking(&mut self, words: &str, cx: &mut Context<Self>) {
+        let anchor = serde_json::json!({ "k": "song" });
+        let Some(id) = self.edit.ed.add_comment(&anchor, words, &[], None) else { return };
+        self.note_ask(&id, false, words, anchor);
+        self.agent.working.insert(id, Arc::new(AtomicBool::new(false)));
+        self.mark_shown_read();
+        self.changed(cx);
+    }
     /// A picture's run that just came in (shots: `motion:agent@<track>`).
     #[cfg(feature = "shots")]
     pub fn shot_agent_flash(&mut self, by: &str, track: &str, s: f64, e: f64) {
