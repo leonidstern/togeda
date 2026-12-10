@@ -1,0 +1,10 @@
+# Option+4 turns Snap off and on without forgetting the grid.
+# covers: EDT-GRID-4
+open: Demo Song
+key:alt-5
+key:alt-2
+expect:grid=8 on
+key:alt-4
+expect:grid=8 off
+key:alt-4
+expect:grid=8 on

@@ -530,12 +530,15 @@ fn csv_and_mid_work_on_a_project_with_a_picture() {
     assert_eq!(o.out.trim(), format!("3 comments → {f}"));
     let text = String::from_utf8(std::fs::read(&f).unwrap()[3..].to_vec()).unwrap();
     let rows: Vec<&str> = text.lines().collect();
-    assert!(rows[0].ends_with(",Posted,Start (Timecode),End (Timecode),Frame,Box X,Box Y,Box W,Box H"), "{}", rows[0]);
-    // bar 2 at 120 BPM is 2 s in: frame 48 at 24 fps; bar 3 is frame 96 with the pin's box.
-    assert!(rows[2].ends_with(",00:00:02:00,,48,,,,"), "{}", rows[2]);
-    assert!(rows[3].ends_with(",00:00:04:00,,96,0.25,0.5,0.5,0.25"), "{}", rows[3]);
+    // The app's Export Comments columns (CMT-15): timecode beside each time, the pin's box after Posted.
+    assert_eq!(rows[0], "Number,Status,Start (Bars),Start (Time),Start (Timecode),End (Bars),End (Time),End (Timecode),Track,From,Comment,Voice Note,Replies,Posted,Picture X,Picture Y,Picture Width,Picture Height");
+    // bar 2 at 120 BPM is 2 s in; bar 3 is 4 s in, with the pin's box.
+    assert!(rows[2].starts_with("2,Open,2.1.1,0:02.000,00:00:02:00,,,,"), "{}", rows[2]);
+    assert!(rows[2].ends_with(",,,,"), "{}", rows[2]);
+    assert!(rows[3].starts_with("3,Open,3.1.1,0:04.000,00:00:04:00,"), "{}", rows[3]);
+    assert!(rows[3].ends_with(",0.25,0.5,0.5,0.25"), "{}", rows[3]);
     // A whole-project comment has no timecode.
-    assert!(rows[1].ends_with(",,,,,,,"), "{}", rows[1]);
+    assert!(rows[1].starts_with("1,Open,Whole project,,,,,,"), "{}", rows[1]);
     // A project without a picture keeps the plain columns.
     let q = e.project("Q");
     e.comment(&q, &["x"]);
@@ -544,8 +547,10 @@ fn csv_and_mid_work_on_a_project_with_a_picture() {
     assert!(std::fs::read_to_string(&g).unwrap().lines().next().unwrap().ends_with(",Posted"));
     let m = e.path("o.mid");
     e.must(&["comments", &p, "--mid", &m]);
-    let s = String::from_utf8_lossy(&std::fs::read(&m).unwrap()).to_string();
-    assert!(s.contains("1 you: x @ 00:00:02:00") || s.contains("@ 00:00:02:00"), "{s}");
+    let d = std::fs::read(&m).unwrap();
+    // The project start's timecode as an SMPTE offset, 24 fps (rate code 0) at 00:00:00:00.
+    assert!(d.windows(8).any(|w| w == [0xFF, 0x54, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00]), "SMPTE offset");
+    assert!(String::from_utf8_lossy(&d).contains("2 you: x"));
 }
 
 // CMT-16

@@ -9,7 +9,7 @@ pub(super) fn paint_notes(window: &mut Window, cx: &mut App, p: &NotesOv, v: Vie
     let h = band_h(p.lines);
     let (lx, lw) = (ox + v.lanes_x(), (w - v.lanes_x()).max(0.0));
     let x_of = |tick: f64| lx + ((tick / project::PPQ - v.x_beats) * v.ppb) as f32;
-    window.paint_quad(fill(rect(ox, y, v.lanes_x(), h), hex(theme::FILL_1_SOLID)));
+    window.paint_quad(fill(rect(ox, y, v.lanes_x(), h), hex(theme::FILL_2_SOLID)));
     window.paint_quad(fill(rect(ox, y, 4.0, h), hex(person_color("Claude"))));
     text(window, cx, "Togeda Notes", ox + 12.0, y + PAD, T_XS, hex(theme::FG_2));
     window.paint_quad(fill(rect(ox + v.lanes_x() - 1.0, y, 1.0, h), hex(theme::EDGE)));
@@ -43,9 +43,9 @@ pub(super) fn paint_note_locks(window: &mut Window, p: &NotesOv, v: View, ox: f3
         for s in p.secs.iter().filter(|s| s.locked) {
             let (x0, x1) = (x_of(s.s).round(), x_of(s.e).round());
             if x1 < lx || x0 > lx + lw { continue; }
-            window.paint_quad(fill(rect(x0, top, x1 - x0, oy + h - top), theme::ca(theme::FG, 0.05)));
-            window.paint_quad(fill(rect(x0, top, 1.0, oy + h - top), theme::ca(theme::FG, 0.25)));
-            window.paint_quad(fill(rect(x1 - 1.0, top, 1.0, oy + h - top), theme::ca(theme::FG, 0.25)));
+            window.paint_quad(fill(rect(x0, top, x1 - x0, oy + h - top), theme::c(theme::FILL_2)));
+            window.paint_quad(fill(rect(x0, top, 1.0, oy + h - top), theme::c(theme::LINE_OUTLINE)));
+            window.paint_quad(fill(rect(x1 - 1.0, top, 1.0, oy + h - top), theme::c(theme::LINE_OUTLINE)));
         }
     });
 }

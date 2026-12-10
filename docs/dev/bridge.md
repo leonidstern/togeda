@@ -97,7 +97,7 @@ first scan at user-initiated QoS, Rescan in the background. Nothing is
 opened to make the list.
 
 Offline rendering (exports, Commit) goes through `bridge.render()` in
-`web/src/arrange/bridge/client.ts`: the app loads its own copy of the
+`crates/applink/src/client.rs`: the app loads its own copy of the
 track's chain (track id `render:<n>:<track>`) and the page streams blocks
 through it on the live protocol, as fast as the plug-ins go, with the
 chain's latency taken out. Live playback keeps its own chain.
@@ -115,7 +115,7 @@ slot sends no more audio, so the export or Commit fails naming it. The
 headless build's `DAW_BRIDGE_TEST_BREAK=n` makes its first Test Delay fail
 from its n-th block (`n+`: every Test Delay); `tests/stopped-e2e.mjs` uses it.
 
-`web/src/arrange/prints.ts` builds on it for exports with **Plug-ins:
+`web/src/arrange/prints.ts (deleted with the web editor)` builds on it for exports with **Plug-ins:
 Printed** and for Commit Track (`commit.ts`): it prints every chain that
 plays, in the engine's render order, feeding each one the input the engine
 makes with the prints so far in it (`_daw_export_input`, the mix before Main
@@ -134,7 +134,7 @@ compressors are already going.
   Places (`fillSettings`, rebuilt only when what the tab lists changes; the
   CPU line updates in place).
 - No pairing in the app's UI (Leo 2026-11-30, B3: browsers never reach the
-  app, `PLUGINS_HERE` in web/src/arrange/bridge/name.ts). The panel
+  app, `PLUGINS_HERE` in web/src/arrange/bridge/name.ts (deleted with the web editor)). The panel
   (services/Panel.cpp) says "Plug-ins ready" with Open Togeda; it shows the code
   only while a page waits for one (`tabWaiting`, which skips the window's
   connection `Client::app`): a dev user's page on the local stack, seen in
@@ -143,7 +143,7 @@ compressors are already going.
   them.
 - Wording: messages say "the Togeda app" (`kApp` in Bridge.cpp, `app` in
   Panel.cpp), on Windows too. Inside the
-  window the page calls it "Plug-ins" (web/src/arrange/bridge/name.ts).
+  window the page calls it "Plug-ins" (web/src/arrange/bridge/name.ts (deleted with the web editor)).
 - Snapshots: `DAW_BRIDGE_SNAPSHOT_STATE` takes Panel.cpp's states (`ready`,
   `tab`, `connected`, …), `menu-<state>`, `settings` and
   `settings-plugins|midi|places`;
@@ -178,13 +178,13 @@ their part now. Where to look instead:
   only holder and refreshes it on `sessionRefresh`, kept in the Keychain, the rest of the app's
   state in app-state.json, services/AppState.h; each project's docs handed over as working copies in Docs/,
   services/DocStore.h, docs/dev/doc-store.md; what the page kept in IndexedDB to work offline (presets, settings,
-  voice notes, the outbox, pending uploads: web/src/kept.ts) in Kept/, services/KeptStore.h). Shared links use
+  voice notes, the outbox, pending uploads: web/src/kept.ts (deleted with the web editor)) in Kept/, services/KeptStore.h). Shared links use
   `WEB_ORIGIN` (studio.togeda.app), never the local address.
 - The services allow the origin (`ORIGINS` in deploy-staging.yml); Supabase
   must list `togeda://auth` under Authentication → URL Configuration →
   Redirect URLs.
 - Songs in a folder (`services/SongFolders.h`, rec 3): the window's page
-  (`web/src/arrange/songFolder.ts`) sends `songOpen` (project id and name;
+  (`web/src/arrange/songFolder.ts (deleted with the web editor)`) sends `songOpen` (project id and name;
   answers the folder and the hashes already in Audio Files), `songWrite`
   (the song file or one sound, base64 pieces of at most 4 MB in order, the
   last puts the file in place), `songReveal` and `songClose`; `songMove
@@ -204,7 +204,8 @@ their part now. Where to look instead:
   server stay as they are. The save sheet starts in the song's Bounced Files.
   `tests/song-folders-e2e.mjs` (Linux CI; headless takes
   `DAW_BRIDGE_APP_ORIGIN` and `DAW_BRIDGE_SONGS`).
-- Alternatives (Leo 2026-11-30, recs 1, 5, 6): `songOpen` with `altOf` keeps
+- Alternatives (Leo 2026-11-30, recs 1, 5, 6; the GPUI app makes them groups since 2026-12-07, docs/dev/agents.md "Groups
+  and versions", and nothing it runs asks for these messages): `songOpen` with `altOf` keeps
   a project in its Main's `Alternatives/<name>/` (song file, Backups,
   heartbeat and inbox there; `.togeda-alt.json` names it), its sounds in the
   Main's Audio Files; Audio Files, Bounced Files and Picture are the Main's. A
@@ -232,21 +233,21 @@ their part now. Where to look instead:
   the window claims it again. `uploads` messages tell the window how each
   goes; `songUploadsPause` holds new ones while the window exports; Quit says
   how many are left. Test: `tests/uploads-test.cpp` (Linux CI).
-- The song file (`web/src/arrange/songFile.ts`): `<Song>.togeda` is a zip
+- The song file (`web/src/arrange/songFile.ts (deleted with the web editor)`): `<Song>.togeda` is a zip
   (the DAWproject exporter's writer, stored) of `togeda.json` (format,
   project id, name), `song.loro` (the song with its history), `comments.loro`
   and `plugins/<sha256>` (each plug-in setting the song uses, as Togeda keeps
   it); its audio is in Audio Files. Backups are copies of it. The first
   version's `.togeda` (a bare song snapshot) still opens. DAWproject is for
   importing only (Leo 2026-11-08): nothing in the folder is a DAWproject.
-- Opening files (`Bridge::offerFile`, `web/src/arrange/openFile.ts`): the
+- Opening files (`Bridge::offerFile`, `web/src/arrange/openFile.ts (deleted with the web editor)`): the
   Mac app's document types (`.togeda` Owner, `.dawproject` Viewer, rank
   Default; Info.plist), `application:openFiles:` and File › Open… (Cmd+O; the
   page has no Cmd+O) offer the file; the window's connection takes the list
   (`opens`, pushed `opensWaiting`) and reads the file and, for a `.togeda`,
   the files directly in the `Audio Files` beside it in pieces (`openRead`),
   nothing else. A `.togeda` of a song this Mac has or can open online opens
-  it and offers the file's new edits (`web/src/arrange/songMerge.ts`: counted
+  it and offers the file's new edits (`web/src/arrange/songMerge.ts (deleted with the web editor)`: counted
   by op per author from the version vectors; a version "Before bringing in
   <file>" first, since imported edits can't be an Undo step; the docs import
   the file's song and comments and `adoptPeers` sends its authors' edits like
@@ -263,26 +264,26 @@ their part now. Where to look instead:
   outbox). A `.dawproject` becomes a new local song through the importer.
   `tests/open-file-e2e.mjs` (Linux CI, headless `DAW_BRIDGE_OFFER`) and
   the file and bring-in tests in `crates/project/src/file.rs` and `crates/editor_core/src/bringin.rs`.
-- Songs only on this computer (`web/src/localProjects.ts`; Leo 2026-11-08
+- Songs only on this computer (`web/src/localProjects.ts (deleted with the web editor)`; Leo 2026-11-08
   "online only after sharing"): in the window every New Project starts here,
   with its id made here; the sync client makes the empty song itself
   (`SyncOptions.local`, the old server genesis in TS, a `sys:` commit Undo
   leaves out) and connects to nothing. `api()` answers a local song's
   project calls at once (409 "only on this computer"), the outbox keeps its
   writes, the media pipeline keeps its audio as pending uploads
-  (`localOnly`), plug-in settings are kept in `web/src/kept.ts`. Share's
+  (`localOnly`), plug-in settings are kept in `web/src/kept.ts (deleted with the web editor)`. Share's
   **Put Online and Share** (`putOnline`) makes the project with
   `{id, name, genesis: "client"}` (`client_genesis`: the server never makes
   a start of its own) and fires `togeda:online`: the sync clients join, the
   outbox and the pending uploads go.
-- What waits for the network (`web/src/outbox.ts`): Save Version, Move to
+- What waits for the network (`crates/sync/src/outbox.rs`): Save Version, Move to
   Trash and Restore, and preset saves and changes are api calls kept in
   IndexedDB in order and sent on `online`, every 30 s and at page start; each
   can be sent twice safely (ids made in the page: `POST .../versions` with
   `id`, `at` and the page's version vector `vv` in hex, which the api places
   exactly and answers 409 "not here yet" until the server has those edits;
   `POST /v1/presets` with `id`). Presets, their bodies and settings are kept
-  per account in `web/src/kept.ts` for loading offline.
+  per account in `web/src/kept.ts (deleted with the web editor)` for loading offline.
   The api's side: `crates/sync/tests/stack.rs` (`tools/stack.sh`).
 ## The Togeda window (Windows)
 
@@ -309,7 +310,7 @@ and the page server exist only there now):
   project (`togeda.recovered`).
 - **Frame (rec 2a).** No title bar (`WM_NCCALCSIZE`), the DWM shadow kept, a
   4 px band above the page resizes the top edge. The page draws the menu
-  row (`web/src/winBar.ts`, html class `in-win`): the Mac menu bar's menus
+  row (`web/src/winBar.ts (deleted with the web editor)`, html class `in-win`): the Mac menu bar's menus
   (`browserMenus(true)` in main.tsx, with Open, Open Recent, Close, Full
   Screen and the Window menu), the project's name and the caption buttons;
   `app-region: drag` makes its empty space the title bar
@@ -361,7 +362,7 @@ Mac shares it; a file the store hasn't got is first taken from the project's Aud
   result's bytes the same way before `{t:"media", id, result | error}` (`result.bytes: true`; samples are planar).
   A long read never holds up the window's other messages. Writes run one at a time on one thread, reads on another.
   Ops: import, hash, take, warp, pcm, peaks, storePeaks, storeProxy, meta, original, calSignal, calibrate.
-  Page side: `web/src/media/app.ts` (`AppMedia`, the pipeline's `backend`).
+  Page side: `web/src/media/app.ts (deleted with the web editor)` (`AppMedia`, the pipeline's `backend`).
 - **Page mode.** `appOnly` (main.tsx: the window on a Mac): no engine module (`engine.noModule()`), the snapshot goes
   straight to Native, warps are rendered in the app (`warps.appOnly`: beats and hits only from the app), media
   entries hold peaks and read samples from the app on demand (`media.appOnly`). Exports, Commit Track, Consolidate,
@@ -404,7 +405,8 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   `nativeBuffer {frames}` (answered by `nativeOut {out}`), `nativeOff`, `nativeSong {snap, sources}`, `nativePlay {from}`,
   `nativeStop`, `nativeLoop {on, start, end}`, `nativeLive {i, what, v}`;
   back `native {on, rate, out}` and, 20 times a second while it plays,
-  `nativeState {playing, pos, peaks, missing, drops}`.
+  `nativeState {playing, pos, peaks, missing, drops}`; while a take records, `rec` holds its loudest
+  sample per 20 ms since the last state (0-255, motion rec 26), so the take's waveform draws as it comes in.
 - Buffer Size (Leo 2026-11-09, picks 1-3; Pro Tools' H/W Buffer Size): the
   page asks for 64 to 2048 frames (256 to start, remembered per Mac in
   `togeda.nativeBuffer`); `NativeOut::setBuffer` sets
@@ -420,7 +422,7 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   them with the page's own. The engine still mixes in 128-frame blocks, so
   at 64 every other cycle does the work; 32 isn't offered until Native
   records. No automatic step up (Leo didn't pick it).
-- The page (`web/src/arrange/native.ts`): `Engine.setNative` keeps writing
+- The page (`web/src/arrange/native.ts (deleted with the web editor)`): `Engine.setNative` keeps writing
   snapshots and hands them over (when they change) with its source table;
   transport, fader drags and meters go to the app; the page has no engine of its own. The playhead moves on at 48 kHz between states.
 - Plug-ins (phase 2): the snapshot keeps its links (`TrackPlay::link`,
@@ -428,7 +430,7 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   wires each to the window's own chain for that track (`wireNative`, the
   same Chain its plug-in windows and `param` messages reach). The engine runs
   `daw::BridgeStreams` (once the Wasm shell's job), and a link thread in
-  NativeEngine does the page worker's job (`web/src/arrange/bridge/worker.ts`):
+  NativeEngine does the page worker's job (`web/src/arrange/bridge/worker.ts (deleted with the web editor)`):
   send blocks go into `Chain::push`, the chain's processed blocks come back
   through `Chain::setTap` into the return rings, so latency is lined up by
   the chain exactly as in Browser. Native epochs are offset (`kEpochBase`) so
@@ -438,7 +440,7 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   comes back as `nativeState.loud` (null for none yet);
   `nativeLoudReset`, `nativeMono {on}`.
 - Warped clips: `nativeSong.renders` carries each render key's recipe
-  (`web/src/arrange/warp.ts` `renderSpec`: file, map points, mode,
+  (`crates/snapshot/src/warp.rs` `renderSpec`: file, map points, mode,
   transpose, formants) and the sources table names render keys; the loader
   makes the render with `daw::media::renderClip`, the stretch worker's own
   code, so it plays exactly what the page's render plays. Until it's made
@@ -491,7 +493,7 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   `setState {track, key, data, params}` gives new settings to the playing
   plug-in (Load Preset of the same plug-in, Compare, Undo); the hello's
   `can` lists it and `liveTrack` for the page to check.
-- Preset surfing (Leo 2026-11-30, web/src/arrange/surf.ts): `presets` lists
+- Preset surfing (Leo 2026-11-30, crates/editor_core/src/surf.rs): `presets` lists
   a slot's own presets (factory and preset files), `loadPreset {i}` loads one
   into the playing copy and answers `presetLoaded` (its settings, as `state`),
   and `setState` answers `stateSet {ok, latency}` (one handler, for live edits,
@@ -513,8 +515,19 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   soft: block flag `kSoft` (4), the chain skips plug-in resets, the stream
   keeps the held notes (a loop change keeps the ones still sounding), a
   one-block pre-roll (gear keeps its own), and without a plug-in on Main a
-  jump doesn't hold the output (plug-in tracks play dry until back). New
-  slots fade in and removed ones fade out (`leaving`, `Chain::sweep`).
+  jump doesn't hold the output (plug-in tracks play dry until back). Only
+  the soft epoch's first block (position 0, carrying the jump's note offs)
+  starts it soft: if that block was dropped as late, the chain resets. New
+  slots fade in and removed ones fade out (`leaving`, `Chain::sweep`). A
+  slot switched on again from fully off (bypass, Low Latency, newly added)
+  is reset and run for its latency with the dry signal heard before it
+  fades in (`Slot::waking`), so no audio from before plays; an instrument
+  gets note offs for what it held then, as a reset may keep its voices
+  (Omnisphere), so no note that ended meanwhile plays, and the notes still
+  held play again; a MIDI device switched on or off (or added, removed)
+  mid-note lets the instrument go of the notes it got and plays the held
+  ones through the new path (`Chain::got_`). A sidechain reaches each slot
+  delayed by the latency of the slots before it (`Slot::scDelay`).
   A port the window lists in `midiSurface` (`{ports}`: a controller file
   drives it, editor_core surface/) never plays on the `midiThru` track; the
   window still gets its messages, and lights it back with `midiOut`.
@@ -597,7 +610,9 @@ Now in `crates/macshell` (Quit question, recent projects, hang watchdog) and the
 - **The window's place** is kept per screen setup (autosave name from the
   screens' sizes).
 - **After a crash or forced quit** (`editor_core/src/crash.rs`: `running.json` marks a launch until a clean quit) a
-  project with edits newer than its last save offers Recover (its recovery copy, brought in) or Open Last Saved, and
+  project with edits newer than its last save offers Recover (its recovery copy, brought in) or Open Last Saved (the copy moves into Backups as
+  `<name> (from crash <stamp>).togeda` before the window opens, since the window's own hidden copy lives at the same
+  path and is rewritten on each edit and removed on Save), and
   the project that was loading plug-ins or playing opens in safe mode for the session.
 - **Hang watchdog**: a heartbeat from the main thread (4×/s) and from the
   audio output (each I/O cycle, `audio_priority::beat()`); either silent for
@@ -702,6 +717,13 @@ wraps each format's Host: listing and scanning stay as they were, but
   plug-in, all its instances in it, as Logic does), `instance`, `together`
   (one for all) or `off` (in the bridge's process, as before). There's no
   setting in the UI.
+  Under `plugin`, copies of one plug-in made at once load side by side (rec 1,
+  Leo 2026-12-05): a copy goes to a helper of that plug-in that isn't making
+  one, else a new one while there are fewer than `DAW_BRIDGE_PLUGIN_SPREAD`
+  (4; 1 is one helper a plug-in), else the one making fewest. A big
+  instrument is made on its helper's main thread, so 11 Omnisphere in one
+  helper came up one after another, 8.7 s. Each helper still holds only that
+  plug-in.
   Prints (export, Render, Commit: `render:` chains) pass `Host::Start::group`
   "print", so their copies sit in helpers of their own (`<key>#print`) that
   end when the print's chain goes: a plug-in crashing in its own teardown
@@ -770,7 +792,7 @@ wraps each format's Host: listing and scanning stay as they were, but
 In the Togeda window, Export's mix and stems (Mac and Windows) and To Share
 (Mac) are made in the app's process and written straight into the project's
 Bounced Files (`services/NativeExport.h`, `services/ShareVideo.h`;
-web/src/arrange/nativeExport.ts). The page still decides everything as for
+web/src/arrange/nativeExport.ts (deleted with the web editor)). The page still decides everything as for
 its own export: the ESN1 snapshot of `prepareExport` (mode 1), the passes and
 file names, Turn Down, the BWF stamp. It loads each plug-in chain's print
 copy (`render:<n>:<track>`) one at a time, as its own prints do, then sends
@@ -975,7 +997,7 @@ In the GPUI app the editor owns the keys (`crates/app/src/commands.rs`); the plu
 ## Drum kits in AUSampler (Leo 2026-11-30, sample cutting pick 5)
 
 A Togeda kit is Apple's AUSampler (`AU:aumu:samp:appl`) whose state is an XML
-plist the page wrote (web/src/arrange/sampler.ts), each sound as
+plist the page wrote (web/src/arrange/sampler.ts (deleted with the web editor)), each sound as
 `<string>togeda-audio:<sha256></string>`. `Bridge::localKit` puts the path of
 that file in the project's Audio Files on this Mac in its place, in a chain's
 new slot and in setState, by `SongFolders::audioFile`. While any sound isn't
@@ -1032,7 +1054,8 @@ exports go through them as through any plug-in.
   the first blocks. A live stream's pre-roll isn't sent to the gear.
 - A render chain (export, Commit) takes an output pair over from live
   playback while it runs, and paces in real time.
-- Hardware Instrument sends MIDI Clock (24 a beat at the block's tempo) for
+- Hardware Instrument sends MIDI Clock (24 a beat on the song's tempo map,
+  `plugin_host/MidiClock.h`, EB-P9) for
   the moment each place goes out, timed on the host clock
   (`MidiPorts::sendAt`, a CoreMIDI timestamp), starting on a sixteenth with
   Song Position and Continue; the hub sends Stop once playback passes the

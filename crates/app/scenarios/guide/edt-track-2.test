@@ -1,0 +1,8 @@
+# Duplicate Track adds a copy right under it, with its clips.
+# covers: EDT-TRACK-2
+open: Demo Song
+click:@track:Bass
+do:DuplicateTrack
+expect:tracks=6
+expect:clips=8
+expect:track_names~Bass, Bass

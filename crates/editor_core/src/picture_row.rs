@@ -3,61 +3,50 @@
 //! line each for the file, its rate and size, where it starts and the guide audio, and on the right Show and Lock over
 //! this person's offset and the Sync box; then the filmstrip along the timeline with the cut marks. Geometry, words
 //! and the ruler's timecode here; no window.
+use crate::header as hd;
 use crate::panels::timecode::{frames_to_tc, nominal, Rate};
 
-/// The row's height (web ui/sizes.ts SIZE.picture).
-pub const H: f32 = 104.0;
-/// The bar over the filmstrip (canvas.ts CLIP_HEAD), and the gap above and below the strip.
-pub const HEAD: f32 = 4.0;
+/// The row's height: a track's (Leo 2026-12-05, "do recs" A on the picture track page: the header on the tracks' grid).
+pub const H: f32 = 64.0;
+/// The gap above and below the filmstrip.
 pub const PAD: f32 = 3.0;
-/// The header's lines: 18 px each from the top, the name line first.
-pub const LINE: f32 = 18.0;
-pub const TOP: f32 = 4.0;
-/// The right column's boxes (Show, Lock; offset, Sync): 40 x 18 with 4 px between.
-pub const BOX_W: f32 = 40.0;
-pub const BOX_H: f32 = 18.0;
-pub const GAP: f32 = 4.0;
-/// Left of the header's text (after the color strip).
-pub const TEXT_X: f32 = 12.0;
+/// A cut mark's tick at the strip's top and bottom (K5).
+pub const CUT_TICK: f32 = 6.0;
+/// Room for the word "Picture" before the cut chip.
+pub const NAME_W: f32 = 44.0;
+/// The third line's top (a track's "+ Add Plug-in" line).
+pub const LINE3: f32 = 2.0 * hd::ROW + 4.0;
 
-/// A part of the header a press can land on.
+/// A part of the header a press can land on. `Rate` is the third line when it shows the rate; `Pass` and `Pops` when
+/// it shows a warning instead.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Part { Cut, Chat, Name, Rate, Start, Show, Lock, Offset, Sync, Guide, Pass, Pops }
+pub enum Part { Cut, Chat, Name, Rate, Show, Lock, Offset, Sync, Pass, Pops }
 
-/// Where each part is, from the header's top left, in a header `w` wide: (part, x, y, w, h). `lines` are the
-/// optional lines in order under the rate line (status, last play, pops, guide), each with its part if it presses.
-pub fn parts(w: f32, cut_w: f32, lines: &[Option<Part>]) -> Vec<(Part, f32, f32, f32, f32)> {
-    let right = w - 6.0 - 2.0 * BOX_W - GAP;
+/// Where each part is, from the header's top left: (part, x, y, w, h). The header is a track's (header.rs): the name
+/// with the cut as a chip, Chat, and Show | Lock where M S R sit; the file as a chooser where Out sits, the offset and
+/// Sync where volume and pan sit; the third line (`line3`: the rate, or a warning that presses) where "+ Add Plug-in" sits.
+pub fn parts(cut_w: f32, line3: Option<Part>) -> Vec<(Part, f32, f32, f32, f32)> {
     let mut out = vec![
-        (Part::Cut, TEXT_X + 52.0, TOP + 1.0, cut_w, 16.0),
-        // The picture's chat button after the cut chip (Leo 2026-12-02, rec 7 of the agent chat page), clear of Show.
-        (Part::Chat, (TEXT_X + 52.0 + cut_w + 6.0).min(right - 32.0), TOP + 1.0, 26.0, 16.0),
-        (Part::Name, TEXT_X, TOP + LINE, (right - TEXT_X - 6.0).max(40.0), LINE - 2.0),
-        // The rate line ("23.976 fps · 1920×1080"): a click picks the frame rate (Leo 2026-12-02, moved from the toolbar).
-        (Part::Rate, TEXT_X, line_y(2), (right - TEXT_X - 6.0).max(40.0), LINE - 2.0),
-        (Part::Show, right, TOP, BOX_W, BOX_H),
-        (Part::Lock, right + BOX_W + GAP, TOP, BOX_W, BOX_H),
-        (Part::Offset, right, TOP + BOX_H + 2.0, BOX_W, BOX_H),
-        (Part::Sync, right + BOX_W + GAP, TOP + BOX_H + 2.0, BOX_W, BOX_H),
+        (Part::Cut, hd::BODY_X + NAME_W, hd::NAME_DY.0 + hd::CHIP_DY, cut_w, hd::CHIP_H),
+        (Part::Chat, hd::chat().0, hd::chat().1, hd::chat().2, hd::chat().3),
+        (Part::Show, hd::mono().0, hd::mono().1, hd::mono().2, hd::mono().3),
+        (Part::Lock, hd::bypass().0, hd::bypass().1, hd::bypass().2, hd::bypass().3),
+        (Part::Name, hd::BODY_X, hd::vol().1, hd::body_r() - hd::BODY_X, hd::vol().3),
+        (Part::Offset, hd::vol().0, hd::vol().1, hd::vol().2, hd::vol().3),
+        (Part::Sync, hd::pan().0, hd::pan().1, hd::pan().2, hd::pan().3),
     ];
-    for (k, p) in lines.iter().enumerate() {
-        if let Some(p) = p { out.push((*p, TEXT_X, line_y(3 + k), (right - TEXT_X - 6.0).max(40.0), LINE - 2.0)); }
-    }
+    if let Some(p) = line3 { out.push((p, hd::BODY_X, LINE3, hd::pan().0 + hd::pan().2 - hd::BODY_X, hd::vol().3)); }
     out
 }
-/// The top of the header's line `n` (0 the name, 1 the file, 2 the rate, then the status lines).
-pub fn line_y(n: usize) -> f32 { TOP + n as f32 * LINE }
 
 /// The part under (x, y), from the header's top left.
-pub fn part_at(x: f32, y: f32, w: f32, cut_w: f32, lines: &[Option<Part>]) -> Option<Part> {
-    parts(w, cut_w, lines).into_iter().find(|&(_, px, py, pw, ph)| x >= px && x < px + pw && y >= py && y < py + ph).map(|p| p.0)
+pub fn part_at(x: f32, y: f32, cut_w: f32, line3: Option<Part>) -> Option<Part> {
+    parts(cut_w, line3).into_iter().find(|&(_, px, py, pw, ph)| x >= px && x < px + pw && y >= py && y < py + ph).map(|p| p.0)
 }
 
 /// The cut chip's width: its label and the ▾.
 pub fn cut_w(label: &str) -> f32 { (label.chars().count() as f32 * 6.5 + 20.0).clamp(24.0, 90.0) }
 
-/// The row's height with `n` lines under the rate line: at least `H`, and room for every line.
-pub fn height(n: usize) -> f32 { H.max(line_y(3 + n) + 8.0) }
 
 /// The floating picture window's title bar: one line of 26 px when the window is 560 wide or more, else two.
 pub fn bar_h(w: f32) -> f32 { if w >= 560.0 { 26.0 } else { 52.0 } }
@@ -100,6 +89,30 @@ pub fn offset_text(frames: f64) -> String {
 /// picture's first frame. `x_of` turns seconds of the project into x; `first_x`/`last_x` are the picture's ends and
 /// `left`/`right` the lanes' edges. Each tile gets the picture's frame at its left edge, whole frames so scrolling
 /// reuses them: (x, frame).
+/// Zoomed in so far that one frame is wider than a tile (`x_of_frame` gives a frame's left edge), every frame starts its
+/// own tiles at its own place and repeats until the next one, so a frame's picture lines up with its time and the
+/// ruler, as Pro Tools' frame view does; the next frame's first tile covers what the last one ran past.
+pub fn frame_tiles(start_x: f32, end_x: f32, left: f32, right: f32, tile_w: f32, frame_at_x: impl Fn(f32) -> i64, x_of_frame: impl Fn(i64) -> f32) -> Vec<(f32, i64)> {
+    let tw = tile_w.max(16.0);
+    let mid = frame_at_x(((left + right) / 2.0).clamp(start_x, end_x)).max(0);
+    if x_of_frame(mid + 1) - x_of_frame(mid) < tw {
+        return tiles(start_x, end_x, left, right, tile_w, frame_at_x);
+    }
+    let mut out = Vec::new();
+    let mut f = frame_at_x(left.max(start_x) + 0.5).max(0);
+    loop {
+        let (fs, fe) = (x_of_frame(f), x_of_frame(f + 1).min(end_x));
+        if fs > right.min(end_x) || out.len() > 400 { break; }
+        let mut x = fs;
+        while x < fe && x <= right {
+            if x + tw >= left { out.push((x, f)); }
+            x += tw;
+        }
+        f += 1;
+    }
+    out
+}
+
 pub fn tiles(start_x: f32, end_x: f32, left: f32, right: f32, tile_w: f32, frame_at_x: impl Fn(f32) -> i64) -> Vec<(f32, i64)> {
     let tw = tile_w.max(16.0);
     let mut out = Vec::new();
@@ -141,6 +154,13 @@ pub fn ruler_tc(t0: f64, t1: f64, min_secs: f64, at: f64, tc: f64, rate: Rate) -
     out
 }
 
+/// The picture's ticks on the ruler, project seconds (Leo 2026-12-05, "do recs" D1 on the picture track page): no labels
+/// (they sat on the bar numbers in warning yellow; the toolbar's display says the timecode), one tick at each whole
+/// minute of the picture's clock, sparser when zoomed out so ticks stay `min_secs` apart.
+pub fn ruler_ticks(t0: f64, t1: f64, min_secs: f64, at: f64, tc: f64, rate: Rate) -> Vec<f64> {
+    ruler_tc(t0, t1, min_secs.max(60.0), at, tc, rate).into_iter().map(|m| m.secs).collect()
+}
+
 /// The text over the strip when the picture isn't on this computer (pictureEdit.ts linkText): what to do in words.
 pub fn not_here_text(name: &str, mine: bool, by: &str, fetching: Option<f64>) -> String {
     if let Some(p) = fetching { return format!("Downloading the picture{}. The audio plays as normal.", if p > 0.0 { format!(", {}%", (p * 100.0).round()) } else { String::new() }); }
@@ -153,6 +173,15 @@ mod tests {
     use super::*;
 
     const R24: Rate = Rate { fps: 24.0, df: false };
+
+    #[test]
+    fn ruler_ticks_only_at_whole_minutes() {
+        // A picture starting at 01:00:00:00, two seconds into the project; zoomed in, still only minutes.
+        let t = ruler_ticks(0.0, 200.0, 1.0, 2.0, 86400.0, R24);
+        assert_eq!(t, vec![2.0, 62.0, 122.0, 182.0]);
+        // Zoomed out, every other minute at least 100 s apart.
+        assert_eq!(ruler_ticks(0.0, 300.0, 100.0, 2.0, 86400.0, R24), vec![2.0, 122.0, 242.0]);
+    }
 
     #[test]
     fn offsets_read_as_frames() {
@@ -187,6 +216,20 @@ mod tests {
     }
 
     #[test]
+    fn zoomed_past_a_frame_each_frame_starts_at_its_own_time() {
+        // Frames 130 wide, tiles 50: frame 0 at 0, 50, 100; frame 1 at 130, 180, 230; frame 2 at 260 …
+        let t = frame_tiles(0.0, 10_000.0, 0.0, 300.0, 50.0, |x| (x / 130.0).floor() as i64, |f| f as f32 * 130.0);
+        assert_eq!(t, vec![(0.0, 0), (50.0, 0), (100.0, 0), (130.0, 1), (180.0, 1), (230.0, 1), (260.0, 2)]);
+        // Scrolled into frame 3 (390..520): its tile that reaches the left edge, then on.
+        let t = frame_tiles(0.0, 10_000.0, 450.0, 600.0, 50.0, |x| (x / 130.0).floor() as i64, |f| f as f32 * 130.0);
+        assert_eq!(t.first(), Some(&(440.0, 3)));
+        assert_eq!(t.iter().find(|t| t.1 == 4).map(|t| t.0), Some(520.0));
+        // Frames narrower than a tile: the plain strip, a tile every 50.
+        let t = frame_tiles(0.0, 10_000.0, 0.0, 200.0, 50.0, |x| (x / 10.0) as i64, |f| f as f32 * 10.0);
+        assert_eq!(t.iter().map(|t| t.0).collect::<Vec<_>>(), vec![0.0, 50.0, 100.0, 150.0, 200.0]);
+    }
+
+    #[test]
     fn the_window_fits_its_room_and_keeps_its_shape() {
         // A width under 560 has the two-line bar: it still fits a short room.
         let (_, _, w, h) = place((0.0, 0.0, 550.0), 900.0, 350.0, 16.0 / 9.0);
@@ -207,13 +250,19 @@ mod tests {
         assert!((ny + nw / a + bar_h(nw) - (s.1 + s.3)).abs() < 1e-3 && nw > 400.0);
     }
 
+    /// A: the header on a track's grid: Show and Lock where M and S sit, the offset and Sync where volume and pan sit,
+    /// the file where Out sits, and the third line presses only when it says something to press.
     #[test]
     fn presses_land_on_their_parts() {
-        let lines = [None, Some(Part::Guide)];
-        assert_eq!(part_at(250.0 - 6.0 - 40.0 - 4.0 - 40.0 + 2.0, 6.0, 250.0, 30.0, &lines), Some(Part::Show));
-        assert_eq!(part_at(250.0 - 10.0, 26.0, 250.0, 30.0, &lines), Some(Part::Sync));
-        assert_eq!(part_at(20.0, line_y(4) + 4.0, 250.0, 30.0, &lines), Some(Part::Guide));
-        assert_eq!(part_at(20.0, line_y(3) + 4.0, 250.0, 30.0, &lines), None);
-        assert_eq!(part_at(20.0, line_y(1) + 4.0, 250.0, 30.0, &lines), Some(Part::Name));
+        let at = |r: (f32, f32, f32, f32)| (r.0 + 2.0, r.1 + 2.0);
+        let p = |xy: (f32, f32), l3| part_at(xy.0, xy.1, 30.0, l3);
+        assert_eq!(p(at(hd::mono()), Some(Part::Rate)), Some(Part::Show));
+        assert_eq!(p(at(hd::bypass()), Some(Part::Rate)), Some(Part::Lock));
+        assert_eq!(p(at(hd::vol()), Some(Part::Rate)), Some(Part::Offset));
+        assert_eq!(p(at(hd::pan()), Some(Part::Rate)), Some(Part::Sync));
+        assert_eq!(p(at(hd::io_rect(0.0, hd::vol().1)), Some(Part::Rate)), Some(Part::Name));
+        assert_eq!(p((hd::BODY_X + 2.0, LINE3 + 4.0), Some(Part::Pass)), Some(Part::Pass));
+        assert_eq!(p((hd::BODY_X + 2.0, LINE3 + 4.0), None), None);
+        assert!(LINE3 + hd::vol().3 <= H, "three lines fit a track's height");
     }
 }

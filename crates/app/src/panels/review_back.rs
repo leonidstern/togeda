@@ -115,6 +115,6 @@ impl SidePanel {
     /// The reviewer the box can answer now, as `reviewback::answering` says.
     pub(super) fn review_answering(&self, cx: &gpui::App) -> Option<(String, String, (String, String))> {
         let d = self.doc.read(cx);
-        reviewback::answering(&d.chat_threads(), &d.user)
+        reviewback::answering(&d.threads_kept(), &d.user)
     }
 }

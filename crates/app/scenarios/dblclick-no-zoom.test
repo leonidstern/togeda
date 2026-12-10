@@ -1,0 +1,31 @@
+# A double-click on a toolbar value only types it (Leo 2026-12-07): the toolbar is the Mac's title bar, but only its
+# empty space zooms the window on a double-click; the tempo, the position, the loop fields and the buttons keep theirs.
+open: Demo Song
+size: 1440x900
+frame
+expect:window_zooms=0
+dbl:@Tempo hundredths
+expect:typing=bpm
+expect:window_zooms=0
+key:escape
+expect:typing=no
+dbl:@Tempo
+expect:window_zooms=0
+key:escape
+dbl:@Position bar
+expect:window_zooms=0
+key:escape
+dbl:@Signature beats
+expect:window_zooms=0
+key:escape
+dbl:@Loop Length beat
+expect:window_zooms=0
+key:escape
+dbl:@Stop  # a double-click goes back to the start
+expect:window_zooms=0
+dbl:@History
+expect:window_zooms=0
+dbl:@History
+dbl:300,25  # the toolbar's empty space: the title bar
+expect:window_zooms=1
+expect:typing=no

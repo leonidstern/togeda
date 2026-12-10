@@ -65,10 +65,15 @@ pub fn stem_names(tracks: &[(String, String)]) -> Vec<(String, String)> {
     }).collect()
 }
 
-/// Why a track gets no stem in this mode, or None (export.ts stemSkip). As heard: a track that plays into another
+/// Why a track gets no stem in this mode, or None (export.ts stemSkip). Muted and Inactive tracks never do. As heard: a track that plays into another
 /// track (its Output, or the group it's in) is inside that track's stem, so the stems still add up to the mix. For
 /// mixing: a track others play into with no clips of its own would be silent. Returns always get one; VCAs never.
 pub fn stem_skip(song: &Song, t: &project::types::Track, heard: bool) -> Option<String> {
+    // A muted or Inactive track makes no sound in the mix, so it gets no stem either (Leo 2026-12-03: the muted
+    // Synth's stem played its part, and the stems no longer added up to what he heard). Its plug-ins aren't printed.
+    if t.mute { return Some("muted".into()); }
+    if t.off { return Some("inactive".into()); }
+    if let Some(g) = silenced_by(song, t) { return Some(format!("in {}, which is {}", g.name, if g.mute { "muted" } else { "inactive" })); }
     if t.kind == "return" { return None; }
     if t.vca { return Some("a VCA, no audio of its own".into()); }
     let to = song.routes.iter().find(|(id, _)| id == &t.id).and_then(|(_, r)| r.to.clone());
@@ -80,6 +85,16 @@ pub fn stem_skip(song: &Song, t: &project::types::Track, heard: bool) -> Option<
     }
     None
 }
+/// The tracks whose plug-ins an export prints (`chains::print_tracks`): not a muted or Inactive track, which is
+/// silent in the mix (sends included) and gets no stem, so printing it would only cost time. Main always.
+pub fn export_print_tracks(song: &Song) -> Vec<String> {
+    // Inside a muted group a track's sends still reach the returns (player.cpp sendsOn), so only one without sends
+    // is skipped there.
+    let silent = |id: &str| song.tracks.iter().chain(song.returns.iter()).any(|t| t.id == id
+        && (t.mute || t.off || (silenced_by(song, t).is_some() && !t.sends.values().any(|(db, _)| db.is_finite() && *db > -150.0))));
+    crate::chains::print_tracks(song).into_iter().filter(|id| !silent(id)).collect()
+}
+pub use project::silence::{no_stem, silenced_by};
 /// Every track, then the returns named with their letter ("A Reverb"), in the project's order (model.ts allTracks):
 /// what the stems are numbered and named from, whichever of them get one (`stem_skip`, the tracks picked).
 pub fn stem_tracks(song: &Song) -> Vec<(String, String)> {
@@ -792,6 +807,47 @@ mod tests {
         assert!(ids(false).contains(&a) && ids(false).contains(&b), "for mixing: a has clips of its own");
         std::rc::Rc::make_mut(&mut s).clips.retain(|c| c.span.t != a);
         assert_eq!(stem_skip(&s, &s.tracks[0], false).as_deref(), Some("no clips"), "for mixing: a holds nothing of its own");
+    }
+
+    #[test]
+    fn muted_and_inactive_tracks_get_no_stem_and_no_print() {
+        let mut s = song();
+        let (a, b) = (s.tracks[0].id.clone(), s.tracks[1].id.clone());
+        let m = std::rc::Rc::make_mut(&mut s);
+        m.tracks[0].mute = true;
+        m.tracks[1].off = true;
+        for t in m.tracks.iter_mut() { t.fx = vec![project::types::FxSlot { key: "s1".into(), plugin: "AU:x".into(), name: "X".into(), ..Default::default() }]; }
+        for heard in [true, false] {
+            let ids: Vec<String> = stem_files(&s, heard).into_iter().map(|(id, _)| id).collect();
+            assert!(!ids.contains(&a) && !ids.contains(&b), "heard {heard}: the muted and the inactive track get no file");
+        }
+        assert_eq!(stem_skip(&s, &s.tracks[0], true).as_deref(), Some("muted"));
+        assert_eq!(stem_skip(&s, &s.tracks[1], true).as_deref(), Some("inactive"));
+        assert!(no_stem(&s, &s.tracks[0]) && no_stem(&s, &s.tracks[1]) && !no_stem(&s, &s.tracks[2]));
+        // Picked anyway (a saved pick from before the mute): the export leaves them out, and with nothing else picked says so.
+        let j = Job { stems: true, range: None, heard: true, format: Format::Int24, rate: 48000, m4a: false, name: String::new(),
+            tracks: vec![a.clone(), b.clone()], project: String::new(), prints: vec![], tail: 0.0, until_silent: false, gain_db: vec![] };
+        let idx = |id: &str| s.tracks.iter().position(|t| t.id == id);
+        assert_eq!(run_body(&s, &j, "p1", b"ESN1", &[], &[], &idx, &stem_tracks(&s), song_end_tick(&s)).unwrap_err(), "Pick at least one track.");
+        // A track inside a muted group gets no stem either, for mixing too.
+        let m = std::rc::Rc::make_mut(&mut s);
+        m.tracks[1].off = false;
+        m.tracks[1].group = true;
+        let c = m.tracks.len() - 1;
+        m.tracks[c].parent = Some(b.clone());
+        let child = m.tracks[c].id.clone();
+        std::rc::Rc::make_mut(&mut s).tracks[1].mute = true;
+        assert_eq!(stem_skip(&s, &s.tracks[c], false).as_deref(), Some(format!("in {}, which is muted", s.tracks[1].name).as_str()));
+        assert!(!stem_files(&s, false).iter().any(|(id, _)| id == &child));
+        assert!(!export_print_tracks(&s).contains(&child), "no sends: not printed");
+        std::rc::Rc::make_mut(&mut s).tracks[c].sends.insert("r1".into(), (-6.0, false));
+        assert!(export_print_tracks(&s).contains(&child), "a send still reaches its return");
+        std::rc::Rc::make_mut(&mut s).tracks[1].off = true;
+        std::rc::Rc::make_mut(&mut s).tracks[1].mute = false;
+        // Their plug-ins aren't printed: the mix doesn't hear them.
+        let printed = export_print_tracks(&s);
+        assert!(!printed.contains(&a) && !printed.contains(&b), "{printed:?}");
+        assert!(crate::chains::print_tracks(&s).contains(&a), "Commit Track still prints a muted track");
     }
 
     #[test]

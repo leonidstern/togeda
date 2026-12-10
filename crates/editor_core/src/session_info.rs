@@ -154,7 +154,8 @@ pub fn session_info(cx: &Context, job: &Job, done: &Done) -> String {
     for t in &tracks {
         let f = by_key.get(t.id.as_str());
         let skip = if job.stems && !job.tracks.contains(&t.id) { Some("left out") } else { None };
-        let status = [t.mute.then_some("muted"), if f.is_some() { None } else { Some(skip.unwrap_or("left out")) }].into_iter().flatten().collect::<Vec<_>>().join(", ");
+        let why = crate::export::silenced_by(song, t).map(|g| format!("in {}, which is {}", g.name, if g.mute { "muted" } else { "inactive" }));
+        let status = [t.mute.then_some("muted"), t.off.then_some("inactive"), if f.is_some() || t.mute || t.off { None } else { Some(why.as_deref().or(skip).unwrap_or("left out")) }].into_iter().flatten().collect::<Vec<_>>().join(", ");
         let status = if status.is_empty() { "-".to_string() } else { status };
         // What the app wrote (export.ts: the file's own channels), else the rule.
         let ch = match f {

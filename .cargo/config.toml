@@ -1,3 +1,9 @@
 [alias]
 # Repo chores: `cargo xtask` lists them (tooling/xtask, docs/dev/native.md "Chores").
 xtask = "run --quiet -p xtask --"
+
+# cargo gc (github.com/leostera/cargo-gc, Leo 2026-12-08): after a command run as `cargo gc build|test|...`, drop the
+# build output no recent lock file or toolchain used. Plain cargo ignores this table.
+[gc]
+keep = 2
+max-size = "20G"

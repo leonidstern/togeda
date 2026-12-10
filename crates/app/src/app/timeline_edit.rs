@@ -91,6 +91,8 @@ impl Timeline {
     pub(crate) fn range_up(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.range_drag.take() else { return };
         if d.moved { return; }
+        // A click under the last track clears the selected time and leaves no insert line (Live).
+        if self.in_drop_zone(d.y0) { self.play_from = None; self.set_marks(None, None, cx); return; }
         let Some(track) = self.data.project.tracks.get(d.row0).map(|t| t.id.clone()) else { return };
         self.play_from = Some(d.beat0);
         self.set_marks(None, Some(Insert { tick: d.beat0 * PPQ, track: track.clone() }), cx);
@@ -191,6 +193,11 @@ impl Timeline {
             return;
         }
         let ids = self.sel.ids().to_vec();
+        // A track picked by its header: Cmd+D copies the track (Leo 2026-12-07, "duplicate track cmdd?", as Live). The
+        // copy is picked, so Cmd+D again copies it again and Delete takes it.
+        if ids.is_empty() && self.head_picked {
+            if let Some(id) = self.doc.as_ref().and_then(|d| d.read(cx).selected_track.clone()) { return self.duplicate_tracks(&id, cx); }
+        }
         if ids.is_empty() { return self.status("Duplicate: select clips or time first"); }
         if let Some(made) = self.write("Duplicate", cx, |e| e.duplicate(&ids)) {
             self.sel.replace(made);
@@ -272,16 +279,17 @@ impl Timeline {
     }
 
     /// The insert line's opacity now: a soft pulse while stopped, 1 to 0.55 and back every 1.2 s (the old page's
-    /// micro-pulse on #insert-mark), steady while playing and for scripts' shots.
-    pub(crate) fn insert_alpha(&self) -> f32 {
+    /// micro-pulse on #insert-mark), steady while playing, for scripts' shots and with Reduce Motion.
+    pub(crate) fn insert_alpha(&self, still: bool) -> f32 {
         if self.want_playing || cfg!(feature = "shots") { return 1.0; }
-        let t = pulse_clock().elapsed().as_secs_f32() % PULSE_S / PULSE_S;
+        if still { return 1.0; } // Reduce Motion: a steady line (motion rec 2)
+        let t = crate::kit::theme::motion_clock().elapsed().as_secs_f32() % PULSE_S / PULSE_S;
         1.0 - 0.45 * (0.5 - 0.5 * (t * std::f32::consts::TAU).cos())
     }
     /// Whether the insert line pulses now: there is one, nothing plays and it is inside the lanes' width (scrolled
     /// away, it doesn't keep the timeline redrawing; the next render after scrolling back starts it again).
     pub(crate) fn insert_pulses(&self, cx: &gpui::App) -> bool {
-        if self.want_playing { return false; }
+        if self.want_playing || cx.reduce_motion() { return false; }
         let Some(i) = self.insert(cx) else { return false };
         let (_, _, aw, _) = self.area.get();
         if aw <= 0.0 { return true; }
@@ -372,9 +380,5 @@ impl Timeline {
     }
 }
 
-/// The pulse's period in seconds, and its clock (one for every window, so tabs pulse together).
-const PULSE_S: f32 = 1.2;
-fn pulse_clock() -> std::time::Instant {
-    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    *START.get_or_init(std::time::Instant::now)
-}
+/// The pulse's period in seconds (its clock is theme::motion_clock, one for every window, so tabs pulse together).
+const PULSE_S: f32 = crate::kit::theme::M_PULSE.as_secs_f32();

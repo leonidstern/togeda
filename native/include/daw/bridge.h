@@ -3,7 +3,7 @@
 //
 // The audio thread renders each bridged track's dry audio a horizon ahead of
 // playback (250-500 ms: plug-ins have latency, and nobody monitors through
-// them) into a send ring. The bridge worker (web/src/arrange/bridge/worker.ts)
+// them) into a send ring. The bridge worker (web/src/arrange/bridge/worker.ts (deleted with the web editor))
 // ships those blocks over the WebSocket and writes what comes back into a
 // return ring, indexed by stream position: the bridge returns every sample
 // at the position it went in, so no latency maths here. Playback reads the

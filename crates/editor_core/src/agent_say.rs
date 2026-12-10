@@ -142,13 +142,19 @@ pub fn say_edit(what: &str, song: Option<&Song>) -> Said {
                 let i = mixes.iter().position(|(k, _)| *k == tn).unwrap_or_else(|| { mixes.push((tn.clone(), vec![])); mixes.len() - 1 });
                 let m = &mut mixes[i].1;
                 let mut set = |k: &str, v: String| { if let Some(x) = m.iter_mut().find(|(a, _)| a == k) { x.1 = v } else { m.push((k.into(), v)) } };
-                if let Some(v) = flag("volume") { set("volume", format!("volume {}", db(v))); }
+                if let Some(v) = flag("volume") { set("volume", format!("to {}", db(v))); }
                 if let Some(v) = flag("pan") {
                     let s = match v.parse::<f64>() { Ok(0.0) => "center".to_string(), Ok(x) => format!("{}% {}", (x.abs() * 100.0).round(), if x < 0.0 { "left" } else { "right" }), Err(_) => v.to_string() };
-                    set("pan", format!("pan {s}"));
+                    set("pan", format!("panned {s}"));
                 }
                 if let Some(v) = flag("mute") { set("mute", if v == "off" { "unmuted".into() } else { "muted".into() }); }
-                let line = format!("{tn} {}", m.iter().map(|x| x.1.as_str()).collect::<Vec<_>>().join(", "));
+                // In plain words (Leo 2026-12-08, "less technical"): "Set Bass to −3 dB, panned 30% left".
+                let ws: Vec<&str> = m.iter().map(|x| x.1.as_str()).collect();
+                let line = match ws.first().copied() {
+                    Some(w) if w.starts_with("to ") => format!("Set {tn} {}", ws.join(", ")),
+                    Some(w) if w.starts_with("panned ") => format!("Panned {tn} {}", std::iter::once(&w["panned ".len()..]).chain(ws[1..].iter().copied()).collect::<Vec<_>>().join(", ")),
+                    _ => format!("{tn} {}", ws.join(", ")),
+                };
                 put(format!("mix:{tn}"), line);
             }
             "fx" => {
@@ -197,8 +203,12 @@ pub fn say_edit(what: &str, song: Option<&Song>) -> Said {
                 };
                 put(format!("notes:{tn}:{step}"), line);
             }
-            "midi" => put(format!("midi:{step}"), format!("New MIDI clip on {tn}{}", flag("at").map(|a| format!(" at bar {a}")).unwrap_or_default())),
-            "track" | "midi-track" => put(format!("track:{step}"), format!("New {}track {}", if cmd == "midi-track" { "MIDI " } else { "" }, pos.join(" "))),
+            "midi" => {
+                let name = flag("name").filter(|n| !n.is_empty()).map(|n| format!(" {n}")).unwrap_or_default();
+                let bars = flag("bars").filter(|b| is_num(b)).map(|b| format!(", {b} bar{}", if b == "1" { "" } else { "s" })).unwrap_or_default();
+                put(format!("midi:{step}"), format!("New MIDI clip{name} on {tn}{}{bars}", flag("at").map(|a| format!(" at bar {a}")).unwrap_or_default()))
+            }
+            "track" | "midi-track" => put(format!("track:{step}"), format!("Added the {} {}track", pos.join(" "), if cmd == "midi-track" { "MIDI " } else { "" })),
             "return" => put(format!("return:{step}"), "New return track".into()),
             "rename" => put(format!("rename:{t}"), format!("Renamed {} to {}", if t.starts_with('#') { tn.clone() } else { t.to_string() }, pos.get(1..).map(|x| x.join(" ")).unwrap_or_default())),
             "delete" => put(format!("delete:{step}"), format!("Deleted {}", list(&pos.iter().map(|x| if x.starts_with('#') { "a clip".to_string() } else { cx.name(x) }).collect::<Vec<_>>(), 3))),
@@ -235,7 +245,11 @@ pub fn say_edit(what: &str, song: Option<&Song>) -> Said {
                     else if clips == 1 { std::iter::once(cx.name(pos.iter().find(|x| x.starts_with('#')).unwrap())).chain(named).collect() } else { named };
                 put(format!("{c}:{step}"), format!("{}{}", verb(c).unwrap(), if what2.is_empty() { String::new() } else { format!(" {}", list(&what2, 3)) }));
             }
-            _ => put(format!("line:{step}"), step.clone()),
+            // A command with no words here: its name and what it worked on, never flags, values or notes.
+            _ => {
+                let on: Vec<String> = rest.iter().take_while(|x| !x.starts_with("--")).filter(|x| !x.starts_with(['[', '{']) && !is_num(x)).map(|x| cx.name(x)).collect();
+                put(format!("line:{step}"), format!("{cmd}{}", if on.is_empty() { String::new() } else { format!(" {}", list(&on, 3)) }));
+            }
         }
     }
     let phrases: Vec<String> = said.iter().map(|(_, v)| cap(v)).collect();
@@ -260,14 +274,14 @@ mod tests {
     #[test]
     fn mix_lines_on_one_track_merge() {
         let s = say_edit("batch of 2: mix Whoosh --volume -9; mix Whoosh --pan -0.3", None);
-        assert_eq!(s.say, "Whoosh volume −9 dB, pan 30% left");
+        assert_eq!(s.say, "Set Whoosh to −9 dB, panned 30% left");
         assert_eq!(s.n, 2);
         assert_eq!(s.steps.len(), 2);
     }
     #[test]
     fn single_commands_say_what_they_did() {
         assert_eq!(say_edit("tempo 98", None).say, "Tempo 98 BPM");
-        assert_eq!(say_edit("mix Bass --volume 3", None).say, "Bass volume +3 dB");
+        assert_eq!(say_edit("mix Bass --volume 3", None).say, "Set Bass to +3 dB");
         assert_eq!(say_edit("notes Lead --clear", None).say, "Cleared the notes in Lead");
         assert_eq!(say_edit("section 17 Chorus", None).say, "Section Chorus at bar 17");
     }
@@ -284,25 +298,64 @@ mod tests {
     }
 }
 
-/// Which edits share one card in the Chat: every run of one ask (its thread) is one group; a terminal agent's runs
-/// stand alone. Input newest first; groups come out newest first, each holding its edits' indexes newest first.
-pub fn group_edits(threads: &[Option<&str>]) -> Vec<Vec<usize>> {
+/// A terminal agent's runs further apart than this are separate messages (web Collab.tsx).
+pub const RUN_GAP_MS: f64 = 20.0 * 60_000.0;
+
+/// Which runs share one message in the Chat (Leo 2026-12-03, quieter agent chat, pick 1: one message per ask): every
+/// run of one ask (its thread) is one group; a terminal agent's runs (no thread) are one group until the person writes
+/// (`breaks`: the times of the person's messages), 20 minutes pass or another agent runs (its Revert takes back only
+/// its own). Input `(thread, agent, at)` newest first; groups come out newest first, each holding its runs' indexes
+/// newest first.
+pub fn group_runs(runs: &[(Option<&str>, &str, f64)], breaks: &[f64]) -> Vec<Vec<usize>> {
     let mut groups: Vec<(Option<&str>, Vec<usize>)> = vec![];
-    for (i, t) in threads.iter().enumerate() {
-        match t.and_then(|t| groups.iter_mut().find(|(g, _)| *g == Some(t))) {
-            Some((_, v)) => v.push(i),
-            None => groups.push((*t, vec![i])),
-        }
+    for (i, (t, by, at)) in runs.iter().enumerate() {
+        let joins = match t {
+            Some(t) => groups.iter().position(|(g, _)| *g == Some(*t)),
+            // The terminal group just after this run (newer), by the same agent, when nothing the person wrote sits
+            // between them.
+            None => groups.last().filter(|(g, v)| g.is_none() && {
+                let last = *v.last().unwrap();
+                let (_, newer_by, newer) = runs[last];
+                newer_by == *by && newer - at <= RUN_GAP_MS && !breaks.iter().any(|b| b > at && *b < newer)
+                    // nor another agent's run (an ask's) between them
+                    && runs[last + 1..i].iter().all(|(_, agent, _)| agent == by)
+            }).map(|_| groups.len() - 1),
+        };
+        match joins { Some(g) => groups[g].1.push(i), None => groups.push((*t, vec![i])) }
     }
     groups.into_iter().map(|(_, v)| v).collect()
 }
 
 #[cfg(test)]
 mod group_tests {
-    use super::group_edits;
+    use super::group_runs;
     #[test]
-    fn an_asks_runs_share_a_card() {
-        let g = group_edits(&[Some("a"), None, Some("b"), Some("a"), None]);
-        assert_eq!(g, vec![vec![0, 3], vec![1], vec![2], vec![4]]);
+    fn an_asks_runs_share_a_message() {
+        let g = group_runs(&[(Some("a"), "Claude", 50.0), (Some("b"), "Claude", 40.0), (Some("a"), "Claude", 30.0)], &[]);
+        assert_eq!(g, vec![vec![0, 2], vec![1]]);
+    }
+    #[test]
+    fn a_terminal_agents_runs_are_one_message_until_the_person_writes() {
+        let m = 60_000.0;
+        // Newest first: three runs a minute apart, the person wrote between the second and the third.
+        let g = group_runs(&[(None, "Claude", 10.0 * m), (None, "Claude", 9.0 * m), (None, "Claude", 7.0 * m)], &[8.0 * m]);
+        assert_eq!(g, vec![vec![0, 1], vec![2]]);
+    }
+    #[test]
+    fn a_terminal_agents_runs_more_than_20_minutes_apart_are_two_messages() {
+        let m = 60_000.0;
+        let g = group_runs(&[(None, "Claude", 60.0 * m), (None, "Claude", 30.0 * m), (None, "Claude", 29.0 * m)], &[]);
+        assert_eq!(g, vec![vec![0], vec![1, 2]]);
+    }
+    #[test]
+    fn two_terminal_agents_runs_are_two_messages() {
+        let m = 60_000.0;
+        let g = group_runs(&[(None, "Claude", 3.0 * m), (None, "Codex", 2.0 * m), (None, "Claude", 1.0 * m)], &[]);
+        assert_eq!(g, vec![vec![0], vec![1], vec![2]]);
+    }
+    #[test]
+    fn another_agents_ask_between_splits_a_terminal_agents_runs() {
+        let g = group_runs(&[(Some("ask"), "Codex", 50.0), (None, "Claude", 40.0), (Some("ask"), "Codex", 30.0), (None, "Claude", 20.0)], &[]);
+        assert_eq!(g, vec![vec![0, 2], vec![1], vec![3]]);
     }
 }

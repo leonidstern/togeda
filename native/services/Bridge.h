@@ -193,7 +193,7 @@ private:
     void handle(const SessionPtr& s, const nlohmann::json& msg);
     void send(const Session& s, const nlohmann::json& msg) const;
     void applyChain(const SessionPtr& s, const std::string& track);
-    // A Togeda drum kit's state (AUSampler, web/src/arrange/sampler.ts) with this Mac's paths in place of its
+    // A Togeda drum kit's state (AUSampler, web/src/arrange/sampler.ts (deleted with the web editor)) with this Mac's paths in place of its
     // togeda-audio:<sha256> sounds; how many sounds aren't in the project's Audio Files here (0: ready).
     int localKit(const std::string& project, const std::string& plugin, std::vector<uint8_t>& state) const;
     void tick();
@@ -341,6 +341,7 @@ private:
     std::vector<std::string> lowLatencyNative(const Session& s);
     void nativeOff();
     nlohmann::json nativeOutJson() const;
+    void nativeCue(const nlohmann::json& msg);
     void flushNative();
     // The output went away or came back, or the Mac slept or woke (NativeOut::Event, recs 24): main thread.
     void nativeOutEvent(int event, int generation);

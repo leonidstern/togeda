@@ -11,6 +11,7 @@
 //! project folder's Picture as it is, sample for sample (editor_core movwrite). To Share: a smaller .mp4 made by the
 //! Togeda app with AVFoundation on a Mac, the timecode burned in where and as big as this person's timecode overlay;
 //! a cut list's is drawn by the app into a .mov. Both checked against a loudness target afterwards.
+use crate::kit::ScrollBar;
 use super::state::Doc;
 use crate::kit::{sheet, theme, Checkbox, FieldEvent, Push, Seg, TextField, Tone};
 use gpui::{App, Context, Entity, EventEmitter, SharedString, Subscription, Window, div, prelude::*, px};
@@ -223,6 +224,9 @@ pub struct ExportSheet {
     bars: (i64, i64),
     /// The Togeda app can write To Share (the Mac's AVFoundation); else the sheet says where it is made.
     can_video: bool,
+    /// The Range area's tallest height drawn: it keeps that room, so a shorter line (Bars' fields) doesn't make the
+    /// sheet shorter and jump (Leo 2026-12-05, pick 5 of the monkey's real-project round).
+    range_h: std::rc::Rc<std::cell::Cell<f32>>,
     _subs: Vec<Subscription>,
 }
 
@@ -261,7 +265,7 @@ impl ExportSheet {
                 FieldEvent::Cancel => cx.emit(ExportEvent::Cancel),
             }));
         }
-        ExportSheet { doc, opts, name, looped, has_selection, bar_fields, bars: (1, last), can_video, _subs: subs }
+        ExportSheet { doc, opts, name, looped, has_selection, bar_fields, bars: (1, last), can_video, range_h: Default::default(), _subs: subs }
     }
     /// The loop's or the selection's ticks when the range is Loop or Selection; None for the whole project.
     fn range_ticks(&self, cx: &Context<Self>) -> Option<(f64, f64)> {
@@ -434,7 +438,7 @@ fn video_card(song: &Song, o: &ExportOpts, range: Option<(f64, f64)>) -> gpui::D
             let f = ts::frames(song, &p, range);
             let tc = |n: i64| togeda_video::timecode::frames_to_tc(p.tc + n, togeda_video::timecode::Rate { fps: p.fps, df: p.df });
             rows.push(("Timecode", match f {
-                Some(f) if o.burn_in => div().child(div().px(theme::sp(1.5)).bg(theme::ca(theme::EDGE, 0.8)).text_color(theme::c(theme::WHITE)).child(tc(f.first))).into_any_element(),
+                Some(f) if o.burn_in => div().child(div().px(theme::sp(1.5)).bg(theme::c(theme::ON_PICTURE)).text_color(theme::c(theme::WHITE)).child(tc(f.first))).into_any_element(),
                 Some(f) => text(format!("{}, not drawn on the picture", tc(f.first))),
                 None => text("–".into()),
             }));
@@ -443,9 +447,9 @@ fn video_card(song: &Song, o: &ExportOpts, range: Option<(f64, f64)>) -> gpui::D
         }
         _ => {}
     }
-    let mut grid = div().flex().flex_col().gap(theme::sp(1.)).px(theme::sp(2.)).py(theme::sp(1.5)).mt(theme::sp(0.5)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_1)).text_size(px(theme::T_SM)); // P-g: a fill-1 row as the files'
+    let mut grid = div().flex().flex_col().gap(theme::sp(1.)).px(theme::sp(2.)).py(theme::sp(1.5)).mt(theme::sp(0.5)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_2)).text_size(px(theme::T_XS)); // P-g: a fill-1 row as the files'
     for (k, v) in rows {
-        grid = grid.child(div().flex().gap(theme::sp(2.)).child(div().w(theme::sp(16.)).flex_none().text_color(theme::c(theme::FG_2)).child(k)).child(div().flex_1().min_w_0().child(v)));
+        grid = grid.child(div().flex().gap(theme::sp(2.)).child(div().w(px(theme::P_LABEL)).flex_none().text_color(theme::c(theme::FG_2)).child(k)).child(div().flex_1().min_w_0().child(v)));
     }
     grid
 }
@@ -490,7 +494,7 @@ impl Render for ExportSheet {
             let range_v = match o.range { Range::Song => "song", Range::Loop => "loop", Range::Selection => "selection", Range::Bars => "bars" };
             let (looped, bars) = (self.looped, editor_core::export::bars_span(&song, self.bars.0, self.bars.1));
             let view = cx.entity().downgrade();
-            let seg = Seg::new("range", range_v).fill().small()
+            let seg = Seg::new("range", range_v).fill() // as tall as the sheet's other choices (review, comment 11)
                 .item("song", "Whole Project")
                 .item_off("loop", "Loop", looped.is_none())
                 .item_off("selection", "Selection", !self.has_selection)
@@ -504,13 +508,18 @@ impl Render for ExportSheet {
                 });
             let span = match o.range { Range::Selection => self.doc.read(cx).range.as_ref().map(|r| (r.s, r.e)), Range::Loop => looped, _ => o.span };
             let line = editor_core::export::range_line(&song, range_v, span, looped.is_some(), self.has_selection);
-            left = left.child(sheet::field_row("Range", lw, seg, (o.range != Range::Bars).then_some(line.clone())));
+            let keep = self.range_h.clone();
+            let measure = gpui::canvas(move |b, _, _| { let h = f32::from(b.size.height); if h > keep.get() + 0.5 { keep.set(h); } }, |_, _, _, _| ())
+                .absolute().top_0().left_0().size_full();
+            let mut area = div().relative().flex().flex_col().gap(theme::sp(2.)).min_h(px(self.range_h.get())).child(measure)
+                .child(sheet::field_row("Range", lw, seg, (o.range != Range::Bars).then_some(line.clone())));
             if o.range == Range::Bars {
-                left = left.child(div().pl(px(lw + 10.)).flex().items_center().gap(theme::sp(1.5)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2))
-                    .child("Bars").child(div().w(theme::sp(14.)).child(self.bar_fields.0.clone()))
-                    .child("to").child(div().w(theme::sp(14.)).child(self.bar_fields.1.clone()))
+                area = area.child(div().pl(px(lw + 10.)).flex().items_center().gap(theme::sp(1.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
+                    .child("Bars").child(div().w(px(theme::P_NUM)).child(self.bar_fields.0.clone()))
+                    .child("to").child(div().w(px(theme::P_NUM)).child(self.bar_fields.1.clone()))
                     .child(line));
             }
+            left = left.child(area);
             if fx && !video {
                 let tail_v = match o.tail { Tail::None => "none", Tail::Two => "2s", Tail::Silent => "silent" };
                 left = left.child(sheet::field_row("Tail", lw, self.seg("tail", tail_v, &[("none", "None"), ("2s", "2 s"), ("silent", "Until Silent")], cx, |o, v| {
@@ -583,12 +592,15 @@ impl Render for ExportSheet {
             _ => "Main: no plug-ins".to_string(),
         };
         let any_fx = song.tracks.iter().chain(song.returns.iter()).chain(song.main.iter()).any(|t| !t.fx.is_empty());
+        // A file row as a stem's: the same height, and among the stems its name stands where theirs do, past the
+        // checkbox column (sasa's bold themes review, comment 11: the Reference Mix sat out of line with the stems).
         let file_row = |name: String, meta: String, line: Option<String>| {
-            div().flex().flex_col().px(theme::sp(2.)).py(theme::sp(1.)).mt(theme::sp(0.5)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_1))
+            let lead = theme::sp(if stems { 6. } else { 0. });
+            div().flex().flex_col().px(theme::sp(2.)).py(theme::sp(0.5)).mt(theme::sp(0.5)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_2))
                 .child(div().flex().items_center().gap(theme::sp(2.))
-                    .child(div().flex_1().min_w_0().text_size(px(theme::T_SM)).child(name))
-                    .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(meta)))
-                .when_some(line, |d, l| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(l)))
+                    .child(crate::targets::mark(div().id("file-name").flex_1().min_w_0().pl(lead).text_size(px(theme::T_XS)), "Reference Mix name", "words").child(name))
+                    .child(div().flex_none().whitespace_nowrap().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(meta)))
+                .when_some(line, |d, l| d.child(div().pl(lead).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(l)))
         };
         // Lighter panels P-g (Leo 2026-12-03): no dark well; each file a fill-1 row, 2 px apart with no line, as H6's
         // plug-in rows (was lines of fill-1 between them in the page's dark).
@@ -599,7 +611,7 @@ impl Render for ExportSheet {
             let sel = selected_track.clone();
             files = files
                 .child(
-                    div().flex().items_center().justify_between().h(theme::sp(6.5)).px(theme::sp(2.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
+                    div().flex().items_center().justify_between().h(theme::sp(6.)).px(theme::sp(2.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
                         .child(format!("{picked} of {} tracks", all.len()))
                         .child(div().flex().gap(theme::sp(1.))
                             .child(Push::new("all", "All").text().on_click({ let ids = ids.clone(); move |_, _, cx| { let ids = ids.clone(); v1.update(cx, |t, cx| t.set(|o| o.tracks = ids, cx)).ok(); } }))
@@ -623,13 +635,13 @@ impl Render for ExportSheet {
                     .into_iter().flatten().collect::<Vec<_>>().join(" · ");
                 let line = if any_fx { t.map(|t| plug_line(t)) } else { None };
                 files = files.child(
-                    div().flex().flex_col().px(theme::sp(2.)).py(theme::sp(0.5)).mt(theme::sp(0.5)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_1)).child(
+                    div().flex().flex_col().px(theme::sp(2.)).py(theme::sp(0.5)).mt(theme::sp(0.5)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_2)).child(
                     div().flex().items_center().gap(theme::sp(2.))
-                        .child(div().flex_1().child(Checkbox::new(("stem", i), file_names.get(id).cloned().unwrap_or_else(|| format!("{:02} {name}.wav", i + 1)), on).on_toggle(move |v, _, cx| {
+                        .child(div().flex_1().min_w_0().child(Checkbox::new(("stem", i), file_names.get(id).cloned().unwrap_or_else(|| format!("{:02} {name}.wav", i + 1)), on).on_toggle(move |v, _, cx| {
                             let id = id2.clone();
                             view.update(cx, |t, cx| t.set(|o| { if v { if !o.tracks.contains(&id) { o.tracks.push(id) } } else { o.tracks.retain(|x| x != &id) } }, cx)).ok();
                         })))
-                        .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(meta)))
+                        .child(div().flex_none().whitespace_nowrap().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(meta)))
                     .when_some(line, |d, l| d.child(div().pl(theme::sp(6.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(l))),
                 );
             }
@@ -650,9 +662,9 @@ impl Render for ExportSheet {
             if video { files = files.child(video_card(&song, &o, share_range)); }
         }
         let right = div().flex().flex_col().gap(theme::sp(1.5)).flex_1().min_w_0()
-            .child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("File name"))
+            .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("File name"))
             .child(self.name.clone())
-            .child(files)
+            .child(files.scroll_bar(format!("export-files-{}", cx.entity_id())))
             .when(stems, |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(if song.notes.trim().is_empty() {
                 "Notes for the engineer go in the Notes tab in Comments; Session info.txt includes them."
             } else { "Session info.txt includes the project's Notes (the Notes tab in Comments)." })));
@@ -660,9 +672,9 @@ impl Render for ExportSheet {
         let n_files = if stems { picked + 1 } else { 1 } + usize::from(o.m4a && !as_file && !video);
         let _ = share_range;
         let can_go = !(stems && o.tracks.is_empty()) && blocked.is_none();
-        sheet::sheet("Export", 780.0,
+        sheet::sheet("Export", theme::P_SHEET_LG,
             div().flex().flex_col().gap(theme::sp(3.))
-                .child(div().flex().gap(theme::sp(3.5)).child(left).child(right))
+                .child(div().flex().gap(theme::sp(3.)).child(left).child(right))
                 .child(
                     div().flex().items_center().gap(theme::sp(2.))
                         .child(div().flex_1())
@@ -723,7 +735,7 @@ impl Render for ExportStatus {
                     .child(Push::new("done", "Done").tone(Tone::Main).on_click(cx.listener(|_, _, _, cx| cx.emit(StatusEvent::Close))))),
             Status::Clipped { title, lines, note, float } => div().flex().flex_col().gap(theme::sp(2.5))
                 .child(div().flex().flex_col().gap(theme::sp(1.)).text_color(theme::c(theme::WARNING))
-                    .child(div().font_weight(gpui::FontWeight::MEDIUM).child(title))
+                    .child(div().font_weight(gpui::FontWeight::NORMAL).child(title))
                     .children(lines.into_iter().map(|l| div().child(l))))
                 .child(div().text_color(theme::c(theme::FG_2)).child(note))
                 .child(foot.flex_wrap()
@@ -732,12 +744,12 @@ impl Render for ExportStatus {
                     .when(float, |d| d.child(Push::new("float", "Export as 32-bit Float").tone(Tone::Main).on_click(cx.listener(|_, _, _, cx| cx.emit(StatusEvent::Float)))))),
             Status::Measured(rows) => div().flex().flex_col().gap(theme::sp(2.5))
                 .child(div().flex().flex_col().gap(theme::sp(1.)).children(rows.into_iter().map(|(k, v)| div().flex().gap(theme::sp(3.))
-                    .child(div().w(theme::sp(28.)).flex_none().text_color(theme::c(theme::FG_2)).child(k)).child(v))))
+                    .child(div().w(px(theme::P_LABEL_LG)).flex_none().text_color(theme::c(theme::FG_2)).child(k)).child(v))))
                 .child(foot.child(Push::new("done", "Done").tone(Tone::Main).on_click(cx.listener(|_, _, _, cx| cx.emit(StatusEvent::Close))))),
             Status::Video { line, rows, verdict, over, token } => div().flex().flex_col().gap(theme::sp(2.5))
                 .child(div().child(line))
                 .child(div().flex().flex_col().gap(theme::sp(1.)).children(rows.into_iter().map(|(k, v)| div().flex().gap(theme::sp(3.))
-                    .child(div().w(theme::sp(28.)).flex_none().text_color(theme::c(theme::FG_2)).child(k)).child(v))))
+                    .child(div().w(px(theme::P_LABEL_LG)).flex_none().text_color(theme::c(theme::FG_2)).child(k)).child(v))))
                 .when_some(verdict, |d, v| d.child(div().text_color(theme::c(if over.is_some() { theme::WARNING } else { theme::FG_2 })).child(v)))
                 .child(foot.flex_wrap()
                     .when_some(over, |d, x| d.child(Push::new("target", format!("Turn Down {x:.1} dB and Export Again")).on_click(cx.listener(|_, _, _, cx| cx.emit(StatusEvent::TurnDown)))))
@@ -760,7 +772,7 @@ impl Render for ExportStatus {
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| if ev.keystroke.key == "escape" {
                 cx.emit(if matches!(this.status, Status::Running(_)) { StatusEvent::Cancel } else { StatusEvent::Close })
             }))
-            .child(sheet::sheet(title, 440.0, body))
+            .child(sheet::sheet(title, theme::P_SHEET, body))
     }
 }
 

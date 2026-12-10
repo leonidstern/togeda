@@ -1,0 +1,8 @@
+# A new project starts on the adaptive grid (Medium), Snap on; Option+5 swaps it with the last fixed grid.
+# covers: EDT-GRID-1
+open: Demo Song
+expect:grid=auto on
+key:alt-5
+expect:grid=16 on
+key:alt-5
+expect:grid=auto on

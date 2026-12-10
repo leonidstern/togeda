@@ -36,7 +36,12 @@ impl Prefs {
         let Ok(v) = serde_json::from_str::<Value>(text) else { return d };
         let num = |k: &str, lo: f64, hi: f64, dv: f64| v.get(k).and_then(Value::as_f64).filter(|x| *x >= lo && *x <= hi).unwrap_or(dv);
         Prefs {
-            row: clamp_row(num("row", 6.0, 24.0, d.row as f64) as f32),
+            // A file from before rows doubled (no `rowScale`) shows its rows twice as tall, as the new default is.
+            row: {
+                let old = v.get("rowScale").is_none();
+                let saved = v.get("row").and_then(Value::as_f64).filter(|x| *x >= 6.0 && *x <= if old { 24.0 } else { 48.0 });
+                saved.map_or(d.row, |r| clamp_row(if old { r * 2.0 } else { r } as f32))
+            },
             lane_h: num("laneH", LANE_MIN as f64, 2000.0, d.lane_h as f64).round() as f32,
             fold: match v.get("fold").and_then(Value::as_str) { Some("notes") => Fold::Notes, Some("scale") => Fold::Scale, _ => Fold::All },
             grid: v.get("grid").and_then(Value::as_str).filter(|g| GRIDS.contains(g)).map_or(d.grid, str::to_string),
@@ -59,7 +64,7 @@ impl Prefs {
         }
     }
     pub fn to_json(&self) -> String {
-        json!({ "row": self.row, "laneH": self.lane_h, "fold": fold_name(self.fold), "grid": self.grid,
+        json!({ "row": self.row, "rowScale": 2, "laneH": self.lane_h, "fold": fold_name(self.fold), "grid": self.grid,
                 "lanes": self.lanes.iter().map(Shown::id).collect::<Vec<_>>(), "snapKey": self.snap_key, "preview": self.preview,
                 "quantize": { "strength": self.q.strength, "swing": self.q.swing, "ends": self.q.ends, "groove": self.q.groove, "feel": self.q.feel } })
         .to_string()
@@ -81,7 +86,7 @@ mod tests {
     #[test]
     fn defaults_match_the_web() {
         let d = Prefs::default();
-        assert_eq!((d.row, d.lane_h, d.fold, d.grid.as_str(), d.lanes.clone()), (10.0, 52.0, Fold::All, "16", vec![Shown::Note(Lane::Velocity)]));
+        assert_eq!((d.row, d.lane_h, d.fold, d.grid.as_str(), d.lanes.clone()), (18.0, 52.0, Fold::All, "16", vec![Shown::Note(Lane::Velocity)]));
     }
 
     #[test]
@@ -92,7 +97,8 @@ mod tests {
         let bad = Prefs::parse(r#"{"row": 99, "laneH": 3, "fold": "x", "grid": "7", "lane": 4}"#);
         assert_eq!(bad, Prefs::default());
         assert_eq!(Prefs::parse("not json"), Prefs::default());
-        assert_eq!(Prefs::parse(r#"{"row": 7.4}"#).row, 7.0);
+        assert_eq!(Prefs::parse(r#"{"row": 7.4, "rowScale": 2}"#).row, 7.0);
+        assert_eq!(Prefs::parse(r#"{"row": 7.4}"#).row, 15.0, "an older file's rows doubled");
         assert_eq!(Prefs::parse(r#"{"lane": "chance"}"#).lanes, vec![Shown::Note(Lane::Chance)], "the older single lane");
         assert!(Prefs::parse(r#"{"lanes": []}"#).lanes.is_empty(), "no lanes is a choice");
     }

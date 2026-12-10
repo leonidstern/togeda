@@ -3,7 +3,7 @@
 //! take under it whole, a click clears it. Copy Selection to Main (Shift+Option+↑, the lane's Copy to Main, its menu)
 //! makes that range of the take play on the track, the whole take when nothing on it is selected; Delete takes the
 //! selected part of the take out, the track keeping what its comp played from there.
-use super::{Timeline, HEADER_W};
+use super::{Timeline, header_w};
 use crate::rows::Slot;
 use gpui::Context;
 use project::PPQ;
@@ -35,11 +35,11 @@ impl Timeline {
     pub(super) fn take_down(&mut self, x: f32, y: f32, clicks: usize, free: bool, cx: &mut Context<Self>) -> bool {
         let Some((track, lane)) = self.lane_at(y) else { return false };
         if let Some(doc) = self.doc.clone() { let t = track.clone(); doc.update(cx, |d, cx| d.select_track(Some(t), cx)); }
-        if x < HEADER_W {
+        if x < header_w() {
             let Some(Slot::Lane(ti, k)) = self.slot_at(y) else { return true };
             let top = self.view.top() + self.data.rows.lane_top(ti, k) - self.view.y_px;
             let inside = |b: (f32, f32, f32, f32)| x >= b.0 && x < b.0 + b.2 && y >= top + b.1 && y < top + b.1 + b.3;
-            if inside(super::TAKE_COPY_BTN) { self.copy_to_main(Some((track, lane)), cx); }
+            if inside(super::take_copy_btn()) { self.copy_to_main(Some((track, lane)), cx); }
             else if inside(super::TAKE_PLAY_BTN) { self.mix.update(cx, |m, cx| m.toggle_audition(&track, &lane, cx)); }
             return true;
         }
@@ -76,7 +76,7 @@ impl Timeline {
 
     /// A press on a take's name bar or edge. True when it was one.
     fn take_edit_down(&mut self, x: f32, y: f32, free: bool, cx: &mut Context<Self>) -> bool {
-        use editor_core::edit::{EDGE_PX, NAME_H};
+        use editor_core::edit::NAME_H;
         let Some(Slot::Lane(ti, k)) = self.slot_at(y) else { return false };
         let Some(lane) = self.data.project.tracks.get(ti).and_then(|t| t.lanes.get(k)) else { return false };
         let ppb = self.view.ppb;
@@ -88,9 +88,8 @@ impl Timeline {
         // The fade handles on the waveform's top corners (at each fade's length in) win over the edges, as on a clip.
         let [fin, fout] = c.fades.as_ref().map_or([0.0, 0.0], |f| f.0);
         let hy = top + editor_core::edit::fade_handle_y(NAME_H);
-        let fade = [(true, x0 + (fin * ppb) as f32), (false, x0 + w - (fout * ppb) as f32)].into_iter()
-            .find(|(_, hx)| (x - hx).abs() <= editor_core::edit::FADE_GRAB && (y - hy).abs() <= editor_core::edit::FADE_GRAB).map(|f| f.0);
-        let edge = EDGE_PX.min(w / 3.0);
+        let fade = ((y - hy).abs() <= editor_core::edit::FADE_GRAB).then(|| editor_core::hit::nearest([(true, x - (x0 + (fin * ppb) as f32)), (false, x - (x0 + w - (fout * ppb) as f32))])).flatten();
+        let edge = editor_core::hit::reach_in(w);
         let left = if fade.is_some() { None } else if x < x0 + edge { Some(true) } else if x > x0 + w - edge { Some(false) } else if y < top + NAME_H { None } else { return false };
         // Locked takes stay put.
         if self.doc_song(cx).is_some_and(|s| editor_core::clipverbs::movable(&s, std::slice::from_ref(&c.id)).1 > 0) { self.status(editor_core::clipverbs::locked_words(1)); return true; }
@@ -192,6 +191,17 @@ impl Timeline {
             }
         };
         // The info bar names the step (refresh): "Copy to Main".
+        self.write("Copy to Main", cx, |ed| ed.copy_to_main(&track, s, e, &lane, false));
+    }
+
+    /// The header's take chooser: `lane` plays throughout every take's time on the track (Copy to Main over the takes'
+    /// whole span, so no other take plays there). One Undo step, the same edit as Copy to Main.
+    pub(in crate::app) fn use_take(&mut self, track: &str, lane: &str, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let song = doc.read(cx).song.clone();
+        if !song.tracks.iter().any(|t| t.id == track && t.lanes.iter().any(|l| l.id == lane)) { return; }
+        let Some((s, e)) = crate::header::takes_span(&song, track) else { return };
+        let (track, lane) = (track.to_string(), lane.to_string());
         self.write("Copy to Main", cx, |ed| ed.copy_to_main(&track, s, e, &lane, false));
     }
 

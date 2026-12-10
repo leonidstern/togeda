@@ -53,9 +53,8 @@ pub const OPS4: &[Op] = &[
 
 // ---------- cc ----------
 
-const CC_NAMED: &[(&str, &str)] = &[("pb", "Pitch Bend"), ("1", "Mod Wheel"), ("11", "Expression"), ("64", "Sustain"), ("7", "Volume"), ("10", "Pan"), ("74", "Brightness"), ("2", "Breath"), ("at", "Pressure")];
-fn cc_name(id: &str) -> String { CC_NAMED.iter().find(|x| x.0 == id).map_or_else(|| format!("CC {id}"), |x| x.1.to_string()) }
-fn is_cc_lane(id: &str) -> bool { id == "pb" || id == "at" || (!id.is_empty() && id.len() <= 3 && id.bytes().all(|b| b.is_ascii_digit()) && id.parse::<u32>().is_ok_and(|n| n <= 119)) }
+use togeda_project::read::is_cc_lane;
+use togeda_snapshot::cc::{cc_name, CC_NAMED};
 /// midiOps.ts ccLaneOf.
 fn cc_lane_of(v: &str) -> Result<String> {
     let lower = v.trim().to_lowercase();
@@ -342,8 +341,8 @@ fn strokes(o: &mut Open, a: &Args, ids: &[String]) -> Result<Out> {
             let steps_per_bar = js_round(tpb / g);
             let step_in_bar = js_round((bar - (bar_no - 1.0)) * steps_per_bar);
             if every > 0.0 && bar_no % every == 0.0 && step_in_bar >= steps_per_bar - rest { drop_ids.push(x.id.clone()); rests += 1; continue; }
-            let v = js_round((if push_stroke { push } else { pull }) + if in_beat == 0 { 6.0 } else { 0.0 } + (roll(7, &x.id, 0) * 2.0 - 1.0) * 4.0);
-            let tt = (x.t + ms_ticks(lean.get(in_beat as usize % lean.len()).copied().unwrap_or(0.0)) + js_round((roll(8, &x.id, 0) * 2.0 - 1.0) * ms_ticks(1.0))).max(0.0);
+            let v = js_round((if push_stroke { push } else { pull }) + if in_beat == 0 { 6.0 } else { 0.0 } + (roll(7, &x.id, 0.0) * 2.0 - 1.0) * 4.0);
+            let tt = (x.t + ms_ticks(lean.get(in_beat as usize % lean.len()).copied().unwrap_or(0.0)) + js_round((roll(8, &x.id, 0.0) * 2.0 - 1.0) * ms_ticks(1.0))).max(0.0);
             let mut e = NoteEdit::of(x);
             e.t = tt; e.v = v.clamp(1.0, 127.0);
             if !push_stroke && ghost < 1.0 { e.c = Some(Some(ghost)); }
@@ -642,12 +641,7 @@ fn harmony_op(o: &mut Open, a: &Args) -> Result<Out> {
 
 // ---------- .mid ----------
 
-/// togeda.ts home(): ~ is the home folder, then path.resolve.
-pub fn home(p: &str) -> std::path::PathBuf {
-    let h = std::env::var("HOME").unwrap_or_default();
-    let x = if p == "~" { h } else if let Some(r) = p.strip_prefix("~/") { format!("{h}/{r}") } else { p.to_string() };
-    resolve(&x)
-}
+pub use crate::ops_picture::home;
 
 fn midi_import(o: &mut Open, a: &Args) -> Result<Out> {
     let file = home(a.pos.first().map_or("", |x| x));

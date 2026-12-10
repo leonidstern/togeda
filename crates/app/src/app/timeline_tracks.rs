@@ -3,10 +3,10 @@
 //! from it moves the track to where the line shows; a track's bottom edge drags its height (Option: every track,
 //! Option+Shift: the selected ones, double-click: standard; per person); Cmd+G groups the selected tracks; Restore Last
 //! Selection steps back through earlier clip and time selections; Select Previous and Next Clip walk a track.
-use super::{Timeline, HEADER_W};
+use super::{Timeline, header_w};
 use editor_core::selhist::{self, Pick};
 use editor_core::track_layout as tl;
-use gpui::Context;
+use gpui::{Context, IntoElement, Styled, Window};
 
 /// A header pressed, maybe about to move its track.
 pub struct ReorderDrag { id: String, from: usize, y0: f32, moved: bool, slot: usize }
@@ -18,10 +18,8 @@ impl Timeline {
     fn track_rects(&self) -> Vec<(f32, f32)> { (0..self.data.project.tracks.len()).map(|i| (self.row_top(i), self.data.rows.track_h_of(i))).collect() }
 
     /// A press on a track's bottom edge (headers and lanes alike). True when it was one.
-    pub(super) fn height_down(&mut self, y: f32, alt: bool, shift: bool, dbl: bool, cx: &mut Context<Self>) -> bool {
-        if y < self.view.top() || self.in_main(y) { return false; }
-        let rects = self.track_rects();
-        let Some((i, h0)) = tl::edge_at(&rects, y) else { return false };
+    pub(super) fn height_down(&mut self, x: f32, y: f32, alt: bool, shift: bool, dbl: bool, cx: &mut Context<Self>) -> bool {
+        let Some((i, h0)) = self.track_edge(x, y, cx) else { return false };
         let id = self.data.project.tracks[i].id.clone();
         let sel = self.doc.as_ref().map(|d| d.read(cx).selected_tracks()).unwrap_or_default();
         let ids: Vec<String> = if alt && shift { if sel.is_empty() { vec![id] } else { sel } } else if alt { self.data.project.tracks.iter().map(|t| t.id.clone()).collect() } else { vec![id] };
@@ -50,10 +48,34 @@ impl Timeline {
     pub(super) fn height_up(&mut self) {
         if let Some(d) = self.height_drag.take().filter(|d| d.moved) { tl::set_heights(&d.ids, Some(d.last), true); }
     }
+    /// The track whose bottom edge is at (x, y), with its height. The edge is a 1 px line: it takes presses `hit::REACH`
+    /// either side (Leo 2026-12-04, hit size) where no other part does, and its old 3 px over a header's control or a
+    /// clip, so it never takes a neighbor's zone.
+    pub(super) fn track_edge(&self, x: f32, y: f32, cx: &gpui::App) -> Option<(usize, f32)> {
+        if y < self.view.top() || self.in_pin(y) { return None; }
+        let rects = self.track_rects();
+        let near = tl::edge_at(&rects, y);
+        if near.is_some() { return near; }
+        let wide = tl::edge_at_within(&rects, y, tl::EDGE_REACH)?;
+        (!self.claimed(x, y, cx)).then_some(wide)
+    }
+    /// Another part takes a press at (x, y): a header's control or insert, a take lane, or a clip.
+    fn claimed(&self, x: f32, y: f32, cx: &gpui::App) -> bool {
+        use crate::rows::Slot;
+        let Some(slot) = self.slot_at(y) else { return false };
+        let Slot::Track(row) = slot else { return true };
+        if x < header_w() {
+            let t = &self.data.project.tracks[row];
+            let head = self.head_of(&t.id, cx);
+            return self.insert_words(x, y, row, cx).is_some() || self.head_hit(&head, &t.id, x, y - self.row_top(row), self.data.rows.track_h_of(row)).is_some();
+        }
+        let (ax, ay) = (x - self.view.lanes_x(), y - self.view.top());
+        crate::edit::hit(&self.data.project, ax, ay, self.view.x_beats, self.view.y_px, self.view.ppb, &self.data.rows).is_some()
+    }
     /// The info bar's words while pointing at a track's bottom edge or dragging it.
-    pub(super) fn height_words(&self, y: f32) -> Option<String> {
+    pub(super) fn height_words(&self, x: f32, y: f32, cx: &gpui::App) -> Option<String> {
         if let Some(d) = &self.height_drag { return Some(format!("Track height: {} px · Option: every track · Option+Shift: the selected tracks", d.last.round())); }
-        (y >= self.view.top() && !self.in_main(y) && tl::edge_at(&self.track_rects(), y).is_some())
+        self.track_edge(x, y, cx).is_some()
             .then(|| "Track edge: drag to resize · double-click: standard height · Option: every track · Option+Shift: the selected tracks".to_string())
     }
 
@@ -90,10 +112,13 @@ impl Timeline {
     /// and a drag moves it. True when it was one.
     /// A press on a header's body: Cmd adds or removes one track, Shift selects every track from the last one picked
     /// to this one (Pro Tools, Logic, Live and the web app), a plain press picks it and may start a reorder drag.
-    pub(super) fn header_body_down(&mut self, y: f32, add: bool, range: bool, cx: &mut Context<Self>) -> bool {
+    pub(in crate::app) fn header_body_down(&mut self, y: f32, add: bool, range: bool, cx: &mut Context<Self>) -> bool {
         let Some(doc) = self.doc.clone() else { return false };
         let Some(row) = self.track_row(y) else { return false };
         let id = self.data.project.tracks[row].id.clone();
+        self.head_picked = true; // Delete and Cmd+D take the track now (Live)
+        // The track is what's picked now, as in Live: clips picked before let go, so Delete and Cmd+D don't take them.
+        if !self.sel.ids().is_empty() { self.sel.clear(); self.share_sel(cx); }
         if range {
             let sel = doc.read(cx).selected_tracks();
             let ids = self.ids();
@@ -142,32 +167,97 @@ impl Timeline {
 
     }
 
-/// A clip drag held at the timeline's left or right edge scrolls the view, faster the further out the pointer is, the
-/// drag going on as if the pointer moved (web edgeScroll): a frame timer runs while the drag does.
-pub(super) fn autoscroll_tick(t: &mut Timeline, cx: &mut Context<Timeline>) -> bool {
-    let Some(d) = t.drag.as_ref() else { t.scrolling = false; return false };
-    let Some((x, _)) = t.pointer else { return true };
-    // Not until the pointer has left the press.
-    if (d.cur.0 - d.start.0).abs() < 6.0 && (d.cur.1 - d.start.1).abs() < 6.0 { return true; }
-    let (_, _, aw, _) = t.area.get();
-    let px = editor_core::edit::edge_scroll(x, t.view.lanes_x(), aw, t.view.x_beats > 0.0);
-    if px != 0.0 {
-        t.view.x_beats = (t.view.x_beats + px as f64 / t.view.ppb).max(0.0);
-        cx.notify();
-    }
-    true
-}
-
+/// A drag held at the timeline's left or right edge, or past it, scrolls the view along, faster the further out the
+/// pointer is, as Live's does: a clip move, trim or fade, the loop brace or its ends, selected time being drawn, a
+/// section being moved. Each frame steps the view by that frame's own time (smooth at 60 or 120 Hz), and the drag goes
+/// on as if the pointer had moved by as much.
 impl Timeline {
-    pub(super) fn autoscroll(&mut self, cx: &mut Context<Self>) {
-        if self.scrolling { return; }
-        self.scrolling = true;
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
-                if !this.update(cx, autoscroll_tick).unwrap_or(false) { break; }
-            }
-        }).detach();
+    /// A drag that scrolls the view at the edge is under way (past its first few px: a press alone never scrolls).
+    pub(super) fn edge_drag(&self, cx: &gpui::App) -> bool {
+        self.drag.as_ref().is_some_and(|d| (d.cur.0 - d.start.0).abs() >= 6.0 || (d.cur.1 - d.start.1).abs() >= 6.0)
+            || self.loop_drag.as_ref().is_some_and(|d| d.moved)
+            || self.range_drag.as_ref().is_some_and(|d| d.moved)
+            || self.sec_drag.as_ref().is_some_and(|d| d.moved)
+            || self.lanes.read(cx).drag_moved()
+    }
+    /// The scroll speed now, px a second across and down (0: the pointer isn't at an edge). Clips moved between tracks
+    /// and selected time drawn over tracks also scroll the tracks at the top and bottom of their area.
+    pub(super) fn edge_speed(&self, cx: &gpui::App) -> (f32, f32) {
+        let Some((x, y)) = self.edge_ptr.filter(|_| self.edge_drag(cx)) else { return (0.0, 0.0) };
+        let (_, _, aw, ah) = self.area.get();
+        let vx = editor_core::edit::edge_scroll_speed(x, self.view.lanes_x(), aw, self.view.x_beats > 0.0);
+        let rows = self.drag.as_ref().is_some_and(|d| d.mode == editor_core::edit::Mode::Move && matches!(d.hit.zone, editor_core::edit::Zone::Name | editor_core::edit::Zone::Body))
+            || self.range_drag.as_ref().is_some_and(|d| d.keep.is_none());
+        let vy = if rows {
+            let (top, avail) = (self.view.top(), (ah - self.view.top()).max(0.0));
+            let max = self.data.rows.scroll_max(avail);
+            let v = editor_core::edit::edge_scroll_speed(y, top, top + self.data.rows.pin_top(avail), self.view.y_px > 0.0);
+            if v > 0.0 && self.view.y_px >= max { 0.0 } else { v }
+        } else { 0.0 };
+        (vx, vy)
+    }
+    /// The pointer moved with a drag held, anywhere in the window (canvas px, past the timeline's edges too).
+    pub(super) fn edge_pointer(&mut self, x: f32, y: f32, window: &mut Window, cx: &mut Context<Self>) {
+        self.edge_ptr = Some((x, y));
+        self.edge_frames(window, cx);
+    }
+    /// Starts the frame steps when the pointer reached an edge (one chain at a time; it ends itself).
+    pub(super) fn edge_frames(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.edge_ticking || self.edge_speed(cx) == (0.0, 0.0) { return; }
+        self.edge_ticking = true;
+        self.edge_at = None;
+        let me = cx.entity().downgrade();
+        window.on_next_frame(move |window, cx| { let _ = me.update(cx, |t, cx| t.edge_frame(window, cx)); });
+    }
+    /// One frame: the view moves on by the speed times the time since the last frame, the drag follows, next frame.
+    pub(super) fn edge_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (vx, vy) = self.edge_speed(cx);
+        if (vx, vy) == (0.0, 0.0) { self.edge_ticking = false; self.edge_at = None; return; }
+        let now = cx.background_executor().now();
+        let dt = self.edge_at.map(|t| now.saturating_duration_since(t).as_secs_f64());
+        self.edge_at = Some(now);
+        let step = |v: f32| editor_core::edit::edge_scroll_step(v, dt);
+        self.view.x_beats = (self.view.x_beats + step(vx) / self.view.ppb).max(0.0);
+        if vy != 0.0 {
+            let (_, _, _, ah) = self.area.get();
+            let max = self.data.rows.scroll_max((ah - self.view.top()).max(0.0));
+            self.view.y_px = (self.view.y_px + step(vy) as f32).clamp(0.0, max);
+        }
+        if let Some((x, y)) = self.edge_ptr { self.edge_follow(x, y, cx); }
+        cx.notify();
+        let me = cx.entity().downgrade();
+        window.on_next_frame(move |window, cx| { let _ = me.update(cx, |t, cx| t.edge_frame(window, cx)); });
+    }
+    /// The held drag as if the pointer had moved to (x, y): it moves on with the view (a clip drag reads the view's
+    /// scroll since its press itself).
+    pub(super) fn edge_follow(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
+        if self.loop_drag.is_some() { self.loop_move(x, cx); }
+        if self.range_drag.is_some() { self.range_move(x, y, cx); }
+        if self.sec_drag.is_some() { self.section_move(x, cx); }
+        if let Some(m) = self.lanes.read(cx).drag_mods() { self.lane_call(cx, |l, e, _, _| l.moved(e, x, y, m)); }
+    }
+    /// While a drag that scrolls at the edge is held, the pointer anywhere in the window (over the browser, a panel, past
+    /// the window's edge) keeps it going: the timeline's own move listener sees only moves over it.
+    pub(super) fn edge_watch(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        if self.drag.is_none() && self.loop_drag.is_none() && self.range_drag.is_none() && self.sec_drag.is_none() && !self.lanes.read(cx).dragging() { return None; }
+        let me = cx.entity().downgrade();
+        Some(gpui::canvas(|_, _, _| (), move |_, _, window, _| {
+            let m = me.clone();
+            window.on_mouse_event(move |ev: &gpui::MouseMoveEvent, phase, window, cx| {
+                if phase != gpui::DispatchPhase::Capture || ev.pressed_button != Some(gpui::MouseButton::Left) { return; }
+                let _ = m.update(cx, |t, cx| {
+                    let (ox, oy, w, h) = t.area.get();
+                    let (x, y) = (f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy);
+                    // Outside the timeline its own listener is deaf: the drag follows from here.
+                    if !(0.0..w).contains(&x) || !(0.0..h).contains(&y) {
+                        if let Some(d) = t.drag.as_mut() { d.cur = (x, y); }
+                        t.edge_follow(x, y, cx);
+                        cx.notify();
+                    }
+                    t.edge_pointer(x, y, window, cx);
+                });
+            });
+        }).absolute().size_0().into_any_element())
     }
 
     /// Cmd+G: a group track for the selected tracks, open for me.
@@ -232,6 +322,3 @@ impl Timeline {
         if start < self.view.x_beats || start > self.view.x_beats + span * 0.9 { self.view.x_beats = (start - (span * 0.1).min(2.0)).max(0.0); }
     }
 }
-
-#[allow(dead_code)]
-const _: f32 = HEADER_W;

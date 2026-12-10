@@ -1,0 +1,21 @@
+# Clicking the track that is already selected changes nothing on screen: its header, its clip's name bar and its clip's
+# body (Leo 2026-12-07, "when selecting selected track its flickering"). A press on a clip's body cleared the insert line
+# until the button came up, so the line blinked off for as long as it was held.
+open: Demo Song
+click:@track:Bass
+expect:selected_tracks=Bass
+flicker:click:@track:Bass
+flicker:click:@track:Bass
+expect:selected_tracks=Bass
+click:@clip:Bass
+flicker:click:@clip:Bass
+expect:selected_clip_names=Bass
+click:@clip:Bass|body
+expect:insert~on Bass
+flicker:click:@clip:Bass|body
+# Held down on the body: the insert line stays where it was until the press lets go or moves.
+hold:@clip:Bass|body>+0,0
+expect:insert~on Bass
+up:@clip:Bass|body
+expect:insert~on Bass
+expect:selected_track=Bass

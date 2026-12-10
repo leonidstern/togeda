@@ -83,7 +83,6 @@ pub fn stage(file: &Path, name: &str, plugins: &BTreeMap<String, Vec<u8>>, copy:
     let Some(song) = &copy.song else { return Err(anyhow!("There is no copy to open.")) };
     let old_folder = file.parent().ok_or_else(|| anyhow!("The project has no folder."))?;
     let root = old_folder.parent().ok_or_else(|| anyhow!("The project's folder has no place to put the copy."))?;
-    if old_folder.parent().and_then(|p| p.file_name()).is_some_and(|n| n == "Alternatives") { return Err(anyhow!("An alternative stays on this Mac.")); }
     let own = own_folder(file);
     let (root, old_name) = if own {
         (root, old_folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())

@@ -28,6 +28,9 @@ Reference: Pro Tools Edit Modes (Grid, Relative Grid) and Nudge; Logic drag mode
 - **GRID-8** The arrow keys move selected clips by the Nudge amount: the grid, a note (1/16, 1/32, 1/64) or a time
   (1, 10, 100 ms). With nothing selected, they move the playhead by the same amount.
 - **GRID-9** Snap also catches nearby targets within 8 px: clip starts and ends, sections, the loop, the playhead.
+- **GRID-10** The grid drawn down the lanes, through clips, on the returns and Main and as notches on the ruler is the
+  grid edits snap to at that zoom (Snap off still draws it, as Live): bars a step stronger, a sub-bar grid counted from
+  each bar line, a fixed grid finer than 6 pt shown every second line (bars closer than 8 pt every second bar).
 
 ## CLIP: Clips
 
@@ -82,6 +85,10 @@ Reference: Pro Tools Selector and Edit selection, Shuffle, Cut Time / Insert Tim
 - **SEL-9** Restore Last Selection walks back through earlier selections, and forward again.
 - **SEL-10** Clicking the tracks never moves the playhead; it sets the insert line. Critique: the most common Live
   complaint from Pro Tools users is the click-moves-playhead behavior.
+- **SEL-11** One time selection for the Arrangement and the Detail View (Live; Leo 2026-12-04, "selecting on
+  arrangement should select in clip as well?"): a range over a MIDI clip's track shows the same time shaded in the
+  piano roll and selects the notes that start inside it; a box drawn in the roll is the Arrangement's range on that
+  track. Tested in crates/app's view_tests (`a_time_selection_is_one_for_the_arrangement_and_the_piano_roll`).
 
 ## LOOP: Loop and moving around
 
@@ -90,8 +97,8 @@ Reference: Live's loop brace and L; Pro Tools Loop Playback; Logic cycle area.
 - **LOOP-1** L with no loop set makes a 4-bar loop from the bar the playhead is in, and turns it on.
 - **LOOP-2** L with a loop set turns it on and off without changing it.
 - **LOOP-3** L with time selected loops exactly that time; L again on the same loop turns it off.
-- **LOOP-4** I sets the loop start, O the end; the other end stays if it can, else the loop keeps its length. An end
-  at the very start is refused.
+- **LOOP-4** I sets the loop start, O the end, on the grid drawn; the other end stays if it can, else the loop keeps
+  its length. An end at the very start is refused. A drag on the loop strip lands its ends on the grid drawn too.
 - **LOOP-5** The brace says whole bars as "4 bars" / "1 bar"; otherwise bars.beats.sixteenths.
 - **LOOP-6** The loop is this person's: it is never written into the shared project.
 - **LOOP-7** Zoom keeps the point under the pointer still. Zoom to selection (Z) and back (X) are a stack.
@@ -142,7 +149,7 @@ Reference: Live's MIDI editor (Note Stretch, Fold, Multi-Clip), Logic Piano Roll
 - **ROLL-6** Box select picks notes that touch the box; Shift adds to the selection.
 - **ROLL-7** Quantize moves note starts toward the grid by Strength (100% = on the grid, 0% = unchanged) and keeps
   lengths; swing delays every second step.
-- **ROLL-8** Rows are 6 to 24 px; time zoom keeps the tick under the pointer still.
+- **ROLL-8** Rows are 6 to 48 px (20 to start); time zoom keeps the tick under the pointer still.
 - **ROLL-9** Controller lanes: one lane shows at a time, picked in the bar over it (Leo 2026-12-02); a stroke
   replaces the points under it, values clamp to 0..1.
 - **ROLL-10** With Preview on (Live's switch, Bitwig's Audition; on by default, the person's for every MIDI track),

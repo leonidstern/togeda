@@ -39,10 +39,22 @@ pub struct Samples {
     pub want: Vec<(String, u64)>,
     /// Failed fetches by chunk: asked again up to `TRIES` times, then left to the peaks.
     failed: HashMap<(String, u64), u32>,
+    /// The frame each chunk was last read (or arrived) in, and this frame's number (`frame`): a chunk read in this
+    /// frame or the one before is never the one let go, so a screen that needs more than `KEEP` chunks holds them all
+    /// instead of dropping the oldest, asking for it again and drawing those clips from the peaks every other frame.
+    used: HashMap<(String, u64), u32>,
+    epoch: u32,
 }
 const TRIES: u32 = 3;
 
 impl Samples {
+    /// A new frame of the timeline (chunks read in the last two are kept, see `used`).
+    pub fn frame(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
+    }
+    fn in_use(&self, k: &(String, u64)) -> bool {
+        self.used.get(k).is_some_and(|&e| self.epoch.wrapping_sub(e) <= 1)
+    }
     pub fn put(&mut self, hash: &str, chunk: u64, data: Vec<f32>) {
         let k = (hash.to_string(), chunk);
         if self.got.insert(k.clone(), Arc::new(data)).is_none() {
@@ -50,8 +62,11 @@ impl Samples {
         }
         self.asked.remove(&k);
         self.failed.remove(&k); // a read that worked starts the count again
+        self.used.insert(k, self.epoch); // asked for by the frame just drawn: wanted by the next
         while self.order.len() > KEEP {
-            if let Some(old) = self.order.pop_front() { self.got.remove(&old); }
+            // The oldest chunk no recent frame read; none: every one is on screen, so keep them all for now.
+            let Some(i) = self.order.iter().position(|o| !self.in_use(o)) else { break };
+            if let Some(old) = self.order.remove(i) { self.got.remove(&old); self.used.remove(&old); }
         }
     }
     /// A fetch failed: true when the chunk may be asked again (the next frame that needs it asks).
@@ -62,6 +77,15 @@ impl Samples {
         if *n >= TRIES { self.asked.insert(k); return false; }
         self.asked.remove(&k);
         true
+    }
+    /// Asks for the chunks of `[from, to)` not here yet, for frames to come (not kept as in use: let go first).
+    pub fn prefetch(&mut self, hash: &str, from: i64, to: i64) {
+        let (a, b) = (from.max(0) as u64, to.max(0) as u64);
+        if b <= a { return; }
+        for c in a / CHUNK..=(b - 1) / CHUNK {
+            let k = (hash.to_string(), c);
+            if !self.got.contains_key(&k) && self.asked.insert(k.clone()) { self.want.push(k); }
+        }
     }
     /// The samples of `[from, to)` (clamped at 0) if every chunk is here; the missing ones are asked for.
     /// The result starts at frame `from.max(0)`; frames past the file's end are missing from it.
@@ -78,6 +102,8 @@ impl Samples {
                 if self.asked.insert(k.clone()) { self.want.push(k); }
             }
         }
+        // Read by this frame (the ones here too when another is missing: the next frame wants them all).
+        for c in c0..=c1 { let k = (hash.to_string(), c); if self.got.contains_key(&k) { self.used.insert(k, self.epoch); } }
         if !all { return None; }
         let mut out = Vec::with_capacity((b - a) as usize);
         for c in c0..=c1 {
@@ -194,6 +220,24 @@ mod tests {
         let (a, d) = s.range("h", CHUNK as i64 - 2, CHUNK as i64 + 10).unwrap();
         assert_eq!(a, CHUNK - 2);
         assert_eq!(d, vec![(CHUNK - 2) as f32, (CHUNK - 1) as f32, -1.0, -2.0, -3.0]);
+    }
+
+    #[test]
+    fn a_screen_of_more_than_keep_chunks_holds_them_all() {
+        // A zoom where the clips on screen need more chunks than the store keeps: each frame reads every one, so none
+        // goes and comes back (which drew those clips from the peaks every other frame: the zoom flicker).
+        let mut s = Samples::default();
+        let n = KEEP as u64 + 20;
+        for c in 0..n { s.put("h", c, vec![0.0; CHUNK as usize]); s.frame(); for k in 0..=c { s.range("h", (k * CHUNK) as i64, (k * CHUNK + 1) as i64); } }
+        for _ in 0..3 {
+            s.frame();
+            for c in 0..n { assert!(s.range("h", (c * CHUNK) as i64, (c * CHUNK + 1) as i64).is_some(), "chunk {c} still here"); }
+        }
+        assert!(s.want.is_empty(), "nothing asked again");
+        // Off screen for two frames, the oldest go back down to KEEP at the next arrival.
+        s.frame(); s.frame();
+        s.put("h", n, vec![0.0; CHUNK as usize]);
+        assert_eq!(s.order.len(), KEEP);
     }
 
     #[test]

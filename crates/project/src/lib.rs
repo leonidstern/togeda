@@ -4,14 +4,17 @@
 //! the small timeline view the GPUI spike draws, built from a `Song`.
 //! Parity with the TypeScript model: `parity/README` in crates/project/README.md.
 pub mod alt;
+pub mod alt_groups;
 pub mod cache;
 pub mod audio;
 pub mod backup;
 pub mod canon;
 pub mod check;
 pub mod clean;
+pub mod comment_export;
 pub mod comments;
 pub mod edit;
+pub mod fader;
 pub mod file;
 pub mod find_audio;
 pub mod import;
@@ -23,19 +26,38 @@ pub mod music;
 pub mod peer;
 pub mod read;
 pub mod schema;
+pub mod silence;
 pub mod smf;
 pub mod tempo;
 pub mod timecode;
+pub mod timefmt;
 pub mod types;
 pub mod util;
 
 pub use file::{open_song, read_parts, Parts};
 pub use types::Song;
 
+/// The first of `ids` (in their order) whose clip passes `pick`, in one walk over the clips: a selection can be every
+/// clip (Select All in a 5,000-clip session), and asking each id against every clip took 25 million compares a redraw.
+/// The song's clips whose ids are in `ids`, in the song's order. A few ids (a click's selection) are compared
+/// directly, more (Select All) through a set: hashing every clip's id for one selected clip cost more than the rest.
+pub fn clips_of<'a>(song: &'a Song, ids: &[String]) -> Vec<&'a std::sync::Arc<types::Clip>> {
+    if ids.is_empty() { return vec![]; }
+    if ids.len() <= 8 { return song.clips.iter().filter(|c| ids.iter().any(|i| *i == c.id)).collect(); }
+    let set: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
+    song.clips.iter().filter(|c| set.contains(c.id.as_str())).collect()
+}
+
+pub fn first_of(song: &Song, ids: &[String], pick: impl Fn(&types::Clip) -> bool) -> Option<String> {
+    if ids.len() <= 4 { return ids.iter().find(|id| song.clips.iter().any(|c| &c.id == *id && pick(c))).cloned(); }
+    let at: std::collections::HashMap<&str, usize> = ids.iter().enumerate().rev().map(|(i, id)| (id.as_str(), i)).collect();
+    song.clips.iter().filter_map(|c| at.get(c.id.as_str()).filter(|_| pick(c)).copied()).min().map(|i| ids[i].clone())
+}
+
 use anyhow::Result;
 use std::path::Path;
 
-pub const PPQ: f64 = tempo::PPQ; // ticks per beat (web/src/arrange/quantize.ts)
+pub const PPQ: f64 = tempo::PPQ; // ticks per beat (crates/project/src/edit/quantize.rs)
 /// Track colors by the model's color index (web/src/theme.css --color-track-N): the earthy palette (Leo 2026-12-02, P5). Slots 3 and 9 are retired (they needed
 /// white label text, Leo 2026-12-01) and show as slot 1, so a stored index keeps its meaning (design/tokens.json).
 pub const PALETTE: [u32; 12] = [
@@ -49,8 +71,12 @@ pub fn next_color(n: usize) -> i64 { KEPT[n % KEPT.len()] }
 /// paints as the first. Other slots stay what the model gave (the TypeScript replicas' colors, crates/fixtures).
 pub fn kept_color(c: usize) -> i64 { let c = (c % 12) as i64; if KEPT.contains(&c) { c } else { c + 1 } }
 
-#[derive(Debug, Clone)]
-pub struct Project { pub name: String, pub bpm: f64, pub tracks: Vec<Track> }
+#[derive(Debug, Clone, Default)]
+pub struct Project {
+    pub name: String, pub bpm: f64, pub tracks: Vec<Track>,
+    /// The return tracks (A to D), in order: rows pinned above Main at the foot of the arrangement, with no clips.
+    pub returns: Vec<Track>,
+}
 #[derive(Debug, Clone, Default)]
 pub struct Track {
     pub id: String, pub name: String, pub color: u32, pub midi: bool,
@@ -229,7 +255,8 @@ impl Song {
             t.clips.sort_by(by_start);
             for l in &mut t.lanes { l.clips.sort_by(by_start); }
         }
-        Project { name: self.name.clone(), bpm: self.bpm, tracks }
+        let returns = self.returns.iter().map(|t| Track { id: t.id.clone(), name: t.name.clone(), color: PALETTE[t.color.rem_euclid(12) as usize], ..Default::default() }).collect();
+        Project { name: self.name.clone(), bpm: self.bpm, tracks, returns }
     }
 }
 
@@ -254,20 +281,36 @@ pub fn synthetic(tracks: usize, clips_per_track: usize) -> Project {
         }).collect();
         Track { id: format!("t{i}"), name: format!("Track {}", i + 1), color: PALETTE[i % 12], midi, clips, lanes: vec![], comp: vec![], ..Default::default() }
     }).collect();
-    Project { name: "Synthetic".into(), bpm: 124.0, tracks }
+    Project { name: "Synthetic".into(), bpm: 124.0, tracks, returns: vec![] }
 }
 
 /// Waveform summary (peaks-v1, "PKS1", little-endian; native/include/daw/media.h).
 #[derive(Debug, Clone)]
 pub struct Peaks {
     pub rate: u32, pub channels: u32, pub frames: u64,
-    /// Coarse to fine: (source frames per peak, data). Data is `count * channels` pairs of
+    /// (source frames per peak, data), in the file's order: peaks-v1 writes them fine to coarse (64, 512, 4096,
+    /// 32768; native/include/daw/media.h), the guide's and lab's made-up peaks coarse to fine. Read them through
+    /// `finest` and `level_for`, which go by size, never by place. Data is `count * channels` pairs of
     /// (min, max) as sample * 127, channel-interleaved per peak.
     pub levels: Vec<PeakLevel>,
 }
 #[derive(Debug, Clone)]
 pub struct PeakLevel { pub frames_per_peak: u32, pub count: u32, pub data: Vec<(i8, i8)> }
 impl Peaks {
+    /// The finest level (fewest frames a peak), whichever order the levels came in. The timeline drew a file's own
+    /// samples once a pixel covered under half of `levels.last()`, which in a real peaks-v1 file is the coarsest
+    /// (32768): nearly every zoom read samples, more chunks than the store keeps, and each frame some clips fell back
+    /// to peaks and the next drew samples again (the waveforms flickered at some zooms, Leo 2026-12-07).
+    pub fn finest(&self) -> Option<&PeakLevel> {
+        self.levels.iter().min_by_key(|l| l.frames_per_peak)
+    }
+    /// The coarsest level still at least as fine as `frames_per_col` (else the finest), by size, not by place.
+    pub fn level_for(&self, frames_per_col: f64) -> &PeakLevel {
+        let w = frames_per_col.max(1.0);
+        self.levels.iter().filter(|l| l.frames_per_peak as f64 <= w).max_by_key(|l| l.frames_per_peak)
+            .or_else(|| self.finest())
+            .unwrap_or(&self.levels[0])
+    }
     /// Picks the coarsest level still at least as fine as `frames_per_px` and returns
     /// `(min, max)` in -1..1 for channel 0 across `[from_frame, from_frame + px * frames_per_px)`, one per pixel.
     pub fn columns(&self, from_frame: u64, frames_per_px: f64, px: usize) -> Vec<(f32, f32)> {
@@ -275,8 +318,26 @@ impl Peaks {
     }
     /// As `columns`, from a frame that may be fractional or before the file (those columns are silent): the timeline
     /// asks for columns tied to the file's frame 0 (editor_core::samples::Grid), so scrolling never re-cuts them.
+    /// Columns `k0..k0+n` of a grid `frames_per_col` wide from frame 0 (column k covers k·w to (k+1)·w): the same
+    /// values whichever range is asked for, so a range kept from one frame matches what the next would read.
+    pub fn columns_k(&self, k0: i64, frames_per_col: f64, n: usize) -> Vec<(f32, f32)> {
+        let lv = self.level_for(frames_per_col);
+        (0..n).map(|i| { let k = k0 + i as i64; self.column_of(lv, k as f64 * frames_per_col, (k + 1) as f64 * frames_per_col) }).collect()
+    }
+    fn column_of(&self, lv: &PeakLevel, fa: f64, fb: f64) -> (f32, f32) {
+        if fb <= 0.0 { return (0.0, 0.0); }
+        let per = lv.frames_per_peak as f64;
+        let a = (fa.max(0.0) / per) as usize;
+        let b = ((fb / per).ceil() as usize).max(a + 1);
+        let (mut lo, mut hi) = (127i16, -127i16);
+        for p in a..b.min(lv.count as usize) {
+            let (l, h) = lv.data[p * self.channels as usize];
+            lo = lo.min(l as i16); hi = hi.max(h as i16);
+        }
+        if lo > hi { (0.0, 0.0) } else { (lo as f32 / 127.0, hi as f32 / 127.0) }
+    }
     pub fn columns_at(&self, from_frame: f64, frames_per_px: f64, px: usize) -> Vec<(f32, f32)> {
-        let lv = self.levels.iter().rev().find(|l| l.frames_per_peak as f64 <= frames_per_px.max(1.0)).unwrap_or(&self.levels[0]);
+        let lv = self.level_for(frames_per_px);
         let per = lv.frames_per_peak as f64;
         (0..px).map(|i| {
             let (fa, fb) = (from_frame + i as f64 * frames_per_px, from_frame + (i + 1) as f64 * frames_per_px);
@@ -337,6 +398,34 @@ mod tests {
         assert!(p.tracks[0].clips.iter().all(|c| c.len_beats > 0.0));
     }
     #[test]
+    fn clips_of_finds_the_same_clips_for_few_and_many_ids() {
+        let song = crate::file::open_song(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/parity/midi.togeda")).unwrap();
+        let all: Vec<String> = song.clips.iter().map(|c| c.id.clone()).collect();
+        for n in [0, 1, 3, 8, 9, all.len()] {
+            let ids: Vec<String> = all.iter().rev().take(n).cloned().chain(["nope".to_string()]).collect();
+            let got: Vec<&str> = clips_of(&song, &ids).iter().map(|c| c.id.as_str()).collect();
+            let want: Vec<&str> = song.clips.iter().filter(|c| ids.contains(&c.id)).map(|c| c.id.as_str()).collect();
+            assert_eq!(got, want, "{n} ids");
+        }
+    }
+
+    #[test]
+    fn first_of_keeps_the_selections_order_for_any_size() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/parity/midi.togeda");
+        let song = crate::file::open_song(&path).unwrap();
+        let mut ids: Vec<String> = song.clips.iter().map(|c| c.id.clone()).rev().collect();
+        let naive = |ids: &[String], pick: &dyn Fn(&types::Clip) -> bool| ids.iter().find(|id| song.clips.iter().any(|c| &c.id == *id && pick(c))).cloned();
+        let midi = |c: &types::Clip| c.notes.is_some();
+        let audio = |c: &types::Clip| c.notes.is_none();
+        // Padded past the small-selection shortcut with ids no clip has, as a stale selection can.
+        ids.extend((0..10).map(|i| format!("gone{i}")));
+        for n in 1..=ids.len() {
+            assert_eq!(first_of(&song, &ids[..n], midi), naive(&ids[..n], &midi), "midi, first {n}");
+            assert_eq!(first_of(&song, &ids[..n], audio), naive(&ids[..n], &audio), "audio, first {n}");
+        }
+        assert_eq!(first_of(&song, &[], midi), None);
+    }
+    #[test]
     fn midi_clips_draw_what_they_play() {
         // A MIDI clip trimmed at its start and looping: its notes start at its start, repeat each loop, end at its end.
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/parity/midi.togeda");
@@ -368,6 +457,20 @@ mod tests {
         assert_eq!((pk.rate, pk.channels, pk.levels.len()), (48000, 2, 4));
         assert_eq!(pk.columns(0, 512.0, 100).len(), 100);
         assert!(peaks(&media, "nothex!").is_none());
+    }
+    #[test]
+    fn levels_go_by_size_not_place() {
+        // peaks-v1 as the media store writes it: fine to coarse (64, 512, 4096, 32768); the made-up peaks coarse to fine.
+        let lv = |per: u32| PeakLevel { frames_per_peak: per, count: 1, data: vec![(-1, 1)] };
+        let real = Peaks { rate: 48000, channels: 1, frames: 64, levels: [64, 512, 4096, 32768].map(lv).to_vec() };
+        let made = Peaks { rate: 48000, channels: 1, frames: 64, levels: [32768, 4096, 512, 64].map(lv).to_vec() };
+        for pk in [&real, &made] {
+            assert_eq!(pk.finest().unwrap().frames_per_peak, 64, "the finest, whichever order");
+            assert_eq!(pk.level_for(10.0).frames_per_peak, 64);
+            assert_eq!(pk.level_for(600.0).frames_per_peak, 512);
+            assert_eq!(pk.level_for(5000.0).frames_per_peak, 4096);
+            assert_eq!(pk.level_for(1e9).frames_per_peak, 32768);
+        }
     }
     #[test]
     fn synthetic_shape() {

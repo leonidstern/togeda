@@ -44,9 +44,10 @@ Ableton Live 12 Manual (AL).
 | EB-TM4 | Signature changes land on bar lines; `barAt` gives the bar start and the signature for any quarter. 6/8 counts eighths: a bar is 3 quarters. | PT meter events. |
 | EB-TM5 | Click: one hit per 1/den note, accent on each bar's first beat, sample-accurate (offset = the frame the beat falls on, rounded the same way at any block size). A beat on a block edge is heard exactly once. | PT Click; LP metronome. |
 | EB-TM6 | The click follows the tempo map (steps, ramps, signatures). | All three. |
-| EB-TM7 | Count-off length is N bars of the tempo and signature at the record start. | PT Countoff. |
+| EB-TM7 | Count-off length is N bars of the tempo and signature at the record start. The song's first frame comes one beat after the last count tick, plug-in tracks too: their cue (EB-P2) runs during the count. | PT Countoff. |
 | EB-TM8 | The click never goes into exports, takes or meters (output only). | Leo 2026-12-02. |
 | EB-TM9 | Plug-ins see the tempo, bar and beat of each send block's first frame (`BridgeSendSlot` bpm, beat, bar, sig) from the tempo map. | VST3 ProcessContext / AU host callbacks. |
+| EB-TM10 | What a plug-in reads is that: a CLAP plug-in's transport (song position in seconds and beats, tempo, signature, bar start, bar number, playing, loop) matches the tempo map at each block's first frame through ramps, steps, signature changes, a loop wrap and a locate (`transport-probe-test`, the test CLAP plug-in's `TEST_CLAP_PROBE` file). | Ardour's and pluginval's transport checks. |
 
 ## M. MIDI timing
 
@@ -71,6 +72,7 @@ Ableton Live 12 Manual (AL).
 | EB-P6 | A send block carries the instrument's note and controller events at their frames within the block (EB-M1 for plug-ins). | Instruments. |
 | EB-P7 | Routing levels: a return or a track others play into waits for its sources' processed audio, so a chain of N plug-in levels plays correctly (each level is one more round trip ahead). Main's plug-ins hear every processed track. | Pro Tools aux/bus chains. |
 | EB-P8 | A plug-in that adds gain 1 and latency L leaves the mix bit-identical to no plug-in (once primed). | Null test, what PT users run. |
+| EB-P9 | Hardware Instrument's MIDI Clock: tick k at quarter k / 24 of the song's tempo map (within a frame on steady tempo and steps on a block's edge; a block plays at its first frame's tempo, so after a step inside a block its ticks are off by up to the block times the tempo ratio, 512 frames for 120 to 30 BPM at the engine's 128, until the next block), each tick once and in order across steps and ramps, at any block size and Engine Rate; after a locate, a loop going round or a tempo map changed under the playhead (the beat more than a quarter note from the clock) it starts again on a sixteenth with Song Position (k / 6, held at 16,383). Tested by `native/tests/midi-clock-test.cpp`. | Ardour's MIDI clock tests; Logic's and Live's sync to outboard sequencers. |
 
 ## R. Routing and mixing
 
@@ -80,12 +82,14 @@ Ableton Live 12 Manual (AL).
 | EB-R2 | Pan is a balance law, unity at center: a centered stereo track is unchanged; full left leaves the left channel at unity and silences the right. | Live/LP stereo balance. |
 | EB-R3 | Solo (Live's rules): a soloed track silences the others and their sends; returns stay audible. A soloed return silences other returns and unsoloed tracks' own outputs; sends into it keep running. | AL "Solo"; PT solo-in-place. |
 | EB-R4 | Mute on a track others play into silences them too; solo keeps every track a soloed one plays into or that plays into it. | Live groups. |
+| EB-R12 | Solo beats mute (Leo 2026-12-08, "play solos even if group/track is off"): a soloed track and every group or track it plays into by its Output are heard even while muted (activator off), and a muted VCA doesn't hold them; their other inputs stay silent. An Inactive track stays silent. The snapshot writes these tracks unmuted (`fill::solo_lifts`). Tests: crates/snapshot/src/fill.rs `solo_tests`. | Live, Pro Tools and Logic keep a muted track silent; Leo's pick. |
 | EB-R5 | A route that would close a loop is dropped (in track order) and that track plays to Main. | No feedback (PT won't allow it either). |
 | EB-R6 | Pre-fader sends ignore the fader and pan; post-fader sends follow both. | PT/LP send modes. |
 | EB-R7 | Automation is straight lines between points, flat before the first and after the last. The engine reads a lane at each block's two ends and ramps between (player.h), so it is exact at block edges; inside a block that holds a lane corner, or on a volume lane (the fader law isn't linear), the result depends on the block grid (open: see Known issues). | AUT spec; all DAWs. |
 | EB-R8 | Fader, pan, send, mute and solo changes ramp (no zipper or click): faders, pans and sends follow a 5 ms time constant; mute and solo gates are linear over 256 frames. | Ardour declicked gain. |
 | EB-R9 | Summing is plain float addition: N identical tracks at unity sum to N times one (no hidden limiter or normalising). | Leo: no master limiter. |
 | EB-R10 | VCA gain multiplies its members' faders; a VCA lane automates it. | PT VCAs. |
+| EB-R11 | Cue (Solo/Cue switch in Cue mode, PFL): a cued track's or return's audio after its plug-ins and before its fader, pan, mute and solo is summed into the cue bus at the cue volume; Main is unchanged. A track heard on the cue alone (a sound surfed with Preview to Cue) leaves Main and its sends while there is a cue bus. The bus is playback only and plays on Cue Out, a second pair of the output device; exports, prints, takes and Main's meters never hear it (its own Cue meter does). With Preview to Cue or Click to Cue ticked and Cue Out playing, the browser's previews and the Click play on Cue Out only, else on Main as before. Tests: native/tests/engine/routing_test.cpp (EB-R11), native-click-test, native-out-test (TOGEDA_OUT_WAV keeps the cue pair in `<file>-cue.wav`), crates/snapshot/tests/native.rs. | Live's Cue. |
 
 ## X. Render and export accuracy
 
@@ -100,6 +104,7 @@ Ableton Live 12 Manual (AL).
 | EB-X7 | 48 → 44.1 kHz: length = ceil(in * 441 / 480), no delay (a click at frame n lands at n * 44100 / 48000), flat to 20 kHz, ≥ 80 dB stop band. | Files line up. |
 | EB-X8 | Loudness: a 997 Hz sine at -20 dBFS on both channels reads -20.0 ±0.1 LUFS integrated; true peak of a 0 dBFS sine ≤ +0.1 dBTP above its sample peak at 48 kHz for a quarter-rate sine. | ITU-R BS.1770-4, EBU Tech 3341 test signals. |
 | EB-X9 | An export is deterministic: two runs give the same bytes. | Same file twice (render torture). |
+| EB-X10 | A render is the one kept in the repo: a mix, an AsHeard stem, a ForMixing stem, a return's stem and the test tone's notes match `native/tests/engine/golden/*.flac` within 2 steps of 24 bits (`golden_render_test`); a change meant to change the sound records them again (`TOGEDA_GOLDEN_RECORD=1`) and says so. | Hydrogen's reference exports; Surge's golden output. |
 
 ## B. Performance budgets (benchmarks, nightly)
 
@@ -119,6 +124,15 @@ Budgets are guards a nightly run fails on; numbers are recorded night to night.
 
 ## Known issues found by these tests
 
+- **Plug-ins were told the wrong bar at a bar line (EB-TM10). Fixed.** The send block carries the bar's start as a
+  whole number of 1/960 quarters behind the beat, so a block starting a hair before a bar line (a ramp's beats aren't
+  whole ticks) came out a tick after it: `barOf` gave the next bar's start while the beat was still in the last, and
+  after a loop wrap a bar start one bar early. It now rounds the bar start to the signature's beat grid
+  (`native/wire/Protocol.h` `barOf`).
+- **A CLAP plug-in's bar number counts every bar at the current signature (EB-TM10, open).** The block header carries
+  no bar count, so the host divides quarters by the bar length now in force; after a change from 4/4 to 3/4 the count
+  is right only when the earlier bars' quarters divide evenly. Fix option: send the bar number in the header.
+
 - **Automation depends on the block grid (EB-R7, EB-X1).** Volume and pan lanes and clip gain lines are read at
   each block's ends and ramped straight between them. An export on the 128-frame grid matches playback at 128-frame
   blocks exactly, but playback at a 64-sample buffer, or an export of a range that doesn't start on the grid, differs
@@ -130,3 +144,7 @@ Budgets are guards a nightly run fails on; numbers are recorded night to night.
   37-frame block, 120 → 60 BPM). It now finds the frame from the tempo map (`native/rt/metronome.cpp`).
 - **A note off with no note on (EB-M3, open, harmless).** Chasing at a frame where a note ends exactly sends that
   note's off at the play frame, though its on was never sent. Instruments ignore it.
+- **MIDI Clock left the song's beats after a tempo change (EB-P9). Fixed.** Hardware Instrument counted its ticks
+  from frame 0 at the block's tempo, ignoring the tempo map: after a step from 120 to 150 BPM at bar 3 its ticks (and
+  the synth's beats) were up to 38,400 frames (0.8 s) off and the tick count jumped; after a ramp, 4.6 s off. It now
+  counts quarters on the map (`native/plugin_host/MidiClock.h`) and sends every tick once.

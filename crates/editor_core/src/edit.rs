@@ -20,13 +20,15 @@ pub const NAME_H: f32 = 16.0;
 pub const NAME_LINE: f32 = 13.0;
 /// A clip's name bar for a name in `lines` lines.
 pub fn name_head(lines: usize) -> f32 { NAME_H + lines.saturating_sub(1) as f32 * NAME_LINE }
-pub const EDGE_PX: f32 = 6.0;
+/// How far a clip's edge takes a press, each side of the line: `hit::REACH` (Leo 2026-12-04, hit size), inside never more
+/// than a third of the clip (`hit::reach_in`).
+pub const EDGE_PX: f32 = crate::hit::REACH;
 /// The loop corner's width at the right end of an audio clip's name bar, in px, and the narrowest clip that has one
 /// (canvas.ts LOOP_GRAB, LOOP_MIN).
 pub const LOOP_GRAB: f32 = 17.0;
 pub const LOOP_MIN: f32 = 48.0;
-/// How near a fade handle, in px, a press grabs it (canvas.ts FADE_GRAB).
-pub const FADE_GRAB: f32 = 7.0;
+/// How near a fade handle, in px, a press grabs it (canvas.ts FADE_GRAB; `hit::REACH` since the hit size rule).
+pub const FADE_GRAB: f32 = crate::hit::REACH;
 /// A fade handle's center under the clip's name bar (canvas.ts `handleY`): `head` is the name bar's height.
 /// A fade handle's centre: on the body's top edge, under the name bar (Leo 2026-12-02, F5: "like corner of square on
 /// edge of line"), half over the name bar and half over the waveform.
@@ -39,8 +41,14 @@ pub fn edge_scroll(x: f32, left: f32, right: f32, can_left: bool) -> f32 {
     let over = if x > right - EDGE_SCROLL_PX { x - (right - EDGE_SCROLL_PX) } else if x < left + EDGE_SCROLL_PX && can_left { x - (left + EDGE_SCROLL_PX) } else { 0.0 };
     if over == 0.0 { 0.0 } else { over.signum() * (2.0 + over.abs() * 0.75).min(48.0) }
 }
+/// The same as a speed in px a second, for a scroll stepped by each frame's own time (60, 120 Hz or a frame late, it
+/// moves the same distance in the same time). Past the edge it grows with the distance, up to 2,880 px a second.
+pub fn edge_scroll_speed(x: f32, left: f32, right: f32, can_left: bool) -> f32 { edge_scroll(x, left, right, can_left) * 60.0 }
+/// How far, in px, a scroll at `speed` (px a second) goes in a frame `dt` seconds after the last: a first frame or one
+/// after a stall counts as at most 1/30 s, so a hitch never throws the view.
+pub fn edge_scroll_step(speed: f32, dt: Option<f64>) -> f64 { speed as f64 * dt.unwrap_or(1.0 / 120.0).clamp(0.0, 1.0 / 30.0) }
 /// How near a fade's curve diamond, in px, a press grabs it.
-pub const DIAMOND_GRAB: f32 = 5.0;
+pub const DIAMOND_GRAB: f32 = crate::hit::REACH;
 /// A fade curve's diamond between `a` and `b` (px): halfway along it, kept 6 px clear of the waveform's top and bottom.
 pub fn diamond_at(a: f32, b: f32, shape: &project::Shape, top: f32, bottom: f32) -> (f32, f32) {
     crate::gain_env::diamond(a, b, shape, top, bottom)
@@ -69,32 +77,44 @@ pub fn hit_with(tl: &Project, x: f32, y: f32, x_beats: f64, y_px: f32, ppb: f64,
     let track_h = rows.track_h_of(ti);
     let ty = y + y_px - rows.top(ti); // in the row
     if ty < 0.0 || ty >= track_h { return None; }
+    // Outside every clip, the nearest clip edge within reach takes the press (hit size: an edge is a line, its zone
+    // is centered on it); inside a clip, that clip's own parts.
+    let mut outside: Option<(usize, Zone, f32)> = None;
     for (ci, c) in t.clips.iter().enumerate().rev() {
         // As drawn: the clip fills its stretch of the grid edge to edge (draw.rs paint_clip).
         let x0 = ((c.start_beats - x_beats) * ppb) as f32;
         let w = (c.len_beats * ppb) as f32;
-        if x < x0 || x > x0 + w { continue; }
-        // Fade handles sit on the waveform's top corners (at the fade's length in) and win over the edges.
-        if let Some(([fin, fout], _)) = &c.fades {
-            let near = |hx: f32| (x - hx).abs() <= FADE_GRAB && (ty - fade_handle_y(head(&c.id))).abs() <= FADE_GRAB;
+        if x < x0 || x > x0 + w {
+            let (d, zone) = if x < x0 { (x0 - x, Zone::EdgeL) } else { (x - x0 - w, Zone::EdgeR) };
+            if d <= EDGE_PX && outside.as_ref().is_none_or(|o| d < o.2) { outside = Some((ci, zone, d)); }
+            continue;
+        }
+        let made = |zone| Some(Hit { track: ti, clip: ci, id: c.id.clone(), zone });
+        // Fade handles sit on the waveform's top corners (at the fade's length in) and win over the edges; of the two,
+        // the nearer.
+        if let Some(([fin, fout], shapes)) = &c.fades {
             let (hin, hout) = (x0 + (*fin * ppb) as f32, x0 + w - (*fout * ppb) as f32);
-            if near(hin) { return Some(Hit { track: ti, clip: ci, id: c.id.clone(), zone: Zone::FadeIn }); }
-            if near(hout) { return Some(Hit { track: ti, clip: ci, id: c.id.clone(), zone: Zone::FadeOut }); }
+            if (ty - fade_handle_y(head(&c.id))).abs() <= FADE_GRAB {
+                if let Some(z) = crate::hit::nearest([(Zone::FadeIn, x - hin), (Zone::FadeOut, x - hout)]) { return made(z); }
+            }
             // The curve's diamond, in the middle of a fade at least 16 px long.
             let (top, bottom) = (head(&c.id), track_h - 2.0);
-            for (a, b, shape, zone) in [(x0, hin, &c.fades.as_ref().unwrap().1[0], Zone::CurveIn), (hout, x0 + w, &c.fades.as_ref().unwrap().1[1], Zone::CurveOut)] {
-                if b - a < 16.0 { continue; }
-                let (dx, dy) = diamond_at(a, b, shape, top, bottom);
-                if (x - dx).abs() <= DIAMOND_GRAB && (ty - dy).abs() <= DIAMOND_GRAB { return Some(Hit { track: ti, clip: ci, id: c.id.clone(), zone }); }
-            }
+            let diamonds = [(x0, hin, &shapes[0], Zone::CurveIn), (hout, x0 + w, &shapes[1], Zone::CurveOut)].into_iter()
+                .filter(|(a, b, ..)| b - a >= 16.0)
+                .map(|(a, b, shape, zone)| { let (dx, dy) = diamond_at(a, b, shape, top, bottom); (zone, dx, dy) });
+            if let Some(z) = crate::hit::nearest_xy(diamonds, x, ty) { return made(z); }
         }
-        let edge = EDGE_PX.min(w / 3.0);
+        let edge = crate::hit::reach_in(w);
         let in_name = ty < head(&c.id);
-        // The loop corner: an audio clip with room for it, left of the trim edge.
+        // The loop corner: an audio clip with room for it, left of the trim edge; in the name bar the edge and the
+        // corner's dot share by nearness.
         let loopable = c.hash.is_some() && !t.midi && w >= LOOP_MIN;
-        let zone = if x < x0 + edge { Zone::EdgeL } else if x > x0 + w - edge { Zone::EdgeR } else if loopable && in_name && x > x0 + w - LOOP_GRAB { Zone::Loop } else if in_name { Zone::Name } else { Zone::Body };
-        return Some(Hit { track: ti, clip: ci, id: c.id.clone(), zone });
+        let dot = x0 + w - LOOP_GRAB / 2.0;
+        let edge_r = x > x0 + w - edge && !(loopable && in_name && (x - dot).abs() < x0 + w - x);
+        let zone = if x < x0 + edge { Zone::EdgeL } else if edge_r { Zone::EdgeR } else if loopable && in_name && x > x0 + w - LOOP_GRAB { Zone::Loop } else if in_name { Zone::Name } else { Zone::Body };
+        return made(zone);
     }
+    if let Some((ci, zone, _)) = outside { return Some(Hit { track: ti, clip: ci, id: t.clips[ci].id.clone(), zone }); }
     None
 }
 
@@ -149,6 +169,9 @@ pub fn plan_trim(start: f64, len: f64, zone: Zone, raw_beats: f64, step: Option<
     match zone {
         Zone::EdgeL => {
             let e = match step { Some(s) => snap(start + raw_beats, s), None => start + raw_beats };
+            // A clip shorter than MIN_LEN that ends before MIN_LEN (a frame at the project's start) has no room to
+            // trim its start into: it stays (clamp's min > max panicked; monkey 2026-12-04, roll seed 51).
+            if end - MIN_LEN < 0.0 { return start; }
             e.clamp(0.0, end - MIN_LEN)
         }
         _ => {
@@ -371,6 +394,10 @@ pub struct EditDoc {
     peer_dir: Option<PathBuf>,
     /// (doc, peer) pairs already written to the record.
     peers_done: std::cell::RefCell<HashSet<(String, loro::PeerID)>>,
+    /// `agent_edits` as last read, and the history it was read from: reading it walks every change and the person's
+    /// peers file, 90 ms of each edit on o11 Spot (Leo 2026-12-05, speed pick 4: Split from the menu). The person's
+    /// own edits since add no agent's run, so only another peer's changes read it again.
+    agent_kept: std::cell::RefCell<Option<(loro::VersionVector, Arc<Vec<project::edit::agent_edits::AgentEdit>>)>>,
     /// Edits not yet in the hidden copy of unsaved edits (`unsaved_path`); the window writes it after every edit.
     pub dirty: bool,
     /// That write was handed to another thread (`save_job`) and the copy may not hold it yet.
@@ -554,7 +581,7 @@ impl EditDoc {
         let folded = read_only.is_none() && ed.fold_plan();
         let roots = roots_of(&ed.doc);
         let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: crate::versions::drop_autos(parts.versions), peer_dir: None, peers_done: Default::default(), dirty: folded, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default(), roots, held: None, was: vec![], version_plugins: Default::default(), recovered: None, read_only, saved_vv, saves_done: 0, parts_changed: false, copy_lock: Arc::default() })
+        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: crate::versions::drop_autos(parts.versions), peer_dir: None, peers_done: Default::default(), agent_kept: Default::default(), dirty: folded, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default(), roots, held: None, was: vec![], version_plugins: Default::default(), recovered: None, read_only, saved_vv, saves_done: 0, parts_changed: false, copy_lock: Arc::default() })
     }
     pub fn song(&self) -> Rc<Song> { self.ed.song() }
     /// Records this session's peers (the song's and the comments') as this computer's in `data_dir`'s doc store, now
@@ -569,6 +596,7 @@ impl EditDoc {
             if let Some(c) = &self.ed.comments { for p in crate::share::peers_of(c) { let _ = crate::share::record_own_peer(&data_dir, &format!("{id}-comments"), p); } }
         }
         self.peer_dir = Some(data_dir);
+        *self.agent_kept.borrow_mut() = None; // more of the person's peers to leave out
         self.record_peers();
     }
     fn record_peers(&self) {
@@ -582,7 +610,17 @@ impl EditDoc {
     }
     /// The agents' runs in the project (not this person's, earlier sessions on this computer included).
     pub fn agent_edits(&self) -> Vec<project::edit::agent_edits::AgentEdit> {
-        project::edit::agent_edits::agent_edits_for(&self.ed.doc, &self.own_peer_set())
+        let vv = self.ed.doc.oplog_vv();
+        let me = self.ed.doc.peer_id();
+        let only_mine = |k: &loro::VersionVector| vv.iter().all(|(p, c)| *p == me || k.get(p) == Some(c)) && k.iter().all(|(p, _)| *p == me || vv.contains_key(p));
+        let kept = self.agent_kept.borrow().as_ref().filter(|(k, _)| only_mine(k)).map(|(_, v)| v.clone());
+        if let Some(v) = kept {
+            if let Some((k, _)) = self.agent_kept.borrow_mut().as_mut() { *k = vv; }
+            return (*v).clone();
+        }
+        let v = project::edit::agent_edits::agent_edits_for(&self.ed.doc, &self.own_peer_set());
+        *self.agent_kept.borrow_mut() = Some((vv, Arc::new(v.clone())));
+        v
     }
     /// The peers that are this person's in the song: this computer's recorded ones and the current session's.
     pub fn own_peer_set(&self) -> HashSet<loro::PeerID> {
@@ -594,6 +632,7 @@ impl EditDoc {
     pub fn project_id(&self) -> Option<&str> { self.project.as_deref() }
     /// Gives the file another project id (Stop Sharing: the project is local again under a new id). Saved with the next save.
     pub fn set_project_id(&mut self, id: String) {
+        *self.agent_kept.borrow_mut() = None;
         if let Some(old) = self.project.take() && old != id { self.was.push(old); }
         self.project = Some(id);
         self.dirty = true;
@@ -930,6 +969,10 @@ impl EditDoc {
         self.behind = false;
         Ok(())
     }
+    /// The hidden copy holds every unsaved edit now, written here and not behind (Recover, before its crash copy goes).
+    pub fn keep_unsaved(&mut self) -> Result<()> {
+        if self.unsaved() { self.keep_now() } else { Ok(()) }
+    }
     /// Don't Save: the edits since the last Save are dropped with the window's doc, and their hidden copy goes.
     pub fn discard(&mut self) {
         let _g = self.copy_lock.lock().unwrap();
@@ -988,6 +1031,37 @@ impl EditDoc {
 
 #[cfg(test)]
 mod tests {
+    /// The hidden copy of unsaved edits is written stored, the saved file deflated (real-use profile rec 10: the copy
+    /// is written after every edit, and deflating it cost 20-25 ms of CPU each time).
+    #[test]
+    fn the_working_copy_is_stored_and_the_file_deflated() {
+        fn methods(p: &std::path::Path) -> Vec<(String, zip::CompressionMethod)> {
+            let mut z = zip::ZipArchive::new(std::fs::File::open(p).unwrap()).unwrap();
+            (0..z.len()).map(|i| { let e = z.by_index(i).unwrap(); (e.name().to_string(), e.compression()) }).collect()
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::fixture::make_project(dir.path(), "Pack").unwrap().togeda;
+        let mut doc = super::EditDoc::open(&file, "u1").unwrap();
+        let ids: Vec<String> = doc.timeline().tracks[0].clips.iter().take(1).map(|c| c.id.clone()).collect();
+        doc.delete(&ids);
+        let job = doc.save_job().unwrap();
+        assert!(job.run().unwrap());
+        let copy = methods(&super::unsaved_path(&file));
+        assert!(copy.iter().all(|(_, m)| *m == zip::CompressionMethod::Stored), "the working copy is stored: {copy:?}");
+        doc.saved_behind(&job);
+        doc.save().unwrap();
+        let saved = methods(&file);
+        assert!(saved.iter().any(|(n, m)| n == "song.loro" && *m == zip::CompressionMethod::Deflated), "Save deflates: {saved:?}");
+    }
+    #[test]
+    fn a_frame_long_clip_at_the_start_trims_without_a_panic() {
+        // A clip one frame long at beat 0 ends before MIN_LEN: its start has nowhere to go.
+        let len = 1.0 / 48000.0 * 2.0;
+        assert_eq!(super::plan_trim(0.0, len, super::Zone::EdgeL, -0.3, None), 0.0);
+        assert_eq!(super::plan_trim(0.0, len, super::Zone::EdgeL, 0.3, Some(0.25)), 0.0);
+        assert!(super::plan_trim(0.0, len, super::Zone::EdgeR, 0.3, None) >= super::MIN_LEN);
+    }
+
     use super::*;
     use project::{Clip, Track};
 
@@ -997,7 +1071,7 @@ mod tests {
             Track { id: "a".into(), name: "A".into(), color: 0, midi: false, lanes: vec![], comp: vec![], clips: vec![clip("a1", 0.0, 8.0), clip("a2", 8.0, 4.0)], ..Default::default() },
             Track { id: "b".into(), name: "B".into(), color: 0, midi: false, lanes: vec![], comp: vec![], clips: vec![clip("b1", 2.0, 4.0)], ..Default::default() },
             Track { id: "m".into(), name: "M".into(), color: 0, midi: true, lanes: vec![], comp: vec![], clips: vec![clip("m1", 0.0, 4.0)], ..Default::default() },
-        ] }
+        ], returns: vec![] }
     }
 
     #[test]
@@ -1045,6 +1119,24 @@ mod tests {
         let head = |id: &str| if id == "a1" { name_head(2) } else { NAME_H };
         assert_eq!(hit_with(&t, 40.0, 22.0, 0.0, 0.0, 10.0, &r, &head).unwrap().zone, Zone::Name);
         assert_eq!(hit(&t, 40.0, 22.0, 0.0, 0.0, 10.0, &r).unwrap().zone, Zone::Body);
+    }
+
+    /// Hit size (Leo 2026-12-04): an edge takes presses 7 px either side of its line; outside, the nearest clip's.
+    #[test]
+    fn an_edge_takes_a_press_seven_px_off_either_side() {
+        let t = tl();
+        let r = crate::rows::Rows::uniform(t.tracks.len(), 64.0);
+        let at = |x: f32, y: f32| hit(&t, x, y, 0.0, 0.0, 10.0, &r).map(|h| (h.id, h.zone));
+        assert_eq!(at(7.0, 40.0), Some(("a1".into(), Zone::EdgeL)), "7 px inside the start");
+        assert_eq!(at(127.0, 40.0), Some(("a2".into(), Zone::EdgeR)), "7 px past the end, over the empty lane");
+        assert_eq!(at(13.0, 100.0), Some(("b1".into(), Zone::EdgeL)), "7 px before b1, over the empty lane");
+        assert_eq!(at(73.0, 40.0), Some(("a1".into(), Zone::EdgeR)), "where two clips meet, the one the press is in");
+        assert_eq!(at(129.0, 40.0), None, "past the reach");
+        let mut t = tl();
+        t.tracks[0].clips[0].fades = Some(([2.0, 2.0], [project::Shape::Lin, project::Shape::Lin]));
+        let y = fade_handle_y(NAME_H);
+        assert_eq!(hit(&t, 27.0, y, 0.0, 0.0, 10.0, &r).unwrap().zone, Zone::FadeIn, "7 px off the fade-in handle");
+        assert_eq!(hit(&t, 53.0, y + 7.0, 0.0, 0.0, 10.0, &r).unwrap().zone, Zone::FadeOut, "7 px off the fade-out handle, below it");
     }
 
     #[test]
@@ -1097,6 +1189,16 @@ mod tests {
         assert!(a > 0.0 && b > a && b == 48.0, "{a} {b}");
         assert!(edge_scroll(110.0, 100.0, 1000.0, true) < 0.0);
         assert_eq!(edge_scroll(110.0, 100.0, 1000.0, false), 0.0, "already at the start");
+        assert_eq!(edge_scroll_speed(990.0, 100.0, 1000.0, true), a * 60.0, "a speed in px a second");
+    }
+    #[test]
+    fn an_edge_scroll_moves_the_same_at_60_and_120_hz() {
+        let v = edge_scroll_speed(1040.0, 100.0, 1000.0, true);
+        let at60: f64 = (0..60).map(|_| edge_scroll_step(v, Some(1.0 / 60.0))).sum();
+        let at120: f64 = (0..120).map(|_| edge_scroll_step(v, Some(1.0 / 120.0))).sum();
+        assert!((at60 - at120).abs() < 1e-6 && (at60 - v as f64).abs() < 1e-3, "one second is {v} px either way");
+        assert!((edge_scroll_step(v, Some(2.0)) - v as f64 / 30.0).abs() < 1e-9, "a stall moves no more than a 30 Hz frame");
+        assert!((edge_scroll_step(v, None) - v as f64 / 120.0).abs() < 1e-9, "the first frame counts as one at 120 Hz");
     }
 
     #[test]
@@ -1509,7 +1611,7 @@ mod tests {
 
     #[test]
     fn edges_snap_to_cut_marks_before_the_grid() {
-        let tl = Project { name: String::new(), bpm: 120.0, tracks: vec![] };
+        let tl = Project { name: String::new(), bpm: 120.0, tracks: vec![], returns: vec![] };
         let mut d = DragSpec { zone: Zone::Name, ids: vec![], grab_id: "c".into(), grab_start: 4.0, grab_len: 2.0, raw_beats: 1.3, raw_tracks: 0, step: Some(1.0), marks: vec![5.4, 20.0], mark_tol: 0.25, mode: Mode::Move, raw_dy: 0.0, fine: false };
         // Move: the start lands at 5.3, next to the cut at 5.4, so it goes there (not to the grid's 5).
         assert_eq!(near_mark(5.3, &d.marks, d.mark_tol), Some(5.4));

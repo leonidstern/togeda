@@ -1,4 +1,4 @@
-//! The project loader's numbers (web/src/arrange/openWait.ts and ui/loaderMotion.ts): how many of the project's
+//! The project loader's numbers (web/src/arrange/openWait.ts (deleted with the web editor) and ui/loaderMotion.ts): how many of the project's
 //! plug-ins have loaded, the second line's words, when the wait is over, and the Slab's four motions.
 //! The Slab's box is 20 x 12 units (x 0..20, y 4..16 as in slabMotion.js); a motion says, for a column x, from which
 //! y down the Slab is lit.
@@ -44,15 +44,25 @@ pub fn text(p: Option<&Progress>) -> String {
 /// The bar's fill, 0..1.
 pub fn fraction(p: &Progress) -> f32 { if p.total == 0 { 0.0 } else { p.done as f32 / p.total as f32 } }
 
-/// The wait is over: every plug-in loaded or given up, the app isn't there (`app`: connected; `failed`: it said no),
-/// or WAIT_MS passed.
+/// The wait is over: the engine answered and can play (rec 4, Leo 2026-12-05: the project shows then, and each track
+/// still loading says so in its header, `track_loading`), the app isn't there (`app`: connected; `failed`: it said
+/// no), or READY_MS passed without it.
 pub fn finished(p: Option<&Progress>, app: bool, failed: bool, elapsed_ms: u64) -> bool {
-    if elapsed_ms > WAIT_MS { return true; }
     match p {
-        Some(p) => p.done >= p.total,
-        None => failed || (!app && elapsed_ms > READY_MS),
+        Some(_) => true,
+        None => failed || (!app && elapsed_ms > READY_MS) || elapsed_ms > WAIT_MS,
     }
 }
+
+/// Whether track `t`'s plug-ins are still loading (a slot the app hasn't answered for counts), for its header's status
+/// slot: "Loading…" (rec 4). A track past the engine's links plays dry and isn't loading; nor is anything in safe mode.
+pub fn track_loading(t: &project::types::Track, chains: &Chains) -> bool {
+    if chains.safe || t.fx.is_empty() || chains.unlinked.contains(&t.id) { return false; }
+    t.fx.iter().any(|s| chains.slot(&t.id, &s.key).is_none_or(|st| st.status == "loading"))
+}
+
+/// Whether any of the project's plug-ins are still loading (`progress` short of its total).
+pub fn loading(p: &Progress) -> bool { p.done < p.total }
 
 pub const TOP: f32 = 4.4;
 pub const BOT: f32 = 16.0;
@@ -304,6 +314,25 @@ mod tests {
         assert!(finished(Some(&progress(&s, &c)), true, false, 1000));
     }
 
+    /// Rec 4 (Leo 2026-12-05, "do recs"): the loader goes as soon as the engine can play; each track still loading
+    /// says so in its header until its plug-ins answer.
+    #[test]
+    fn the_project_shows_once_the_engine_answers_and_tracks_say_they_load() {
+        let s = song();
+        let mut c = Chains::default();
+        let _ = c.plan(&s, &Default::default(), &|_| false, "p", "P", 48000.0);
+        let p = progress(&s, &c);
+        assert!(loading(&p) && finished(Some(&p), true, false, 10), "plug-ins still loading, the project shows");
+        assert!(track_loading(&s.tracks[0], &c) && track_loading(&s.tracks[1], &c), "both tracks with plug-ins load");
+        assert!(!track_loading(&s.tracks[2], &c), "a track without plug-ins never does");
+        c.on_status("a", vec![st("a1", "ok"), st("a2", "loading")]);
+        c.on_status("b", vec![st("b1", "missing")]);
+        assert!(track_loading(&s.tracks[0], &c), "one slot still loading");
+        assert!(!track_loading(&s.tracks[1], &c), "missing is an answer");
+        c.on_status("a", vec![st("a1", "ok"), st("a2", "ok")]);
+        assert!(!track_loading(&s.tracks[0], &c) && !loading(&progress(&s, &c)));
+    }
+
     #[test]
     fn a_project_without_plug_ins_is_done_once_the_app_answers() {
         let p = Progress::default();
@@ -317,9 +346,8 @@ mod tests {
         assert!(!finished(None, false, false, 100));
         assert!(finished(None, false, false, READY_MS + 1));
         assert!(finished(None, false, true, 100), "the app said no");
-        let loading = Progress { done: 0, total: 2, name: "x".into() };
-        assert!(!finished(Some(&loading), true, false, 59_000));
-        assert!(finished(Some(&loading), true, false, WAIT_MS + 1));
+        assert!(!finished(None, true, false, 59_000), "connected, waiting for the engine's answer");
+        assert!(finished(None, true, false, WAIT_MS + 1));
     }
 
     #[test]

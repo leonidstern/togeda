@@ -1,0 +1,7 @@
+# Cmd+D on a range puts a copy right after it, and the range moves onto the copy.
+# covers: EDT-SEL-6
+open: Demo Song
+drag:@lane:Vocals|5>@lane:Vocals|9
+expect:range~16.00-32.00
+key:cmd-d
+expect:range~32.00-48.00

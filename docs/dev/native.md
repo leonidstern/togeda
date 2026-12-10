@@ -54,6 +54,9 @@ One Cargo workspace at the root (`Cargo.toml`, one `Cargo.lock`, one `rust-toolc
 | `crates/video` | `togeda-video` | Picture decoding with AVFoundation, frame cache, a fake source for tests | none of ours |
 | `crates/engine` | `togeda-engine` | Builds `native/` with CMake and links `libtogeda_engine` | none of ours |
 | `crates/macshell` | `togeda-macshell` | Safe Rust calls to the Swift shell; no-ops off macOS | none of ours |
+| `crates/device` | `togeda-device` | User devices: reads, checks and compiles a `.togeda-device` file into the program the engine's Togeda format runs | none of ours |
+| `crates/play` | `togeda-play` | A project played live through the engine with no window (`togeda play`, `togeda tui`) | editor_core, engine |
+| `crates/fixtures` | (no crate) | Projects and the TypeScript model's frozen answers the crates' tests read | |
 
 `default-members` leaves out `crates/engine` (CMake) and `crates/macshell` (needs swiftc). Name them with `-p`, or
 they come with the app's `native` feature.
@@ -94,22 +97,43 @@ In the editor (`crates/app/src/picture.rs`, `picture_mount.rs`), as the guide's 
 
 - **The picture track** (`editor_core::picture_row`, `app/timeline_picture_row.rs`, `app/draw_picture.rs`; web
   `Picture.tsx` PictureRow and `canvas.ts` drawPicture) is the band's top row under the ruler while the project has a
-  picture: a header laid out like a track's (Picture and the cut playing ▾, the file's name opening the track's menu,
-  rate and size, Starts, the last play's late frames, the 2-pop line, Guide or + Guide Audio; Show and Lock over this
-  person's offset and the Sync box) and a filmstrip from the picture's first frame, tiles as wide as the picture is at
-  the strip's height. The strip has its own reader (`filmstrip.rs`, a thread of its own: tiles at their size in device
-  pixels, 16 M pixels kept, least recently drawn go first), never the window's. A click on the strip shows that frame
-  (snapped); a right-click anywhere on the row opens the track's menu. The picture's timecode runs along the ruler's
-  play strip (`ruler_tc`).
+  picture. Its header is a track's (Leo 2026-12-05, "do recs" A on the picture track page): 64 pt (`pr::H`) on
+  `editor_core::header`'s grid, painted with draw_header's `boxed`/`value_box`/`io_box` and `kit::hot`: row 1 Picture,
+  the cut chip and Chat, Show and Lock where M S R sit; row 2 the file as an Output chooser (opens the track's menu),
+  this person's offset and Sync where volume and pan sit; row 3 (`LINE3`) the rate, size and start timecode, or the
+  last play's late frames (warning, opens Pass) or a failing 2-pop (warning, checks again). Start Timecode and the
+  guide audio are rows of the track's menu. `pr::parts` places every box and `part_at` is the press map (its test
+  presses each). A press anywhere on the header picks the picture (`Doc::pick_picture`, D2): the header and lane a
+  step lighter, like a selected track, and the Detail View's Track View shows the picture's cards
+  (`app/picture_view.rs`, B: the docked picture or Show Here, Timing, Cut, Display, Share; each control runs the
+  command the menus run); picking a track lets it go. The lane is the arrangement's: bar grid lines under a filmstrip
+  that runs tile to tile in an R2 well, its tiles parted by `kit::line::grid_v(Well)`, and the cut marks 1 pt
+  `warning` ticks at its top and bottom (`CUT_TICK`). The strip has its own reader (`filmstrip.rs`, a thread of its
+  own: tiles at their size in device
+  pixels, 16 M pixels kept, least recently drawn go first), never the window's. On each change of the tiles the
+  timeline asks for the shown ones middle first, then one zoom step in and out and a screen each side to read while
+  idle; what neither list holds is forgotten, so a zoom never waits on the zoom before's tiles. A tile without its
+  picture yet borrows the nearest made one at its place. On a Mac a tile comes from AVAssetImageGenerator at its size,
+  the keyframe nearest within half a tile (`FrameSource::thumb_at`, av_shim.m `tv_thumb`): about 12 ms on any file,
+  against 26 to 200 ms for a full frame and a shrink (Leo 2026-12-04, recs 1-5 on the filmstrip zoom page). A click on the strip shows that frame
+  (snapped); a right-click anywhere on the row opens the track's menu. The ruler's bar row has a 1 pt tick at each
+  whole minute of the picture's clock and no labels (`ruler_ticks`, D1). Scripts: `@picture`, `@picture|lane`
+  (timeline_targets.rs); state `picture_picked`, `detail_picture`, `burn_in` (scenarios/picture-track.test).
 - **The picture window** (`picture.rs`, `app/timeline_picture_win.rs`; web PictureWindow and PictureDock) floats over
   the timeline: at first at its right edge, 560 wide. Its title (Picture and the sync chip) drags it, any edge or
   corner sizes it with the picture's shape kept (at least 200 wide), a double-click on the title fills the window and
-  back (Full Screen Picture). The title bar has the offset, Set Offset…, Pin, Dock, Window ▾ and Hide; Dock puts the
-  picture in the Detail View right of the clip or track (at most 45 % of it), with Float. The place, width and dock are
+  back (Full Screen Picture). The title bar is a kit panel title row (D3, `INSET_PANEL`, a line across under it): Pin,
+  Dock or Float, Window ▾ and Hide are Tools; Set Offset… is in the Window menu and the Track View's Timing. Dock puts
+  the picture in the Detail View right of the clip or track (at most 45 % of it), or first in the picture's own Track
+  View, with Float. The burn-in reads the project's picture timecode (`picture::burn_in`, D4: the picture's `tc` and
+  the project's rate), as the toolbar does, not the file's own count. Nothing the window says moves its layout (Leo 2026-12-05, pin "be sure out of sync message wont
+  jump"): the sync chip is a slot as wide as "Out of Sync by 9999 Frames" (`P_SYNC_CHIP`, one line, never cut: longer words grow it), and Pin's hint, a failing 2-pop and the last
+  play's late frames are one-line boxes over the picture at fixed spots (top, top, foot), never rows that push it
+  (scenarios/picture-track.test keeps `picture_frame` while Pin's hint shows). The place, width and dock are
   this person's (`Person::win`, `dock`); the View menu's sizes set the width. Moving or trimming a clip shows the frame
   at the dragged edge.
-- **Cut marks**: the project's `videoCuts` (found once by the app, shared) are 2 px yellow (`warning`) lines down the
-  ruler. With Snap on, a dragged clip's start or end, or a trimmed edge, lands on a cut within 8 px (`edit::MARK_PX`)
+- **Cut marks**: the project's `videoCuts` (found once by the app, shared) are 1 pt yellow (`warning`) ticks at the
+  filmstrip's top and bottom. With Snap on, a dragged clip's start or end, or a trimmed edge, lands on a cut within 8 px (`edit::MARK_PX`)
   before the grid. **Option+Shift+.** and **Option+Shift+,** go to the next or previous cut, and to the picture's first
   and last frames (`picture_mount::stops`).
 - **2-pop**: with head pops (`videoPops`), opening the picture and a click on its line check the head pop against the
@@ -146,11 +170,11 @@ web's `data-info`. Positions read as bar.beat.sixteenth through the tempo map (`
 `crates/app/src/app/timeline_edit.rs` is the page's selected time and insert line (`Doc::range`, `Doc::insert`; the edits
 in `ranges.rs` and `project::edit::clipboard`). `timeline_menu.rs` is the page's `canvasMenu`, `rulerMenu` and
 `trackMenu`: a clip, selected time, an empty lane, the ruler and a header each get their items as `kit::menu::MenuItem`s
-(with submenus), listing only what the native editor does today. In the Mac app they show as the Mac's own menus (Leo
-2026-12-01): `native.rs` installs `kit::menu::NativePopup`, and `kit::menu::pop` hands the items to the Swift shell
-(`macshell::mac::popup`, swift/Popup.swift: an NSMenu with check marks, greyed items, submenus and each command's
-key); the pick runs in a GPUI task after the menu closes. Session View's right-click menus do the same. Elsewhere
-(Linux, tests, `--no-app` without the shell) the owner draws `kit::menu::Menu`. Pull-down menus from buttons stay ours. Add Comment… and Ask Agent… start a comment on that place
+(with submenus), listing only what the native editor does today. Every build draws them as the kit's `kit::menu::Menu`
+(Leo 2026-12-05, "make right clicks menu ours too"; they were the Mac's NSMenus from 2026-12-01): the owner keeps the
+open menu in a field and draws it on render, it takes the keyboard while open (arrows, Return, Esc, Tab, typed letters)
+and gives it back on close, and a submenu opens under the pointer. Session View's, the panels' and the drop-downs' menus
+are the same. Add Comment… and Ask Agent… start a comment on that place
 in the Chat's box (`Doc::compose`, `panels::state::Draft`); an ask starts with @Claude, as in a browser.
 
 ## Clip View and fades
@@ -198,7 +222,9 @@ SHA-256) drag from the browser onto a track at the drop's grid line once fetched
 `Timeline::drop_browser_file`, `Timeline::fetch_then_import`, a 1 px accent drop mark). A click on a My Library file
 previews it to this person only: `nativePreview` decodes it in the engine, which adds it
 after Main at about -3 dB on the next beat while playing (`NativeEngine::preview`); the panel's foot is the preview bar
-with Preview on Click (`editor_core::browse`).
+with Preview on Click (`editor_core::browse`). Its line is the file's waveform (`peaks` in the answer,
+`NativeEngine::previewPeaks`); a press or drag on it sends `nativePreviewSeek {at}` (0..1), and a press before it plays
+sends `nativePreview` with `at`.
 
 ## Loop Playback
 
@@ -219,7 +245,7 @@ tracks. `app/timeline_sections.rs`: a click goes there, a drag moves the marker,
 double-click renames it in place (or adds one on an empty spot, named in turn, unless playing), 1 to 9 go to sections
 1 to 9, and the ruler's right-click menu adds Play from, Loop, Rename, Section Color, Lock to Time, Duplicate, Move
 Earlier/Later, Delete Section Marker and Delete Section and Its Time (`project::edit` `copy_song_range`,
-`delete_song_range`). Clip, Track and Section Color are a row of color squares in the menu itself, no names (`MenuItem::colors`; on a Mac a view in the NSMenu, `Popup.swift` ColorRow).
+`delete_song_range`). Clip, Track and Section Color are a row of color squares in the menu itself, no names (`MenuItem::colors`).
 The browser's Sections list drags a section above or below another to move its time there, Option-drag copies it
 (`sections::drop_to`, `Timeline::drop_section`; a 1 px accent line marks the drop).
 
@@ -230,7 +256,9 @@ rows; `app/timeline_overview.rs` draws it): the whole project, a thin line per t
 sharing device pixel rows when there are many), every other section lighter, the loop along the top, the playhead and a
 blue box for what the timeline shows. Drag the box to scroll (it keeps its size; the strip keeps its length while held),
 an end of it to zoom, click elsewhere to go there, double-click to fit the project. Cmd+Option+O (View › Show or Hide
-Overview) shows or hides it, per person (prefs `overview`).
+Overview) shows or hides it, per person (prefs `overview`). The tracks' lines are drawn into one picture
+(`overview::raster`, `timeline_overview.rs` `Kept`), made again only when the project, the strip's size or its length
+changes: a rectangle per clip was 5,000 quads every redraw in a 100 x 50 project, half of the redraw.
 
 ## Tempo track
 
@@ -316,9 +344,12 @@ hit tests (`edit::hit`, `Geo::range`), the launcher's strips, scrolling and pins
 default `track_h`. A click selects the track (the device chain follows it), the square turns a plug-in on or off
 (`set_fx_bypass`, one Undo step). Only a name wider than the line (about 35 letters) is cut with "…" (the web wraps it;
 a native measure for the height is not built). Not yet: each insert's latency in ms, drag to reorder, the insert menu.
-The "+" line and an insert's Swap… open the device chain's picker as a pop-up under that line, 240 by 260 px, as the
-web's Inserts.tsx Popover (`DocEvent::PickPlugin { at }` from `Timeline::pick_plugin`, drawn by `devices::PluginPop`
-over the window whether Track View shows or not); Track View's own Add Plug-in keeps it in the chain.
+The "+" line and an insert's Swap… (like Track View's gaps, its Add Plug-in and Session View's empty instrument box)
+show the browser's Plug-ins, as Bitwig's browser does (Leo 2026-12-07): `DevicePanel` keeps the waiting `Pick` and
+emits `PickInBrowser`; the Shell shows the browser (hiding it again after, if it was hidden) and keeps
+`BrowserPanel::placing` (the strip's words) and `Doc::plugin_place` (the header's accent line, or the outline of the
+insert a Swap… replaces) in step with it; the browser's double-click or Return goes through `DevicePanel::place`.
+There is no pop-up picker.
 
 Main's header takes the same inserts (Main's own chain, `song.main`, the same lines, bypass square and height) and a
 level meter at its right edge: the engine's output level (`Mix::meters` under `MAIN_ID`, the Session View strip's source;
@@ -344,7 +375,7 @@ tracks have no meter in the timeline header). Main's automation lanes are built 
   its `.togeda` with the online id, the comments and the audio it plays, made aside and moved in last) and renames
   the original's folder and file to "<Name> (before sharing)" (the open document follows; a failed step puts back
   what it moved). The app's projects list (`togeda.localProjects`) then names the original that way with
-  `sharedAs` set and doesn't list the copy. The shell opens the copy like an alternative (`moved_to_copy`) and says
+  `sharedAs` set and doesn't list the copy. The shell opens the copy in the window's place (`moved_to_copy`) and says
   "The project is online. This window now has the online copy; “<Name> (before sharing)” stays on this Mac." Without
   the app shell it says where the copy is.
 - **Online**: the project link's mode (Off, listen, comment; an old edit link shows as comment) and address with
@@ -474,11 +505,11 @@ target/release/shots "<project>.togeda" --size 1440x900 --out shots \
 
 Steps run in order: `key:cmd-e` (GPUI keystrokes), `do:<Command>` (a name from `commands.rs`), `click:x,y`,
 `right:x,y`, `shift:x,y` / `cmd:x,y` / `alt:x,y` (a click with that key held), `dbl:x,y`, `move:x,y` (points), `resize:WxH` (the window, mid-script), `scroll:x,y,dx,dy` (a trackpad scroll, fractions too),
-`drag:x1,y1,x2,y2` (released) and `hold:x1,y1,x2,y2` (still held), `type:text` (keystrokes), `wait:ms` (the app's
+`drag:x1,y1,x2,y2` (released) and `hold:x1,y1,x2,y2` (still held; points as names too, below), `type:text` (keystrokes), `wait:ms` (the app's
 clock), `settle:ms` (real time, for work off the window's thread), `reopen:project` (the view kept and read back, as the next
-launch opens it), `update:ready` (the update bar shows), `loader:<ms>` (the project loader at that moment of its motions, 2 of 12 plug-ins; `loader:off`), `pick:Ask Agent…` (runs a row of the open right-click menu as a click on it does, ours or the Mac's NSMenu: they run the same items; `pick:Timebase › Set All Tracks to Bars` for a submenu's), `shot:name`; `--bench N` times N more shots. Tests use
-`app::Shooter` (src/app/shots.rs) the same way. The editor runs with no Togeda app connected and draws GPUI's own menus,
-not the Mac's NSMenus.
+launch opens it), `update:ready` (the update bar shows), `loader:<ms>` (the project loader at that moment of its motions, 2 of 12 plug-ins; `loader:off`), `pick:Ask Agent…` (runs a row of the open right-click menu as a click on it does; `pick:Timebase › Set All Tracks to Bars` for a submenu's), `timed:<step>` (how long a press takes to show: the step's
+handlers and the frame after it, in ms), `run:<kind>[@<point>][:<frames>]` (a motion, one input a frame for 240 frames at 8 ms of clock each: `scroll`, `zoom`, `drag@clip:Name`, `detail`, `browser` and `headers` (a splitter dragged right and back), `play`, `edge@<point>` (a press carried past the window's right edge and held: the timeline's edge scroll); prints frame times at p50/p95/p99, frames over 8.3 and 16.7 ms, jumps and wave flips (a clip's waveform drawn from its samples, then its peaks for a frame or two, then its samples again, or the other way; `expect:run.wave_flips=0` after it), `SHOTS_RUN_FRAMES=1` each frame's input and draw, `SHOTS_RUN_SHOT=<dir>` its middle frame), `media:fake` (every audio clip gets peaks as the media store writes them and its samples by the next frame, as the app does, so motions draw waveforms the app's way), `view:<px a beat>[@<beat>]` (the timeline at that zoom and beat), `shot:name`; `--bench N` times N more shots. Tests use
+`app::Shooter` (src/app/shots.rs) the same way. The editor runs with no Togeda app connected.
 
 On a Mac from GitHub: the manual **Native shots on a Mac** run (native-shots.yml, inputs `ref` and `only`) draws the
 guide pictures on the Mac Studio with the Mac's own font and keeps them as its artifact for a day (Linux falls back to Inter).
@@ -487,15 +518,21 @@ guide pictures on the Mac Studio with the Mac's own font and keeps them as its a
 
 Most checks don't need a picture (Leo 2026-12-02, after LoopUI's agent CLI). `state` prints what the window shows as
 words (`Shell::glance` in shell.rs): `view`, `sheet`, `menu`, `audio_menu`, `plugin_picker`, `detail`, `side`,
-`browser`, `panel` (Render with Plug-in, Quantize Audio or Strip Silence open), `menu_items` (the open right-click menu's rows, greyed ones marked), `status` (the message at the bottom), `playing`, `playhead`, `zoom`, `cursor` (the pointer's look), `info` (the info bar's words), `tracks`, `clips`, `selected_track`,
+`browser`, `panel` (Render with Plug-in, Quantize Audio or Strip Silence open), `menu_items` (the open right-click menu's rows, greyed ones marked), `popups` (every pop-up open now by name, `popup:select-menu`, or `none`), `status` (the message at the bottom), `playing`, `playhead`, `zoom`, `cursor` (the pointer's look), `info` (the info bar's words), `tracks`, `clips`, `selected_track`,
 `selected_clips`, `selected_clip_names`, `range`, `insert`, `insert_pulses` (the insert line pulses: there is one and nothing plays), `plays_from` (where Play starts
 while stopped), `last_step`, and the song as words: `track_names`,
 `muted_tracks`, `hidden_tracks`, `group_tracks`, `vca_tracks`, `mix_groups`, `sections` ("Verse@16.00", in beats), `bpm`,
 `selected_clip_starts`, `selected_clip_tracks`, `selected_clip_gains`, `selected_clip_fades`, `selected_clip_muted`, `comments`, `draft` (where a menu's Add Comment… or Ask Agent… comments, "(ask)" for the agent), `chat_box` (the Chat box's words), `armed_track`, `comps` (the
-selected track's comp: "16.00-32.00 Take 3"). `frame` draws one frame the way the app does
+selected track's comp: "16.00-32.00 Take 3"), and `looks`: what looks wrong, "" when nothing does (option 6 of the agentic UI testing
+page: a window part past the edge or squeezed, the feedback trace's words; a control past the edge, two controls
+overlapping, a control under 10 points either way, from `crate::targets::problems`; words cut at a box's edge or
+run under the next box instead of ending in "…", from `crate::targets::cut_words`; crates/app/scenarios/looks.test
+expects it empty at the smallest window and a big one). `frame` draws one frame the way the app does
 (views that didn't change are replayed) and keeps its cost: `frame.ms`, `frame.quads`, `frame.paths`, `frame.glyphs`,
-`frame.images`, `frame.shadows`. `expect:` checks one of them: `=` equal, `~` contains, `<` and `>` numbers. A failed
-expect stops with the step and what the window showed. Something new a step can change goes into `glance`.
+`frame.images`, `frame.shadows`. `expect:` checks one of them: `=` equal, `~` contains, `<` and `>` numbers. A named control measures too: `w@`, `h@`, `x@`, `y@`, `cx@`, `cy@` (its size, sides and middle in
+points), `dy@a..b` (how far below a b is), `gap@a..b` (the room from a's right side to b's left), `fill@` (the color 2 points inside its top left corner), `fits@`
+and `overlaps`. A failed
+expect stops with `check failed: expect:…` and what the window showed. Something new a step can change goes into `glance`.
 
 Saved scripts run with `shots --test a.test [b.test …]`: one step a line, `#` comments, `open:` (a project, found from
 the script's folder first) and `size:` lines first, shots in `<script>.shots/`; a line per script and exit 1 when one
@@ -512,20 +549,204 @@ frame
 expect:frame.quads<4000
 ```
 
+### Steps by name
+
+A point can be a name instead of numbers (Leo 2026-12-04, option 2 of the agentic UI testing page), so a script
+survives a layout change and reads as what a person does: `click:@Split`, `right:@track:Bass`, `move:@clip:Drums|body`,
+`drag:@clip:Bass>@lane:Keys|9`. While `shots` runs, every kit control and every painted control with an accessible name
+notes where it was drawn under the words a person reads on it (`crate::targets`, src/targets.rs: `kit::said`, the
+`access::Spot` controls such as "Solo Bass" or "Bass volume", icon buttons, `info::tip` words), and the timeline adds
+its own parts (app/timeline_targets.rs): `clip:<name>` (the name bar's left end, where a hand grabs it, so a drag to a
+bar puts its start there), `clip:<name>|name`, `|body`, `|left`, `|right`, `|fadein`, `|fadeout`, `|loop`,
+`track:<name>` (a free spot in the header) and `track:<name>|foot` (the line that sizes it), `lane:<name>`,
+`take:<name>/<n>` (an open take lane), `track:Main`, `lane:Main`, `bar:<n>` (the ruler's bar numbers), `ruler:loop`
+(the loop band) and `Detail View edge`. A name matches exactly, then in any case, then by its start; `Name#2` is the
+second of several. `@lane:Keys|9.3` is bar 9's third beat on that lane (also `take:` and `ruler:loop`); a drag's
+second point can be a move from the first (`drag:@Detail View edge>+0,-200`). `targets` (or `targets:clip:`) lists
+what is on screen now; a name that isn't there fails with the names near it. In the app nothing is recorded.
+`shots --name a.test` runs a script and prints it with its points as names where one fits (the control under it, a
+clip's name bar, else the lane at its bar and beat); read the comments, keep what was meant, and check with `--test`.
+
+### A live window for agents
+
+`shots --serve <project> [--size WxH] [--out DIR]` keeps one window open and reads a step a line from stdin (option 1
+of the agentic UI testing page): each answer is what the step prints, then `ok` or `error: …`. An agent uses the app
+the way a person would (steps by name, `state`, `targets`, `shot:`), reads what changed, and keeps a use case it found
+with `save:path.test`: the steps that worked so far as a script, the looking steps (`state`, `frame`, `targets`,
+`shot:`) left out, ready for `--test` and `crates/app/scenarios/`. `quit` or the end of stdin ends it.
+
+```sh
+printf 'click:@clip:Bass\nexpect:selected_clip_names=Bass\nsave:bass.test\n' | target/release/shots --serve "Demo Song.togeda"
+```
+
+### First-click test
+
+`crates/app/scenarios/first-click/` (option 15 of the agentic UI testing page): tasks.md lists everyday asks of a Pro
+Tools or Logic user with the controls that start them (target names, a setup when the task needs a selection).
+`first-click.mjs --verify` checks every right control is on screen; `prepare <dir>` writes each task's starting picture,
+its targets and asks.md; a fresh agent that knows nothing of the layout answers where it would click first (percent of
+the picture), and `score <dir> <answers>` says hit, near (within 16 pt) or miss, with what the point would have pressed.
+`.claude/skills/first-click` runs a round.
+
+### Personas and break-it rounds
+
+`crates/app/scenarios/persona/session.sh` keeps a `--serve` window open between an agent's Bash calls (options 4, 12
+and 14 of the agentic UI testing page): `start [name] [--hostile]`, `step '<step>'` (says "→ nothing changed" for a
+dead press), `look`, `shot`, `save`, `log`, `check`/`score <task>`, `stop`. A step after the editor stopped says so
+with its panic line instead of waiting.
+
+- `persona/tasks.md`: everyday tasks of a Pro Tools or Logic user on the Demo Song (comp, split, repeat, loop, section,
+  group, gain, deltime, midi, dup, mute), each with its ask, done checks, shortest path and what that DAW does;
+  `node persona/score.mjs --verify` runs every shortest path, `score.mjs <task> <log>` scores a session (steps against
+  the shortest, wrong turns, the first wrong one).
+- `.claude/skills/persona`: an agent plays that person cold, thinks aloud and reports hesitations, the first wrong
+  click, wording against Pro Tools/Logic and Nielsen's heuristics plus the UI rules (usability rounds: 3-5 tasks).
+- `.claude/skills/break-it`: an agent goes where bugs live (gestures cut short, Undo across held steps, limits, the
+  hostile project), checks `sane`, `undo_held`, Undo-all against `song_sig` and Esc restores, and shrinks a failure to
+  the shortest failing script.
+
+### The monkey
+
+`shots --monkey <project> [--seed N] [--runs R] [--steps K] [--size WxH] [--out DIR] [--frame-ms MS] [--focus F]`
+(options 5, 10 and 11 of the agentic UI testing page) presses what is on screen by name, drags clip parts, edges, fades, bar numbers,
+the loop band, knobs and the Detail View's edge with and without Option, Cmd and Shift (`drag.alt:`, `drag.cmd.shift:`),
+lets go of some drags after Esc, picks menu rows, types keys, runs commands (none that quit, open files or reach the
+network), resizes and scrolls, and checks after each action: nothing panics, `sane` stays "yes", a drag that changed
+the song is one Undo step (`song_sig` back exactly), no Undo step stays open past an action (`undo_held`: a knob's
+held arrow that never came up), Esc in a timeline drag puts everything back, and with
+`--frame-ms` a frame's work stays under it. Each run is its own process with a fresh home. A failing run is shrunk:
+actions are left out while it still fails at the same check, each try a `--test` on a fresh copy, and what is left is
+written to `<out>/monkey-<seed>.test`. Passing runs leave `<out>/work-<seed>/run.test` to read.
+
+`--focus` keeps three actions in four on one feature (Leo 2026-12-04, "lots of monkey cases … for each feature hence
+its cheap to test, and fast"): clips, fades, tracks, takes, roll, mixer, loop, sections, automation, tempo, detail,
+plugins, chat, browser, keys (`FOCUSES` in shots_monkey.rs). Each has its way in (Session View, the piano roll on
+"Lead 1", take lanes on "Lead Vox", the Chat…; `show:<track>` / `show:clip:<name>` scrolls to it), taken first and
+again when the window wandered off, and words that pick its parts on screen and its commands; the fourth action goes
+anywhere, so the feature also meets the others. A new feature gets a focus here and what it needs in `--hostile`.
+
+It covers everything (Leo 2026-12-04, "cover everything"). A run that is a feature's first (`--no-sweep` skips it)
+sweeps before its random actions: every command of the command table and Help's keyed items once (one greyed with nothing picked is tried on
+a clip, a time range, a track, then two clips; one greyed in every way is listed "not runnable here" with the feature
+it was greyed in), every kind of control on screen pressed once (its first, one pattern each; a control known only by its hover text is hovered; a command's sheet, such as
+Export, is opened and its own controls pressed too, inside the sheet's box, its choices and popup rows before the
+buttons that end it, left open so a choice that shows more is followed), and every part's right-click menu opened and
+each row picked (a side panel a row opened, such as Quantize Audio, is closed before the next; a track's or lane's
+menu opens on up to 12 of them, since it differs with the track), a button that opens a menu (the picture window's
+Window ▾) has each row picked, and a panel a command opens (Quantize Audio, Normalize's ask box, Fades) is walked as a
+sheet is, opened again on the clip it needed. After the sweep two random actions in five go to something on screen
+the run hasn't reached (a strip scrolled into view, a mode's choices) and an open menu's unpicked rows go first (a clip's menu on that clip alone), each action undone and checked like
+the random ones. Names fold into patterns (`clip:*|name`, "* volume", "Bar #"; the project's track, clip, marker and plug-in
+names as whole words) so 50 tracks count once; a pop-up button is one control whatever option it shows, and words
+that say a state ("Show Takes" / "Hide Takes", a strip's route) are one too. What is
+never touched on purpose is `EXCLUDED` in shots_monkey.rs with its reason: quitting, closing or switching windows and
+tabs, anything on the network (Share, Put Online, Send for Review, Sign In, feedback, updates, links), web pages and
+the app's own windows, file pickers, Finder and other project folders (Open, Import, Save a Copy, templates,
+alternatives, Trash, a new or earlier cut's video), the picture's sound (the stand-in has none), asking Claude and
+Rescan Plug-ins (iLok windows). Separate Clip and Slice to MIDI Track on Grid once made tens of thousands of clips on
+the hostile project's hour-long clips and the editor stopped answering for minutes; past 1,000 pieces they now refuse
+(`cutting::MAX_PIECES`, scenario on-grid-refuses-past-the-limit). Each run
+writes `coverage.json`; `shots --monkey-coverage <out> <dirs or files…>` merges them into `<out>/coverage.txt`
+(commands never run and why, controls by kind with the ones never touched, menu rows never picked, EXCLUDED) and
+prints `coverage: commands a/b, controls c/d, menu rows e/f`. `MONKEY_TRACE=1` prints each step; a step over 1 s is
+always named on stderr.
+
+The steps it writes: `keep:<key>` notes a state value, `same:<key>` checks it is back, `changed:<key>` that it moved;
+`hold:…` then `up:<point>` lets go later. `song_sig` is the song's words hashed; `sane` names what no edit should leave
+(a clip with no length or before the project, a number that isn't one, two tracks with one id).
+
+`mkproject <dir> --hostile` is the project for it: the stress project grown to a real session's size (50 tracks, about
+500 clips; 5,000 stay in perf benches) with names in many scripts and very long, clips one frame and an hour long,
+missing audio and a missing plug-in, a tempo ramp from 20 to 999 BPM, a 7/8 bar, nested groups, a MIDI track (notes at
+the keyboard's ends, one-tick and bar-long notes, chords), take lanes, automation with jumps and sections with long
+names close together, an agent's edit (a commit named `Claude: mix "Bass DI" --volume -6`, for Revert Last Agent
+Edit), files with BWF time stamps (Spot to Original Time Stamp), and a picture (`Reel 1 v3.mp4`, two minutes at 23.976 with five cuts; under `shots` its
+frames come from `TOGEDA_FAKE_PICTURE`, so the picture window, its track and its commands run too; the `picture` focus).
+A scenario whose header has `# project: hostile` runs on that project. `crates/app/scenarios/monkey.sh [focus …]` runs every focus and one going anywhere, today's
+seeds, at 960x600, 1440x900 and 2560x1440 (`MONKEY_SIZES`), half the cores at a time (part of `local-tests.sh
+--native`), and ends with the round's coverage.txt and `coverage:` line; a failing script goes into
+`crates/app/scenarios/` once its bug is fixed. One seed's round (153 runs, 17 focuses) takes about 2½ minutes on the Mac Studio.
+
+What it found: a press outside a track's, clip's or section's name field left the field holding the keys, so Cmd+Z
+after a track drag undid the field's typing, not the drag (fixed: the press keeps the typed name, as the Finder does;
+`a_press_outside_a_track_name_field_keeps_the_name_and_gives_the_keys_back`).
+Then (2026-12-04): a Session View fader, pan or send drag let go outside the view stayed open and the next press's
+release wrote it, after that press's own edit, so Undo took back the wrong one (fixed: the release outside ends it,
+a press cancels a leftover drag; scenarios/session-drag-let-go-outside.test).
+Its "Esc doesn't cancel a drag" failures were the harness's: behind Session View `shots` still offered the timeline's
+clips by name, so a held "clip edge" was a press on Solo Safe or a send's pre-fader switch (fixed: the timeline's parts
+are targets only while it is in front; Esc mid-drag itself holds, scenarios/esc-mid-drag.test).
+And Undo after a section rename "came back wrong": a drag on a volume or pan box saw only moves over the timeline, so
+one that went sideways or over something else counted as a click, opened the box for typing and that box took Cmd+Z
+(fixed: a held box follows the pointer anywhere, any 3-point move is a drag, an unchanged value writes no step;
+`a_sideways_drag_on_a_volume_box_is_a_drag_not_a_click`, scenarios/knob-drag-sideways.test).
+The sweep then found: Cmd+Z with Save Version's empty name field in front only rang the bell (fixed: a field with
+nothing to undo hands Undo and Redo on to the project; `edit_menu_items_go_to_a_field_that_has_the_keyboard`,
+scenarios/undo-past-an-empty-field.test); after the Chat (or a panel whose field had the keyboard) closed, no command
+and no Undo ran until a click, the focus being left on a field no longer drawn (fixed: the editor takes the keyboard
+back; scenarios/keys-after-a-panel-closes.test); and with thousands of clips picked every redraw and menu refresh
+searched the song once per picked clip (fixed: one pass with a set, in the roll's and Clip View's pick, the menus'
+`verb_clips`, Render with Plug-in's plan and the trace's glance). Its "Undo of Insert Silence came back wrong" was
+the harness's: a comment's time shift of 0 is the same as none (`song_sig` leaves them out). Then Warp on several
+clips at once was one Undo step per clip (fixed: the clips' warps are held as one step until the last one is done). Picking thousands of
+copies of one recording froze the editor (fixed: the Clip View's render plan counts what it leaves out in one pass;
+`many_copies_picked_plan_in_one_pass`). Its "a fade drag mutes a track" was the harness's: a clip's edges and fade
+handles scrolled under the track headers were still offered, so the press landed on Mute (now only on screen). A run
+that stops answering is killed after `MONKEY_RUN_LIMIT` seconds (300) and fails the round.
+Reaching the rest found: Togeda quit when the pointer went over the left edge of a clip one frame long at the
+project's start (fixed: `plan_trim` leaves a start that has no room; `a_frame_long_clip_at_the_start_trims_without_a_panic`),
+and the toolbar's Snap read "autot" for an adaptive grid with Triplet on (fixed: the choice is offered by its name;
+scenarios/snap-shows-triplet-grid-by-name.test). Two more were the harness's: a send knob under History was "dragged"
+and the press landed on History's undo-all row (now what an occluding panel covers is not offered: `targets::cover`
+on the Chat and History and the picture window), and an Option-press on an automation point deletes it at once, by
+design, so Esc-in-a-drag holds don't use Option.
+
 ### Workflow scripts
 
 `crates/app/scenarios/*.test` are the web scenarios' editing steps moved to the native app (clip gain, nudge, fades,
 Split, copy and paste, sections, Delete Time and Insert Silence, takes and comps, groups, track moves,
 Tab and the Detail View, every right-click menu row in menus.test). `crates/app/scenarios/run.sh` runs each on a fresh Demo Song and a fresh home (a script's edits are saved);
 `web/scripts/local-tests.sh --native` runs them, and every full run does too. Sound stays with the Rust flow tests in
-`crates/app/tests`. A new workflow test is a script here; points are the 1440x900 window's (the Demo Song's bar 1 is at
-x 541, 12 points a beat; track rows 64 points from y 146).
+`crates/app/tests`. A new workflow test is a script here, its points as names (above): the track rows start 20 points
+lower on a Mac than on Linux, so numbers that pass on one miss on the other. Numbers stay only where the point
+itself is checked (`expect:pixel@…`).
 
 ### Native numbers
 
 `web/scripts/perf-native.mjs` (part of local-tests' performance stage) builds `mkproject --big 100x50`, then records in
 perf.json: opening the file, one edit (write, read, timeline, save), a tempo change, and the window offscreen (open,
 a frame's work, a frame to pixels).
+
+
+A device's Inside window (crates/app/src/panels/devices_inside.rs) opens in its own window, which the steps above
+don't reach: `shots --inside <file.togeda-device> <out.png> [playing] [pick:<block>] [listen:<block>] [size:WxH]` draws
+it alone, `playing` with made-up levels and scopes. The guide's `images/device-inside.png` is
+`shots --inside` of the Ducking Delay (crates/device's test `DUCK`) with `playing pick:dly`.
+
+## Design judge
+
+**Pictures read against the rules.** `crates/app/scenarios/design-judge/design-judge.mjs` opens the editor's main
+screens offscreen (views.md: arrangement, Clip View, piano roll, Track View, Session View, Export, Chat, the Audio
+menu, History), saves each at 2x with close-ups cut by `sips` (a close-up is named by its targets, `Play + Import`, or
+a box in points), and writes `judge.md`: each view's pictures, what to look at hardest and the window's own `looks`.
+A fresh agent judges them against docs/dev/design-system.md's numbered rules and writes a line per finding; `report`
+groups them by rule, reading only the round directory it's given (findings.txt must carry judge.md's round id). `--verify` checks every view opens and every close-up finds its targets. The design-judge skill
+(.claude/skills/design-judge) runs a round; findings are checked against the code before anything is fixed.
+
+## Feedback tests
+
+**Feedback becomes a failing test.** Send Feedback's trace says what was pressed and what it changed; `shots` writes
+the same lines for a script (`trace:<name>` step: the events since the window opened, names kept), and a press says
+where it let go when it was a drag ("to x,y") and how it began ("right", "twice", "with shift"). `crates/app/scenarios/
+feedback/feedback-test.mjs draft` turns a feedback item (or its lines) into a `shots --test` draft on the Demo Song,
+each input line a step and the rest as comments; an agent finishes it (names over points, the check of what should
+have happened), and `check` says whether a check's comparison fails (`--runs N` for a bug that comes and goes; an unknown readout is a
+broken script, exit 2). A comparison that didn't hold is the one error shots begins `check failed: expect:…` (every other
+begins with its step's text), so no expect line can pass for one. `check` runs only scripts that open the fresh Demo Song.
+Drafts keep only the item's id and a one-line summary, never the report's words or names: names go back to ids in
+comments only, and raw lines need `--names names.json` or `--anonymized`. Pending
+ones wait in scenarios/feedback/ (not run); the fix's PR moves its test to scenarios/. `--verify` drafts sample.test's
+own trace and replays it to the same input lines. The feedback-test skill runs it.
 
 ## Component lab
 
@@ -549,9 +770,23 @@ with its page. Pictures grow to the page's height. On Focus ring the pictures Ta
 shows; hover and press are only live in the window. Timeline parts and panels get pages in later steps (the outline:
 https://claude.ai/artifact/KJYcENhZrb2SuFivcCpWZ1).
 
+### Theme tuner
+
+Togeda Settings › Theme › Custom and the lab's Theme tuner page are the quick way to try a theme
+(panels/theme_tuner.rs draws the controls for both): pick a theme to start from, hold a seed's value (hue, tint, page
+and float lightness, fill steps, the three text strengths, accent, selection, track lightness and chroma, label) and
+move up or down, Shift finer; each track color's L, C and H too. Each move writes the custom theme,
+`custom-theme.json` in the app's data folder (`TOGEDA_LIVE_THEME` for another file), reads it at once and redraws every
+window; a write by hand or from another process is picked up within a second (`TOGEDA_THEME=live` starts in it). The
+seeds become colors in the app (kit/theme_derive.rs: design/tokens.mjs's `themeCols`/`themeData` and oklch.mjs in Rust,
+with design/tokens.json built in), so no repository or Node is needed; tests hold it to THEMES and, where Node is
+there, every start to tokens.mjs. The lab adds every kept track color on a head and a clip, and the WCAG contrast of
+text on each surface and of a clip's name and waveform on each track color, low pairs marked. Its Save as Theme puts
+the seeds into design/tokens.json `themes` (`node design/tokens.mjs --save FILE`); the next build ships it.
+
 ## Guide pictures
 
-`guide-shots` retakes the user guide's pictures (docs/guide/images) from the native editor with the Shooter, offscreen:
+`guide-shots` retakes the user guide's pictures (docs/guide/images) from the native editor with the Shooter, offscreen. Pictures are re-shot all at once before a release, not in each PR (CLAUDE.md "Docs move with the UI"):
 
 ```sh
 cargo build --release -p gpui-timeline --bin guide-shots --features shots
@@ -603,6 +838,14 @@ the engine's and the editor's every night against a baseline: [nightly.md](night
 | `cargo xtask licenses` | `cargo deny check licenses bans` with `deny.toml`, for the app workspace and `services/` |
 | `cargo xtask bundle [--dev]` | `crates/app/macos/bundle.sh` (macOS only) |
 | `cargo xtask ci` | what CI's `editor` job runs: tests of the default members |
+| `cargo xtask sweep [--days N] [--dry-run]` | deletes `target/` (and `services/target/`) in this repo's worktrees whose HEAD is in origin/main and unbuilt for a day, or unbuilt for N days (7); the main checkout goes only by the N days |
+| `cargo xtask sweep --install` | macOS: a LaunchAgent (`app.togeda.sweep`) runs the sweep every Monday at 04:00 from the main checkout, log in `~/Library/Logs/togeda-sweep.log` |
+
+Builds go through [cargo-gc](https://github.com/leostera/cargo-gc) where it is installed (`cargo install cargo-gc --locked`):
+`cargo gc build`, `cargo gc test`, `cargo gc clippy`. After the command it drops what no recent Cargo.lock or toolchain
+used; `.cargo/config.toml`'s `[gc]` keeps 2 generations and drops older ones once a profile folder passes 20G (the newest stays even when it alone is bigger). Measured on 13 builds of
+togeda-cli + editor-core across a Cargo.lock change: 9.05 GB with plain cargo, 6.7 GB at one generation, same build
+times. It never goes under one clean build, so the weekly sweep is what clears idle worktrees.
 
 `deny.toml` allows permissive licenses only and bans Zed's GPL crates (`ui`, `theme`, `settings`, `editor`, `rope`,
 `text`, ...) coming from the zed repository. Our own crates are `LicenseRef-Proprietary` with `publish = false`.
@@ -654,3 +897,45 @@ into the app by `EngineMac.mm`); `exportDone` carries `video {name, token}` and 
 reveals it. The sheet offers it only when the app lists `exportVideo` (`Live::can_share_video`, the Mac); elsewhere it
 says To Share is made in the Togeda app on a Mac. Not here yet: For the Editor, a cut list as the picture, and the
 per-person timecode overlay's place and size (the native picture has none, so the burn-in is bottom and medium).
+
+### Timing presses
+
+`shots --make-bench DIR 300` writes Night Drive with 300 comments (two replies each) into DIR, a long-running
+project's size. `timed:<step>` runs a step after a frame that brings the window up to date and prints its handlers'
+time plus the next frame's: click to first frame. Give each run a fresh `DAW_BRIDGE_DATA` so the comments are new each time:
+
+```sh
+DAW_BRIDGE_DATA=$(mktemp -d) target/release/shots "DIR/Night Drive" settle:300 frame timed:click:1135,888 timed:click:1294,25
+```
+
+Software drawing in a container is slow (the frame part); the handlers' part is what a redraw or an event reads, and a
+profile (`perf record --call-graph dwarf`, `perf report --no-inline`) shows which reads they are.
+
+`mkproject DIR --big 100x50` makes the big project the redraw numbers use. What every redraw reads must not grow with
+the project or the selection (UI speed audit, Leo 2026-12-04): settings come from memory (`prefs` re-reads the file
+only when another process changed it), Clip FX's plan is kept per selection and project version (`fx_copies`), the
+menus read the selected clips shared (`verb_clips_shared`), a selection is looked up with `project::clips_of` /
+`first_of` (never a `contains` per clip), and the window's command checks are one capture listener per command
+(`trace_hooks::hooks`). Session View is drawn once, unseen, about a second after the window is idle (`Shell::warm`),
+so the first Tab finds its text shaped and glyphs made. `scenarios/ui-speed.test` checks the counts (`fx_plans`,
+`overview_pictures`, `session_built` in the glance). Under shots, background tasks run on the window's thread (the
+test scheduler), so a first click that starts `audio_missing`'s hashing, or a drag's save, times them too.
+
+For 120 fps (Leo 2026-12-04, "do recs" on the 120 fps check): each clip's waveform shape and wrapped name are kept
+from one frame to the next (`app/draw_keep.rs`), keyed by everything they're made of (the audio and how much of its
+peaks are here, the zoom, the clip's place on screen, its height, Waveform Zoom), so a click, a selection or a
+right-click draws them without making them again, while a zoom or a scroll makes them as before (`wave_builds` in the
+glance). Settings are written by a thread of their own (`prefs::write`: memory has the new value at once, the
+disk gets the newest map behind; `prefs::flush` at quit and in tests). Opening a project checks it with one import and
+reads only the track tree for the plug-in settings it names (`read::slot_settings`), not the whole song.
+Duplicate Track hands the fork it copies from the song already read (`Editor::duplicate_tracks`); `bench --dup`
+times it and `read::whole_reads` counts whole reads in tests. The timeline's `Data` shares the project and the clips' offsets (`Arc`), so laying the rows out again (Option+scroll
+or a dragged track edge, take lanes, hidden tracks) copies no clips: `relayout` makes only the rows.
+A scroll, an overview drag or a track height drag keeps the waveform columns themselves: they're kept by what they
+read (the audio, the zoom, the clip's skip and loop, `draw_keep::columns`), with a screen's worth either side, and come
+from `PeakSet::columns_k`, which gives the same values for a column whatever range is asked (`wave_reads` in the glance).
+The piano roll draws only what shows (Leo 2026-12-04, "do recs" on round 3): plain notes too thin for a name are merged
+per row where they overlap or meet (`roll/paint.rs` `merge_plain`, the stronger ink kept, gaps kept), velocity dots
+are left out when closer than 4 px (`dots_crowded`), a lane's curve keeps first, high, low and last a 2 px column
+(`curve_points`), and a note drag looks its notes up in one shared set (`Picked`), so 5,000 selected notes cost a
+lookup each a move.

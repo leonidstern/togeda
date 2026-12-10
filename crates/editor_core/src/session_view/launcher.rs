@@ -36,7 +36,15 @@ struct Seg { track: String, clip: LaunchClip, anchor: f64, start: f64, end: f64 
 pub struct Piece { pub id: String, pub track: String, pub start: f64, pub length: f64, pub blob: Option<String>, pub offset: f64, pub ch: Option<i64>, pub gain_db: f64 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct TrackState { pub playing: Option<String>, pub pending: Option<String>, pub stopping: bool, pub phase: f64 }
+pub struct TrackState {
+    pub playing: Option<String>, pub pending: Option<String>, pub stopping: bool, pub phase: f64,
+    /// The playing clip loops (Track Status's pie, motion rec 17).
+    pub looping: bool,
+    /// Frames until the playing clip ends, stops or gives way to the waiting one; None while it goes on.
+    pub until: Option<f64>,
+    /// Where on the playing clip (0..1, as `phase`) it ends or switches, when that comes in this pass (motion rec 19).
+    pub ends_at: Option<f64>,
+}
 
 /// Arrangement frames a track leaves out: from `from` to `to` (infinite: until Back to Arrangement).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -78,6 +86,16 @@ impl Launcher {
         for t in self.tracks() { self.cut(&t, at); }
         self.over.retain(|_, o| o.from < at);
         for o in self.over.values_mut() { o.to = o.to.min(at); }
+        self.version += 1;
+    }
+    /// One track plays its arrangement again from `at` (Live's arrangement button on a track); the others keep theirs.
+    pub fn back_track(&mut self, track: &str, at: f64) {
+        self.cut(track, at);
+        match self.over.get_mut(track) {
+            Some(o) if o.from >= at => { self.over.remove(track); }
+            Some(o) => o.to = o.to.min(at),
+            None => {}
+        }
         self.version += 1;
     }
     /// The transport stopped: clips stop; the tracks they took over stay off the whole arrangement.
@@ -127,6 +145,12 @@ impl Launcher {
             pending: pending.map(|p| p.clip.id.clone()),
             stopping: playing.is_some_and(|p| p.end != f64::INFINITY && p.clip.r#loop) && pending.is_none(),
             phase: playing.map_or(0.0, |p| ((pos - p.anchor) % l + l) % l / l),
+            looping: playing.is_some_and(|p| p.clip.r#loop),
+            until: playing.filter(|p| p.end.is_finite()).map(|p| p.end - pos),
+            ends_at: playing.filter(|p| p.end.is_finite()).and_then(|p| {
+                let pass = p.anchor + ((pos - p.anchor) / l).floor() * l;
+                (p.end <= pass + l).then(|| (p.end - pass) / l)
+            }),
         }
     }
 
@@ -168,15 +192,8 @@ impl Launcher {
     }
 }
 
-/// Frames of the arrangement clip [start, start + length) left after the Session's cut on its track.
-pub fn uncut(start: f64, length: f64, cut: Option<Over>) -> Vec<(f64, f64)> {
-    let end = start + length;
-    let Some(c) = cut.filter(|c| c.to > start && c.from < end) else { return vec![(start, end)] };
-    let mut out = vec![];
-    if c.from > start { out.push((start, c.from)); }
-    if c.to < end { out.push((c.to, end)); }
-    out
-}
+// The frames an arrangement clip keeps under a Session cut are worked out once, by what the engine plays:
+// `snapshot::launch::uncut` (the tests below feed it this launcher's cuts).
 
 /// The first frame at or after `pos` on a `q`-tick grid from the song's start (q 0: `pos` itself).
 pub fn boundary(pos: f64, q: f64, to_ticks: impl Fn(f64) -> f64, to_frames: impl Fn(f64) -> f64) -> f64 {
@@ -185,6 +202,7 @@ pub fn boundary(pos: f64, q: f64, to_ticks: impl Fn(f64) -> f64, to_frames: impl
 
 #[cfg(test)]
 mod tests {
+    use snapshot::launch::uncut;
     use super::*;
     const BAR: f64 = 96000.0; // 2 s at 48 kHz
 
@@ -214,6 +232,23 @@ mod tests {
     }
 
     #[test]
+    fn the_state_says_when_the_playing_clip_gives_way() {
+        let mut l = Launcher::default();
+        l.launch("t", LaunchClip::plain("c1", None, 0.0, 2.0 * BAR, 2.0 * BAR, true), 0.0);
+        let st = l.state("t", 2.5 * BAR);
+        assert!(st.looping);
+        assert_eq!((st.until, st.ends_at), (None, None), "a loop goes on");
+        l.launch("t", LaunchClip::plain("c2", None, 0.0, BAR, BAR, false), 3.0 * BAR);
+        let st = l.state("t", 2.5 * BAR);
+        assert_eq!(st.until, Some(0.5 * BAR));
+        assert_eq!(st.ends_at, Some(0.5), "the switch is half way through this pass");
+        assert_eq!(l.state("t", 0.5 * BAR).ends_at, None, "not in the first pass");
+        let st = l.state("t", 3.25 * BAR);
+        assert!(!st.looping);
+        assert_eq!((st.until, st.ends_at), (Some(0.75 * BAR), Some(1.0)), "a one-shot ends at its end");
+    }
+
+    #[test]
     fn one_shot_and_uncut() {
         let mut l = Launcher::default();
         l.launch("t", LaunchClip::plain("c", None, 10.0, 100.0, 1000.0, false), 50.0);
@@ -222,14 +257,14 @@ mod tests {
         l.prune(200.0);
         assert!(!l.playing());
         assert!(l.overridden("t"));
-        assert_eq!(uncut(0.0, 100.0, Some(Over { from: 40.0, to: 60.0 })), vec![(0.0, 40.0), (60.0, 100.0)]);
+        assert_eq!(uncut(0.0, 100.0, Some((40.0, 60.0))), vec![(0.0, 40.0), (60.0, 100.0)]);
         assert_eq!(uncut(0.0, 100.0, None), vec![(0.0, 100.0)]);
         assert_eq!(boundary(1.0, 4.0, |f| f, |t| t), 4.0);
         l.stopped();
         assert_eq!(l.cuts().get("t"), Some(&Over { from: 0.0, to: f64::INFINITY }));
     }
 
-    // The rest of web/scripts/launcher-test.mjs, one for one.
+    // The rest of web/scripts/launcher-test.mjs (deleted with the web editor), one for one.
     fn clip(id: &str, o: f64, n: f64, len: f64) -> LaunchClip { LaunchClip::plain(id, Some(&id.repeat(64)[..64]), o, n, len, true) }
     fn ends(ps: &[Piece]) -> f64 { ps.iter().map(|p| p.start + p.length).fold(f64::MIN, f64::max) }
 
@@ -323,10 +358,21 @@ mod tests {
         lp.prune(70000.0);
         assert!(!lp.playing() && lp.overridden("t7"));
         assert_eq!(lp.cuts()["t7"], Over { from: 0.0, to: f64::INFINITY });
-        let cut = |from, to| Some(Over { from, to });
+        let cut = |from, to| Some((from, to));
         assert_eq!(uncut(0.0, 100.0, cut(200.0, f64::INFINITY)), vec![(0.0, 100.0)]);
         assert_eq!(uncut(100.0, 200.0, cut(200.0, f64::INFINITY)), vec![(100.0, 200.0)]);
         assert_eq!(uncut(0.0, 1000.0, cut(200.0, 600.0)), vec![(0.0, 200.0), (600.0, 1000.0)]);
         assert!(uncut(300.0, 100.0, cut(200.0, 600.0)).is_empty());
+    }
+
+    #[test]
+    fn one_track_goes_back_to_its_arrangement() {
+        let mut h = Launcher::default();
+        h.launch("a", clip("f", 0.0, 400.0, 400.0), 1000.0);
+        h.launch("b", clip("g", 0.0, 400.0, 400.0), 1000.0);
+        h.back_track("a", 5000.0);
+        assert!(!h.overridden("a") && h.overridden("b") && h.overriding());
+        assert_eq!(h.cuts()["a"].to, 5000.0);
+        assert!(h.state("a", 6000.0).playing.is_none());
     }
 }

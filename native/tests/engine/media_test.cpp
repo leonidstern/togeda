@@ -414,10 +414,12 @@ void testCalibration() {
     std::normal_distribution<float> noise(0, 0.003f);
     for (size_t i = 0; i < rec.size(); ++i) {
         double t = double(i) - delay;
-        size_t k = size_t(std::floor(t));
-        double f = t - std::floor(t);
         float v = 0;
-        if (t >= 0 && k + 1 < sig.size()) v = float((1 - f) * sig[k] + f * sig[k + 1]);
+        if (t >= 0) {  // a negative double to size_t is undefined (UBSan)
+            size_t k = size_t(std::floor(t));
+            double f = t - std::floor(t);
+            if (k + 1 < sig.size()) v = float((1 - f) * sig[k] + f * sig[k + 1]);
+        }
         rec[i] = 0.3f * v + noise(rng);
     }
     auto c = calibrate(rec.data(), rec.size(), rate);

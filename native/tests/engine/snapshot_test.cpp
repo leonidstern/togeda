@@ -4,6 +4,7 @@
 // and skips records it doesn't know.
 #include "daw/snapshot_io.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -46,7 +47,10 @@ int main(int argc, char** argv) {
         const auto& b = s.tracks[1];
         check(b.mute && !b.solo && b.link == 3 && b.out == 0, "track 1: muted, plug-ins on link 3, plays into track 0");
         check(s.tracks[2].ret == 1, "track 2 is return 1");
+        check(!a.cue && !a.cueOnly && !b.cue && b.cueOnly && s.tracks[2].cue && !s.tracks[2].cueOnly,
+              "cue: return track 2 cued, track 1 on the cue alone");
     }
+    check(s.cueGain == 0.5f, "the cue bus's volume");
     check(s.lanes.size() == 2, "2 lanes");
     if (s.lanes.size() == 2) {
         check(s.lanes[0].at == std::vector<int64_t>{0, 48000} && s.lanes[0].v[1] == 0.5f, "the volume lane's points");
@@ -101,6 +105,20 @@ int main(int argc, char** argv) {
     daw::Snapshot t;
     check(!read(b, t), "a record longer than the bytes is refused");
 
+    // A frame that isn't a number or is past what an int64 holds: the record is refused, never cast (undefined).
+    for (const double v : {std::nan(""), 1e30, -1e30, HUGE_VAL}) {
+        std::vector<uint8_t> c = {'E', 'S', 'N', '1', 1, 0, 0, 0, 1, 8, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0};
+        const uint8_t head[] = {13, 15, 0, 0, 0, 0, 0, 0, 0};  // ctrl, 15 bytes, track 0
+        c.insert(c.end(), std::begin(head), std::end(head));
+        uint8_t f[8];
+        std::memcpy(f, &v, 8);
+        c.insert(c.end(), std::begin(f), std::end(f));
+        const uint8_t rest[] = {0xB0, 1, 64};
+        c.insert(c.end(), std::begin(rest), std::end(rest));
+        daw::Snapshot u;
+        check(!read(c, u) && u.ctrls.empty(), "a NaN, infinite or out-of-range frame is refused, not cast");
+    }
+
     // A record of a later version is skipped, and a longer record of a known
     // op keeps the fields it knows.
     b = bytes;
@@ -120,6 +138,8 @@ int main(int argc, char** argv) {
     point(10, -200);
     point(10, 0);
     point(20, 100);
+    daw::Snapshot plain;  // no cue records: the cue bus at unity, no track cued
+    check(read(e, plain) && plain.cueGain == 1.0f, "no cue records: the cue volume's default");
     daw::Snapshot g;
     check(read(e, g) && g.envs.size() == 1 && g.envs[0].at == std::vector<int64_t>{10, 20} &&
               g.envs[0].db[0] == -144.0f && g.envs[0].db[1] == 48.0f,

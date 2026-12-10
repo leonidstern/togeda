@@ -2,6 +2,7 @@
 //! comment is, its messages as the Chat draws them, a reply box with Reply, Resolve (or Reopen) and Close. The
 //! timeline opens one at a time over the pin's dot (a click on the dot, Next and Previous Comment, a pinned message
 //! in the Chat). Not yet here: voice notes, Ask Agent and agent edit lists.
+use crate::kit::ScrollBar;
 use super::side::{chat, message};
 use super::state::Doc;
 use crate::kit::{theme, FieldEvent, Push, TextField, Tone};
@@ -62,7 +63,7 @@ impl PinCard {
 impl Render for PinCard {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let d = self.doc.read(cx);
-        let Some(t) = d.editor().threads().into_iter().find(|t| t.id == self.thread) else {
+        let Some(t) = d.own_threads().iter().find(|t| t.id == self.thread).cloned() else {
             return div().id("pin-card");
         };
         let me = d.user.clone();
@@ -80,11 +81,11 @@ impl Render for PinCard {
             .flex()
             .flex_col()
             .gap(theme::sp(1.5))
-            .p(theme::sp(2.5))
+            .p(px(theme::INSET_POP))
             .rounded(px(theme::R2))
             .bg(theme::c(theme::FLOAT))
             .border_1()
-            .border_color(theme::ca(theme::WHITE, 0.08))
+            .border_color(crate::kit::line::outline())
             .shadow(theme::shadow_pop())
             .text_color(theme::c(theme::FG))
             .text_size(px(theme::T_BASE))
@@ -95,12 +96,12 @@ impl Render for PinCard {
                             .bg(theme::c(dot)).text_size(px(theme::T_XS)).text_color(theme::c(theme::WHITE))
                             .child(crate::pins::initial(&t.author)),
                     )
-                    .child(div().flex_1().font_weight(gpui::FontWeight::MEDIUM).child(SharedString::from(format!("{place}{}", if resolved { " · Resolved" } else { "" }))))
+                    .child(div().flex_1().font_weight(gpui::FontWeight::NORMAL).child(SharedString::from(format!("{place}{}", if resolved { " · Resolved" } else { "" }))))
                     .child(Push::new("pin-close", "Close").small().on_click(move |_, _, cx| { close.update(cx, |_, cx| cx.emit(PinEvent::Close)).ok(); })),
             )
             .child(
                 div().id("pin-msgs").flex().flex_col().gap(theme::sp(2.)).max_h(theme::sp(80.)).overflow_y_scroll()
-                    .children(msgs.iter().enumerate().map(|(i, m)| message(i, m, &me))),
+                    .children(msgs.iter().enumerate().map(|(i, m)| message(i, m, &me))).scroll_bar(format!("pin-msgs-{}", cx.entity_id())),
             )
             .child(self.field.clone())
             .child(

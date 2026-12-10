@@ -308,3 +308,25 @@ fn undo_lets_go_of_a_held_step() {
     assert_eq!(name_of(&ed, &id), was);
     assert!(!ed.undo.holding());
 }
+
+#[test]
+fn the_last_track_always_stays() {
+    // Leo 2026-12-07, "make one track always there, dont allow to delete all (like live does)".
+    let mut ed = open(1);
+    let ids: Vec<String> = ed.song().tracks.iter().map(|t| t.id.clone()).collect();
+    assert!(ids.len() >= 2);
+    let (last, rest) = ids.split_last().unwrap();
+    for id in rest { assert!(ed.delete_track(id), "{id} goes while others are left"); }
+    assert!(!ed.delete_track(last), "the last track stays");
+    assert_eq!(ed.song().tracks.len(), 1);
+    // A group holding every track is the last too; a return can always go.
+    let mut ed = open(1);
+    let all: Vec<String> = ed.song().tracks.iter().filter(|t| t.parent.is_none()).map(|t| t.id.clone()).collect();
+    let g = ed.group_tracks(&all, "All", false).expect("a group");
+    let n = ed.song().tracks.len();
+    assert!(!ed.leaves_a_track(&[g.as_str()]));
+    assert!(!ed.delete_track(&g));
+    assert_eq!(ed.song().tracks.len(), n);
+    let r = ed.add_return("Return").expect("a return");
+    assert!(ed.delete_track(&r));
+}

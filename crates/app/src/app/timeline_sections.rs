@@ -10,7 +10,8 @@ use gpui::{prelude::*, px, Context, Entity, Window};
 use project::PPQ;
 
 /// A press on a section's pill: which marker, where it began, where it was, and where it is being dragged to.
-pub struct SectionDrag { pub id: String, pub x0: f32, pub beat0: f64, pub at: f64, pub moved: bool }
+/// `xb0` is the view's left at the press: a drag the edge scrolls moves on with the view.
+pub struct SectionDrag { pub id: String, pub x0: f32, pub xb0: f64, pub beat0: f64, pub at: f64, pub moved: bool }
 
 /// A name or value typed in place: a section's over its pill, a tempo or signature over the tempo track.
 pub struct Naming { pub x: f32, pub y: f32, pub w: f32, pub field: Entity<TextField> }
@@ -77,14 +78,15 @@ impl Timeline {
             return;
         }
         let beat0 = self.doc.as_ref().and_then(|d| d.read(cx).song.markers.iter().find(|m| m.id == id).map(|m| m.tick / PPQ)).unwrap_or(beat);
-        self.sec_drag = Some(SectionDrag { id, x0: x, beat0, at: beat0, moved: false });
+        self.sec_drag = Some(SectionDrag { id, x0: x, xb0: self.view.x_beats, beat0, at: beat0, moved: false });
     }
     pub(super) fn section_move(&mut self, x: f32, cx: &mut Context<Self>) {
         let step = self.grid_step();
         let Some(d) = self.sec_drag.as_mut() else { return };
-        if !d.moved && (x - d.x0).abs() < 3.0 { return; }
+        let scrolled = self.view.x_beats - d.xb0;
+        if !d.moved && (x - d.x0).abs() < 3.0 && scrolled == 0.0 { return; }
         d.moved = true;
-        d.at = crate::edit::snap((d.beat0 + (x - d.x0) as f64 / self.view.ppb).max(0.0), step);
+        d.at = crate::edit::snap((d.beat0 + (x - d.x0) as f64 / self.view.ppb + scrolled).max(0.0), step);
         cx.notify();
     }
     /// The press ends: a drag moves the marker, a click goes there.
@@ -98,15 +100,17 @@ impl Timeline {
     /// Adds a section at `beat` named in turn, and opens its name for typing (as Logic does with a new marker); while
     /// playing it only adds it, as Pro Tools' auto-named markers, so no field catches the next key.
     pub(super) fn add_section(&mut self, beat: f64, window: &mut Window, cx: &mut Context<Self>) {
-        let n = self.doc.as_ref().map_or(0, |d| d.read(cx).song.markers.len());
-        let Some(id) = self.write("Add Section", cx, |e| e.add_marker(beat * PPQ, super::timeline_menu::SECTION_NAMES[n % super::timeline_menu::SECTION_NAMES.len()])) else { return };
+        let Some(id) = self.write("Add Section", cx, |e| {
+            let name = super::timeline_menu::new_section_name(e.song().markers.iter().map(|m| m.name.as_str()));
+            e.add_marker(beat * PPQ, &name)
+        }) else { return };
         if !self.want_playing { self.rename_section(&id, window, cx); }
     }
     /// The section's name in a field over its pill: Return keeps it, Esc leaves it. What comes after "@" is the section's
     /// note for agents ("Verse @dark, sparse"); the name stays "Verse".
     pub(super) fn rename_section(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(m) = self.doc.as_ref().and_then(|d| d.read(cx).song.markers.iter().find(|m| m.id == id).cloned()) else { return };
-        let f = cx.new(|cx| { let mut f = TextField::new("Name @Togeda note", cx); f.inline(crate::kit::theme::T_MICRO, 14.0, false); f.set_text(m.name.clone(), cx); f.select_whole(cx); f });
+        let f = cx.new(|cx| { let mut f = TextField::new("Name @Togeda note", cx); f.inline(crate::kit::theme::T_MICRO, 14.0); f.set_text(m.name.clone(), cx); f.select_whole(cx); f });
         let key = id.to_string();
         self._subs.push(cx.subscribe(&f, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
@@ -125,9 +129,13 @@ impl Timeline {
             cx.notify();
         }));
         let x = (self.view.lanes_x() + ((m.tick / PPQ - self.view.x_beats) * self.view.ppb) as f32).max(self.view.lanes_x());
+        // Over the name only, where its words are: the pill's number stays, the words don't move, at the pill's height
+        // (inputs audit 14a, Leo 2026-12-05: the number went, the name moved left and the box ran far past the section).
+        let pill = self.pills.borrow().iter().find(|(k, _)| k == id).map(|(_, p)| p.clone());
+        let (fx, fw) = match pill { Some(p) => { let (x, w) = section_field(&p); (x - self.area.get().0, w) } /* pills are in window points */ None => (x + 4.0, crate::kit::theme::W_HEADER) };
         let h = gpui::Focusable::focus_handle(f.read(cx), cx);
         window.focus(&h, cx);
-        self.naming = Some(Naming { x: x + 4.0, y: 2.0, w: crate::kit::theme::W_HEADER, field: f });
+        self.naming = Some(Naming { x: fx, y: 2.0, w: fw, field: f });
         cx.notify();
     }
     /// The name field, placed over the section strip (window coordinates from the timeline's area).
@@ -136,7 +144,7 @@ impl Timeline {
         let (ox, oy, _, _) = self.area.get();
         Some(gpui::deferred(gpui::anchored().position(gpui::point(px(ox + n.x), px(oy + n.y))).child(
             gpui::div().occlude().w(px(n.w)).child(n.field.clone()),
-        )).with_priority(1).into_any_element())
+        )).with_priority(crate::kit::theme::Z_POP).into_any_element())
     }
 
     /// Duplicate Section, Move Section Earlier/Later, Delete Section and Its Time: every track's clips and automation.
@@ -239,4 +247,29 @@ impl Timeline {
             MenuItem::new("Delete Section and Its Time", act(Box::new(move |t, _, cx| t.delete_section_time(&i7, cx)))),
         ]
     }
+}
+
+
+/// A section name's field over its pill (x and width in the timeline's area): from where the name's words start, less
+/// the field's edge and inset so they stay put, as wide as the rest of the pill with room to type (14a).
+pub(super) fn section_field(p: &Pill) -> (f32, f32) {
+    let inset = crate::kit::theme::SPACE_INLINE + 1.0;
+    let name_x = p.x + 7.0 + p.lock_w + p.num_w;
+    let x = name_x - inset;
+    (x, (p.x + 1.0 + p.w - x).max(crate::kit::theme::W_HEADER / 2.0))
+}
+
+#[cfg(test)]
+mod section_field_tests {
+    /// 14a: the field starts where the name's words start (less its edge and inset), after the number, never over it.
+    #[test]
+    fn the_section_field_opens_over_the_name_only() {
+        let p = sections::Pill { x: 100.0, w: 60.0, num: "2".into(), name: "Verse".into(), lock: false, lock_w: 0.0, num_w: 9.0 };
+        let (x, w) = super::section_field(&p);
+        let inset = crate::kit::theme::SPACE_INLINE + 1.0;
+        assert_eq!(x + inset, 100.0 + 7.0 + 9.0, "the words stay where the pill drew them");
+        assert!(x > 100.0 + 7.0, "the number stays visible");
+        assert!(w >= 161.0 - x, "reaches the pill's end at least");
+    }
+    use editor_core::sections;
 }

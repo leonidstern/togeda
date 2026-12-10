@@ -1,0 +1,10 @@
+# The arrow keys move a selected clip by the Nudge amount (the grid); the other way puts it back.
+# covers: EDT-GRID-8
+open: Demo Song
+click:@clip:Bass
+expect:nudge=grid
+expect:selected_clip_starts=16.00
+key:right
+expect:selected_clip_starts>16
+key:left
+expect:selected_clip_starts=16.00

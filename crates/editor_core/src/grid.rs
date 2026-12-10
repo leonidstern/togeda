@@ -12,6 +12,8 @@ pub enum Div {
     /// screen. The level is Live's Narrowest (-2), Narrow, Medium (0), Wide, Widest (2).
     Auto(i8),
     Bar,
+    /// Several bars: 2, 4 or 8 (Live's fixed grid starts at 8 Bars).
+    Bars(u32),
     /// 1/n of a whole note: 2, 4, 8, 16 or 32.
     N(u32),
 }
@@ -31,8 +33,13 @@ pub struct Grid {
 /// is the fixed grid Fixed or Adaptive goes to first.
 impl Default for Grid { fn default() -> Self { Grid { div: Div::Auto(0), triplet: false, on: true, other: Div::N(16) } } }
 
+use crate::ruler::Bars;
+
 /// The fixed divisions, wide to narrow.
 pub const DIVS: [u32; 5] = [2, 4, 8, 16, 32];
+
+/// The fixed grids of several bars, wide to narrow (then Bar, then `DIVS`).
+pub const BARS: [u32; 3] = [8, 4, 2];
 
 /// Live's names for the adaptive levels, narrowest first.
 const LEVELS: [&str; 5] = ["Narrowest", "Narrow", "Medium", "Wide", "Widest"];
@@ -46,7 +53,61 @@ pub fn adaptive_step(ppb: f64, level: i8) -> f64 {
     s
 }
 
+/// Drawn grid lines never come closer than this (pt): a fixed grid finer than that shows every second line, and so on.
+pub const MIN_LINE_PX: f64 = 6.0;
+/// Bar lines never closer than this (pt): further out every second bar, every fourth… (the lanes' grid before).
+pub const MIN_BAR_PX: f64 = 8.0;
+
+/// `beat` on the grid's nearest line, counted from each bar line as `Grid::lines` draws them (so a 7/8 bar or a
+/// signature change lines up with what is drawn); `step` is the snapping step in beats. A step of a bar or more lands
+/// on bar lines that many bars apart, by bar number.
+pub fn snap_in(bars: &Bars, beat: f64, step: f64) -> f64 {
+    if !(step > 0.0) { return beat; }
+    let (b0, len, _) = bars.bar_at(beat);
+    if step < len - 1e-9 {
+        let at = (b0 + ((beat - b0) / step).round() * step).min(b0 + len);
+        let end = b0 + len; // a bar whose length isn't whole steps: its end line may be nearer than its last step
+        return if (end - beat).abs() < (at - beat).abs() { end } else { at };
+    }
+    let n = (step / len).round().max(1.0) as i64;
+    bars.bar_lines(beat - step - len, beat + step + len).into_iter()
+        .filter(|(_, bar)| bar.rem_euclid(n) == 0)
+        .map(|(b, _)| b)
+        .min_by(|a, b| (a - beat).abs().total_cmp(&(b - beat).abs()))
+        .unwrap_or(b0)
+}
+
 impl Grid {
+    /// The grid's lines from `left` to `right` as the timeline draws them: (beat, a bar line). They are the lines edits
+    /// snap to (Leo 2026-12-08, "it lands but grid is on zoom level invisible"), drawn with Snap off too as Live does;
+    /// a grid finer than `MIN_LINE_PX` thins to every second line, bars closer than `MIN_BAR_PX` to every second bar.
+    pub fn lines(&self, bars: &Bars, ppb: f64, left: f64, right: f64) -> Vec<(f64, bool)> {
+        let mut out = vec![];
+        if !(ppb > 0.0) || !(right >= left) || bars.runs.is_empty() { return out; }
+        let g = Grid { on: true, ..*self };
+        let shortest = bars.runs.iter().map(|r| r.len).fold(f64::INFINITY, f64::min);
+        let mut every = if ppb * shortest >= MIN_BAR_PX { 1 } else { (MIN_BAR_PX / (ppb * shortest)).ceil() as i64 };
+        let wide = g.step(ppb, shortest).unwrap_or(shortest);
+        if wide >= shortest - 1e-9 {
+            let n = (wide / shortest).round().max(1.0) as i64;
+            every = n * ((every + n - 1) / n);
+        }
+        for (b, bar) in bars.bar_lines(left, right) {
+            if bar.rem_euclid(every) == 0 && b >= left - 1e-9 && b <= right { out.push((b, true)); }
+            if wide >= shortest - 1e-9 { continue; }
+            let len = bars.bar_at(b + 1e-9).1;
+            let mut sub = g.step(ppb, len).unwrap_or(len);
+            while sub * ppb < MIN_LINE_PX && sub < len { sub *= 2.0; }
+            let mut j = 1.0;
+            while b + j * sub < b + len - 1e-6 {
+                let x = b + j * sub;
+                if x > right { break; }
+                if x >= left { out.push((x, false)); }
+                j += 1.0;
+            }
+        }
+        out
+    }
     /// The grid in beats at this zoom; None while Snap is off.
     pub fn step(&self, ppb: f64, beats_per_bar: f64) -> Option<f64> {
         if !self.on { return None; }
@@ -54,6 +115,7 @@ impl Grid {
         Some(match self.div {
             Div::Auto(l) => adaptive_step(ppb, l) * three,
             Div::Bar => beats_per_bar,
+            Div::Bars(n) => beats_per_bar * n as f64,
             Div::N(n) => 4.0 / n as f64 * three,
         })
     }
@@ -78,6 +140,9 @@ impl Grid {
             self.div = Div::Auto((l as i32 - d).clamp(-2, 2) as i8);
             return *self;
         }
+        // Narrow and Widen walk Bar .. 1/32 (EDT-GRID-2); the grids of several bars are picked from the menus, and
+        // Narrow from one goes to the bar.
+        if let Div::Bars(_) = self.div { if d > 0 { self.div = Div::Bar; } return *self; }
         let at = match self.div { Div::N(n) => DIVS.iter().position(|x| *x == n).unwrap_or(3) as i32, _ => 0 };
         let to = match self.div {
             Div::Bar if d < 0 => return *self,
@@ -90,7 +155,7 @@ impl Grid {
     /// Triplets on and off (the bar becomes 1/2 first, as the web does; the adaptive grid takes triplets as Live's).
     pub fn toggle_triplet(mut self) -> Grid {
         self.on = true;
-        if self.div == Div::Bar { self.div = Div::N(2); }
+        if matches!(self.div, Div::Bar | Div::Bars(_)) { self.div = Div::N(2); }
         self.triplet = !self.triplet;
         self
     }
@@ -100,7 +165,7 @@ impl Grid {
         self.on = true;
         let other = match self.other {
             o @ Div::Auto(_) if !matches!(self.div, Div::Auto(_)) => o,
-            o @ (Div::Bar | Div::N(_)) if matches!(self.div, Div::Auto(_)) => o,
+            o @ (Div::Bar | Div::Bars(_) | Div::N(_)) if matches!(self.div, Div::Auto(_)) => o,
             _ => if matches!(self.div, Div::Auto(_)) { Div::N(16) } else { Div::Auto(0) },
         };
         self.other = self.div;
@@ -122,6 +187,7 @@ impl Grid {
     /// pop-up's last item, Off, is the toolbar's).
     pub fn options() -> Vec<(String, String)> {
         let mut v: Vec<(String, String)> = (-2..=2).map(|l| { let id = id_of(Div::Auto(l), false); let n = label_of(&id); (id, n) }).collect();
+        for n in BARS { let id = id_of(Div::Bars(n), false); let name = label_of(&id); v.push((id, name)); }
         v.push(("bar".to_string(), "Bar".to_string()));
         for n in DIVS { for t in [false, true] { let id = format!("{n}{}", if t { "t" } else { "" }); v.push((id.clone(), label_of(&id))); } }
         v
@@ -139,11 +205,12 @@ impl Grid {
 
 fn id_of(div: Div, triplet: bool) -> String {
     let t = if triplet { "t" } else { "" };
-    match div { Div::Auto(0) => format!("auto{t}"), Div::Auto(l) => format!("auto{l}{t}"), Div::Bar => "bar".into(), Div::N(n) => format!("{n}{t}") }
+    match div { Div::Auto(0) => format!("auto{t}"), Div::Auto(l) => format!("auto{l}{t}"), Div::Bar => "bar".into(), Div::Bars(n) => format!("bar{n}"), Div::N(n) => format!("{n}{t}") }
 }
 
 fn parse_id(id: &str) -> Option<(Div, bool)> {
     if id == "bar" { return Some((Div::Bar, false)); }
+    if let Some(n) = id.strip_prefix("bar") { let n: u32 = n.parse().ok()?; return BARS.contains(&n).then_some((Div::Bars(n), false)); }
     let (s, t) = id.strip_suffix('t').map_or((id, false), |n| (n, true));
     if let Some(l) = s.strip_prefix("auto") {
         let l: i8 = if l.is_empty() { 0 } else { l.parse().ok()? };
@@ -154,10 +221,11 @@ fn parse_id(id: &str) -> Option<(Div, bool)> {
 }
 
 fn label_of(id: &str) -> String {
-    let t = id.ends_with('t') && id != "bar";
+    let t = id.ends_with('t') && !id.starts_with("bar");
     match parse_id(id) {
         Some((Div::Auto(l), _)) => format!("{}{}", LEVELS[(l + 2) as usize], if t { " T" } else { "" }),
         Some((Div::N(n), _)) => format!("1/{n}{}", if t { "T" } else { "" }),
+        Some((Div::Bars(n), _)) => format!("{n} Bars"),
         _ => "Bar".into(),
     }
 }
@@ -194,6 +262,61 @@ impl Nudge {
 mod tests {
     use super::*;
 
+    fn drawn(g: Grid, bars: &Bars, ppb: f64, left: f64, right: f64) -> Vec<f64> { g.lines(bars, ppb, left, right).into_iter().map(|l| l.0).collect() }
+
+    #[test]
+    fn the_drawn_grid_is_the_grid_edits_snap_to_at_every_zoom() {
+        let bars = Bars::steady(4.0);
+        for id in ["auto-2", "auto-1", "auto", "auto1", "auto2", "autot", "bar", "bar2", "bar4", "bar8", "2", "4", "8", "16", "32", "8t", "16t"] {
+            let g = Grid::default().with_id(id).unwrap();
+            for ppb in [1.0, 3.0, 8.0, 18.0, 20.0, 32.0, 64.0, 100.0, 250.0, 600.0] {
+                let step = g.snap_step(ppb, 4.0);
+                // Only where the grid isn't thinned for being too dense (Live does the same).
+                if step * ppb < MIN_LINE_PX || (step >= 4.0 && step * ppb < MIN_BAR_PX) { continue; }
+                let lines = drawn(g, &bars, ppb, 0.0, 120.0);
+                for k in 0..200 {
+                    let beat = 44.0 + k as f64 * 0.1373;
+                    let at = snap_in(&bars, beat, step);
+                    assert!(lines.iter().any(|l| (l - at).abs() < 1e-6), "{id} at {ppb} px a beat: {beat} snaps to {at}, which isn't drawn");
+                }
+                for &l in lines.iter().filter(|l| **l > 44.0 && **l < 68.0) {
+                    assert!((snap_in(&bars, l, step) - l).abs() < 1e-6, "{id} at {ppb}: drawn {l} isn't on the snap grid");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn zoomed_in_the_adaptive_grid_draws_the_sixteenths_it_snaps_to() {
+        let bars = Bars::steady(4.0);
+        // Bar 12 at 100 px a beat: Medium snaps to sixteenths (25 px), so they are drawn, not only the beats.
+        assert_eq!(drawn(Grid::default(), &bars, 100.0, 44.0, 45.0), vec![44.0, 44.25, 44.5, 44.75, 45.0]);
+        // At 20 px a beat Medium snaps every two beats: no line on the beats in between.
+        assert_eq!(drawn(Grid::default(), &bars, 20.0, 44.0, 48.0), vec![44.0, 46.0, 48.0]);
+        assert_eq!(snap_in(&bars, 45.2, Grid::default().snap_step(20.0, 4.0)), 46.0);
+    }
+
+    #[test]
+    fn a_bar_grid_draws_bars_only_and_snap_off_still_draws_its_grid() {
+        let bars = Bars::steady(4.0);
+        let bar = Grid::default().with_id("bar").unwrap();
+        assert_eq!(bar.lines(&bars, 100.0, 0.0, 8.0), vec![(0.0, true), (4.0, true), (8.0, true)]);
+        let four = Grid::default().with_id("bar4").unwrap();
+        assert_eq!(drawn(four, &bars, 10.0, 0.0, 40.0), vec![0.0, 16.0, 32.0]);
+        let off = Grid::default().with_id("8").unwrap().toggle_snap();
+        assert_eq!(drawn(off, &bars, 50.0, 0.0, 2.0), vec![0.0, 0.5, 1.0, 1.5, 2.0]);
+    }
+
+    #[test]
+    fn odd_bars_count_their_grid_from_each_bar_line() {
+        // 4/4 for a bar, then 7/8 (3.5 quarter notes): beats from 4.0, so the bar line at 7.5 is a line and 7.0 too.
+        let bars = Bars { runs: vec![crate::ruler::Run { beat: 0.0, bar: 0, len: 4.0, step: 1.0 }, crate::ruler::Run { beat: 4.0, bar: 1, len: 3.5, step: 0.5 }] };
+        let g = Grid::default().with_id("4").unwrap();
+        assert_eq!(drawn(g, &bars, 40.0, 4.0, 11.0), vec![4.0, 5.0, 6.0, 7.0, 7.5, 8.5, 9.5, 10.5, 11.0]);
+        assert_eq!(snap_in(&bars, 7.6, 1.0), 7.5, "the next bar's line, not 8.0");
+        assert_eq!(snap_in(&bars, 7.3, 1.0), 7.5, "the bar's end is nearer than its last beat");
+    }
+
     #[test]
     fn a_chosen_grid_is_the_step_whatever_the_zoom() {
         let g = Grid::default().with_id("8").unwrap();
@@ -213,6 +336,17 @@ mod tests {
         assert!(off.toggle_snap().on);
     }
 
+    #[test]
+    fn grids_of_several_bars_are_kept_and_named() {
+        let g = Grid::default().with_id("bar4").unwrap();
+        assert_eq!(g.div, Div::Bars(4));
+        assert_eq!(g.step(12.0, 4.0), Some(16.0), "four bars of 4/4");
+        assert_eq!(g.label(), "4 Bars");
+        assert_eq!(g.narrower().div, Div::Bar, "Narrow goes to the bar");
+        assert_eq!(g.wider().div, Div::Bars(4), "Widen stays");
+        assert_eq!(Grid::from_json(&g.to_json()).div, Div::Bars(4), "kept between launches");
+        assert!(Grid::options().iter().any(|(id, n)| id == "bar8" && n == "8 Bars"));
+    }
     #[test]
     fn narrow_and_widen_walk_the_list_and_stop_at_its_ends() {
         let g = Grid::default().with_id("16").unwrap();

@@ -35,19 +35,10 @@ void post(std::function<void()> fn) {
     });
 }
 
-std::vector<std::string> dirsFrom(const char* var) {
-    std::vector<std::string> dirs;
-    const char* v = std::getenv(var);
-    std::stringstream ss(v ? v : "");
-    for (std::string d; std::getline(ss, d, ':');)
-        if (!d.empty()) dirs.push_back(d);
-    return dirs;
-}
-
 std::unique_ptr<Host> makeHost(const std::string& format, const fs::path& dataDir) {
     if (format == "AU") return makeAuHost();
-    if (format == "VST3") return makeVst3Host(dataDir, dirsFrom("DAW_BRIDGE_VST3_PATH"));
-    if (format == "CLAP") return makeClapHost(dataDir, dirsFrom("DAW_BRIDGE_CLAP_PATH"), post);
+    if (format == "VST3") return makeVst3Host(dataDir, pathListFrom("DAW_BRIDGE_VST3_PATH"));
+    if (format == "CLAP") return makeClapHost(dataDir, pathListFrom("DAW_BRIDGE_CLAP_PATH"), post);
     if (format == "Test") return makeTestHost();
     return nullptr;
 }

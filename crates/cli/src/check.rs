@@ -1,6 +1,6 @@
 //! `togeda check` without a mix: the brief's rules (midiOps.ts checkBrief), the score plan (headless/score.ts
 //! checkPlan and checkParts) and how the notes sound together, as the Node CLI words them.
-use crate::midi::{drum_name, in_scale, map, pitch_name, scale_name, song_scale, sounding};
+use crate::midi::{drum_name, in_scale, map, pitch_name, scale_name, song_scale};
 use crate::ops_midi::read_bars;
 use crate::plan::{chord_at_bar, chord_classes, energy_sections, ScorePlan, EnergySection};
 use crate::json::num;
@@ -10,7 +10,7 @@ use togeda_project::tempo::PPQ;
 use togeda_project::types::Song;
 
 const RATE: f64 = 48000.0;
-fn mean(v: &[f64]) -> f64 { if v.is_empty() { 0.0 } else { v.iter().sum::<f64>() / v.len() as f64 } }
+use crate::taste::mean;
 fn maxf(v: impl IntoIterator<Item = f64>) -> f64 { v.into_iter().fold(f64::NEG_INFINITY, f64::max) }
 fn minf(v: impl IntoIterator<Item = f64>) -> f64 { v.into_iter().fold(f64::INFINITY, f64::min) }
 fn bar_of_tick(s: &Song, t: f64) -> f64 { (map(s).bar_at(t) + 1e-9).floor() + 1.0 }
@@ -182,17 +182,7 @@ fn max_rule(line: &str) -> Option<(f64, Option<String>)> {
     Some((n, part))
 }
 
-struct Hit { track: String, role: Option<String>, p: i64, s: f64 }
-fn all_notes(s: &Song) -> Vec<Hit> {
-    let mut out = vec![];
-    for c in &s.clips {
-        if c.notes.is_none() || c.lane.is_some() || c.mute { continue; }
-        let Some(t) = s.tracks.iter().find(|t| t.id == c.span.t) else { continue };
-        if !t.midi { continue; }
-        for (n, a, _) in sounding(s, c) { out.push(Hit { track: t.name.clone(), role: t.role.clone(), p: n.p, s: a }); }
-    }
-    out
-}
+use crate::ops_ear::{all_notes, Hit};
 
 /// midiOps.ts checkBrief: (rules, broken).
 pub fn check_brief(s: &Song, brief: &str) -> Result<(Vec<String>, Vec<String>)> {

@@ -2,7 +2,7 @@
 //! Rename Track, Timebase and Record Enable): a double-click on the name types a new one in place, the chips under
 //! it say Inactive and Time, the round button arms the track, and the header's right-click menu has the
 //! shared switches. Where the web acts on the selected tracks when the clicked one is among them, so do these.
-use super::{Timeline, HEADER_W};
+use super::{Timeline, header_w};
 use crate::header::{self, Head, Hit};
 use crate::mixer;
 use crate::kit::field::{FieldEvent, TextField};
@@ -28,20 +28,25 @@ pub fn head_spots(id: &str, name: &str, head: &Head, vol: f64, pan: f64, top: f3
     let main = id == mixer::MAIN_ID;
     let mut v = vec![];
     if main {
-        v.push((Spot::new("header-name-main", "Main", Kind::Button, (header::BODY_X, top + header::NAME_DY.0, header::BODY_R - header::BODY_X, header::NAME_DY.1)), Act::Select(id.into())));
+        v.push((Spot::new("header-name-main", "Main", Kind::Button, (header::BODY_X, top + header::NAME_DY.0, header::body_r() - header::BODY_X, header::NAME_DY.1)), Act::Select(id.into())));
     } else {
-        v.push((Spot::new(format!("header-name-{id}"), name, Kind::Button, (header::BODY_X, top + header::NAME_DY.0, header::BODY_R - header::BODY_X - if head.can_arm { 28.0 } else { 0.0 }, header::NAME_DY.1)), Act::Select(id.into())));
-        v.push((Spot::new(format!("header-mute-{id}"), format!("Mute {name}"), Kind::Toggle(head.mute), r(header::MUTE)), Act::Mute(id.into())));
-        v.push((Spot::new(format!("header-solo-{id}"), format!("Solo {name}"), Kind::Toggle(head.solo), r(header::SOLO)), Act::Solo(id.into())));
-        if head.can_arm { v.push((Spot::new(format!("header-arm-{id}"), format!("Record Enable {name}"), Kind::Toggle(head.armed), r(header::ARM)), Act::Arm(id.into()))); }
+        v.push((Spot::new(format!("header-name-{id}"), name, Kind::Button, (header::BODY_X, top + header::NAME_DY.0, header::body_r() - header::BODY_X - if head.can_arm { 28.0 } else { 0.0 }, header::NAME_DY.1)), Act::Select(id.into())));
+        v.push((Spot::new(format!("header-mute-{id}"), format!("Mute {name}"), Kind::Toggle(head.mute), r(header::mute())), Act::Mute(id.into())));
+        v.push((Spot::new(format!("header-solo-{id}"), format!("Solo {name}"), Kind::Toggle(head.solo), r(header::solo())), Act::Solo(id.into())));
+        if head.can_arm { v.push((Spot::new(format!("header-arm-{id}"), format!("Record Enable {name}"), Kind::Toggle(head.armed), r(header::arm())), Act::Arm(id.into()))); }
     }
     if h >= header::BOXES_MIN_H {
         let who = if main { "Main".to_string() } else { name.to_string() };
         let slider = |text: String, now: f64, min: f64, max: f64| Kind::Slider { text, now, min, max };
-        v.push((Spot::new(format!("header-volume-{id}"), format!("{who} volume"), slider(access::vol_words(vol), vol, mixer::values::VOL_MIN, mixer::values::VOL_MAX), r(header::VOL)), Act::Box { id: id.into(), pan: false }));
-        if !main && !head.vca { v.push((Spot::new(format!("header-pan-{id}"), format!("{who} pan"), slider(access::pan_words(pan), pan, -1.0, 1.0), r(header::PAN)), Act::Box { id: id.into(), pan: true })); }
+        v.push((Spot::new(format!("header-volume-{id}"), format!("{who} volume"), slider(access::vol_words(vol), vol, mixer::values::VOL_MIN, mixer::values::VOL_MAX), r(header::vol())), Act::Box { id: id.into(), pan: false }));
+        if !main && !head.vca { v.push((Spot::new(format!("header-pan-{id}"), format!("{who} pan"), slider(access::pan_words(pan), pan, -1.0, 1.0), r(header::pan())), Act::Box { id: id.into(), pan: true })); }
     }
     v
+}
+
+/// The top (from the header's top) of a header's Output (`input` false) or Input row as last painted.
+fn dy_of(p: &std::sync::Mutex<std::collections::HashMap<String, header::Painted>>, id: &str, input: bool) -> f32 {
+    p.lock().unwrap().get(id).and_then(|p| if input { p.io.inp } else { p.io.out }).unwrap_or(header::NAME_DY.0 + header::ROW)
 }
 
 /// A menu item's action; the menu closes after it.
@@ -60,38 +65,65 @@ impl Timeline {
         self.doc.as_ref().and_then(|d| d.read(cx).song.tracks.iter().find(|t| t.id == id).map(|t| t.name.clone())).unwrap_or_else(|| "The track".into())
     }
     /// What the header of track `id` shows besides its name.
-    pub(super) fn head_of(&self, id: &str, cx: &App) -> Head {
+    /// The tracks whose header and lane are lit: the picked tracks and, as in Live, every track holding a selected clip
+    /// (a selected clip keeps its own colors, so Select All or Shift-clicks across tracks show on their lanes).
+    pub(in crate::app) fn lit_tracks(&self, cx: &App) -> Vec<String> {
+        let mut lit = self.doc.as_ref().map_or(Vec::new(), |d| d.read(cx).selected_tracks());
+        for t in &self.data.project.tracks {
+            if !lit.contains(&t.id) && self.holds_selected_clip(t) { lit.push(t.id.clone()); }
+        }
+        lit
+    }
+
+    pub(in crate::app) fn holds_selected_clip(&self, t: &project::Track) -> bool { t.clips.iter().any(|c| self.sel.contains(&c.id)) }
+
+    pub(in crate::app) fn head_of(&self, id: &str, cx: &App) -> Head {
         let Some(doc) = &self.doc else { return Head::default() };
         let song = &doc.read(cx).song;
-        let Some(t) = song.tracks.iter().find(|t| t.id == id) else { return Head::default() };
+        let Some(t) = song.tracks.iter().chain(song.returns.iter()).find(|t| t.id == id) else { return Head::default() };
         // The groups it sits in, outermost first.
         let mut groups = vec![];
         let mut up = t.parent.clone();
         while let Some(p) = up {
             let Some(g) = song.tracks.iter().find(|x| x.id == p) else { break };
-            groups.insert(0, g.color as u32);
+            groups.insert(0, project::PALETTE[g.color.rem_euclid(12) as usize]); // the doc keeps an index, the header paints RGB
             up = g.parent.clone();
             if groups.len() > 16 { break; }
         }
         let members = if t.vca { Some((true, song.tracks.iter().filter(|x| x.vca_of.as_deref() == Some(id)).count())) }
             else if t.group { Some((false, song.tracks.iter().filter(|x| x.parent.as_deref() == Some(id)).count())) } else { None };
         Head {
-            midi: t.midi, takes: t.lanes.len(), members, vca: t.vca, groups, safe: t.safe,
+            midi: t.midi, takes: t.lanes.len(), take: header::take_word(song, t), members, vca: t.vca, groups, safe: t.safe,
             time: t.timebase == "time",
             off: t.off,
             armed: self.mix.read(cx).armed.as_deref() == Some(id),
+            taking: (self.rec.as_ref().is_some_and(|r| r.track == id) && !self.rec_waiting())
+                || self.shot_rec.as_ref().is_some_and(|(ti, ..)| self.data.project.tracks.get(*ti).is_some_and(|x| x.id == id)),
             can_arm: header::can_arm(t),
-            label: (doc.read(cx).song.tracks.iter().position(|x| x.id == id).unwrap_or(0) + 1).to_string(),
+            // A return's number is its letter (Live's A, B).
+            label: match song.returns.iter().position(|x| x.id == id) {
+                Some(k) => editor_core::mixer::values::return_letter(k),
+                None => (song.tracks.iter().position(|x| x.id == id).unwrap_or(0) + 1).to_string(),
+            },
             mute: t.mute,
             solo: self.mix.read(cx).solo.contains(id),
+            cue: { let m = self.mix.read(cx); m.cue_mode.then(|| m.cue.contains(id)) },
             sel: false,
+            at_work: None, // set once for all headers (timeline.rs), from the agent state
+            // Its plug-ins still loading after the project showed (rec 4): "Loading…" until they answer.
+            status: header::status(doc.read(cx).agent.held.tracks.get(id).map(String::as_str),
+                self.live().is_some_and(|l| editor_core::loader::track_loading(t, &l.chains.lock().unwrap()))),
+            // The header's Output and Input choosers, as the right-click menu offers them (none on a VCA; no Input on
+            // a MIDI track, a group or a return).
+            output: (!t.vca && t.kind != "return").then(|| mixer::io_word(song, id, false)),
+            input: (!t.midi && !t.vca && !t.group && t.kind != "return").then(|| mixer::io_word(song, id, true)),
         }
     }
     /// What a header hit at (x, dy) is, from what its paint last laid out (name and chips).
     pub(super) fn head_hit(&self, head: &Head, id: &str, x: f32, dy: f32, h: f32) -> Option<Hit> {
         let p = self.data.painted.lock().unwrap();
-        let (name, chips) = p.get(id).map_or(((header::BODY_X, 0.0, header::NAME_DY.1), vec![]), |p| (p.name, p.chips.clone()));
-        header::hit(head, x, dy, h, name, &chips)
+        let (name, chips, io) = p.get(id).map_or(((header::BODY_X, 0.0, header::NAME_DY.1), vec![], header::Io::default()), |p| (p.name, p.chips.clone(), p.io));
+        header::hit(head, x, dy, h, name, &chips, io)
     }
     /// How far each header's name pushed its automation picker down (a two-line name, chips on their own line).
     /// With a group member's indent, which moves it right.
@@ -108,18 +140,25 @@ impl Timeline {
             let (top, h) = (self.row_top(i), self.data.rows.track_h_of(i));
             if top + h < top0 || top > bottom { continue; }
             let m = self.mix.read(cx);
-            spots.extend(head_spots(&t.id, &t.name, &self.head_of(&t.id, cx), m.volume(&song, &t.id), m.pan(&song, &t.id), top, h));
+            // Only what shows: a row under Main's header (it stays at the bottom when the tracks don't all fit) has no
+            // controls to find (VoiceOver read them, and `shots`'s `looks` found them under Main's).
+            let main_y = if self.avail_h() > 0.0 { self.main_top() + top0 } else { f32::MAX };
+            spots.extend(head_spots(&t.id, &t.name, &self.head_of(&t.id, cx), m.volume(&song, &t.id), m.pan(&song, &t.id), top, h)
+                .into_iter().filter(|(s, _)| s.r.1 + s.r.3 <= main_y + 0.5));
         }
         if self.avail_h() > 0.0 {
             let (top, h) = (self.main_top() + top0, self.data.rows.main_h());
             spots.extend(head_spots(mixer::MAIN_ID, "Main", &Head::default(), self.mix.read(cx).volume(&song, mixer::MAIN_ID), 0.0, top, h));
         }
+        // Nor what runs past the arrangement's bottom: a short window clips Main's row as it paints (monkey 2026-12-04:
+        // its volume, half under Detail View, read as overlapping Warp).
+        spots.retain(|(s, _)| s.r.1 + s.r.3 <= bottom + 0.5);
         spots.into_iter().map(|(s, act)| {
             let el = s.element();
             let me = cx.entity().downgrade();
             let held_doc = self.doc.as_ref().map(|d| d.downgrade());
             let el = match act {
-                Act::Select(id) => access::on_click(el, move |_, cx| { me.update(cx, |t, cx| if let Some(d) = t.doc.clone() { d.update(cx, |d, cx| d.select_track(Some(id.clone()), cx)) }).ok(); }),
+                Act::Select(id) => access::on_click(el, move |_, cx| { me.update(cx, |t, cx| if let Some(d) = t.doc.clone() { t.head_picked = true; d.update(cx, |d, cx| d.select_track(Some(id.clone()), cx)) }).ok(); }),
                 Act::Mute(id) => access::on_click(el, move |_, cx| { me.update(cx, |t, cx| { t.mute_track(&id, false, cx); cx.notify(); }).ok(); }),
                 Act::Solo(id) => access::on_click(el, move |_, cx| { me.update(cx, |t, cx| { t.solo_track(&id, false, false, cx); cx.notify(); }).ok(); }),
                 Act::Arm(id) => access::on_click(el, move |_, cx| { me.update(cx, |t, cx| { t.arm_track(&id, cx); cx.notify(); }).ok(); }),
@@ -159,15 +198,41 @@ impl Timeline {
         let key = match hit { Some(Hit::Vol) => Some("vol"), Some(Hit::Pan) => Some("pan"), Some(Hit::Mute) => Some("mute"), Some(Hit::Solo) => Some("solo"), _ => None };
         if let Some(k) = key.filter(|_| self.midimap.map.on) { return self.midi_map_pick(&format!("{k}:{id}"), cx); }
         match hit {
-            Some(Hit::Vol) => { self.box_down(&id, false, y, dbl, alt, cx); true }
-            Some(Hit::Pan) => { self.box_down(&id, true, y, dbl, alt, cx); true }
+            Some(Hit::Vol) => { self.box_down(&id, false, x, y, dbl, alt, cx); true }
+            Some(Hit::Pan) => { self.box_down(&id, true, x, y, dbl, alt, cx); true }
             Some(Hit::Arm) => { self.arm_track(&id, cx); true }
             Some(Hit::Chat) => { self.chat_for(&id, cx); true }
             Some(Hit::Mute) => { self.mute_track(&id, alt, cx); true }
             Some(Hit::Solo) => { self.solo_track(&id, alt, cmd, cx); true }
             Some(Hit::Name) if dbl => { self.rename_track(&id, window, cx); true }
+            Some(Hit::Output) => { self.io_menu_at(&id, false, x, top + dy_of(&self.data.painted, &id, false), window, cx); true }
+            Some(Hit::Input) => { self.io_menu_at(&id, true, x, top + dy_of(&self.data.painted, &id, true), window, cx); true }
+            Some(Hit::Take) => {
+                let dy = self.data.painted.lock().unwrap().get(&id).and_then(|p| p.io.take).unwrap_or(header::NAME_DY.0 + 2.0 * header::ROW);
+                self.take_menu_at(&id, top + dy, window, cx);
+                true
+            }
             _ => false,
         }
+    }
+
+    /// A header's take chooser (Leo 2026-12-04, "put takes same as out, with selector"): its menu under it, as Output's.
+    fn take_menu_at(&mut self, id: &str, row_y: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let indent = self.data.painted.lock().unwrap().get(id).map_or(0.0, |p| p.indent);
+        let r = header::io_rect(indent, 0.0);
+        let (ox, oy, _, _) = self.area.get();
+        let at = gpui::point(px(ox + r.0), px(oy + row_y + r.3 + 2.0));
+        self.open_ctx(super::timeline_menu::Ctx::Takes { track: id.to_string() }, at, r.2, window, cx);
+    }
+
+    /// A header's Output or Input chooser: its menu under it (the right-click menu's Output ▸ / Input ▸ rows).
+    fn io_menu_at(&mut self, id: &str, input: bool, _x: f32, row_y: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let indent = self.data.painted.lock().unwrap().get(id).map_or(0.0, |p| p.indent);
+        let r = header::io_rect(indent, 0.0);
+        let (ox, oy, _, _) = self.area.get();
+        let at = gpui::point(px(ox + r.0), px(oy + row_y + r.3 + 2.0));
+        let what = super::timeline_menu::Ctx::Io { track: id.to_string(), input };
+        self.open_ctx(what, at, r.2, window, cx);
     }
 
     /// A header's chat button or Show Chat for …: the Chat opens narrowed to the track (rec 1, 3, 4, 6).
@@ -183,7 +248,7 @@ impl Timeline {
     pub(super) fn mute_track(&mut self, id: &str, alt: bool, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let song = doc.read(cx).song.clone();
-        let Some(t) = song.tracks.iter().find(|t| t.id == id) else { return };
+        let Some(t) = song.tracks.iter().chain(song.returns.iter()).find(|t| t.id == id) else { return };
         let (mute, name) = (!t.mute, t.name.clone());
         let ids: Vec<String> = if alt { song.tracks.iter().map(|t| t.id.clone()).collect() } else { mixer::targets(&song, id, &doc.read(cx).selected_tracks(), true) };
         mixer::write_mute(&doc, &ids, mute, cx);
@@ -194,6 +259,13 @@ impl Timeline {
         let Some(doc) = self.doc.clone() else { return };
         let song = doc.read(cx).song.clone();
         let Some(t) = song.tracks.iter().find(|t| t.id == id) else { return };
+        // Cue mode (G1 of the cue options): S cues it on Cue Out; Cmd-click cues it alone, Option-click every track.
+        if self.mix.read(cx).cue_mode {
+            let all: Vec<String> = song.tracks.iter().map(|t| t.id.clone()).collect();
+            self.mix.update(cx, |m, cx| m.toggle_cue(id, cmd, alt.then_some(all.as_slice()), cx));
+            let cued = self.mix.read(cx).cue.contains(id);
+            return self.status(if cued { format!("{} is cued: you hear it on Cue Out, before its fader.", t.name) } else { format!("{} is no longer cued.", t.name) });
+        }
         if cmd {
             mixer::write_solo_safe(&doc, id, !t.safe, cx);
             return self.status(format!("Solo safe {} for {}.", if t.safe { "off" } else { "on" }, t.name));
@@ -218,7 +290,7 @@ impl Timeline {
         // Tab from the last row in view goes to one below it: that row comes into view, so its field shows.
         self.reveal_row(row);
         let name = self.track_name(id, cx);
-        let f = cx.new(|cx| { let mut f = TextField::new("Track name", cx); f.inline(crate::kit::theme::T_SM, header::NAME_DY.1, true); f.tab_out = true; f.set_text(name, cx); f.select_whole(cx); f });
+        let f = cx.new(|cx| { let mut f = TextField::new("Track name", cx); f.inline(crate::kit::theme::T_XS, header::NAME_DY.1); f.tab_out = true; f.set_text(name, cx); f.select_whole(cx); f });
         // Tab keeps the name and renames the next track, Shift+Tab the one before (Logic); none there: it just keeps it.
         let from = id.to_string();
         self._subs.push(cx.subscribe_in(&f, window, move |this: &mut Self, _, ev: &crate::kit::field::TabOut, window, cx| {
@@ -269,11 +341,11 @@ impl Timeline {
                 let ax = self.view.lanes_x();
                 ((ax + ((c.start_beats - self.view.x_beats) * self.view.ppb) as f32 + 1.0).max(ax) + 1.0, 1.0, *w)
             }
-            None => (n.x, header::NAME_DY.0, (header::ARM.0 - 2.0 - n.x).max(HEADER_W * 0.4)),
+            None => (n.x, header::NAME_DY.0, (header::arm().0 - 2.0 - n.x).max(header_w() * 0.4)),
         };
         Some(gpui::deferred(gpui::anchored().position(gpui::point(px(ox + x), px(oy + top + dy))).child(
             gpui::div().occlude().w(px(w)).child(n.field.clone()),
-        )).with_priority(1).into_any_element())
+        )).with_priority(crate::kit::theme::Z_POP).into_any_element())
     }
 
     /// Make Inactive / Make Active: no playback and no plug-ins.
@@ -352,13 +424,16 @@ impl Timeline {
         (before, after)
     }
 
-    /// A click on a volume or pan box: its value in a field over it, selected, to type a new one ("-6", "L25", "C").
+    /// A double-click on a volume or pan box: its value in a field over it, selected, to type a new one ("-6", "L25", "C").
     pub(super) fn type_box(&mut self, id: &str, pan: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let song = doc.read(cx).song.clone();
         let m = self.mix.read(cx);
         let now = if pan { mixer::values::fmt_pan(m.pan(&song, id)) } else { mixer::values::fmt_vol(m.volume(&song, id)) };
-        let f = cx.new(|cx| { let mut f = TextField::new(if pan { "Pan" } else { "Volume" }, cx); f.digits = true; f.set_text(now, cx); f.select_whole(cx); f });
+        // In the box's own rect, its words centered as the box shows them (inputs audit 11a, Leo 2026-12-05: it grew
+        // 4 pt each side and taller, and 0.0 jumped to the left).
+        let r = if pan { header::pan() } else { header::vol() };
+        let f = cx.new(|cx| { let mut f = TextField::new(if pan { "Pan" } else { "Volume" }, cx); f.inline(crate::kit::theme::T_XS, r.3); f.center = true; f.digits = true; f.set_text(now, cx); f.select_whole(cx); f });
         let key = id.to_string();
         self._subs.push(cx.subscribe(&f, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
@@ -380,8 +455,56 @@ impl Timeline {
         self.box_typing = Some(BoxTyping { track: id.to_string(), pan, field: f });
         cx.notify();
     }
+    /// A single click on a volume or pan box picks it: the ring shows and ↑/↓ step it (Shift bigger) until Esc, a
+    /// click elsewhere or the focus going, as the toolbar's tempo and the Clip View's Gain (inputs audit 13a, Leo
+    /// 2026-12-05: a click picked nothing and ↑ moved the track selection instead).
+    pub(super) fn box_pick(&mut self, id: &str, pan: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let h = match self.box_pick_focus.clone() {
+            Some(h) => h,
+            None => {
+                let h = cx.focus_handle();
+                self._subs.push(cx.on_blur(&h, window, |this, _, cx| { this.box_picked = None; cx.notify(); }));
+                self.box_pick_focus = Some(h.clone());
+                h
+            }
+        };
+        self.box_picked = Some((id.to_string(), pan));
+        window.focus(&h, cx);
+        cx.notify();
+    }
+    /// ↑/↓ on the picked box: `n` steps (volume 0.1 dB, Shift 1 dB; pan 1, Shift 10).
+    pub(super) fn box_pick_step(&mut self, n: i64, shift: bool, cx: &mut Context<Self>) {
+        let (Some((id, pan)), Some(doc)) = (self.box_picked.clone(), self.doc.clone()) else { return };
+        let song = doc.read(cx).song.clone();
+        let m = self.mix.read(cx);
+        let now = if pan { m.pan(&song, &id) } else { m.volume(&song, &id) };
+        let next = box_stepped(now, pan, n, shift);
+        if next == now { return; }
+        if pan { mixer::write_pan(&doc, &id, next, cx) } else { mixer::write_volume(&doc, &id, next, cx) }
+        cx.notify();
+    }
+    /// Esc on the picked box: the arrows go back to the timeline.
+    pub(super) fn box_pick_done(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.box_picked = None;
+        let h = self.focus.clone();
+        window.focus(&h, cx);
+        cx.notify();
+    }
+    /// The picked box's keys: a still element holding its focus, in the "ValuePick" context the toolbar's use.
+    pub(super) fn box_pick_element(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        use crate::kit::value::{PickDone, PickDown, PickDownBig, PickUp, PickUpBig};
+        let h = self.box_pick_focus.clone()?;
+        self.box_picked.as_ref()?;
+        let d = gpui::div().id("box-pick").absolute().size_0().track_focus(&h).key_context("ValuePick")
+            .on_action(cx.listener(|this, _: &PickUp, _, cx| this.box_pick_step(1, false, cx)))
+            .on_action(cx.listener(|this, _: &PickDown, _, cx| this.box_pick_step(-1, false, cx)))
+            .on_action(cx.listener(|this, _: &PickUpBig, _, cx| this.box_pick_step(1, true, cx)))
+            .on_action(cx.listener(|this, _: &PickDownBig, _, cx| this.box_pick_step(-1, true, cx)))
+            .on_action(cx.listener(|this, _: &PickDone, window, cx| this.box_pick_done(window, cx)));
+        Some(crate::panels::state::held_steps(d, self.doc.as_ref().map(|d| d.downgrade())).into_any_element())
+    }
     /// The typed box's field over its box (None when its row scrolled out of view).
-    pub(super) fn box_typing_element(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    pub(super) fn box_typing_element(&self, _cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let b = self.box_typing.as_ref()?;
         let top = if b.track == mixer::MAIN_ID { self.main_top() + self.view.top() } else {
             let row = self.data.project.tracks.iter().position(|t| t.id == b.track)?;
@@ -389,18 +512,31 @@ impl Timeline {
         };
         if top < self.view.top() || top > self.area.get().3 { return None; }
         let (ox, oy, _, _) = self.area.get();
-        let r = if b.pan { header::PAN } else { header::VOL };
-        Some(gpui::deferred(gpui::anchored().position(gpui::point(px(ox + r.0 - 4.0), px(oy + top + r.1 - 3.0))).child(
-            // The first click of a double-click opened this field: the second still resets (0 dB, center).
-            gpui::div().occlude().w(px(r.2 + 8.0)).child(b.field.clone())
-                .capture_any_mouse_down(cx.listener(|this, ev: &gpui::MouseDownEvent, window, cx| {
-                    if ev.click_count < 2 { return; }
-                    let Some(b) = this.box_typing.take() else { return };
-                    this.box_down(&b.track, b.pan, 0.0, true, false, cx);
-                    cx.stop_propagation();
-                    window.focus(&this.focus, cx);
-                    cx.notify();
-                })),
-        )).with_priority(1).into_any_element())
+        let r = if b.pan { header::pan() } else { header::vol() };
+        Some(gpui::deferred(gpui::anchored().position(gpui::point(px(ox + r.0), px(oy + top + r.1))).child(
+            gpui::div().occlude().w(px(r.2)).child(b.field.clone()),
+        )).with_priority(crate::kit::theme::Z_POP).into_any_element())
+    }
+}
+
+/// A picked box's value `n` steps on: volume by 0.1 dB (Shift 1 dB) in the fader's range, pan by 1 (Shift 10) of 50
+/// each side (13a).
+pub(super) fn box_stepped(v: f64, pan: bool, n: i64, shift: bool) -> f64 {
+    use editor_core::mixer::values::{VOL_MAX, VOL_MIN};
+    if pan { let step = if shift { 0.2 } else { 0.02 }; ((v + step * n as f64) * 50.0).round().clamp(-50.0, 50.0) / 50.0 }
+    else { let step = if shift { 1.0 } else { 0.1 }; (((v + step * n as f64) * 10.0).round() / 10.0).clamp(VOL_MIN, VOL_MAX) }
+}
+
+#[cfg(test)]
+mod box_pick_tests {
+    /// 13a: ↑/↓ step a picked volume by 0.1 dB (Shift 1 dB) and a pan by one of 50 (Shift 10), within their ranges.
+    #[test]
+    fn a_picked_box_steps() {
+        use super::box_stepped;
+        assert_eq!(box_stepped(0.0, false, 1, false), 0.1);
+        assert_eq!(box_stepped(-6.0, false, -1, true), -7.0);
+        assert_eq!(box_stepped(0.0, true, 1, false), 0.02);
+        assert_eq!(box_stepped(0.0, true, -1, true), -0.2);
+        assert_eq!(box_stepped(1.0, true, 1, true), 1.0, "pan stops at R50");
     }
 }

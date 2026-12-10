@@ -7,8 +7,7 @@ which is its own key, as in Pro Tools.
 
 Togeda's keys follow **Pro Tools** first: **Option+→** to the next hit,
 **Cmd+=** between the timeline and the mixer, **Cmd+]** and **Cmd+[** to zoom, and the
-keypad as Pro Tools' Transport keypad. Where Pro Tools has no key, or the
-browser keeps it (Cmd+H, Cmd+T, Cmd+Shift+N), Togeda uses **Live**'s.
+keypad as Pro Tools' Transport keypad. Where Pro Tools has no key, Togeda uses **Live**'s.
 
 In the Togeda app on a Mac, Play and Stop answer at once, your keys work in
 plug-in windows too, and you can give any menu item a key of your own in
@@ -28,7 +27,8 @@ these change and everything else stays the same:
 |---|---|---|---|
 | Arrangement or Session View | Tab or Cmd+= | Tab | Option+V, X or Tab |
 | Clip View or Track View | click **Clip** or **Track** | Shift+Tab | Option+Shift+D |
-| Show or Hide Detail View | Option+D | Option+D | E or Option+D |
+| Show or Hide Detail View | Option+D | Option+D or Cmd+Option+L | E or Option+D |
+| Show or Hide Browser | none | Cmd+Option+B | B |
 | Play / Stop | Space or Keypad 0 | Space or Keypad 0 | Space, Keypad Enter or Keypad 0 |
 | Back / Forward One Bar | , / . or Keypad 1 / 2 | , / . or Keypad 1 / 2 | , / . |
 | Go to Section 1 to 9 | 1 to 9 | 1 to 9 | 1 to 9 or Keypad 1 to 9 |
@@ -36,7 +36,7 @@ these change and everything else stays the same:
 | Loop Selection / Loop On or Off | Cmd+Shift+L, L or Keypad 4 | Cmd+L, L or Keypad 4 | C, U or Cmd+U |
 | Click On or Off | Keypad 7 | Keypad 7 | K |
 | Countoff On or Off | Keypad 8 | Keypad 8 | Shift+K |
-| Show or Hide Takes | U | U | Option+F |
+| Show or Hide Takes | U | U or Cmd+Option+U | Option+F |
 | Add Comment | C | C | Shift+C |
 | Go to Next or Previous Hit | Option+→ / Option+← or Option+Tab | none | Control+. / Control+, (Windows: Ctrl+. / Ctrl+,) |
 | Select to Next or Previous Hit | Shift+Tab / Shift+Option+Tab, or Shift+Option+→ / Shift+Option+← | Shift+Option+→ / Shift+Option+← | Shift+Option+→ / Shift+Option+← |
@@ -45,8 +45,8 @@ these change and everything else stays the same:
 | Select Previous or Next Clip | none | none | ← / → |
 | Crossfade | F | Cmd+Option+F or F | Control+Option+X or Cmd+Option+F (Windows: Ctrl+Alt+X) |
 | Fades… (the Fades dialog) | Cmd+F | Cmd+F | Cmd+F |
-| Split | Cmd+E or B | Cmd+E | Cmd+E |
-| Repeat… / Render with Plug-in… | Option+R / Option+Shift+P | none / Option+R | none / Option+R |
+| Split | Cmd+E or B | Cmd+E | Cmd+E or Cmd+T |
+| Repeat… / Render with Plug-in… | Option+R / Option+Shift+P | none / Option+R | Cmd+R / Option+R |
 | Find Track… | Cmd+Option+F | none | none |
 | Strip Silence… | Cmd+U | none | Control+X (Windows: none) |
 | Mute or Unmute Clips | Control+M (Windows: Ctrl+M) | 0 | Control+M (Windows: Ctrl+M) |
@@ -54,34 +54,57 @@ these change and everything else stays the same:
 | Fade In / Fade Out to the insert line | D / G | D / G | none |
 | Insert Silence | Cmd+Shift+E or Cmd+I | Cmd+I | Control+Cmd+I or Cmd+I |
 | Delete Time | Cmd+Shift+Delete | Cmd+Shift+Delete | Control+Cmd+X or Cmd+Shift+Delete |
-| Delete | Delete or Cmd+B | Delete or Cmd+B | Delete |
+| Delete | Delete or Cmd+B | Delete | Delete |
 | Solo Selected Track | Shift+S or S | S or Shift+S | S |
 | Mute Selected Track | Shift+M, M or 0 | M or Shift+M | M |
-| New Audio Track | Cmd+Option+T | Cmd+Option+T | Cmd+Option+A |
-| Duplicate Track | Option+Shift+D, or Cmd+D on a selected track | Option+Shift+D, or Cmd+D on a selected track | Cmd+D on a selected track |
+| New Audio Track | Cmd+Option+T | Cmd+T | Cmd+Option+A |
+| New MIDI Track | Cmd+Option+Shift+T | Cmd+Shift+T | Cmd+Option+Shift+T or Cmd+Option+S |
+| Reopen Closed Tab | Cmd+Shift+T | Cmd+Option+Shift+T | Cmd+Shift+T |
+| New Return Track | Cmd+Option+R | Cmd+Option+T or Cmd+Option+R | Cmd+Option+R |
+| Quantize Audio… | none | Cmd+U | none |
+| Duplicate Track | Option+Shift+D, or Cmd+D on a selected track | Option+Shift+D, or Cmd+D on a selected track | Cmd+Option+Shift+D, or Cmd+D on a selected track |
 | Narrow Grid / Widen Grid | Option+1 / Option+2 | Cmd+1 / Cmd+2, or Option+1 / Option+2 | Option+1 / Option+2 |
 | Triplet Grid On or Off | Option+3 | Cmd+3 or Option+3 | Option+3 |
-| Snap On or Off | Option+4 | Cmd+4 or Option+4 | Option+4 |
+| Snap On or Off | Option+4 | Cmd+4 or Option+4 | Cmd+G or Option+4 |
 | Fixed or Adaptive Grid | Option+5 | Cmd+5 or Option+5 | Option+5 |
 | Double Loop / Halve Loop | none | Cmd+↑ / Cmd+↓ | none |
 | Lengthen Loop / Shorten Loop (by a grid step) | none | Cmd+→ / Cmd+← | none |
 | Select Loop Contents | none | Cmd+Shift+L | none |
-| Trim to Selection (Live's Crop) | Option+Shift+T | Cmd+Shift+J or Option+Shift+T | Option+Shift+T |
-| Rename Clip… | Option+Shift+N | Cmd+R or Option+Shift+N | Option+Shift+N |
+| Trim to Selection (Live's Crop) | Cmd+T | Cmd+Shift+J or Option+Shift+T | Option+Shift+T |
+| Rename Clip… | Option+Shift+N or Cmd+Option+Shift+R | Cmd+R or Option+Shift+N | Option+Shift+N or Shift+N |
 | Taller / Shorter Tracks | Option+= / Option+- | Option+= / Option+- | Cmd+↓ / Cmd+↑, or Option+= / Option+- |
 | Zoom In / Out (at the pointer when it is over the timeline, else at the playhead) | Cmd+] / Cmd+[, = / -, or Cmd+- (out) | Cmd+= / Cmd+-, or = / - | Cmd+→ / Cmd+←, or = / - |
 | Zoom to Selection | Control+Cmd+] or Z | Z | Z, and Z again zooms back |
-| Zoom Back | X | X | Z |
+| Zoom Back | X | X | Option+Z |
 | Zoom Toggle (Mac) | Control+E | none | Z |
 | Fit Project in Window | Control+Cmd+[ or W | W | W |
 | Show or Hide Picture Window | Cmd+9 or Option+V | Cmd+9 or Option+V | Cmd+9 |
-| Export… | Cmd+Option+B | Cmd+Shift+E | Cmd+B |
+| Export… | Cmd+Option+B | Cmd+Shift+R | Cmd+B |
+| Rename Track… | none | Cmd+R on a track picked by its header | Shift+Return |
+| Group Tracks / Ungroup Tracks | Cmd+G / Cmd+Shift+G | Cmd+G / Cmd+Shift+G | Cmd+Shift+D / Cmd+Shift+U |
+| Follow Playback On or Off | Cmd+Shift+F | Cmd+Shift+F or Option+Shift+F | Cmd+Shift+F or ` |
+| Set Loop Start / Set Loop End | I / O | I / O, or Cmd+F10 / Cmd+F11 | I / O |
+| Trim Start / End to Insert Line | Option+Shift+[ / Option+Shift+], or Option+Shift+7 / Option+Shift+8 | Option+Shift+[ / Option+Shift+] | Option+Shift+[ / Option+Shift+] |
+| Move Clip Start / End to Playhead | none | none | Cmd+[ / Cmd+] |
+| Trim End to Next Clip | none | none | Shift+\ |
+| Waveform Zoom In / Out | Cmd+Option+] / Cmd+Option+[ | Cmd+Option+] / Cmd+Option+[ | Cmd+Option+] / Cmd+Option+[, or Cmd+= / Cmd+- |
+| Reverse Clips | Option+Shift+R | Option+Shift+R | Option+Shift+R or Control+Shift+R |
+| Normalize… | none | none | Control+Option+G |
+| Lock Clip | Control+Option+L | none | none |
+| Commit Track | Option+Shift+C | none | Control+Cmd+B |
+| Make Inactive | none | none | Option+M |
+| Record | R, F9, F12 or Keypad 3 | R or F9 | R or F9 |
+| Punch In/Out | Cmd+Shift+P | Cmd+Shift+P | Cmd+Shift+P or Control+Option+Cmd+P |
+| Capture MIDI | Cmd+Shift+C | Cmd+Shift+C | Cmd+Shift+C or Shift+R |
+| Deselect | Esc | Esc | Esc or Shift+D |
+| Show Undo History | Option+H | Option+H | Option+H or Control+Option+Cmd+Z |
+| MIDI Map Mode | Cmd+M or Option+M | Cmd+M or Option+M | Cmd+M |
 | Keyboard Shortcuts | Cmd+/ | Cmd+/ | Cmd+/ or Option+K |
 
-Some keys from other DAWs can't work in a browser: Cmd+T (Split in Logic)
-opens a new tab, Cmd+R (Repeat in Logic) and Cmd+Shift+R (Export in Live)
-reload the page, and on Windows Ctrl+Page Up / Page Down switch tabs. Togeda keeps Cmd+E for Split and Cmd+D for
-Duplicate in every set where the DAW's own key can't be used.
+With Live keys, Cmd+Shift+T adds a MIDI track, as in Live, and Cmd+Option+Shift+T
+reopens a closed project tab. With Pro Tools keys Cmd+T is Trim to Selection, as in Pro Tools, and a new audio track is
+Cmd+Option+T. With Logic keys Cmd+G is Snap, as in Logic, and tracks group with Cmd+Shift+D (Logic's Track Stack).
+On Windows Ctrl+Page Up / Page Down switch tabs.
 
 ## Transport
 
@@ -93,7 +116,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | Back One Bar | , or Keypad 1 |
 | Forward One Bar | . or Keypad 2 |
 | Play Selection | Option+[ |
-| Record (on the track with Record Enable, else the selected track; a MIDI track records what your controller plays) | R or F9 |
+| Record (on the track with Record Enable, else the selected track; a MIDI track records what your controller plays) | R, F9, F12 or Keypad 3 |
 | Capture MIDI (what you just played on a controller, without Record) | Cmd+Shift+C |
 | Computer MIDI Keyboard on or off (the letter keys play notes; Z X octave, C V velocity) | Cmd+K |
 | Click On or Off (a tick on every beat, only you hear it) | Keypad 7 |
@@ -110,6 +133,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | Bars or Time in Position | Keypad = |
 | Back or Forward One Frame, or move selected clips one frame (with a picture track) | Shift+, Shift+. |
 | Go to Previous / Next Cut Mark (with a picture track) | Option+Shift+, / Option+Shift+. |
+| Ask Agent (the Chat, on the selected track) | Cmd+Shift+K |
 | Go to Previous / Next Comment (selects its bars and opens it) | Control+Option+, / Control+Option+. (Windows: Ctrl+Alt+, / Ctrl+Alt+.) |
 
 ## Edit
@@ -123,8 +147,8 @@ Duplicate in every set where the DAW's own key can't be used.
 | Repeat… (repeat the clips or selection N times) | Option+R |
 | Duplicate | Cmd+D |
 | Split at Insert Line or Selection Edges (Separate) | Cmd+E or B |
-| Trim to Selection | Option+Shift+T |
-| Trim Start / End to Insert Line | Option+Shift+[ / Option+Shift+] |
+| Trim to Selection | Cmd+T |
+| Trim Start / End to Insert Line | Option+Shift+[ / Option+Shift+], or Option+Shift+7 / Option+Shift+8 |
 | Heal (join split pieces) | Cmd+J (Windows: also Ctrl+H) |
 | Crossfade the edits in the selection or range | F |
 | Fades… (lengths, shapes and presets) | Cmd+F |
@@ -141,7 +165,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | Delete and Close Gap (only on the selected tracks) | Shift+Delete |
 | Insert Silence (whole project) | Cmd+Shift+E or Cmd+I |
 | Render with Plug-in… | Option+Shift+P |
-| Delete (clips, automation points, a selection on a take lane, or selected plug-ins) | Delete or Cmd+B |
+| Delete (clips, automation points, a selection on a take lane, or selected plug-ins; with none of those, the tracks picked by their headers) | Delete or Cmd+B |
 | Select All Clips | Cmd+A |
 | Deselect | Esc |
 | Restore Last Selection (again: further back) | Cmd+Option+Z |
@@ -151,9 +175,9 @@ Duplicate in every set where the DAW's own key can't be used.
 | Select Previous / Next Clip (Mac) | Control+Cmd+L / Control+Cmd+' |
 | Nudge Left or Right (by the Nudge amount) | ← → or Keypad − + |
 | Spot Clip… (type where it starts) | Option+P |
-| Rename Clip… | Option+Shift+N |
+| Rename Clip… | Option+Shift+N or Cmd+Option+Shift+R |
 | Show Menu (the selected clip's or track's right-click menu) | Shift+F10 |
-| Insert MIDI Clip (on a MIDI track) | Cmd+Shift+M |
+| Insert MIDI Clip (on a MIDI track, or in an empty slot of one in Session View) | Cmd+Shift+M |
 | Draw mode on or off (in the piano roll) | B |
 | Shorter / longer notes (in the piano roll; Option: a fine step) | Shift+← / Shift+→ |
 | Duplicate the selected notes (in the piano roll) | Cmd+D |
@@ -168,11 +192,11 @@ Duplicate in every set where the DAW's own key can't be used.
 |---|---|
 | New Audio Track | Cmd+Option+T |
 | New MIDI Track | Cmd+Option+Shift+T |
-| Duplicate Track | Option+Shift+D, or Cmd+D with only a track selected |
+| Duplicate Track | Option+Shift+D, or Cmd+D on a track picked by its header |
 | Import Audio… (files from the Finder on new tracks at the insert line) | Cmd+Shift+I, every key set |
 | Import Tracks… (from another project, Pro Tools' Import Session Data) | Option+Shift+I (Windows: Alt+Shift+I), every key set |
 | New Return Track | Cmd+Option+R |
-| Delete Selected Tracks | Cmd+Delete |
+| Delete Selected Tracks (a project always keeps one track) | Cmd+Delete |
 | Find Track… (scroll to it by name) | Cmd+Option+F |
 | Move Selected Tracks Up / Down | Cmd+Option+↑ / Cmd+Option+↓ |
 | Solo Safe (soloing others never mutes it) | Cmd-click **S** |
@@ -229,7 +253,7 @@ have their own keys:
 | New Project (in a new tab) | Cmd+N |
 | Close Tab | Cmd+W |
 | Close Window | Cmd+Shift+W |
-| Reopen Closed Tab | Cmd+Shift+T |
+| Reopen Closed Tab | Cmd+Shift+T (Live keys: Cmd+Option+Shift+T) |
 | Show Next / Previous Tab | Control+Tab / Control+Shift+Tab |
 | Go to Tab 1 to 8 | Cmd+1 to Cmd+8 (not with Live keys: Cmd+1 to 5 are the grid there) |
 
@@ -256,6 +280,7 @@ to the sound from before.
 | Pick the loop brace, then move it | Live keys: click the brace (it selects the loop's time), then ← → and ↑ ↓ move it |
 | Zoom | Cmd+scroll, Option+scroll or pinch (Live keys: Option+scroll makes the track under the pointer taller or shorter) |
 | Zoom in Clip View | Cmd+scroll or pinch over the waveform; drag down or up on its bar numbers; double-click them for the whole clip |
+| Zoom in or out (piano roll) | = and −, Cmd+scroll or pinch; drag down or up on its ruler; Z zooms to the notes, X goes back |
 | Taller or shorter rows (piano roll) | Option+scroll, or drag sideways on the keys |
 | Select a pitch's notes (piano roll) | Click its key (Shift adds); drag down the keys for a range |
 | Scroll sideways | Shift+scroll |

@@ -9,7 +9,7 @@ default-members = [
   "crates/app", "crates/applink", "crates/cli", "crates/editor_core", "crates/project",
   "crates/snapshot", "crates/sync", "crates/video",
 ]
-exclude = ["services", "crates/fixtures"] # fixtures: made by crates/project/parity, not a crate
+exclude = ["services", "crates/fixtures", "fuzz"] # fixtures: made by crates/project/parity, not a crate
 
 [workspace.dependencies]
 # Loro's version is the file format: one pin for every crate that opens a project.
@@ -28,6 +28,15 @@ debug = "limited"
 debug = "limited"
 lto = "thin"
 codegen-units = 16
+
+# Design rounds on the Mac (lab and guide-shots pictures after each push): quick to relink, still optimized enough
+# to draw. `cargo build --profile lab --features shots --bin lab --bin guide-shots`.
+[profile.lab]
+inherits = "release"
+debug = false
+lto = false
+codegen-units = 256
+incremental = true
 
 # The `togeda` command shipped to agents (npm and the app's Helpers/cli): small over quick to build.
 [profile.cli]

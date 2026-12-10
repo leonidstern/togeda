@@ -1,5 +1,5 @@
 //! The ESN1 engine snapshot written from Rust (M2a of the GPUI migration): a port of `SnapshotWriter`
-//! (web/src/arrange/snapshot.ts) and of what `Engine.fill` (web/src/arrange/engine.ts) puts in it.
+//! (crates/snapshot) and of what `Engine.fill` (web/src/arrange/engine.ts (deleted with the web editor)) puts in it.
 //!
 //! `SnapshotInput` is the small data the writer needs; `build` turns it into bytes the C++ engine reads
 //! (`daw::readSnapshot`); `adapter::from_project` fills it from `togeda_project::Project`.

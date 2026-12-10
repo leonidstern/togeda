@@ -7,6 +7,10 @@ pub fn run() -> anyhow::Result<()> {
     LAUNCH.set(Instant::now()).ok();
     #[cfg(feature = "native")]
     macshell::mac::mark("run start");
+    // The theme this Mac keeps (Togeda Settings › General › Theme), before anything draws.
+    crate::kit::theme::load_theme();
+    // The app's own pointer: a value drag hides it and puts it back (never in shots or tests).
+    crate::kit::value::use_real_pointer();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut spec = "synthetic:100x50".to_string();
     let mut app_data = session::default_data_dir();
@@ -29,12 +33,12 @@ pub fn run() -> anyhow::Result<()> {
         if let Some(last) = editor_core::crash::start(&app_data) { eprintln!("the last launch didn't quit cleanly: {} projects open, playing {:?}", last.open.len(), last.playing); }
     }
     // The `togeda` command for agents: ~/.togeda/bin/togeda runs this app's own copy (editor_core::cli_shim). Togeda Dev
-    // writes it only when none works, so it never takes the command from the installed app.
+    // and Togeda Edge write it only when none works, so it never takes the command from the installed app.
     if !no_app {
         std::thread::spawn(|| {
             let Ok(exe) = std::env::current_exe() else { return };
             let (Some(cli), Some(home)) = (editor_core::cli_shim::bundled(&exe), std::env::var_os("HOME")) else { return };
-            let dev = exe.ancestors().nth(3).and_then(|a| a.file_stem()).is_some_and(|n| n.to_string_lossy().ends_with(" Dev"));
+            let dev = exe.ancestors().nth(3).and_then(|a| a.file_stem()).is_some_and(|n| { let n = n.to_string_lossy(); n.ends_with(" Dev") || n.ends_with(" Edge") });
             if let Err(e) = editor_core::cli_shim::install(Path::new(&home), &cli, !dev) { eprintln!("the togeda command wasn't set up: {e}"); }
         });
     }
@@ -109,6 +113,10 @@ pub fn run() -> anyhow::Result<()> {
         app.on_reopen(|cx| native_menus::show_togeda(cx));
     }
     app.run(move |cx: &mut App| {
+        // Settings are written behind the window's thread (prefs::write): the last ones reach the disk before quitting.
+        // A value drag's hidden pointer comes back on quitting mid-drag (CodeRabbit on #737).
+        // Agents' runs end with Togeda, with whatever they started (crate::agents::stop_all).
+        cx.on_app_quit(|_| { crate::kit::value::scrub_pointer(false); crate::agents::stop_all(); async { editor_core::prefs::flush() } }).detach();
         #[cfg(feature = "native")]
         if let Some(n) = &native {
             native::in_app(n, cx);

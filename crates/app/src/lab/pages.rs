@@ -9,7 +9,19 @@ pub static PAGES: &[Page] = &[
     Page { name: "Colors", group: Group::Foundations, covers: &["theme"], keys: "",
         about: "Every color token from design/tokens.json: hard surfaces, soft fills over the page, text, status, the timeline's own, and the track colors with their dark label.", draw: colors },
     Page { name: "Type and sizes", group: Group::Foundations, covers: &["theme"], keys: "",
-        about: "One font, six sizes, Regular and Medium only; control heights, corners, spacing steps and the two shadows.", draw: type_sizes },
+        about: "One font, six sizes, Regular and Medium only, tabular digits and the true minus; control heights, corners, spacing steps and the two shadows.", draw: type_sizes },
+    Page { name: "Lines", group: Group::Foundations, covers: &["line"], keys: "",
+        about: "The line system: seven roles, every one 1 pt in a line token, drawn through kit::line. Each on the page and on a fill, then six times as big.", draw: super::lines::lines },
+    Page { name: "Text styles", group: Group::Foundations, covers: &[], keys: "",
+        about: "Named text styles: size, weight and line height together, each with two lines of words.", draw: super::semantic::text_styles },
+    Page { name: "Spacing", group: Group::Foundations, covers: &[], keys: "",
+        about: "Spacing by purpose: each role and three controls that far apart; then the four insets, one per kind of box.", draw: super::semantic::spacing },
+    Page { name: "Parts", group: Group::Foundations, covers: &[], keys: "",
+        about: "One control's own sizes: knobs, icons, panels, columns and the timeline's marks, each drawn at its size.", draw: super::semantic::parts },
+    Page { name: "Opacity, motion and layers", group: Group::Foundations, covers: &[], keys: "",
+        about: "Dimming strengths on a button, durations, what draws over what, and the theme's track color uses.", draw: super::semantic::motion_layers },
+    Page { name: "Theme tuner", group: Group::Foundations, covers: &["theme_live", "theme_derive"], keys: "Shift while dragging a value: finer",
+        about: "A theme's seeds as drag values: the same controls as Togeda Settings › Theme; each move writes the custom theme, and the lab and an open app redraw in it. Track colors on clips and heads, WCAG contrast with low pairs marked; Save as Theme puts the seeds into design/tokens.json.", draw: super::theme_tuner::page },
     Page { name: "Icons", group: Group::Foundations, covers: &["icon", "glyph"], keys: "",
         about: "The icon set (1 px line drawings, filled for the transport) and the small glyphs of cards, plain, lit and grey.", draw: icons },
     Page { name: "Push", group: Group::Kit, covers: &["button"], keys: "Space or Return presses it once Tab reached it; Return presses a sheet's Main",
@@ -21,11 +33,11 @@ pub static PAGES: &[Page] = &[
     Page { name: "Seg", group: Group::Kit, covers: &["seg"], keys: "Left and Right pick the next item",
         about: "A segmented control: one of a few, all visible. The picked item is lighter, never blue.", draw: seg },
     Page { name: "Select", group: Group::Kit, covers: &["select"], keys: "Space or Return opens it",
-        about: "A drop-down. In the Mac app it opens the Mac's own menu under it, at least as wide, with a check on the pick; here the kit's drawn menu.", draw: select },
+        about: "A drop-down: the kit's menu under it, at least as wide, with a check on the pick; the arrows, Return, Esc and typed letters.", draw: select },
     Page { name: "Text field", group: Group::Kit, covers: &["field"], keys: "Return sends, Esc cancels, Option and Cmd arrows, Cmd+A, Cmd+Z",
         about: "A one-line field: placeholder, typed text, a selection, a refused value, a number, a name longer than the field.", draw: field },
-    Page { name: "Menu", group: Group::Kit, covers: &["menu"], keys: "Arrows, Return, Esc",
-        about: "Menu rows as MenuItem builds them. The Mac app shows them as the Mac's NSMenu; Linux and tests draw this one.", draw: menu },
+    Page { name: "Menu", group: Group::Kit, covers: &["menu"], keys: "Arrows, Return, Esc, Tab, typed letters",
+        about: "Menu rows as MenuItem builds them: every menu, right-click menus too, is this one in every build.", draw: menu },
     Page { name: "List rows", group: Group::Kit, covers: &["row"], keys: "",
         about: "A list row (title, second line, right words, color, indent, selected, dim) and a group's open or closed head.", draw: rows },
     Page { name: "Sheet", group: Group::Kit, covers: &["sheet"], keys: "Return presses Main, Esc closes, Tab stays inside",
@@ -38,44 +50,20 @@ pub static PAGES: &[Page] = &[
         about: "The activator (the track's number: lit while it plays, grey when muted) and S (solo for this person, a ring when Solo Safe).", draw: toggles },
     Page { name: "Wait", group: Group::Kit, covers: &["wait"], keys: "",
         about: "Work in progress: nothing for the first 150 ms, then a line runs along the bottom edge and stays at least 400 ms.", draw: wait },
+    Page { name: "Value", group: Group::Kit, covers: &["value"], keys: "",
+        about: "A read-only value: a dim label and the value in white tabular digits in a near-black box, never blue.", draw: value },
+    Page { name: "Scroll bar", group: Group::Kit, covers: &["scroll"], keys: "",
+        about: "A list's 4 px square bar at its right edge, only when the list holds more than it shows: how much shows and where.", draw: scroll_bar },
+    Page { name: "States", group: Group::Kit, covers: &["states", "fader", "hot"], keys: "",
+        about: "Every kit control in every state of the state contract (kit/states.rs): rest, hover, pressed, focus (Tab only), disabled, selected or on, and mixed where a value can differ across a selection. Each cell is the control drawn in that state; every state draws from the state tokens only.", draw: super::states_page::states },
     Page { name: "Focus ring", group: Group::Kit, covers: &["focus"], keys: "Tab and Shift+Tab move, Space or Return press",
         about: "With the Mac's Keyboard Navigation on, Tab reaches every control and a 1 px accent ring shows on it; a mouse press never takes the keyboard.", draw: focus },
     Page { name: "Waveforms", group: Group::Timeline, covers: &[], keys: "",
         about: "Clips as the arrangement paints them (app/draw.rs), from made-up sounds at 120 BPM: the track colors, a clip's states and track heights.", draw: super::waves::waveforms },
     Page { name: "Waveform options", group: Group::Timeline, covers: &[], keys: "",
         about: "Proposals to pick from: zoom scales and ink colors for the waveforms, drawn from the same made-up sounds. Z1 and C1 are today's.", draw: super::waves::waveform_options },
-    Page { name: "Ruler options", group: Group::Timeline, covers: &[], keys: "",
-        about: "Proposals to pick from: how the ruler marks its bar numbers (N1-N6) and how the picture's cut marks are drawn (K1-K6). N1 and K1 are today's.", draw: super::ruler_opts::ruler_options },
-    Page { name: "Line options", group: Group::Timeline, covers: &[], keys: "",
-        about: "Proposals to pick from: fades (F), clip gain and automation lines (G) and the tempo track's line (T), each with today's look first.", draw: super::line_opts::line_options },
-    Page { name: "Toolbar options", group: Group::Timeline, covers: &[], keys: "",
-        about: "Proposals to pick from: the toolbar's displays (D) and an icon for Automation (A). D1 and A1 are today's.", draw: super::bar_opts::toolbar_options },
-    Page { name: "Track color options", group: Group::Timeline, covers: &[], keys: "",
-        about: "Track palettes to pick from, as swatches and as clips with their waveforms. P1 is today's.", draw: super::color_opts::color_options },
-    Page { name: "Piano roll options", group: Group::Timeline, covers: &[], keys: "",
-        about: "The piano roll's parts to pick from: note shapes (N-), velocity lane shades (V-), grid (G-), left panel (L), keys (K), grid (G), notes (N), velocity lane (V). The first of each is today's.", draw: super::roll_opts::roll_options },
-    Page { name: "Session View options", group: Group::Timeline, covers: &[], keys: "",
-        about: "The Session View smaller and with thin lines, to pick from. S1 is today's.", draw: super::sess_opts::session_options },
-    Page { name: "Canvas options", group: Group::Timeline, covers: &[], keys: "",
-        about: "The arrangement's canvas (lanes, lines, grid) to pick from, behind the same clips. C1 is today's.", draw: super::canvas_opts::canvas_options },
-    Page { name: "MIDI Map options", group: Group::Timeline, covers: &[], keys: "",
-        about: "The MIDI menu's Map tab packed tighter, to pick from. MP1 is today's, MP6 Live's MIDI Map Mode.", draw: super::map_opts::map_options },
-    Page { name: "Debossed lines", group: Group::Timeline, covers: &["groove"], keys: "",
-        about: "Where the editor's solid black lines could be debossed like the line between tracks: each place now, then debossed, each beside a 6x magnifier.", draw: super::line_deboss::line_deboss },
-    Page { name: "Clip selection options", group: Group::Timeline, covers: &[], keys: "",
-        about: "Ways to draw a selected clip, to pick from: an audio and a MIDI clip selected beside the same clips not selected. S1 is today's.", draw: super::select_opts::select_options },
-    Page { name: "Playhead options", group: Group::Timeline, covers: &[], keys: "",
-        about: "Playhead designs to pick from, over the arrangement and the piano roll. PH1 is today's.", draw: super::playhead_opts::playhead_options },
-    Page { name: "Track header options", group: Group::Timeline, covers: &[], keys: "",
-        about: "Track header redesigns with fewer black lines, to pick from: Drums, Bass (MIDI) and Keys in each, at real size and twice as big. H1 is today's.", draw: super::header_opts::header_options },
-    Page { name: "Overview box options", group: Group::Timeline, covers: &[], keys: "",
-        about: "Colors for the overview's view box to pick from, each the whole strip at real size. O1 is today's blue.", draw: super::overview_opts::overview_box_options },
-    Page { name: "Browser row options", group: Group::Timeline, covers: &[], keys: "",
-        about: "List rows for the browser to pick from, on Projects (with a short Plug-ins list) and Sections at the panel's real width. R1 is today's.", draw: super::browser_rows::browser_row_options },
-    Page { name: "Lighter panels", group: Group::Timeline, covers: &[], keys: "",
-        about: "Panels that still have the heavy look the track headers lost with H6, each part now and then lighter: no black inside, fields fill-3 with no frame, lists on fill-1 rows, dividers debossed.", draw: super::panels_light::panels_light },
-    Page { name: "Plug-in card system", group: Group::Timeline, covers: &[], keys: "",
-        about: "One anatomy for every plug-in card (title bar, sound line, a body of 56 pt units, foot) with kit controls only: six ways to lay cards out (CA-CF) for an EQ, compressor, reverb, synth, kit and user device, and five ways for Ask Agent to build a look (AA-AE).", draw: super::card_system::card_system },
+    Page { name: "Roll parts", group: Group::Timeline, covers: &[], keys: "",
+        about: "The two drawings the piano roll and Clip View add to the card system's parts (pick 17): Keys (44 pt; pads 76 on a drum track) and the Brace (the loop as a 4 pt filled strip).", draw: roll_parts },
 ];
 
 fn ink() -> gpui::Hsla { theme::c(theme::FG_2) }
@@ -100,7 +88,7 @@ fn swatch(lab: &mut Lab, name: &'static str, col: theme::Col, what: &'static str
     div().flex().flex_col().gap(theme::sp(1.)).w(px(theme::H_TRACK * 2.0))
         .child(div().h(px(theme::H_BAR)).rounded(px(theme::R2)).bg(theme::c(theme::PAGE)).border_1().border_color(theme::c(theme::EDGE))
             .child(div().size_full().rounded(px(theme::R2)).bg(theme::c(col))))
-        .child(div().text_size(px(theme::T_SM)).child(name))
+        .child(div().text_size(px(theme::T_XS)).child(name))
         .child(small(if col.a < 1.0 { format!("{} {:.0} %", if col.rgb == 0 { "black" } else { "white" }, col.a * 100.0) } else { format!("#{:06x}", col.rgb) }))
         .children(theme::OKLCH.iter().find(|o| o.0 == name).map(|o| small(o.1)))
         .children(theme::OKLCH.iter().find(|o| o.0 == name && !o.2.is_empty()).map(|o| small(format!("P3 screens: {}", o.2))))
@@ -110,13 +98,17 @@ fn swatch(lab: &mut Lab, name: &'static str, col: theme::Col, what: &'static str
 
 fn colors(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
     use theme::*;
-    let groups: [(&str, &[(&'static str, Col, &'static str)]); 6] = [
+    let groups: [(&str, &[(&'static str, Col, &'static str)]); 10] = [
         ("Hard surfaces", &[("page", PAGE, "the page, lanes, fields"), ("float", FLOAT, "menus, pop-ups, sheets"), ("edge", EDGE, "lines between parts")]),
-        ("Soft fills, over the page", &[("fill-1", FILL_1, "browser, take lanes, ruler"), ("fill-2", FILL_2, "toolbar, headers, a selected row"), ("fill-3", FILL_3, "buttons"), ("fill-4", FILL_4, "a picked segment, a lit toggle"), ("sunk", SUNK, "meters, Main's lane")]),
+        ("Soft fills, over the page", &[("fill-2", FILL_2, "the frame: browser, toolbar, headers, mixer, ruler"), ("fill-3", FILL_3, "buttons"), ("fill-4", FILL_4, "a picked segment, a lit toggle"), ("sunk", SUNK, "meters, Main's lane")]),
         ("Text", &[("fg", FG, "words"), ("fg-2", FG_2, "secondary words"), ("fg-3", FG_3, "tertiary, placeholders")]),
         ("Status", &[("accent", ACCENT, "on or selected, nothing else"), ("level", LEVEL, "meters"), ("warning", WARNING, "problems, squash"), ("danger", DANGER, "problems; Delete, End")]),
         ("Timeline", &[("ruler-tick", RULER_TICK, "the ruler"), ("ruler-text", RULER_TEXT, "the ruler's numbers"), ("sel-time", SEL_TIME, "selected time"), ("insert", INSERT, "the insert line"), ("fade-handle", FADE_HANDLE, "fade handles")]),
-        ("Solid twins, for what is drawn over content", &[("sunk-solid", SUNK_SOLID, ""), ("fill-1-solid", FILL_1_SOLID, ""), ("fill-2-solid", FILL_2_SOLID, ""), ("fill-2-twice", FILL_2_TWICE_SOLID, "a segment track on a panel"), ("fill-3-solid", FILL_3_SOLID, "a button on a panel"), ("fill-4-solid", FILL_4_SOLID, "a picked segment on its track")]),
+        ("Solid twins, for what is drawn over content", &[("sunk-solid", SUNK_SOLID, ""), ("fill-1-solid", FILL_2_SOLID, ""), ("fill-2-solid", FILL_2_SOLID, ""), ("fill-2-twice", FILL_2_TWICE_SOLID, "a segment track on a panel"), ("fill-3-solid", FILL_3_SOLID, "a button on a panel"), ("fill-4-solid", FILL_4_SOLID, "a picked segment on its track")]),
+        ("States (S1)", &[("hover", HOVER, "a control or row under the pointer"), ("pressed", PRESSED, "being pressed"), ("row-hover", ROW_HOVER, "a list row"), ("zebra", ZEBRA, "every other bar")]),
+        ("Accent and signal washes (S3)", &[("accent-wash", ACCENT_WASH, "a selected row or cell"), ("accent-pick", ACCENT_PICK, "can be picked or mapped, a selected key"), ("accent-strong", ACCENT_STRONG, "picked and held"), ("warning-wash", WARNING_WASH, "behind a warning"), ("warning-mark", WARNING_MARK, "a warning's mark"), ("sel-wash", SEL_WASH, "selected time over a lane"), ("sel-edge", SEL_EDGE, "its edge")]),
+        ("Scrims (S4) and veils (S8)", &[("scrim", SCRIM, "behind a sheet, outside what is seen"), ("on-picture", ON_PICTURE, "under words over video"), ("halo", HALO, "under a mark or curve"), ("veil", VEIL, "over a muted clip")]),
+        ("Meter zones (S13)", &[("meter", METER, "a level"), ("meter-clip", METER_CLIP, "above 0 dB")]),
     ];
     let mut out = div().flex().flex_col();
     for (title, toks) in groups {
@@ -131,7 +123,7 @@ fn colors(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
         let k = contrast(*rgb, PAGE.rgb);
         say(lab, format!("Colors · track {} · #{rgb:06x} · {k:.1}:1{}", i + 1, if kept { "" } else { " · retired" }));
         w = w.child(div().flex().flex_col().gap(theme::sp(1.)).w(px(H_TRACK * 2.0))
-            .child(div().h(px(H_CTL)).px(theme::sp(1.5)).flex().items_center().rounded(px(R2)).bg(theme::c(*rgb)).text_color(theme::c(PAGE)).text_size(px(T_SM)).child(format!("Audio {}", i + 1)))
+            .child(div().h(px(H_CTL)).px(theme::sp(1.5)).flex().items_center().rounded(px(R2)).bg(theme::c(*rgb)).text_color(theme::c(PAGE)).text_size(px(T_XS)).child(format!("Audio {}", i + 1)))
             .child(small(format!("#{rgb:06x} · {k:.1}:1")))
             .child(small(if kept { "in the menus" } else { "retired: shows as slate blue" })));
     }
@@ -141,7 +133,7 @@ fn colors(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
 fn type_sizes(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
     use theme::*;
     let mut t = div().flex().flex_col().gap(theme::sp(2.));
-    for (name, sz) in [("display", T_DISPLAY), ("title", T_TITLE), ("base", T_BASE), ("sm", T_SM), ("xs", T_XS), ("micro", T_MICRO), ("nano", T_NANO)] {
+    for (name, sz) in [("base", T_BASE), ("xs", T_XS), ("micro", T_MICRO), ("nano", T_NANO)] {
         for (wn, w) in [("Regular", FontWeight::NORMAL), ("Medium", FontWeight::MEDIUM)] {
             say(lab, format!("Type · {name} {sz} px · {wn}"));
             t = t.child(div().flex().items_baseline().gap(theme::sp(3.))
@@ -150,9 +142,9 @@ fn type_sizes(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement
         }
     }
     let nums = div().flex().flex_col().gap(theme::sp(1.)).text_size(px(T_BASE))
-        .child(div().child("Proportional  111.11  −6.0 dB  120 BPM"))
-        .child(div().font_features(theme::tnum()).child("Tabular        111.11  −6.0 dB  120 BPM"))
-        .child(div().font_features(theme::tnum()).child("Tabular        888.88  −0.1 dB  088 BPM"));
+        .child(div().font_features(gpui::FontFeatures::default()).child("Proportional  111.11  −6.0 dB  120 BPM  (not used)")) // ds-ok: the proportional digits the lab compares with
+        .child(div().child("Tabular        111.11  −6.0 dB  120 BPM"))
+        .child(div().child("Tabular        888.88  +0.1 dB  088 BPM"));
     let mut heights = div().flex().items_end().gap(theme::sp(3.));
     for (n, h) in [("ctl-xs", H_CTL_XS), ("ctl-sm", H_CTL_SM), ("ctl", H_CTL), ("bar", H_BAR), ("toolbar", H_TOOLBAR), ("ruler", H_RULER), ("track", H_TRACK)] {
         say(lab, format!("Sizes · height {n} · {h} px"));
@@ -172,7 +164,7 @@ fn type_sizes(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement
         .child(div().w(px(H_TRACK * 2.0)).h(px(H_TRACK)).rounded(px(R2)).bg(theme::c(FLOAT)).border_1().border_color(theme::ca(WHITE, 0.08)).shadow(theme::shadow_sheet()).p(theme::sp(2.)).child(small("sheet: dialogs")));
     div().flex().flex_col()
         .child(section(&format!("Type: {}", theme::font_family()), t))
-        .child(section("Numbers that change use tabular digits", nums))
+        .child(section("Every number uses tabular digits and a true minus sign", nums))
         .child(section("Heights", heights))
         .child(section("Corners", corners))
         .child(section("Spacing (4 px a step)", steps))
@@ -275,7 +267,9 @@ fn seg(lab: &mut Lab, _: &mut Window, cx: &mut Context<Lab>) -> AnyElement {
         .row("One off", vec![Seg::new("s-off", "song").item("song", "Project").item("sel", "Selection").item_off("loop", "Loop", true).into_any_element()])
         .done();
     say(lab, "Seg · Fill · Full width");
-    let fill = div().w(px(theme::W_SIDE)).child(Seg::new("s-fill", "48").item("44.1", "44.1 kHz").item("48", "48 kHz").fill());
+    let fill = div().w(px(theme::W_SIDE)).flex().flex_col().gap(theme::sp(2.))
+        .child(Seg::new("s-fill", "48").item("44.1", "44.1 kHz").item("48", "48 kHz").fill())
+        .child(Seg::new("s-fill4", "48").item("44.1", "44.1 kHz").item("48", "48 kHz").item("88.2", "88.2 kHz").item("96", "96 kHz").fill());
     div().flex().flex_col().child(section("Picked, sizes, an item that can't be picked", g)).child(section("Filling its column (Export)", fill)).into_any_element()
 }
 
@@ -332,25 +326,35 @@ fn menu(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
 
 fn rows(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
     use kit::{GroupRow, ListRow};
-    let list = div().w(px(theme::W_BROWSER)).flex().flex_col().bg(theme::c(theme::FILL_1))
+    let list = div().w(px(theme::W_BROWSER)).flex().flex_col().bg(theme::c(theme::FILL_2))
         .child(GroupRow::new("g-open", "Projects", true).count("4"))
         .child(ListRow::new("r1", "Calm My Thoughts").sub("Today, 18:40").selected(true))
-        .child(ListRow::new("r2", "Heart Coherence").sub("Yesterday").right("2 alternatives"))
+        .child(ListRow::new("r2", "Heart Coherence").sub("Yesterday").right("12 tracks"))
         .child(ListRow::new("r3", "Slower Intro").indent(1).dim(true))
         .child(ListRow::new("r4", "07 Heart Coherence (Claude cut), the version Anna sent back").color(theme::TRACK[1]))
         .child(GroupRow::new("g-closed", "Trash", false).count("2"));
     for w in ["Group · open · 4", "Row · selected · second line", "Row · right words", "Row · indented · dim", "Row · color · long title wraps", "Group · closed · 2"] { say(lab, format!("List rows · {w}")); }
     // R5 (Leo 2026-12-03): the browser's pills, a step apart; point at one for its lift.
-    let pills = div().w(px(theme::W_BROWSER)).flex().flex_col().gap(theme::sp(1.)).p(theme::sp(2.)).bg(theme::c(theme::FILL_1))
+    let pills = div().w(px(theme::W_BROWSER)).flex().flex_col().gap(theme::sp(1.)).p(theme::sp(2.)).bg(theme::c(theme::FILL_2))
         .child(ListRow::new("p1", "Demo Song").sub("Edited now").color(theme::TRACK[0]).pill())
         .child(ListRow::new("p2", "Wedding Edit").sub("Edited now").color(theme::TRACK[6]).pill().selected(true))
         .child(ListRow::new("p3", "Chorus").right("Bar 13").color(theme::TRACK[2]).pill())
         .child(ListRow::new("p4", "Pro-Q 4").right("FabFilter").pill().tall(true))
         .child(ListRow::new("p5", "Kick 01.wav").glyph("∿").pill().dim(true));
     for w in ["Pill · color bar · second line", "Pill · selected · blue bar", "Pill · right words", "Pill · no color · tall", "Pill · glyph · dim"] { say(lab, format!("List rows · {w}")); }
+    // Live's dense lines (Leo 2026-12-03, "list should be much smaller"): the browser's rows since then.
+    let compact = div().w(px(theme::W_BROWSER - crate::panels::browser::W_SIDEBAR)).flex().flex_col().p(theme::sp(1.)).bg(theme::c(theme::FILL_2))
+        .child(GroupRow::new("c-g", "FabFilter", true).compact().count("3"))
+        .child(ListRow::new("c1", "Pro-Q 4").compact().indent(1).color(theme::TRACK[0]))
+        .child(ListRow::new("c2", "Pro-C 2").compact().indent(1).selected(true))
+        .child(ListRow::new("c3", "Decapitator").compact().indent(1).right("VST3"))
+        .child(ListRow::new("c4", "Verse").compact().right("Bar 5").sub("dark, sparse").color(theme::TRACK[2]))
+        .child(ListRow::new("c5", "Kick 01").compact().glyph("∿").right("0:01.2").dim(true));
+    for w in ["Compact · group", "Compact · color bar", "Compact · selected", "Compact · right words", "Compact · second line", "Compact · glyph · dim"] { say(lab, format!("List rows · {w}")); }
     div().flex().flex_col().gap(theme::sp(4.))
         .child(section("The kit's plain rows", list))
-        .child(section("The browser panel's rows (pill, R5)", pills))
+        .child(section("The browser panel's rows (compact, Live)", compact))
+        .child(section("Pills (R5, the browser's until 2026-12-03)", pills))
         .into_any_element()
 }
 
@@ -434,6 +438,51 @@ fn wait(lab: &mut Lab, window: &mut Window, _: &mut Context<Lab>) -> AnyElement 
     div().flex().flex_col()
         .child(section(&format!("A button's work in progress (nothing for {} ms, then at least {} ms)", kit::wait::SHOW_AFTER.as_millis(), kit::wait::STAY_AT_LEAST.as_millis()), g))
         .child(section("The line under any part", bar))
+        .into_any_element()
+}
+
+fn value(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
+    say(lab, "Value · white digits in the well");
+    let g = Grid::new(lab, "Value", &["One value", "Mixed", "Long"])
+        .row("Row", vec![kit::value_row("Velocity", "96").into_any_element(), kit::value_row("Chance", "Mixed").into_any_element(), kit::value_row("Pitch Bend", "−8191").into_any_element()])
+        .row("Box", vec![kit::value_box("1.1.1").into_any_element(), kit::value_box("Mixed").into_any_element(), kit::value_box("00:01:02:12").into_any_element()])
+        .done();
+    section("On the piano roll's lanes bar and its row", g)
+}
+
+fn roll_parts(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
+    use crate::roll::layout::{KEYS, PAD_KEYS};
+    say(lab, format!("Keys {KEYS} pt · pads {PAD_KEYS} pt · brace 4 pt"));
+    let row_h = theme::H_CTL_XS;
+    let key = |name: Option<&str>, black: bool, w: f32| div().h(px(row_h)).flex().items_center().child(
+        div().h(px(row_h - 2.0)).w(px(if black { (w * 0.6).round() } else { w - 5.0 })).ml(theme::sp(0.5)).rounded(px(theme::R2))
+            .bg(theme::c(if black { theme::SUNK_SOLID } else { theme::FILL_3_SOLID }))
+            .flex().items_center().justify_end().pr(theme::sp(1.)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_2))
+            .children(name.map(str::to_string)));
+    let piano = div().w(px(KEYS)).flex().flex_col().bg(theme::c(theme::PAGE))
+        .children([("C4", false), ("", true), ("A#3", false), ("", true), ("G#3", false), ("", true), ("F3", false), ("E3", false)]
+            .map(|(n, b)| key((!n.is_empty()).then_some(n), b, KEYS)));
+    let pad = |name: &str| div().h(px(row_h)).flex().items_center().child(div().h(px(row_h - 2.0)).w(px(PAD_KEYS - 5.0)).ml(theme::sp(0.5)).rounded(px(theme::R2))
+        .bg(theme::c(theme::FILL_3_SOLID)).flex().items_center().pl(theme::sp(1.)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_2)).child(name.to_string()));
+    let pads = div().w(px(PAD_KEYS)).flex().flex_col().bg(theme::c(theme::PAGE)).children(["Open Hat", "Hat", "Clap", "Snare", "Rim", "Kick"].map(pad));
+    let brace = div().w(theme::sp(60.)).h(px(theme::H_CTL_XS + 4.0)).relative().bg(theme::c(theme::WELL))
+        .child(div().absolute().left(theme::sp(16.)).w(theme::sp(30.)).bottom(theme::sp(0.25)).h(theme::sp(1.)).bg(theme::c(theme::SEL_TIME)));
+    let g = Grid::new(lab, "Roll parts", &["Keys", "Pads", "Brace"])
+        .row("Part", vec![piano.into_any_element(), pads.into_any_element(), brace.into_any_element()])
+        .done();
+    section("Drawn by the roll's painter; here at their sizes", g)
+}
+
+fn scroll_bar(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
+    use kit::ScrollBar;
+    say(lab, "Scroll bar · 4 px · only when it overflows");
+    let list = |id: &'static str, n: usize| {
+        let rows = (1..=n).map(|i| kit::ListRow::new(gpui::SharedString::from(format!("{id}-{i}")), format!("{i:02} Track {i}.wav")).into_any_element());
+        div().id(id).flex().flex_col().w(px(theme::W_SIDE)).max_h(theme::sp(40.)).overflow_y_scroll().bg(theme::c(theme::FILL_2)).children(rows).scroll_bar(id)
+    };
+    div().flex().flex_col()
+        .child(section("More than it shows", list("sb-long", 14)))
+        .child(section("All of it shows: no bar", list("sb-short", 3)))
         .into_any_element()
 }
 
