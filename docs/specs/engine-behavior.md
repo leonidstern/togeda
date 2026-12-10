@@ -44,7 +44,7 @@ Ableton Live 12 Manual (AL).
 | EB-TM4 | Signature changes land on bar lines; `barAt` gives the bar start and the signature for any quarter. 6/8 counts eighths: a bar is 3 quarters. | PT meter events. |
 | EB-TM5 | Click: one hit per 1/den note, accent on each bar's first beat, sample-accurate (offset = the frame the beat falls on, rounded the same way at any block size). A beat on a block edge is heard exactly once. | PT Click; LP metronome. |
 | EB-TM6 | The click follows the tempo map (steps, ramps, signatures). | All three. |
-| EB-TM7 | Count-off length is N bars of the tempo and signature at the record start. | PT Countoff. |
+| EB-TM7 | Count-off length is N bars of the tempo and signature at the record start. The song's first frame comes one beat after the last count tick, plug-in tracks too: their cue (EB-P2) runs during the count. | PT Countoff. |
 | EB-TM8 | The click never goes into exports, takes or meters (output only). | Leo 2026-12-02. |
 | EB-TM9 | Plug-ins see the tempo, bar and beat of each send block's first frame (`BridgeSendSlot` bpm, beat, bar, sig) from the tempo map. | VST3 ProcessContext / AU host callbacks. |
 | EB-TM10 | What a plug-in reads is that: a CLAP plug-in's transport (song position in seconds and beats, tempo, signature, bar start, bar number, playing, loop) matches the tempo map at each block's first frame through ramps, steps, signature changes, a loop wrap and a locate (`transport-probe-test`, the test CLAP plug-in's `TEST_CLAP_PROBE` file). | Ardour's and pluginval's transport checks. |

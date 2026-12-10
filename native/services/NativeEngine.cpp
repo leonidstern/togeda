@@ -1008,9 +1008,10 @@ bool NativeEngine::heardAt(double ms, double& frame) const {
         if (heardSeq_.load(std::memory_order_relaxed) != a) continue;
         const int lat = outLatency_.load(std::memory_order_relaxed);
         double f = double(pos) + (ms - at) * rate_ / 1000.0 - lat;
-        // The Play's first sound isn't out yet: held at where it started (only before that place, so a render that
-        // ran ahead of the clock, as in tests, still reads its own frames).
-        if (playing && ms >= fromMs && (ms - fromMs) * rate_ / 1000.0 < lat && f < double(from)) {
+        // The Play's first sound isn't out yet: held at where it started while its plug-ins still cue, and while the
+        // output's latency hasn't passed only before that place (a render that ran ahead of the clock, as in tests,
+        // still reads its own frames).
+        if (playing && (fromMs == kHeardCueing || ((ms < fromMs || (ms - fromMs) * rate_ / 1000.0 < lat) && f < double(from)))) {
             frame = double(from);
             return true;
         }
@@ -1267,7 +1268,11 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
     const Tempo* tempoCur = tempoWant_.load(std::memory_order_acquire);
     // What this cycle's first frame is on the timeline (heardAt): the leftover of the last block comes first.
     {
-        const int64_t pos = transport_.position - (transport_.playing ? int64_t(leftN_ - leftAt_) : 0);
+        // The leftover's first frame, where the loop may have gone back inside its block (not position less the
+        // leftover, which lands before the loop's start just after a wrap).
+        int64_t pos = transport_.position;
+        if (transport_.playing && leftAt_ < leftN_)
+            pos = leftStill_ ? leftStart_ : leftAt_ < leftWrap_ ? leftStart_ + leftAt_ : leftLoopStart_ + (leftAt_ - leftWrap_) % leftLoopLen_;
         const uint32_t seq = heardSeq_.load(std::memory_order_relaxed);
         heardSeq_.store(seq + 1, std::memory_order_relaxed);
         std::atomic_thread_fence(std::memory_order_release);
@@ -1340,6 +1345,7 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
         }
         // Countoff: a Play that asks for it counts first, the transport stopped at its place; the song starts on
         // the block after the count (the count is padded at its start to whole blocks, so its beats keep their time).
+        bool fromCount = false;  // the song starts after its count: the plug-ins cued during it (no restart)
         if (cmd == 2) counting_ = false;
         if (cmd == 1 && countReq_.load(std::memory_order_relaxed) > 0) {
             const int bars = countReq_.load(std::memory_order_relaxed);
@@ -1355,6 +1361,7 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
             countDone_ = 0;
             countFrom_ = playAt;
             counting_ = true;
+            countCue_ = true;
             cmd = 0;
             transport_.playing = false;
             transport_.position = playAt;
@@ -1362,6 +1369,7 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
             counting_ = false;
             cmd = 1;
             playAt = countFrom_;
+            fromCount = true;
         } else if (cmd == 1) {
             counting_ = false;
         }
@@ -1376,9 +1384,11 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
                     heardSeq_.store(seq + 1, std::memory_order_relaxed);
                     std::atomic_thread_fence(std::memory_order_release);
                     heardFrom_.store(playAt, std::memory_order_relaxed);
-                    heardFromMs_.store(double(cycleStartNs) / 1e6 + double(done) * 1000.0 / rate_, std::memory_order_relaxed);
+                    // Not out yet: its time is set by the first block that plays (plug-ins may cue first).
+                    heardFromMs_.store(kHeardCueing, std::memory_order_relaxed);
                     heardSeq_.store(seq + 2, std::memory_order_release);
                 }
+                heardStartPending_ = true;
                 break;
             case 2:
                 transport_.playing = false;
@@ -1386,6 +1396,8 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
             default:
                 break;
         }
+        const bool songStart = restart;  // a Play (also one after its count): Main's loudness starts again
+        if (fromCount) restart = false;
         {
             bool on = false;
             int64_t ls = 0, le = 0;
@@ -1417,8 +1429,30 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
                                      sigDen_.load(std::memory_order_relaxed), tempoCur ? &tempoCur->map : nullptr};
         const int64_t blockStart = transport_.position;
         bool played = false;
-        if (streams_->prepare(s, transport_, restart, B, tempo, ext, daw::kMaxTracks)) {
+        if (counting_) {
+            // Countoff: the plug-in streams cue the song's start while the count plays (as if playing from there),
+            // so the song starts on time after it; nothing plays or moves meanwhile.
+            daw::Transport cue = transport_;
+            cue.playing = true;
+            streams_->prepare(s, cue, countCue_, B, tempo, ext, daw::kMaxTracks);
+            countCue_ = false;
+            player_.hold(s, outL, outR, B);
+            std::fill(peaks, peaks + std::min<std::size_t>(s.tracks.size(), daw::kMaxTracks), 0.0f);
+        } else if (streams_->prepare(s, transport_, restart, B, tempo, ext, daw::kMaxTracks)) {
             played = transport_.playing;
+            if (played && heardStartPending_) {  // the Play's first block: heard from the output's latency after now
+                heardStartPending_ = false;
+                const uint32_t seq = heardSeq_.load(std::memory_order_relaxed);
+                heardSeq_.store(seq + 1, std::memory_order_relaxed);
+                std::atomic_thread_fence(std::memory_order_release);
+                // The heard origin moves here too: this block may start inside the cycle (a block before it held).
+                const double startMs = double(cycleStartNs) / 1e6 + double(done) * 1000.0 / rate_;
+                heardFromMs_.store(startMs, std::memory_order_relaxed);
+                heardMs_.store(startMs, std::memory_order_relaxed);
+                heardPos_.store(transport_.position, std::memory_order_relaxed);
+                heardPlaying_.store(1, std::memory_order_relaxed);
+                heardSeq_.store(seq + 2, std::memory_order_release);
+            }
             // Recording: the take starts with the first block that plays,
             // where it is in the song and when it is heard.
             const int64_t at = transport_.position;
@@ -1454,6 +1488,13 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
             player_.hold(s, outL, outR, B);  // fades out what played before the locate
             std::fill(peaks, peaks + std::min<std::size_t>(s.tracks.size(), daw::kMaxTracks), 0.0f);
         }
+        // A fader or pan dragged now (live drags over this snapshot), for what plays outside the player: the live
+        // instrument while stopped and input monitoring.
+        auto live = [&](const std::atomic<float>& x, int t, float v) {
+            if (t < 0 || liveControls_.seq[t].load(std::memory_order_acquire) != s.seq) return v;
+            const float o = x.load(std::memory_order_relaxed);
+            return std::isnan(o) ? v : o;
+        };
         // Stopped, the track the controllers play runs its instrument live, block by block (Logic's live track,
         // Live's armed track): heard at the output's buffer, at the track's fader and pan, past Main's plug-ins.
         // The chains left with a let-go to send: setThru sends each through the ring, and only this thread writes the
@@ -1547,9 +1588,14 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
                 float il[B], ir[B];
                 hub->read(mp, monIo_, il, ir, B);
                 monIo_ += B;
+                // At the track's fader, pan and VCA and Main's fader, live drags included, as the live instrument.
                 const daw::TrackPlay& tp = s.tracks[std::size_t(mt)];
-                const float g = tp.mute ? 0.0f : tp.gain * s.master;
-                const float gl = g * (tp.pan > 0 ? 1.0f - tp.pan : 1.0f), gr = g * (tp.pan < 0 ? 1.0f + tp.pan : 1.0f);
+                const bool own = mt < daw::kMaxTracks;
+                const float gain = own ? live(liveControls_.gain[mt], mt, tp.gain) : tp.gain;
+                const float pan = own ? live(liveControls_.pan[mt], mt, tp.pan) : tp.pan;
+                const float main = live(liveControls_.gain[daw::LiveControls::kMaster], daw::LiveControls::kMaster, s.master);
+                const float g = tp.mute ? 0.0f : gain * tp.vca * main;
+                const float gl = g * (pan > 0 ? 1.0f - pan : 1.0f), gr = g * (pan < 0 ? 1.0f + pan : 1.0f);
                 for (int i = 0; i < B; ++i) {
                     outL[i] += il[i] * gl;
                     outR[i] += ir[i] * gr;
@@ -1558,7 +1604,7 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
             }
         }
         // Main's loudness, measured on the mix before Mono folds it (as the engine always did).
-        if (restart) loudness_.clear();
+        if (songStart) loudness_.clear();
         if (loudReset_.exchange(0, std::memory_order_relaxed)) loudness_.reset();
         if (transport_.playing) {
             loudness_.add(outL, outR, B);
@@ -1617,6 +1663,15 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
             std::copy(blkCR, blkCR + B, leftCR_);
             leftN_ = B;
             leftAt_ = 0;
+            // Where its frames are on the timeline (heardAt), the loop's wrap inside it included.
+            const int64_t end = transport_.position;
+            leftStart_ = blockStart;
+            leftStill_ = !played;  // held (cueing, counting): it didn't move; a whole loop round ends where it began
+            leftWrap_ = B;
+            leftLoopStart_ = transport_.loopStart;
+            leftLoopLen_ = std::max<int64_t>(1, transport_.loopEnd - transport_.loopStart);  // a loop shorter than the block goes round again
+            if (!leftStill_ && end != blockStart + B && transport_.loop && transport_.loopEnd > blockStart)
+                leftWrap_ = int(std::clamp<int64_t>(transport_.loopEnd - blockStart, 0, B));
             while (done < frames) {
                 l[done] = leftL_[leftAt_];
                 r[done] = leftR_[leftAt_];
@@ -1636,7 +1691,7 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
         monAck_.store(mon->gen, std::memory_order_release);
     }
     // The link thread takes this cycle's send blocks to the plug-in chains now (pump), not at its next look.
-    if (transport_.playing) {
+    if (transport_.playing || counting_) {  // (a count cues the plug-ins too)
         linkBell_.fetch_add(1, std::memory_order_seq_cst);
         if (linkSleeping_.load(std::memory_order_seq_cst)) {
             DAW_RT_TRUSTED_BEGIN  // one wake (futex / __ulock / WakeByAddress) a cycle at most, only while it sleeps

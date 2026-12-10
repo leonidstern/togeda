@@ -157,6 +157,11 @@ int Chain::refreshLatencyLocked() {
             for (auto& d : s->delay) d.assign(size_t(l) + 1, 0.0f);
             s->delayPos = 0;
         }
+        if (total != s->scBefore || (total > 0 && s->scDelay[0].size() != size_t(total) + 1)) {
+            s->scBefore = total;
+            for (auto& d : s->scDelay) d.assign(total > 0 ? size_t(total) + 1 : 0, 0.0f);
+            s->scPos = 0;
+        }
         total += l;
     }
     latency_ = total;
@@ -807,8 +812,9 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
         if (h.epoch != epoch_ || h.pos != nextIn_) {
             // New epoch (seek, play, edit, latency change): flush every plug-in
             // and line output up with this position again.
-            // Only a new epoch the stream asked for is soft: a gap inside one (blocks dropped) still resets.
-            const bool soft = (h.flags & kSoft) != 0 && h.epoch != epoch_;
+            // Only a new epoch the stream asked for is soft: a gap inside one (blocks dropped) still resets, and so
+            // does a soft epoch whose first block (position 0, which lets go of the notes the jump left) was dropped.
+            const bool soft = (h.flags & kSoft) != 0 && h.epoch != epoch_ && h.pos == 0;
             epoch_ = h.epoch;
             base_ = h.pos;
             nextIn_ = h.pos;
@@ -841,13 +847,19 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
                     letGos_.fetch_add(1, std::memory_order_relaxed);
                 }
             }
-            if (!soft) std::fill(&held_[0][0], &held_[0][0] + sizeof held_, uint8_t(0));  // reset lets go of every note
+            if (!soft) {  // reset lets go of every note
+                std::fill(&held_[0][0], &held_[0][0] + sizeof held_, uint8_t(0));
+                std::fill(&got_[0][0], &got_[0][0] + sizeof got_, uint8_t(0));
+            }
             for (auto& s : slots_) {
                 if (!soft) {
                     s->plugin->reset();
                     for (auto& d : s->delay) std::fill(d.begin(), d.end(), 0.0f);
                     s->delayPos = 0;
+                    for (auto& d : s->scDelay) std::fill(d.begin(), d.end(), 0.0f);
+                    s->scPos = 0;
                     s->mix = -1;
+                    s->waking = false;
                 }
                 s->quiet = 0;
                 for (auto& a : s->automation) a.last = NAN;  // a play or a locate sets every lane again
@@ -861,6 +873,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
         }
         if (panic) {  // every note let go of and every tail cut; the position and the alignment stay
             std::fill(&held_[0][0], &held_[0][0] + sizeof held_, uint8_t(0));
+            std::fill(&got_[0][0], &got_[0][0] + sizeof got_, uint8_t(0));
             for (auto& s : slots_) {
                 s->plugin->reset();
                 for (auto& d : s->delay) std::fill(d.begin(), d.end(), 0.0f);
@@ -875,7 +888,26 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
         const Slot* inst = nullptr;  // the first plug-in still in the chain plays the notes
         for (const auto& s : slots_)
             if (!s->leaving) { inst = s.get(); break; }
-        if (inst && inst != noteSlot_) {
+        // The MIDI devices in the note path and whether each is on: a change (one switched on or off, added or
+        // taken out) mid-note lets the instrument go of what it got and plays the held notes through the new path.
+        uint64_t key = 1469598103934665603ull;
+        const Slot* endSlot = nullptr;  // the instrument at the path's end
+        for (const auto& s : slots_) {
+            if (s->leaving) continue;
+            const bool fx = s->plugin->midiEffect();
+            if (!fx && s->plugin->hearsNotes()) continue;
+            if (!fx) { endSlot = s.get(); break; }
+            const bool on = !s->bypass.load(std::memory_order_relaxed) && !s->lowLatency.load(std::memory_order_relaxed) &&
+                            !s->stopped.load(std::memory_order_relaxed);
+            key = (key ^ (uint64_t(reinterpret_cast<uintptr_t>(s.get())) << 1 | (on ? 1u : 0u))) * 1099511628211ull;
+        }
+        const bool pathChanged = pathKnown_ && key != pathKey_;
+        pathKey_ = key;
+        pathKnown_ = true;
+        // The instrument coming back on from fully off is reset below (Slot::waking): the notes still held play again.
+        const bool wakes = endSlot && endSlot->mix == 0 && !endSlot->waking && !endSlot->bypass.load(std::memory_order_relaxed) &&
+                           !endSlot->lowLatency.load(std::memory_order_relaxed) && !endSlot->stopped.load(std::memory_order_relaxed);
+        if (inst && (inst != noteSlot_ || pathChanged || wakes)) {
             // Incoming events always go through whole; chased notes take only the room left.
             int k = 0;
             const int room = kMaxEvents - std::min(nEvents, kMaxEvents);
@@ -907,14 +939,56 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
             // A modulator hears what's played wherever it sits and lets the notes past (DEV-18).
             const bool hears = !s->leaving && s->plugin->hearsNotes();
             const MidiEvent* ev = notes || hears ? (notes ? notesNow : events) : nullptr;
-            const int nev = notes || hears ? (notes ? nNotes : nEvents) : 0;
+            int nev = notes || hears ? (notes ? nNotes : nEvents) : 0;
             // A MIDI device on passes what it makes to the next plug-in; off (or stopped), the notes go past it as they came.
             const bool passes = notes && s->plugin->midiEffect();
+            // The note path's end (an instrument): after a change of the path it first lets go of what it got.
+            const bool atEnd = notes && !passes && !hears;
+            if (atEnd && s.get() != gotSlot_) {  // another instrument at the path's end: it holds nothing yet
+                std::fill(&got_[0][0], &got_[0][0] + sizeof got_, uint8_t(0));
+                gotSlot_ = s.get();
+                letGo_ = false;
+            }
+            if (atEnd && pathChanged) letGo_ = true;  // sent with the first block the instrument plays
             if (!s->leaving && !passes && !hears) first = false;
             stopped = stopped || s->stopped.load(std::memory_order_relaxed);
+            const int before = upTo;  // latency of the slots before this one
             upTo += s->latency;
-            const float target = s->bypass || s->leaving || s->lowLatency.load(std::memory_order_relaxed) ? 0.0f : 1.0f;
-            if (s->mix < 0) s->mix = target;
+            const float on = s->bypass || s->leaving || s->lowLatency.load(std::memory_order_relaxed) ? 0.0f : 1.0f;
+            if (s->mix < 0) s->mix = on;
+            // Back on from fully off: reset and warm up first (Slot::waking).
+            if (on == 0) {
+                s->waking = false;
+            } else if (s->mix == 0 && !s->waking && !s->stopped.load(std::memory_order_relaxed)) {
+                s->plugin->reset();
+                if (atEnd) letGo_ = true;  // a reset may keep its voices (Omnisphere): it gets offs for what it got
+                s->waking = true;
+                s->warm = s->latency;
+            }
+            const bool warming = s->waking && s->warm > 0;
+            const float target = warming ? 0.0f : on;  // warming: the plug-in runs, the dry signal is heard
+            // The sidechain as it was `before` frames ago, lined up with the track's audio reaching this slot.
+            const float* slotSide[2] = {side ? side[0] : nullptr, side ? side[1] : nullptr};
+            if (slotSide[0] && slotSide[1] && before > 0 && s->scDelay[0].size() == size_t(before) + 1) {
+                const size_t n = s->scDelay[0].size();
+                size_t w = s->scPos;
+                for (int i = 0; i < h.frames; ++i) {
+                    for (int c = 0; c < 2; ++c) {
+                        scBuf_[c][i] = s->scDelay[c][(w + 1) % n];
+                        s->scDelay[c][w] = slotSide[c][i];
+                    }
+                    w = (w + 1) % n;
+                }
+                s->scPos = w;
+                slotSide[0] = scBuf_[0], slotSide[1] = scBuf_[1];
+            } else if (!(slotSide[0] && slotSide[1]) && before > 0 && s->scDelay[0].size() == size_t(before) + 1) {
+                // No sidechain in this block: its history moves on with silence, so none of it comes out later.
+                const size_t n = s->scDelay[0].size();
+                for (int i = 0; i < h.frames; ++i) {
+                    s->scDelay[0][s->scPos] = s->scDelay[1][s->scPos] = 0.0f;
+                    s->scPos = (s->scPos + 1) % n;
+                }
+            }
             // The dry signal, delayed by the slot's latency so it lines up with the
             // processed one. Kept running so either side of a fade is ready.
             for (int c = 0; c < 2; ++c) {
@@ -935,7 +1009,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
             if (s->latency > 0) s->delayPos = (s->delayPos + size_t(h.frames)) % s->delay[0].size();
 
             float gr = NAN;
-            if ((s->mix == 0 && target == 0) || s->stopped.load(std::memory_order_relaxed)) {  // off, or stopped working
+            if ((s->mix == 0 && target == 0 && !warming) || s->stopped.load(std::memory_order_relaxed)) {  // off, or stopped working
                 for (int c = 0; c < 2; ++c) std::memcpy(ch[c], s->dry[c].data(), size_t(h.frames) * sizeof(float));
             } else {
                 // Only a fully-on slot sleeps; a fade on or off always runs.
@@ -945,14 +1019,49 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
                     s->asleep.store(true, std::memory_order_relaxed);
                 } else {
                     s->asleep.store(false, std::memory_order_relaxed);
+                    if (atEnd && letGo_) {
+                        letGo_ = false;
+                        // Room: the block's note offs, pedals and mode messages always go; the offs for what it got come
+                        // next; past kMaxEvents the block's other controllers make way first, then its note ons (oldest first).
+                        const auto keeps = [](const MidiEvent& e) {
+                            const int k = e.status & 0xF0;
+                            return k == 0x80 || (k == 0x90 && e.data2 == 0) || shapesNotes(e);
+                        };
+                        const auto isOn = [](const MidiEvent& e) { return (e.status & 0xF0) == 0x90 && e.data2 > 0; };
+                        int keptIn = 0, onsIn = 0;
+                        for (int i = 0; i < nev; ++i) keptIn += keeps(ev[i]) ? 1 : 0, onsIn += isOn(ev[i]) ? 1 : 0;
+                        int k = 0;
+                        for (int c = 0; c < 16 && k < kMaxEvents - keptIn; ++c)
+                            for (int p = 0; p < 128 && k < kMaxEvents - keptIn; ++p)
+                                if (got_[c][p]) instEv_[k++] = {0, uint8_t(0x80 | c), uint8_t(p), 0, 0}, got_[c][p] = 0;
+                        if (k > 0) {
+                            int over = std::max(0, k + nev - kMaxEvents);  // events of the block that can't come
+                            const int ctrlIn = nev - keptIn - onsIn;
+                            int skipCtrl = std::min(over, ctrlIn), skipOn = over - skipCtrl;
+                            for (int i = 0; i < nev && k < kMaxEvents; ++i) {
+                                if (!keeps(ev[i]) && !isOn(ev[i]) && skipCtrl > 0) { --skipCtrl; continue; }
+                                if (isOn(ev[i]) && skipOn > 0) { --skipOn; continue; }
+                                instEv_[k++] = ev[i];
+                            }
+                            ev = instEv_, nev = k;
+                        }
+                    }
                     const double p0 = threadCpuMs(), w0 = nowMs();
                     busy_.store(s.get(), std::memory_order_release);
-                    const bool ok = processSlot(*s, left, right, h.frames, time, blockNo_, ev, nev, side);
+                    const bool ok = processSlot(*s, left, right, h.frames, time, blockNo_, ev, nev, slotSide);
+                    if (atEnd)  // what the instrument got, for letting go of it when the note path changes
+                        for (int i = 0; i < nev; ++i) {
+                            const int kind = ev[i].status & 0xF0, c = ev[i].status & 0x0F, p = ev[i].data1 & 0x7F;
+                            if (kind == 0x90 && ev[i].data2 > 0) got_[c][p] = 1;
+                            else if (kind == 0x80 || kind == 0x90) got_[c][p] = 0;
+                            else if (kind == 0xB0 && (p == 120 || p == 123)) std::fill(got_[c], got_[c] + 128, uint8_t(0));
+                        }
+                    if (warming) s->warm -= h.frames;
                     if (s->plugin->mods() > 0) {  // a device's modulation, for the knobs it moves
                         s->modSteps = s->plugin->modOut(&s->modVals[0][0], kMaxMods, kModSteps);
                         s->ranAt = blockNo_;
                     }
-                    if (passes && target == 1 && !s->stopped.load(std::memory_order_relaxed)) {
+                    if (passes && on == 1 && !s->stopped.load(std::memory_order_relaxed)) {
                         nNotes = s->plugin->midiOut(devNotes_[flip], kMaxEvents);
                         notesNow = devNotes_[flip];
                         flip ^= 1;
@@ -1001,6 +1110,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
                     }
                     s->mix = m;
                 }
+                if (s->mix > 0) s->waking = false;
             }
             if (s->metered.load(std::memory_order_relaxed)) {
                 // After the fade, so a switched-off device reads in = out. Its

@@ -197,6 +197,47 @@ int main() {
         expect(!e.counting() && !e.take().playing, "Stop while counting stops the count");
     }
 
+    // ---- Countoff with a plug-in track whose cue takes long (a plug-in costing 30% of real time): its pre-roll runs
+    // during the count, so the song still starts one beat after the last tick (it started 85 ms late, the cue after
+    // the count). Paced as a sound card pulls it.
+    {
+        auto chain = std::make_shared<Chain>(1, kRate, [](std::vector<uint8_t>) {});
+        chain->setSlots({ntest::slotOf(std::make_shared<ntest::Slow>(0.3, kRate), "Slow")});
+        chain->refreshLatency();
+        NativeEngine fx(NativeEngine::Locate([](const std::string&) { return fs::path(); }), {}, kRate);
+        esn1::Song s1;
+        s1.tracks.push_back({});
+        s1.tracks[0].link = 0;
+        fx.setLinks({{0, chain}});
+        fx.setSong(s1.bytes(), {});
+        fx.setTempo(120, 4, 4);
+        fx.setClick(false, false, 0.5f, 0);
+        ntest::sleepMs(50);
+        fx.play(192000, 1);
+        std::vector<float> out;
+        std::vector<int64_t> pos;
+        float l[128], r[128];
+        auto next = std::chrono::steady_clock::now();
+        for (int i = 0; i < 3 * kRate / 128; ++i) {
+            fx.render(l, r, 128);
+            out.insert(out.end(), l, l + 128);
+            pos.push_back(fx.take().position);
+            next += std::chrono::microseconds(128 * 1000000 / kRate);
+            std::this_thread::sleep_until(next);
+        }
+        fx.stop();
+        const auto on = onsets(out);
+        size_t first = pos.size();
+        for (size_t i = 0; i < pos.size(); ++i)
+            if (pos[i] > 192000) {
+                first = i;
+                break;
+            }
+        const int64_t start = int64_t(first + 1) * 128 - (first < pos.size() ? pos[first] - 192000 : 0);
+        const int64_t gap = on.empty() || first == pos.size() ? -1 : start - on.back();
+        expect(on.size() == 4 && gap == 24000, "with a slow plug-in track the song still starts one beat after the last count tick (" +
+                                                   std::to_string(gap) + " frames)");
+    }
     // ---- Cue Out (Leo 2026-12-04, G1 + G3 of the cue options): Click to Cue and Preview to Cue send them to the
     // cue pair only (takeCue), Main stays silent; with no cue pair playing they stay on Main as before.
     {

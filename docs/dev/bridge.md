@@ -515,8 +515,19 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   soft: block flag `kSoft` (4), the chain skips plug-in resets, the stream
   keeps the held notes (a loop change keeps the ones still sounding), a
   one-block pre-roll (gear keeps its own), and without a plug-in on Main a
-  jump doesn't hold the output (plug-in tracks play dry until back). New
-  slots fade in and removed ones fade out (`leaving`, `Chain::sweep`).
+  jump doesn't hold the output (plug-in tracks play dry until back). Only
+  the soft epoch's first block (position 0, carrying the jump's note offs)
+  starts it soft: if that block was dropped as late, the chain resets. New
+  slots fade in and removed ones fade out (`leaving`, `Chain::sweep`). A
+  slot switched on again from fully off (bypass, Low Latency, newly added)
+  is reset and run for its latency with the dry signal heard before it
+  fades in (`Slot::waking`), so no audio from before plays; an instrument
+  gets note offs for what it held then, as a reset may keep its voices
+  (Omnisphere), so no note that ended meanwhile plays, and the notes still
+  held play again; a MIDI device switched on or off (or added, removed)
+  mid-note lets the instrument go of the notes it got and plays the held
+  ones through the new path (`Chain::got_`). A sidechain reaches each slot
+  delayed by the latency of the slots before it (`Slot::scDelay`).
   A port the window lists in `midiSurface` (`{ports}`: a controller file
   drives it, editor_core surface/) never plays on the `midiThru` track; the
   window still gets its messages, and lights it back with `midiOut`.

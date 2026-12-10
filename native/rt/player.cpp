@@ -684,6 +684,14 @@ void prepareRouting(Snapshot& s) {
             for (std::size_t w = 0; w < u.size(); ++w) u[w] |= s.upstream[std::size_t(t)][w];
             set(u, t);
         }
+    s.liveUpstream = s.upstream;
+    for (int t : s.order)
+        for (const auto* edges : {&to[std::size_t(t)], &liveOrder[std::size_t(t)]})
+            for (int d : *edges) {
+                TrackSet& u = s.liveUpstream[std::size_t(d)];
+                for (std::size_t w = 0; w < u.size(); ++w) u[w] |= s.liveUpstream[std::size_t(t)][w];
+                set(u, t);
+            }
 
     // Solo paths: a soloed track, the tracks it plays into, and the tracks that play into it.
     s.soloPath.assign(std::size_t(n), 0);
@@ -735,7 +743,10 @@ void Player::route(const Snapshot& s, int64_t pos, int frames, const float* cons
     };
     const float alpha = 1.0f - std::exp(-float(frames) / kSmoothFrames);
     const int n = std::min(int(s.tracks.size()), int(s.receives.size()));  // 0 before prepare()
-    auto wanted = [&](int t) { return mix || t == target || s.feeds(t, target); };
+    // With smoothing or live drags, a send at zero in the snapshot can still be heard (dragged up, or fading out):
+    // its track feeds a return's input too (renderInput for the return's plug-ins).
+    const bool liveSends = sm || lv;
+    auto wanted = [&](int t) { return mix || t == target || (liveSends ? s.feedsLive(t, target) : s.feeds(t, target)); };
     // Tracks with a buffer to play into: receivers, and returns a live send could reach.
     auto buffered = [&](int t) {
         return s.receives[std::size_t(t)] || (std::size_t(t) < s.liveRecv.size() && s.liveRecv[std::size_t(t)]);
@@ -757,7 +768,7 @@ void Player::route(const Snapshot& s, int64_t pos, int frames, const float* cons
         // A track heard only on the cue (cueOnly while there is a cue) has no Main and no sends.
         const bool away = cueing && tp.cueOnly;
         if (!sm && !isTap && !cued(tp) && (away || (isReturn(tp) ? !(mix && returnOn(s, t)) : !(directOn(s, t) || sendsOn(s, t))))) continue;
-        Gains g = trackGains(s, tp, pos, frames, t, sm ? lv : nullptr);
+        Gains g = trackGains(s, tp, pos, frames, t, lv);
         TrackSmooth* ts = sm ? &sm[t] : nullptr;
         if (ts) smoothGains(g, *ts, laneOf(s, tp.volLane) || laneOf(s, tp.panLane) || laneOf(s, tp.vcaLane), alpha, frames);
         // Own output's gate: on/off as the snapshot says, or a fade from what
@@ -796,9 +807,9 @@ void Player::route(const Snapshot& s, int64_t pos, int frames, const float* cons
         // Send levels this block: flat, or (smoothed) a ramp from what was heard.
         float lvl[kMaxReturns], dlvl[kMaxReturns] = {};
         for (int r = 0; r < kMaxReturns; ++r) {
-            lvl[r] = tp.send[r];
-            if (!ts) continue;
             const float want = lv ? liveOr(s, lv, lv->send[t][r], t, tp.send[r]) : tp.send[r];
+            lvl[r] = want;  // unsmoothed: the live drag's level as it is
+            if (!ts) continue;
             if (!ts->set) ts->send[r] = want;
             const float end = approach(ts->send[r], want, alpha);
             lvl[r] = ts->send[r];
@@ -891,6 +902,14 @@ void Player::renderMix(const Snapshot& s, int64_t pos, float* outL, float* outR,
     float* pk = trackPeaks ? trackPeaks : peaks;
     std::fill(pk, pk + std::min(s.tracks.size(), std::size_t(kMaxTracks)), 0.0f);
     route(s, pos, frames, ext, 0, -1, rb, outL, outR, pk, -1, nullptr, nullptr, sm, lv);
+}
+
+LiveControls::LiveControls() {
+    constexpr float kNone = std::numeric_limits<float>::quiet_NaN();
+    for (auto& x : gain) x.store(kNone, std::memory_order_relaxed);
+    for (auto& x : pan) x.store(kNone, std::memory_order_relaxed);
+    for (auto& t : send)
+        for (auto& x : t) x.store(kNone, std::memory_order_relaxed);
 }
 
 void LiveControls::set(int t, int what, float v, uint64_t snapshotSeq) {

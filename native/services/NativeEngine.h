@@ -350,6 +350,7 @@ private:
     // latency has passed, what is heard is still its start (silence before it), not frames before it.
     std::atomic<int64_t> heardFrom_{0};
     std::atomic<double> heardFromMs_{-1e300};
+    static constexpr double kHeardCueing = 1e300;  // heardFromMs_ while the Play's first block hasn't played
     std::atomic<int> outLatency_{0};
     std::atomic<int> sigNum_{4}, sigDen_{4};
     // Native epochs on a chain are offset, so they never equal one the page's
@@ -508,6 +509,7 @@ private:
     std::atomic<int> countingNow_{0};
     daw::ClickVoice clickVoice_;
     bool counting_ = false;
+    bool countCue_ = false;  // the count's first block: the plug-in streams start cueing the song's start (restart)
     int64_t countFrom_ = 0, countDone_ = 0, countTotal_ = 0, countPad_ = 0;
     double countBeat_ = 0;
     int countBeats_ = 0, countPerBar_ = 4;
@@ -520,6 +522,14 @@ private:
     // A block of 128 rendered ahead when the output asks for frames that aren't a multiple of it.
     float leftL_[daw::Player::kMaxBlock] = {}, leftR_[daw::Player::kMaxBlock] = {};
     int leftN_ = 0, leftAt_ = 0;
+    // Where the leftover block's frames are on the timeline (heardAt): frame i is leftStart_ + i before leftWrap_,
+    // leftLoopStart_ + (i - leftWrap_) % leftLoopLen_ from it on (the loop went back inside the block, maybe more
+    // than once); a block that didn't move (cueing, counting: it played nothing) is all at leftStart_.
+    int64_t leftStart_ = 0, leftLoopStart_ = 0, leftLoopLen_ = 1;
+    int leftWrap_ = daw::Player::kMaxBlock;
+    bool leftStill_ = false;
+    // A Play's first block hasn't played yet (its plug-ins cue): heardAt holds at its place until it has.
+    bool heardStartPending_ = false;
     // Cue Out: the player's cue bus for a block, the cue pair render made for this cycle (takeCue hands it out) and
     // its leftover of the last block, as leftL_ for Main.
     static constexpr int kCueMax = 8192;
