@@ -982,8 +982,9 @@ It's in the Audio menu, and in
 - A smaller buffer answers sooner: Play, faders, plug-in knobs and MIDI
   controllers.
 - A larger one leaves more room for plug-ins. Pick it if you hear clicks.
-- Sizes your output can't use aren't offered. Bluetooth headphones often
-  start at 1024.
+- Sizes your output can't use aren't offered.
+- Bluetooth headphones and AirPlay speakers keep the size macOS sets, so
+  the rest of your Mac's sound plays on smoothly. The Audio menu says so.
 - Togeda remembers your size on this computer.
 
 **Play at the rate you work in.** **Engine Rate** sets the rate Togeda,
@@ -994,7 +995,9 @@ bar. It belongs to this computer, as in Ableton Live, not to the project:
 - Your projects don't change. Files at any rate play at the engine's rate.
 - The engine starts again at the new rate, where you were.
 - When the output runs at another rate, the Audio menu says so and macOS
-  converts.
+  converts. Bluetooth headphones and AirPlay speakers always keep their own
+  rate.
+- When you quit, your interface goes back to the rate it ran at before.
 - Exports and Commit Track take the engine's rate; pick the file's rate in
   Export.
 - Your interface, the microphone and outboard gear run at it too. Calibrate
