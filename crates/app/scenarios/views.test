@@ -5,7 +5,7 @@ key:tab
 expect:view=session
 key:tab
 expect:view=arrangement
-click:900,219  # Bass's name bar
+click:@clip:Bass  # Bass's name bar
 expect:detail=clip
 do:ClipOrTrackView
 expect:detail=track

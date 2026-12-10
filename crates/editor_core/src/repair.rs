@@ -22,6 +22,9 @@ pub fn take_notes(file: &Path) -> Vec<String> {
     mine.into_iter().map(|(_, l)| l).collect()
 }
 
+/// Keeps a line for the info bar of `file`'s project (said once it connects).
+pub fn note(file: &Path, line: String) { NOTES.lock().unwrap().push((file.to_path_buf(), line)); }
+
 /// What `check` did.
 #[derive(Debug, Default, PartialEq)]
 pub struct Checked {

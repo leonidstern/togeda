@@ -23,12 +23,12 @@ use std::time::{Duration, Instant};
 const LOCAL: [&str; 4] = ["serve", "watch", "tui", "play"];
 /// Settings that only name the run or change what goes to the server's own log: anything else in TOGEDA_* or DAW_*
 /// must match the server's, else the command runs here.
-const PASSED: [&str; 10] = ["TOGEDA_AGENT", "TOGEDA_AGENT_ICON", "TOGEDA_THREAD", "TOGEDA_GUARD", "TOGEDA_ASK", "TOGEDA_DEBUG", "TOGEDA_HOST_LOG", "TOGEDA_NO_SERVE", "TOGEDA_AUTOSERVE", "TOGEDA_SERVE_IDLE"];
+const PASSED: [&str; 11] = ["TOGEDA_AGENT", "TOGEDA_AGENT_ICON", "TOGEDA_THREAD", "TOGEDA_GUARD", "TOGEDA_ASK", "TOGEDA_DEBUG", "TOGEDA_HOST_LOG", "TOGEDA_NO_SERVE", "TOGEDA_AUTOSERVE", "TOGEDA_SERVE_IDLE", "TOGEDA_SERVE_OWNER"];
 /// The settings a launcher hands to the server with its command.
 const HANDED: [&str; 5] = ["TOGEDA_AGENT", "TOGEDA_AGENT_ICON", "TOGEDA_THREAD", "TOGEDA_GUARD", "TOGEDA_ASK"];
 
 fn set_in_env(k: &str) -> bool { std::env::var(k).is_ok_and(|v| !v.is_empty()) }
-fn home() -> PathBuf { PathBuf::from(std::env::var("HOME").unwrap_or_default()) }
+use crate::library::home_dir as home;
 fn keep_dir() -> PathBuf { home().join(".togeda") }
 
 /// The settings a server runs with, as one string (the same on both sides).
@@ -134,6 +134,9 @@ fn no_project(argv: &[String]) -> bool {
 }
 
 // ---------- the server ----------
+
+/// The process a started-by-itself serve lives for (`TOGEDA_SERVE_OWNER`, set by the Togeda app for its agents' runs).
+fn owner_pid() -> Option<i64> { std::env::var("TOGEDA_SERVE_OWNER").ok().and_then(|v| v.trim().parse::<i64>().ok()).filter(|&p| p > 1) }
 
 static SIGNALED: AtomicBool = AtomicBool::new(false);
 extern "C" fn on_signal(_: libc::c_int) { SIGNALED.store(true, Ordering::SeqCst); }
@@ -336,6 +339,9 @@ pub fn serve_cmd(rest: &[String]) -> Result<()> {
             if made.is_err() { open.fetch_sub(1, Ordering::SeqCst); }
         }
     });
+    // Started under the Togeda app (an Ask Agent run): it ends when the app does, not 30 idle minutes later (Leo
+    // 2026-12-07, "when quit stop running in backgroud what ever u run").
+    let owner = owner_pid();
     let idle = if idle_min.is_finite() && idle_min > 0.0 { Duration::try_from_secs_f64(idle_min * 60.0).unwrap_or(Duration::MAX) } else { Duration::ZERO };
     let started = Instant::now();
     let mut next_look = started + Duration::from_secs(1);
@@ -362,6 +368,7 @@ pub fn serve_cmd(rest: &[String]) -> Result<()> {
                 let replaced = std::fs::read_to_string(&mine).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).and_then(|v| v["pid"].as_i64()) != Some(std::process::id() as i64);
                 if rebuilt || replaced || (!idle.is_zero() && st.last_command.lock().unwrap().elapsed() > idle) { stop = true; }
             }
+            if auto && owner.is_some_and(|p| !alive(p)) { stop = true; }
         }
         if stop {
             // No new work; a request on its way gets 503; one running gets up to 3 s.
@@ -377,6 +384,15 @@ pub fn serve_cmd(rest: &[String]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_serve_knows_when_its_owner_is_gone() {
+        assert!(alive(std::process::id() as i64), "this process is there");
+        let mut c = std::process::Command::new("true").spawn().unwrap();
+        let gone = c.id() as i64;
+        c.wait().unwrap();
+        assert!(!alive(gone), "an ended process is gone");
+    }
+
     #[test]
     fn host_and_key_checks() {
         let h = |p: &[(&str, &str)]| p.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();

@@ -3,6 +3,7 @@
 #include "daw/snapshot_io.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace daw {
@@ -28,7 +29,12 @@ struct Fields {
     float f32() { return get<float>(); }
     double f64() { return get<double>(); }
     uint8_t u8() { return get<uint8_t>(); }
-    int64_t frame() { return int64_t(f64()); }
+    // A whole frame; a NaN, an infinity or one past +-2^62 frames fails the record (the cast would be undefined).
+    int64_t frame() {
+        const double v = f64();
+        if (!(std::fabs(v) < 4.6e18)) { ok = false; n = 0; return 0; }
+        return int64_t(v);
+    }
 };
 
 // A shape: 2 for equal power, otherwise a linear fade's bend (-1..1).
@@ -121,6 +127,17 @@ bool readSnapshot(const uint8_t* data, std::size_t size, Snapshot& s) {
                 if (TrackPlay* t = track(i)) t->out = to;
                 break;
             }
+            case 15: {  // cue
+                const uint32_t i = f.u32();
+                const bool only = f.u8() != 0;
+                if (!f.ok) return false;
+                if (TrackPlay* t = track(i)) (only ? t->cueOnly : t->cue) = true;
+                break;
+            }
+            case 16:  // cuebus
+                s.cueGain = std::max(0.0f, f.f32());
+                if (!f.ok) return false;
+                break;
             case 14: {  // side
                 const uint32_t i = f.u32();
                 const int from = f.i32();

@@ -1,4 +1,4 @@
-//! The `.togeda` file (web/src/arrange/songFile.ts): a zip with `togeda.json`, `song.loro`,
+//! The `.togeda` file (web/src/arrange/songFile.ts (deleted with the web editor)): a zip with `togeda.json`, `song.loro`,
 //! `comments.loro`, `plugins/<sha256>` and `versions.json`, or a first-version bare snapshot.
 use crate::read::{read_song, Inputs};
 use crate::types::{LocalVersion, Song};
@@ -86,10 +86,22 @@ pub fn read_parts(path: &Path) -> Result<Parts> {
         if !crate::schema::is_sha(hash) { continue; }
         let mut b = vec![];
         z.by_name(&n)?.read_to_end(&mut b)?;
+        let b = settings_part(hash, &b).unwrap_or(b);
         parts.plugins.insert(hash.to_string(), b);
     }
     if let Some(i) = &info { crate::backup::fill_shared(path, i, &mut parts.plugins); }
     Ok(parts)
+}
+
+/// A `plugins/<sha256>` part as the plug-ins take it: its own bytes when they hash to its name. `togeda` (until
+/// 2026-12-07) kept large settings as their base64 text under the hash of the decoded bytes; those are decoded here, so
+/// the plug-ins get their settings instead of the defaults (every Omnisphere an agent set up played its default patch).
+/// None when neither matches.
+pub fn settings_part(hash: &str, b: &[u8]) -> Option<Vec<u8>> {
+    if crate::audio::sha256_hex(b) == hash { return Some(b.to_vec()); }
+    let text = !b.is_empty() && b.iter().all(|c| c.is_ascii_alphanumeric() || b"+/=\r\n".contains(c));
+    let raw = if text { crate::util::b64_decode(std::str::from_utf8(b).ok()?)? } else { return None };
+    (crate::audio::sha256_hex(&raw) == hash).then_some(raw)
 }
 
 /// Opens a `.togeda` as a whole `Song`.
@@ -115,11 +127,30 @@ pub fn write_parts(path: &Path, parts: &Parts, at: f64) -> Result<()> { write_pa
 /// `write_parts`, naming in `togeda.json` the plug-in settings kept outside the file (`shared`: a backup's, in its
 /// project's plug-in store, `backup::store_for`); `read_parts` brings them back from there.
 pub fn write_parts_with(path: &Path, parts: &Parts, at: f64, shared: &[String]) -> Result<()> {
+    write_parts_packed(path, parts, at, shared, Pack::File)
+}
+
+/// How hard a write compresses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pack {
+    /// A project file or a backup: deflate level 3.
+    File,
+    /// The hidden copy of unsaved edits, written after every edit: stored, not deflated (real-use profile rec 10, Leo
+    /// 2026-12-05). o11 Spot: 8 ms instead of 23 ms a write, 7.5 MB instead of 0.8 MB. Level 1 saved only 4 ms. Nobody
+    /// keeps it: Save writes the real file compressed.
+    Working,
+}
+
+/// `write_parts_with` at a chosen compression.
+pub fn write_parts_packed(path: &Path, parts: &Parts, at: f64, shared: &[String], pack: Pack) -> Result<()> {
     use std::io::Write;
     let mut z = zip::ZipWriter::new(File::create(path)?);
     // Compressed (lean folders rec 4, Leo 2026-12-03): plug-in settings are mostly text, so a file and each of its
     // backups shrink about 8 times (12 MB to 1.6 MB measured). Level 3 keeps a save quick; every reader inflates.
-    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated).compression_level(Some(3));
+    let opts = match pack {
+        Pack::File => zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated).compression_level(Some(3)),
+        Pack::Working => zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
+    };
     let mut info = serde_json::Map::new();
     info.insert("format".into(), FORMAT.into());
     info.insert("project".into(), parts.project.clone().map_or(Value::Null, Value::from));
@@ -207,27 +238,62 @@ pub struct LockBusy(pub String);
 impl std::fmt::Display for LockBusy { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(&self.0) } }
 impl std::error::Error for LockBusy {}
 
-/// A lock whose holder is gone: its process no longer exists. A lock with no readable process id (an older
-/// version's) counts as stale after 10 minutes. A live holder's lock is never taken over, however long it is held.
+/// A lock whose holder is gone: its process no longer exists. A lock with no id (empty: made in place on a disk without
+/// links, its maker may still be about to write) or some other text (an older version's) counts as stale after 10
+/// minutes. `take` links a written lock in, so a Save killed while locking (kill_recover) leaves no empty lock where
+/// links work. A live holder's lock is never taken over, however long it is held.
 fn stale(l: &Path) -> bool {
     let text = std::fs::read_to_string(l).unwrap_or_default();
+    let older_than = |secs: u64| std::fs::metadata(l).ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_none_or(|d| d.as_secs() >= secs);
     match text.split(':').next().and_then(|p| p.trim().parse::<i32>().ok()) {
         Some(pid) if pid > 0 => unsafe { libc::kill(pid, 0) != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) },
-        _ => std::fs::metadata(l).ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_none_or(|d| d.as_secs() > 600),
+        _ => older_than(600),
+    }
+}
+
+/// Token files a killed locker left beside the lock (`<lock>.<pid>.<ns>.tmp` whose process is gone): the next lock
+/// taken clears them, so failures don't pile up beside the project.
+fn sweep_tokens(l: &Path) {
+    let (Some(dir), Some(name)) = (l.parent(), l.file_name().and_then(|n| n.to_str())) else { return };
+    let Ok(rd) = std::fs::read_dir(if dir.as_os_str().is_empty() { Path::new(".") } else { dir }) else { return };
+    let me = std::process::id();
+    for e in rd.flatten() {
+        let n = e.file_name();
+        let Some(rest) = n.to_str().and_then(|n| n.strip_prefix(name)).and_then(|r| r.strip_prefix('.')).and_then(|r| r.strip_suffix(".tmp")) else { continue };
+        let Some(pid) = rest.split('.').next().and_then(|p| p.parse::<i32>().ok()) else { continue };
+        let gone = pid > 0 && pid as u32 != me && unsafe { libc::kill(pid, 0) != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) };
+        if gone { let _ = std::fs::remove_file(e.path()); }
     }
 }
 
 fn lock_path(file: &Path) -> PathBuf { PathBuf::from(format!("{}.lock", file.display())) }
 
-/// One try: Ok(None) when someone else holds it.
+/// One try: Ok(None) when someone else holds it. The token is written to a file of its own first and that file is
+/// linked in as the lock, so a lock file is never seen empty while its maker lives (a maker paused between making it
+/// and writing its id would block others for 10 minutes if killed there). The token's file is made new (never through
+/// a link someone left at its name). Where links can't be made (some network disks), the lock is made in place.
 fn take(l: &Path) -> Result<Option<FileLock>> {
     use std::io::Write;
     loop {
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(l) {
-            Ok(mut f) => {
-                let ns = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-                let token = format!("{}:{ns}", std::process::id());
-                if let Err(e) = f.write_all(token.as_bytes()) { let _ = std::fs::remove_file(l); return Err(e.into()); }
+        let ns = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let token = format!("{}:{ns}", std::process::id());
+        let tmp = PathBuf::from(format!("{}.{}.{ns}.tmp", l.display(), std::process::id()));
+        let wrote = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp).and_then(|mut f| f.write_all(token.as_bytes()));
+        let linked = wrote.as_ref().map(|_| std::fs::hard_link(&tmp, l)).map_err(|_| ());
+        if wrote.is_ok() { let _ = std::fs::remove_file(&tmp); }
+        let made = match linked {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(e)) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
+            // No links here (or no room for the token's file): make the lock in place.
+            _ => std::fs::OpenOptions::new().write(true).create_new(true).open(l).and_then(|mut f| {
+                f.write_all(token.as_bytes()).inspect_err(|_| { let _ = std::fs::remove_file(l); })
+            }),
+        };
+        match made {
+            Ok(()) => {
+                // Off the caller's thread (the window takes the lock with no wait): the folder walk never delays it.
+                let lp = l.to_path_buf();
+                let _ = std::thread::Builder::new().name("lock-sweep".into()).spawn(move || sweep_tokens(&lp));
                 return Ok(Some(FileLock { path: l.to_path_buf(), token }));
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -287,6 +353,55 @@ mod tests {
         let l = PathBuf::from(format!("{}.lock", f.display()));
         let held = lock(&f, |_, _| "busy".into()).unwrap();
         assert!(l.exists());
+        drop(held);
+        assert!(!l.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_token_file_left_by_a_killed_locker_is_cleared_by_the_next_lock() {
+        let dir = std::env::temp_dir().join(format!("togeda-lock-sweep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let l = dir.join("a.togeda.lock");
+        let dead = dir.join("a.togeda.lock.2147483646.123.tmp"); // no such process
+        let live = dir.join(format!("a.togeda.lock.{}.5.tmp", std::process::id()));
+        std::fs::write(&dead, "x").unwrap();
+        std::fs::write(&live, "x").unwrap();
+        let held = take(&l).unwrap().expect("free");
+        for _ in 0..200 { if !dead.exists() { break; } std::thread::sleep(Duration::from_millis(5)); } // swept behind
+        assert!(!dead.exists() && live.exists(), "only a dead locker's token file goes");
+        drop(held);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_new_lock_holds_its_holders_id_from_the_start() {
+        let dir = std::env::temp_dir().join(format!("togeda-lock-linked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let l = dir.join("a.togeda.lock");
+        let held = take(&l).unwrap().expect("free");
+        let text = std::fs::read_to_string(&l).unwrap();
+        assert!(text.starts_with(&format!("{}:", std::process::id())), "never empty, so never taken for a dead maker's: {text:?}");
+        assert!(take(&l).unwrap().is_none(), "held");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no token file left beside it");
+        drop(held);
+        assert!(!l.exists());
+    }
+
+    #[test]
+    fn an_empty_lock_is_kept_ten_minutes_since_its_maker_may_still_write_its_id() {
+        let dir = std::env::temp_dir().join(format!("togeda-lock-empty-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("a.togeda");
+        let l = PathBuf::from(format!("{}.lock", f.display()));
+        std::fs::write(&l, b"").unwrap(); // made, then killed before its id was written
+        let age = |secs| std::fs::File::options().write(true).open(&l).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(secs)).unwrap();
+        age(30);
+        assert!(lock_for(&f, |_, _| "busy".into(), Duration::ZERO).is_err(), "an empty lock may be a paused writer about to write its id");
+        age(601);
+        let held = lock_for(&f, |_, _| "busy".into(), Duration::ZERO).expect("an empty lock 10 minutes old is a dead writer's");
         drop(held);
         assert!(!l.exists());
         std::fs::remove_dir_all(&dir).unwrap();
@@ -576,6 +691,26 @@ mod tests {
         let p = read_parts(&f).unwrap();
         assert_eq!(p.plugins.keys().collect::<Vec<_>>(), [&ok]);
         assert_eq!(p.plugins[&ok], b"ok");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn settings_an_older_togeda_kept_as_base64_text_open_as_the_plug_ins_bytes() {
+        // `togeda fx … patch` kept an Omnisphere's settings as base64 text named by the decoded bytes' hash: the window
+        // handed the text to the plug-in and the file check called it damaged, so every Omnisphere played its default.
+        let d = dir("b64part");
+        let f = d.join("p.togeda");
+        let raw: Vec<u8> = b"bplist00\x00\x01\xffOmnisphere multi".to_vec();
+        let h = crate::audio::sha256_hex(&raw);
+        let text = crate::util::b64_encode(&raw);
+        let ok = crate::audio::sha256_hex(b"plain");
+        zip_of(&f, &[("song.loro", &snapshot(120.0)), (&format!("plugins/{h}"), text.as_bytes()), (&format!("plugins/{ok}"), b"plain")]);
+        let p = read_parts(&f).unwrap();
+        assert_eq!(p.plugins[&h], raw, "decoded");
+        assert_eq!(p.plugins[&ok], b"plain", "bytes that match their name stay as they are");
+        let c = crate::check::salvage(&f).unwrap();
+        assert_eq!((c.found.plugins_bad, c.parts.plugins.get(&h)), (0, Some(&raw)), "not damaged");
+        assert_eq!(settings_part(&h, b"not it"), None);
         std::fs::remove_dir_all(&d).unwrap();
     }
 

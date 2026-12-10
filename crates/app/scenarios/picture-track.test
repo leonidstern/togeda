@@ -1,0 +1,32 @@
+# project: hostile
+# The picture track like a track (Leo 2026-12-05, "do recs" A, B, D2, D4 on the picture track page): a press on its
+# header picks it, Detail's Track View shows the picture's cards; a track picked lets it go; the burn-in reads the
+# project's picture timecode (01:00:00:00), as the toolbar does, not the file's 00:00:00:00.
+open: Demo Song
+expect:picture_picked=no
+click:@picture  # the picture header
+expect:picture_picked=yes
+expect:selected_tracks=
+expect:detail_picture=yes
+click:@track:Bass  # a track: the picture lets go
+expect:picture_picked=no
+expect:detail_picture=no
+expect:selected_tracks=Bass
+click:@picture
+expect:picture_picked=yes
+do:ShowPictureWindow
+expect:burn_in~01:00:00:
+# Start Timecode moved from the header's lines to its menu (A).
+key:escape
+right:@picture
+pick:Start Timecode 01:00:00:00…
+expect:sheet~Timecode
+# The picture window's lines never move the picture (Leo 2026-12-05, pin "be sure out of sync message wont jump"):
+# Pin's hint shows over the picture at a fixed spot, so the picture stays where it was, and so does the Dock tool.
+key:escape
+expect:picture_frame~x
+keep:picture_frame
+click:@Pin: click a spot on the picture to comment on it
+same:picture_frame
+click:@Pin: click a spot on the picture to comment on it
+same:picture_frame

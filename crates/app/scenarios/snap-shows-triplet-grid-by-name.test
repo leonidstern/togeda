@@ -1,0 +1,6 @@
+# The toolbar's Snap shows an adaptive grid with Triplet on by its name ("Medium T"), not its id "autot" (monkey 2026-12-04).
+open: Demo Song
+size: 1440x900
+do:TripletGrid
+click:@Snap: Medium T
+key:escape

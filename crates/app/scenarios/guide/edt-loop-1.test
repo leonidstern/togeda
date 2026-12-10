@@ -1,0 +1,6 @@
+# L with no loop set makes a 4-bar loop from the bar the playhead is in, and turns it on.
+# covers: EDT-LOOP-1
+open: Demo Song
+expect:loop=
+key:l
+expect:loop=on 0.00-16.00

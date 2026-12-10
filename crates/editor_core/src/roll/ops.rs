@@ -223,7 +223,7 @@ mod tests {
 
     const BAR: f64 = 3840.0;
     fn note(id: &str, p: i64, t: f64, d: f64) -> Note { Note { id: id.into(), p, t, d, v: 100, lk: false, c: None, r: None, off: false, op: None } }
-    fn geom() -> Geom { Geom { w: 444.0, h: 300.0, row: 10.0, v0: 0.0, ppt: 0.1, list: (0..=127u8).rev().collect(), top: 127 - 72, lane_h: 52.0, lanes: 1, shift: 0.0 } }
+    fn geom() -> Geom { Geom { w: 444.0, h: 300.0, row: 10.0, v0: 0.0, ppt: 0.1, list: (0..=127u8).rev().collect(), top: 127 - 72, lane_h: 52.0, lanes: 1, shift: 0.0, keys: 0.0 } }
 
     #[test]
     fn grid_values() {

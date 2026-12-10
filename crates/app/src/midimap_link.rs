@@ -30,6 +30,9 @@ pub struct Marks {
     pub on: bool,
     pub picked: Option<String>,
     pub texts: HashMap<String, String>,
+    /// Targets a controller moved in the last M_FAST: they flash the strong accent (motion rec 11), so you see which
+    /// control the hardware is turning.
+    pub lit: std::collections::BTreeSet<String>,
     pub owner: Option<EntityId>,
 }
 impl Global for Marks {}
@@ -38,6 +41,21 @@ impl Marks {
     pub fn of(&self, key: &str) -> Option<(bool, Option<&str>)> {
         self.on.then(|| (self.picked.as_deref() == Some(key), self.texts.get(key).map(String::as_str)))
     }
+    /// The control flashes: a controller moved it just now.
+    pub fn lit(&self, key: &str) -> bool { self.lit.contains(key) }
 }
 /// The marks now (empty while no timeline set any).
 pub fn marks(cx: &App) -> Option<&Marks> { cx.try_global::<Marks>().filter(|m| m.on) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_control_a_controller_moved_is_lit_while_map_mode_is_on() {
+        let m = Marks { on: true, lit: ["vol:t1".to_string()].into(), ..Default::default() };
+        assert!(m.lit("vol:t1"));
+        assert!(!m.lit("vol:t2"));
+        assert_eq!(m.of("vol:t1"), Some((false, None)), "lit is not picked: no outline");
+    }
+}

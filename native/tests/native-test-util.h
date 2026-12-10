@@ -59,6 +59,31 @@ inline std::shared_ptr<bridge::Plugin> testPlugin(const std::string& id, double 
     return got;
 }
 
+// A plug-in that costs `share` of real time and passes its audio through (a heavy synth, or one in a helper process):
+// a play's cue waits for it.
+class Slow final : public bridge::Plugin {
+public:
+    explicit Slow(double share = 0.3, double rate = 48000) : share_(share), rate_(rate) {}
+    int latency() override { return 0; }
+    double tailSeconds() override { return 0; }
+    void reset() override {}
+    bool process(float*, float*, int frames, const bridge::BlockTime&) override {
+        std::this_thread::sleep_for(std::chrono::microseconds(int64_t(1e6 * share_ * frames / rate_)));
+        return true;
+    }
+    std::vector<bridge::ParamInfo> params() override { return {}; }
+    void setParam(int, float) override {}
+    bool paramValue(int, float&, std::string&) override { return false; }
+    std::vector<uint8_t> state() override { return {}; }
+    bool setState(const std::vector<uint8_t>&) override { return true; }
+    bool hasEditor() override { return false; }
+    void openEditor(const std::string&) override {}
+    void closeEditor() override {}
+
+private:
+    double share_, rate_;
+};
+
 // An instrument that writes down every note on and off it gets (and every reset: a new epoch lets go of all) and
 // plays a square per held note, so the audio shows where notes landed. Holding is counted per pitch: a second note
 // on of a held pitch is a stack, as most synths voice it.

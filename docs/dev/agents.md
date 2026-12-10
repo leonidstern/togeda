@@ -54,10 +54,14 @@ curl -s 127.0.0.1:47870 -H "X-Togeda-Key: $K" -d '["mix", "~/Music/Togeda/Beat",
 curl -s 127.0.0.1:47870 -H "X-Togeda-Key: $K" -d '{"args": ["batch", "/Users/me/Music/Togeda/Beat", "-"], "stdin": "tempo 96\nsection 9 Hook"}'
 ```
 
+A serve the first command started by itself (`--auto`) ends after 30 idle minutes, or when the process named by
+`TOGEDA_SERVE_OWNER` ends: the Togeda app sets it to its own pid for its Ask Agent and look runs, which run in a
+process group the app ends on Quit (`agents::stop_all`), so nothing an agent started outlives the app.
+
 **Error codes, phase, schema** (Leo 2026-11-30, the plan's CLI follow-up):
 a failed `--json` command answers `{ok: false, command, error, code}` and every
 failed run exits with the code's number (usage 2, not_found 3, locked 4, busy 5,
-failed 1; `web/scripts/headless/errors.ts`). A command throws `CliError(code, …)`
+failed 1; `web/scripts/headless/errors.ts (deleted with the web editor)`). A command throws `CliError(code, …)`
 where it knows why (the lock guard does); anything else is read from its words.
 A serve sends the number in `x-togeda-exit` and client.mjs exits with it.
 The Plan row's line means what the person picks (`line`: tension, density, brightness; `LINES`
@@ -67,6 +71,18 @@ when the line is tension. `togeda schema plan|error` prints the JSON Schema of `
 the error envelope. `plan` gives each section a `phase` from the plan's tension
 (`phaseOf` in scripts/headless/plan.ts): build (a build runs through it), peak,
 lift or fall (2 or more above or below the section before), low, steady.
+
+**Hints, phase, every command as JSON** (Leo 2026-12-03, "do recs" on the Stratawright comparison, recs 1-3):
+every `--json` failure carries a `hint` for its code (`EXIT_CODES` in crates/cli/src/main.rs: what to do next);
+plain runs keep their one line of words on stderr. `togeda schema commands [<command>]`
+lists every command with its arguments, flags (value, required) and literal words, read from the usage lines
+`togeda help` prints (crates/cli/src/schema_cmd.rs), plus the global flags and the exit codes. `togeda phase
+<p> [<track>…]` (crates/cli/src/ops_phase.rs) bounces the tracks as heard stems and reads each pair: Pearson
+correlation at 0 over the range, and the cross-correlation over the 8 loudest 16384-frame blocks both play in
+(by FFT) within ±10 ms (`--within`); a pair at 0.3 or more in size at its best (either sign) is one source, and gets its offset, polarity,
+the dB it loses summed against lined up; `--align` lines each group of one source up to the track heard first
+in one pass (the others slide their audio earlier inside their clips; the clips stay put). Tracks have no polarity
+switch yet, so a flipped pair is only reported.
 
 Serve's key (guardrails rec 1, Leo 2026-11-30): 127.0.0.1 is reachable from
 every web page in a browser, so serve answers only a request with the key
@@ -240,7 +256,7 @@ hits as bars; `trim` (`--start`/`--end` in or out, `--slip` ms), `heal`,
 `--loudest` keeps clips' levels apart), `reverse` (writes the reversed WAV,
 as the page's Reverse) and `consolidate` (bounces a track's range dry, at
 unity, into one new file). The page and the CLI share
-web/src/arrange/cutting.ts (pieces from cut points, hits added and
+crates/project/src/edit/cutting.rs (pieces from cut points, hits added and
 removed by hand, grid lines, reverse and normalize gains) and
 loopPlace.ts (`loop --pick`). Test:
 cutting-test (a stand-in onsets finder without
@@ -251,7 +267,7 @@ slices clips (else a pad a clip) into WAVs in Audio Files and puts them in
 Apple's AUSampler on a new MIDI track, with a MIDI clip playing them where
 the audio was, each note as long as its slice (AUSampler has no one-shot;
 its release is 60 s); the audio is muted. The kit's state is Togeda's own
-XML (web/src/arrange/sampler.ts: AUSampler's default as read on a Mac, one
+XML (web/src/arrange/sampler.ts (deleted with the web editor): AUSampler's default as read on a Mac, one
 zone a pad) with each sound as `togeda-audio:<sha256>`; the project never
 holds a path. `togeda` puts the project folder's paths in when it sends the
 chain (`slotState`, `localKit`) and fails naming the missing sounds, as the
@@ -264,7 +280,7 @@ crossfade with the next (`padSlice`), so back to back they are the audio
 again. The page and the CLI share kitMake.ts.
 
 Kits sort their hits (Leo 2026-11-30, "recs" 1-5 on the Demucs ideas page;
-web/src/arrange/drumSort.ts): with `--hits` (At Transients) each hit is read
+web/src/arrange/drumSort.ts (deleted with the web editor)): with `--hits` (At Transients) each hit is read
 in two views, its attack and what follows (band levels of two 43 ms frames),
 less what sounded just before it (`beforeOf`: a chord or a ring under the
 hit), and named Kick, Snare, Hat, Open Hat, Tom, Cymbal or Perc from where
@@ -291,7 +307,7 @@ where it sat (`--no-check` skips it). Hits come from findHits
 percussive layer of a harmonic-percussive split finds (sharp rises over both
 the loudest and the quietest of the 27 ms before). `togeda loop`'s chroma keeps
 only what each bin has over its neighbours' median (the tonal part). Tests:
-web/scripts/sampler-test.mjs (state, pads), crates/project/tests/drum_sort.rs (names,
+web/scripts/sampler-test.mjs (deleted with the web editor) (state, pads), crates/project/tests/drum_sort.rs (names,
 alike pads, velocities, crossfades), cutting-test's kit section,
 engine media_test (layers, soft hats), and hits-bench:
 made-up drums with known hits and names, and your own multitracks listed in
@@ -299,7 +315,7 @@ made-up drums with known hits and names, and your own multitracks listed in
 reported, never failed).
 
 **Sound groups** (Leo 2026-11-30, "do recs" 1, 2 and 4 on the sound groups
-page; web/src/arrange/kitTracks.ts): a project with many tracks of one kind
+page; crates/cli/src/kit_tracks.rs): a project with many tracks of one kind
 gets tidier in two ways.
 
 - Groups for beds: a score file's part takes `group: "Rain"` (a closed group
@@ -343,25 +359,24 @@ minutes, the newest 10, the CLI keeps to it). The open window saves no version
 for an agent's run (Leo 2026-11-28, "drop"): each run is one named step in
 History › Undo, and Edit's Revert Last Agent Edit takes it back.
 
-**Alternatives and versions, not copies** (Leo 2026-11-30, "do recs" on the
-version control page, after 44 look-alike folders in ~/Music/Togeda): a
-variant is an alternative inside the project's folder, never a new project.
-`togeda alt <p> [list | new "<name>" | rename "<a>" "<b>"]` keeps it in
-`Alternatives/<name>/<name>.togeda` with a `.togeda-alt.json` note ({project,
-altOf, name}) the app finds it by; `--alt "<name>"` on any command opens that
-one (`--alt main` the Main): its song file, Backups, heartbeat and inbox are
-its own folder's (`Open.own`), its sounds, bounces and picture the Main's
-(`Open.dir`). `togeda version <p> "<name>"` and `versions <p>` write and read
-the versions kept in the .togeda (`versions.json`, a list of marks in the
-song's history, web/src/arrange/localVersions.ts; the window merges them by
-id, the newer rename or delete winning). `togeda new` refuses a name like an
-existing project's copy ("v2", "(copy)", " 2") unless `--force`. `togeda fold
-<main> <copy>… [--dry]` folds copies in as alternatives: the song file and
-Backups into Alternatives/, each sound into the Main's Audio Files once (by
-SHA-256), Bounced Files into `Bounced Files/<name>/`, Picture moved, the rest
-to the Trash (web/scripts/headless/alternatives.ts); the app's Combine into
-One Project is the same through Bridge's `songFold`. Always show `--dry` to
-the person before folding their folders.
+**Groups and versions, not copies** (Leo 2026-11-30, "do recs" on the version control page, after 44 look-alike
+folders in ~/Music/Togeda; groups since Leo 2026-12-07, "remove the alternative tracks feature and use plain groups
+instead"): a variant is a group inside the project, never a new project and no longer an alternative. An idea's tracks
+go in a group (`togeda group <p> "<name>" <tracks>`), the one not heard is Inactive (`togeda mix <p> <group> --active
+off`). `alt` and `--alt` are refused with a usage line saying so. A project that still has old alternatives
+(`Alternatives/<name>/<name>.togeda`) gets them as groups on its first command (`togeda_project::alt_groups::to_groups`,
+the same code the app runs on open): a version "Before alternatives became groups" first, the Main's tracks into a group
+"Main", each alternative's tracks (by `trackcopy`, its plug-in settings, returns and Session View clips with them) into a
+closed, Inactive group named after it ("drums · 126 BPM" at another tempo), then `Alternatives/` moves to
+`Backups/Alternatives/`, where backups still use the Main's plug-in store (`backup::store_for`); the line goes to
+stderr. Not while the window has it open (the window did it when it opened) or with `--dry-run`. An old alternative's file
+given as the project is its Main's. `togeda version <p> "<name>"` and `versions <p>` write and read the versions kept in
+the .togeda (`versions.json`, marks in the song's history; the window merges them by id, the newer rename or delete
+winning). `togeda new` refuses a name like an existing project's copy ("v2", "(copy)", " 2") unless `--force`. `togeda
+fold <main> <copy>… [--dry]` folds copies in as Inactive groups: each sound into the Main's Audio Files once (by
+SHA-256), Bounced Files into `Bounced Files/<name>/`, Picture moved, the copy's file kept in Backups/Alternatives, the
+rest to the Trash; the app's Combine into One Project is the same code. Always show `--dry` to the person before folding
+their folders.
 `togeda find-audio <project> <folder> [--dry] [--json]` finds a project's missing sounds in a folder by their bytes
 (length from the header first, then SHA-256), copies matches into Audio Files and copies nothing with `--dry`; the
 app's File › Find Missing Audio… is the same code (crates/project/src/find_audio.rs).
@@ -387,8 +402,7 @@ there (`SongFolders::adopt`; its file takes the folder's name) instead of a new
 
 **Explicit save and agents** (Leo 2026-12-03, Q1a): the window's `.togeda`
 changes only on File › Save (Cmd+S) and the other explicit writes (Save
-Version, Put Online, Stop Sharing, Clean Up, Save as Template, the
-alternatives' actions); every edit in between goes into a hidden copy beside
+Version, Put Online, Stop Sharing, Clean Up, Save as Template); every edit in between goes into a hidden copy beside
 it, `.<file name>.unsaved` (`editor_core::edit::unsaved_path`, written off the
 window's thread after each edit; crash recovery offers it). The heartbeat's
 `dirty` is "edits since the last Save". A flush ask no longer writes the
@@ -605,7 +619,7 @@ menu, Share's For agents line, a project's menu in Projects) copies
 `togeda://project/<id>/<name>` and a line on what to run
 (`web/src/agentLink.ts`). `run()` turns any argument that is such a link, or
 a project's `https://studio.togeda.app/p/<id>`, into the project's folder
-(`web/scripts/headless/projectLink.ts`): the app's `song-folders.json`
+(`web/scripts/headless/projectLink.ts (deleted with the web editor)`): the app's `song-folders.json`
 (`DAW_BRIDGE_DATA`, else the Mac's or Windows' data folder) under
 `TOGEDA_SONGS`, ~/Music/Togeda or ~/Togeda, else the folder whose .togeda
 has that id. Nothing is fetched: a project with no folder here says to open
@@ -623,7 +637,7 @@ as Open does, CD-55). Sounds an agent put
 in Audio Files become the song's (`adoptAudio`) and are imported. The app
 refuses to write the song file over an outside change (`song-changed`)
 until the page has brought it in, so nothing is lost; both sides' edits
-merge as collaborators' do. Tested in `native/tests/song-folders-e2e.mjs`.
+merge as collaborators' do. It was tested in `native/tests/song-folders-e2e.mjs` (deleted with the web page's C++, #623).
 
 **Melodies, rhythm, electronic** (Leo 2026-11-28, "do recs" 1, 2, 4, 5, 7, 8):
 `togeda music` follows the top line as one voice (frames of 4096 every 1024,
@@ -732,7 +746,7 @@ best first; `--pick n` makes one (`--import <p>` for a file). The bars are
 together onto the low end's hits when the beat finder locked onto a sixteenth
 (`phaseFix`), then each line onto its hit (onsets, 1 ms ahead, the quietest
 sample within 0.5 ms). Each seam is judged against the recording's own audio
-around both bar lines (web/src/arrange/loops.ts): a tail ringing past the end
+around both bar lines (crates/cli/src/loops.rs): a tail ringing past the end
 that the start lacks, a tail carried in at the start, the last beat's level and
 tone against the beat before the start, the hard cut's click; over the loop the
 bars' drift and how much the next loop's length sounds like it (repeats);
@@ -801,7 +815,7 @@ Checked by cli-gaps-test (process only with the host built).
 
 **Speed and hearing recs** (Leo 2026-11-29, "do recs except 8" on the speed page,
 then "test it after if we should keep it all"):
-1. The window's prints are kept (`web/src/arrange/bridge/printCache.ts`):
+1. The window's prints are kept (`web/src/arrange/bridge/printCache.ts (deleted with the web editor)`):
    BridgeClient.render reads a chain's dry input and notes first, keys them
    with the chain as it plays now (settings read from the plug-in, kept
    values, automation, bypass, plug-in versions), the start, tempo,
@@ -1043,7 +1057,7 @@ pattern, loudness, brightness, band balance, loudness shape) gives Foote's
 novelty (a 4-bar checkerboard), `still` runs (every bar within 0.09 of every
 other, 8 bars or more) and `copies` (runs of 4 bars or more within 0.035 of the
 bar `lag` earlier, longest first). `togeda-render ear <file> --bars s0,…,end`
-does it on a project's own bars. `web/scripts/headless/taste.ts` reads it:
+does it on a project's own bars. `crates/cli/src/taste.rs` reads it:
 `listen` (a line per 4 or 8 bars: a project's tracks in and out, a file's bands,
 lifts, drops, brighter, wider, the harmony's main chord moving, something new,
 nothing new for 16 bars); monotony (still runs of 16 bars or more, exact copies,
@@ -1118,7 +1132,7 @@ The vibe read (Leo 2026-11-28, "do recs" on the vibe measures 1, 3, 5, 9, 10, 11
 - `texture`: the noise floor, the top band's floor (hiss, dB), the loud frames' top flatness (grit).
 - `pulse`: the onset envelope's autocorrelation peaks; `pulseCurve` holds 40-200 BPM.
 
-`web/scripts/headless/vibe.ts` reads them:
+`crates/cli/src/vibe.rs` reads them:
 - **felt tempo:** candidates are the reading, its half and double, and the curve's peaks with strong half/double families. Each is scored on hits a beat (8ths most likely), kicks a beat, chord changes a bar (one), phrases of 4 bars in the novelty, and nearness to 60-110 BPM. A near tie goes to the slower; `unsure` under 0.5.
 - **layers:** kick, percussion, bass, pad, pluck, drone, from register and envelope.
 - **harmony colour:**
@@ -1175,7 +1189,7 @@ Omnisphere's controls by name (Leo 2026-11-28, "1-2" on its FX control):
 - **`fx … omni 1 show`** lists layer A's synth and every unit with named settings. **`omni 1 set "Part > Super Verb > Mix" 0.3`** or `"Layer A > Filter Cutoff" 0.6` sets one in the saved state.
 
 Auditions (Leo 2026-11-28, item 3 of "do other stuff like 2,3,5"; roles and motifs went with the generators):
-- **Audition vetoes (3).** `fx … patch 1 --like <profile> --audition n` (or `--candidates "a|b"`) vetoes before it ranks (web/scripts/headless/spectrum.ts):
+- **Audition vetoes (3).** `fx … patch 1 --like <profile> --audition n` (or `--candidates "a|b"`) vetoes before it ranks (crates/cli/src/spectrum.rs):
   - the part's own bars: a second 12 dB over its loudest quarter (a spike), harshness as heard (2-5 kHz holding over 40% of the loudness heard and 6 dB over the mids' line; not for hits, nor a part whose tone is 1.5 kHz or over), roughness over 0.5 asper, 0.3 for a Pure profile (held parts only; see Hearing below);
   - a probe: three registers (an octave apart; ±5 semitones for drums) at velocities 50, 90 and 120, a bar each, plus a 6-bar held note for parts that hold: clipping, a held note's pitch wobbling over 40 cents (autocorrelation), louder with velocity and even across registers (penalties when not);
   - the role's gate: a drone's held note holds (within 6 dB after 5 bars) and it barely moves; a texture is noisy; an impact is sharp (60 ms to its loudest) with a tail of 400 ms or more (a held probe note); a sub holds 60% of itself under 160 Hz; a kick is a kick or percussion, sharp, short and 30% low; a rim sharp, short and over 700 Hz; a shaker sharp, short and over 2.5 kHz;
@@ -1185,7 +1199,7 @@ Auditions (Leo 2026-11-28, item 3 of "do other stuff like 2,3,5"; roles and moti
   - `spectrum <p> [--like <profile>]` prints the mix's bands, its share under 160 Hz, and the bands most off a profile's (one per region).
   - `masking <p> [--from --to] [--like <profile>] [--deltas]` reads every track as a stem: its spectrum and worst second, which parts share each band, which part hides which and by how many dB (a part buried 3 dB or more in a band holding 5% of it, by the loudest other there, ranked by how much of it goes). It gives fixes as commands: a cut on the masker (`match <p> --track <t> --cut <hz> --db -4`: a bell on the track's AUNBandEQ, added the first time), a register move (`transform <p> <track> transpose --semitones 12`) or another patch (`--avoid`). The part that enters later gives way. `--deltas` reads the mix without each track (the stems' sum less it: Main must have no plug-ins) for level, low share, hits a second by band and the band it changes most.
 
-Hearing (Leo 2026-11-29, "do recs" 1, 2, 3 and 5 on the music perception page): the frequency measures as the ear weighs them, plain DSP from published formulas (`web/scripts/headless/hearing.ts`, `web/src/arrange/consonance.ts`). The old shares and the 20-90 Hz flutter stay in each row for comparing.
+Hearing (Leo 2026-11-29, "do recs" 1, 2, 3 and 5 on the music perception page): the frequency measures as the ear weighs them, plain DSP from published formulas (`web/scripts/headless/hearing.ts (deleted with the web editor)`, `web/src/arrange/consonance.ts (deleted with the web editor)`). The old shares and the 20-90 Hz flutter stay in each row for comparing.
 - **Bands as heard (1).** Each 1/3-octave band in sones at a listening level: ISO 226:2003 equal-loudness contours, the bands under 400 Hz joined into critical bands as ISO 532-1 does. The whole plays at 80 dB SPL, and again at 60 dB for `quietLowDb` (how much weaker the low end sounds played quietly). Shares of the loudness heard: low (under 160 Hz), mud (200-500 Hz), harsh (2-5 kHz), air (over 8 kHz). At one level 3 kHz counts about 5 times 100 Hz.
 - **Tilt and bumps (2).** The slope in dB per octave over 500 Hz-10 kHz without 2-5 kHz (pink noise 0, white +3). Mud and harshness are bumps in dB over the mids' own line (500 Hz-2 kHz carried on), so neither a louder kick nor softer hats move them (a line fitted from 100 Hz moved 2 dB an octave with the kick; one fitted to 10 kHz moved 4 dB with the hats). A bump in a range holding under 2% of what's heard prints as "next to nothing heard".
 - **Roughness in asper (3).** 1-ERB-wide channels from 50 Hz to 12 kHz (gammatone-shaped, from one FFT per second), each channel's envelope weighted by modulation rate (a peak at 70 Hz from 1 kHz up, lower in low channels, little under 15 or over 300 Hz), counted where neighbouring channels move together (beating and buzz, not noise) and only within 30 dB of the loudest channel. Calibrated so 1 kHz 100% AM at 70 Hz reads 1. A clean triad of saws reads about 0.05, two sines a semitone apart 0.13, a fifth of saws at C2 0.2-0.3, a major third of saws at C0 1.4. About 25 ms a second of audio. Not ECMA-418-2's own code, so its numbers are close to asper, not the standard's.
@@ -1213,7 +1227,7 @@ With `OMNI=1`, the same notes also go through Omnisphere: dry and in Majestic Ha
 
 
 Links (Leo 2026-11-28: "need on request", "muted players, 5 at once", "listen full
-tracks", "1x, exact form", then "remove ytdlp"; web/scripts/headless/links.ts):
+tracks", "1x, exact form", then "remove ytdlp"; web/scripts/headless/links.ts (deleted with the web editor)):
 links are only ever played, never downloaded: no yt-dlp or other downloader, and no
 download path in Togeda.
 
@@ -1296,7 +1310,7 @@ both to -16 LUFS and writes A, B, A, B with half a second between, plus A
 and B apart, to Bounced Files.
 
 **Ask Agent** (Leo 2026-11-28, "try it"): in the Togeda window on a Mac, a
-comment or reply sent with Ask Agent (`web/src/arrange/agentAsk.ts`, buttons
+comment or reply sent with Ask Agent (`crates/editor_core/src/agent_ask.rs`, buttons
 in ui/Collab.tsx) writes the song file first, then asks the app
 (`agentAsk {project, thread, text, resume?}`, bridge `Bridge::handleAgents`).
 The app runs `claude -p` through the person's login zsh in the project's
@@ -1310,7 +1324,7 @@ Togeda app points at its own copy of the Rust command each time it starts
 plug-in host and togeda-picture beside it; `editor_core::cli_shim`; Togeda
 Dev writes it only when none works). No Node or checkout is needed. Output in
 `<app data>/agent-runs/<thread>.json`. Test:
-`native/tests/agent-ask-e2e.mjs` (a stand-in claude). Projects only on the
+`native/tests/agent-ask-e2e.mjs` (a stand-in claude; deleted with the web page's C++, #623). Projects only on the
 Mac now take comments without signing in (sync client role 0 until they go
 up). The agent hears what is in Audio Files: sounds not yet copied there
 (a Demo Song's) are silent to it.
@@ -1319,14 +1333,14 @@ up). The agent hears what is in Audio Files: sounds not yet copied there
 audit; MCP was not taken, the CLI stays). Ask Agent and `togeda tui`'s `a`
 start Claude Code sealed: `--setting-sources ''` (none of the person's
 allow rules, permission mode, hooks or plug-ins), `--strict-mcp-config` (no
-MCP servers), `--tools Bash,Read`, `--allowedTools 'Bash(togeda:*)'
+MCP servers), `--tools Bash,Read,Agent` (Agent: workers per track, sealed the same), `--allowedTools 'Bash(togeda:*)'
 'Bash(togeda *)' 'Read(./**)'` and `--permission-mode dontAsk`: anything
 else, a pipe, `;`, `&&`, a redirect, `$(…)` or an env prefix on togeda
 included, is refused without asking (checked with Claude Code 2.1.332).
 Many edits go in `togeda batch . --lines '<line>\n<line>'`. The run's env
 has `TOGEDA_GUARD` (the project's folder) and `TOGEDA_ASK` (the person's
 newest words), passed through serve, and every togeda command of it is
-checked by `web/scripts/headless/guard.ts`:
+checked by `crates/cli/src/guard.rs`:
 - writes only the asked project (`saveLocked`), or one whose togeda:// link
   is in the ask; other projects read only;
 - path arguments only from the project, the projects folders, the sound
@@ -1433,13 +1447,16 @@ Args keep every flag in order (`order`) for the repeated --choice/--hint.
    kept answers it. `--build` and `--groove-to` need the full read.
 
 **togeda tui** (Leo 2026-11-28, "build it" on the TUI mockup): `togeda tui
-<project>` (`web/scripts/headless/tui.ts`), the project in a terminal over the
+<project>` (`crates/cli/src/tui.rs`), the project in a terminal over the
 same kept projects as `serve`. Views: arrangement (tracks × bars, sections,
 the newest six agent edits' bars tinted, not edits by "you"), mix (fader,
 pan, plug-ins, LUFS and peak from `b`, which runs analyze), comments (the
 thread, an agent's progress line, its choices picked with 1-6, `c` comment,
 enter reply, `a` asks Claude Code headless as the app's Ask Agent does, `k`
-keep and `r` revert the last agent edit via `taste decide`). MIDI tracks show notes per bar against their busiest bar (▁ ▃ ▅ █), and a
+keep and `r` revert the last agent edit via `taste decide`). The arrangement's bars stretch to fill the window (at most 16 columns a bar,
+beats dotted on the ruler once a bar has a column for each; a song too long for that keeps one column a bar and scrolls; Leo
+2026-12-03, "arrangement fills narrow"). MIDI tracks show notes starting in each column against their busiest column (▁ ▃ ▅ █)
+and held notes as ─, and a
 Notes view (4, or Enter on a MIDI track) draws `togeda grid` for the bars in
 view: kit lanes or pitches, velocity as shade. A Plug-ins view (5) lists the
 selected track's chain with each plug-in's main settings by name (space bypass,

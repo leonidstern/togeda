@@ -1,5 +1,5 @@
 #![allow(clippy::type_complexity, clippy::manual_range_contains, clippy::needless_range_loop, clippy::redundant_closure, clippy::assigning_clones, clippy::useless_asref, clippy::unnecessary_to_owned)]
-//! `compare` and `match` (web/scripts/headless/togeda.ts `compare`, `streaming`, `eqMatch`): the mix next to references,
+//! `compare` and `match` (crates/cli `compare`, `streaming`, `eqMatch`): the mix next to references,
 //! to itself before the last run or to another project, and the EQ that follows from the gaps. `compare --deep` is
 //! ops_compare_deep.rs; `compare --taste` is a `taste check` of the project.
 use crate::args::Args;

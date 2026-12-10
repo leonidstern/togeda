@@ -8,8 +8,9 @@ pub type Pt = (f64, f64);
 /// Most points a clip keeps (GAIN_PTS_MAX).
 pub const MAX_PTS: usize = 1000;
 /// How near a point, in px, a press grabs it, and how near the line a press adds one or moves the line.
-pub const GRAB_PX: f32 = 6.0;
-pub const LINE_PX: f32 = 5.0;
+/// Both `hit::REACH` (Leo 2026-12-04, hit size).
+pub const GRAB_PX: f32 = crate::hit::REACH;
+pub const LINE_PX: f32 = crate::hit::REACH;
 
 /// The line's dB (gain included) at source frame `f`.
 pub fn line_db(gain_db: f64, gp: &[Pt], f: f64) -> f64 { project::gain_line_db(gain_db, gp, f) }

@@ -1,0 +1,10 @@
+# Restore Last Selection walks back to the earlier selection, and forward again.
+# covers: EDT-SEL-9
+open: Demo Song
+click:@clip:Bass
+click:@clip:Guitar
+expect:selected_clip_names=Guitar
+do:RestoreSelection
+expect:selected_clip_names=Bass
+do:RestoreNextSelection
+expect:selected_clip_names=Guitar

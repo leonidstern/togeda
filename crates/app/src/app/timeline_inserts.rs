@@ -2,9 +2,9 @@
 //! buttons in the corner above them, and each track's inserts, one per line right of the knobs. A click on an insert
 //! selects the track (the device chain follows the selected track); the square at its left turns a plug-in on or off.
 //! Each line says its latency (or why it isn't running), a drag moves it in its chain or onto another track (Option
-//! copies), the right-click menu is the card's, and the "+" under them opens the plug-in picker.
+//! copies), the right-click menu is the card's, and the "+" under them shows the browser's Plug-ins for the end of the chain.
 use super::draw::{hex, text, text_width};
-use super::{Timeline, HEADER_W, RULER_H};
+use super::{Timeline, header_w, RULER_H};
 use crate::inserts::{self, Add};
 use crate::kit::theme::{self, T_XS};
 use gpui::{px, quad, transparent_black, App, BorderStyle, Context, Corners, Edges, Window};
@@ -24,7 +24,9 @@ pub(in crate::app) fn paint_corner(window: &mut Window, cx: &mut App, tracks: us
     for (i, (a, label, _)) in inserts::ADD.iter().enumerate() {
         let r = inserts::add_rect(ox, oy, RULER_H, i);
         if *a == Add::Video && video {
+            // A count keeps its digits: "52 tracks", else "52" where the box is too narrow (the truncation rules).
             let n = format!("{tracks} track{}", if tracks == 1 { "" } else { "s" });
+            let n = crate::kit::glyph::fit_value(&n, r.2 - 4.0, |t| text_width(window, t, T_XS));
             text(window, cx, &n, r.0 + 4.0, r.1 + (r.3 - T_XS - 4.0) / 2.0, T_XS, hex(theme::FG_3));
             continue;
         }
@@ -78,14 +80,14 @@ impl Timeline {
             v
         };
         let main = song.main.iter().map(|t| (crate::mixer::MAIN_ID.to_string(), lines(t)));
-        song.tracks.iter().map(|t| (t.id.clone(), lines(t))).chain(main).filter(|(_, l)| !l.is_empty()).collect()
+        song.tracks.iter().chain(song.returns.iter()).map(|t| (t.id.clone(), lines(t))).chain(main).filter(|(_, l)| !l.is_empty()).collect()
     }
 
     /// Whether the project has a picture (the corner shows the track count instead of "+ Video").
     pub(super) fn has_video(&self, cx: &App) -> bool { self.doc.as_ref().is_some_and(|d| d.read(cx).song.picture.video.is_some()) }
     /// The corner's button under (x, y).
     pub(super) fn corner_at(&self, x: f32, y: f32, cx: &App) -> Option<Add> {
-        if self.doc.is_none() || y >= RULER_H || x >= HEADER_W { return None; }
+        if self.doc.is_none() || y >= RULER_H || x >= header_w() { return None; }
         inserts::add_at(x, y, RULER_H, self.has_video(cx))
     }
     /// The corner's buttons: a new audio or MIDI track after the selected one (as the right-click menu's items do), or
@@ -112,7 +114,7 @@ impl Timeline {
     /// `id`.
     fn insert_in(&self, x: f32, y: f32, key: &str, id: &str, top: f32) -> Option<(String, Vec<inserts::Line>, usize, bool)> {
         let p = self.data.painted.lock().unwrap().get(key).cloned()?;
-        let (i, square) = inserts::hit(x, y - top, p.y0, &p.lines, p.indent)?;
+        let (i, square) = if p.across.is_empty() { inserts::hit(x, y - top, p.y0, &p.lines, p.indent)? } else { inserts::hit_across(x, y - top, p.y0, &p.across)? };
         Some((id.to_string(), p.lines, i, square))
     }
     fn insert_at(&self, x: f32, y: f32, row: usize, _cx: &App) -> Option<(String, Vec<inserts::Line>, usize, bool)> {
@@ -144,12 +146,12 @@ impl Timeline {
         self.insert_press(hit, x, y, dbl, cx);
         true
     }
-    fn insert_press(&mut self, (id, lines, i, square): (String, Vec<inserts::Line>, usize, bool), x: f32, y: f32, dbl: bool, cx: &mut Context<Self>) {
+    fn insert_press(&mut self, (id, lines, i, square): (String, Vec<inserts::Line>, usize, bool), x: f32, y: f32, _dbl: bool, cx: &mut Context<Self>) {
         let l = &lines[i];
         if l.kind == inserts::Kind::Tail { return; } // where it plays and the like: the header's own click
         if let Some(doc) = self.doc.clone() { let t = id.clone(); doc.update(cx, |d, cx| d.select_track(Some(t), cx)); }
         match l.kind {
-            // The "+": the device chain's picker, adding at the end of this track's chain.
+            // The "+": the browser's plug-ins, for the end of this track's chain.
             inserts::Kind::Plus => { self.pick_plugin(&id, None, cx); return; }
             // "N more": the track's devices show (the device chain follows the selected track).
             inserts::Kind::More => { self.status("Every plug-in of the track is in Track View below"); return; }
@@ -165,17 +167,15 @@ impl Timeline {
             }
             return;
         }
-        // A double-click on a plug-in opens its window (Inserts.tsx).
-        if dbl && !l.rack {
-            if let Some(live) = self.live() { let _ = live.client.send(&applink::msg::ClientMsg::Editor { track: id.clone(), key: key.clone() }); }
-            return;
-        }
+        // A click on a plug-in opens its window and the next one closes it, as Pro Tools' inserts (Leo 2026-12-03, "plugin
+        // window one click open second should close"): on letting go without a move (`ins_up`); a double-click's second
+        // press is that next click, so it records its own press too.
         // The name: it may be dragged to another place or track.
         self.ins_drag = Some(InsDrag { track: id, unit: key, name: l.name.clone(), x0: x, y0: y, moved: false });
     }
 
-    /// The plug-in picker for a track's "+" (`swap` None) or an insert's Swap…, as a pop-up under that line
-    /// (Inserts.tsx AddInsert and its swap Popover).
+    /// A track's "+" (`swap` None) or an insert's Swap…: the browser shows its plug-ins for that place (Leo 2026-12-07,
+    /// "like in bitwig, from browser panel not dropdown"); the header marks where the pick goes.
     pub(super) fn pick_plugin(&self, track: &str, swap: Option<String>, cx: &mut Context<Self>) {
         let at = self.line_anchor(track, swap.as_deref().unwrap_or(inserts::PLUS), cx);
         if let Some(doc) = self.doc.clone() { doc.update(cx, |_, cx| cx.emit(crate::panels::DocEvent::PickPlugin { swap, at })); }
@@ -190,6 +190,7 @@ impl Timeline {
         let p = self.data.painted.lock().unwrap().get(&key).cloned()?;
         let i = p.lines.iter().position(|l| l.unit == unit)?;
         let (ox, oy, _, _) = self.area.get();
+        if let Some((x, _)) = p.across.get(i) { return Some((ox + x, oy + top + p.y0 + inserts::H)); }
         Some((ox + inserts::X + p.indent, oy + top + p.y0 + i as f32 * inserts::STEP + inserts::H))
     }
 
@@ -233,11 +234,16 @@ impl Timeline {
     /// Over a track's lanes (Live: a device dropped on a track's clips), the place is after its last insert.
     pub(super) fn ins_target(&self, x: f32, y: f32, cx: &App) -> Option<InsOver> {
         if x < 0.0 || y < self.view.top() { return None; }
-        let on_lanes = x >= HEADER_W;
+        let on_lanes = x >= header_w();
         let song = self.doc.as_ref()?.read(cx).song.clone();
         let (t, key, top) = if self.in_main(y) {
             let m = song.main.as_ref()?;
             (m.clone(), crate::mixer::MAIN_ID.to_string(), self.main_top() + self.view.top())
+        } else if let Some(k) = self.ret_at(y) {
+            // A return's header or lane: after its inserts.
+            let id = &self.data.project.returns.get(k)?.id;
+            let t = song.returns.iter().find(|t| &t.id == id)?;
+            (t.clone(), t.id.clone(), self.ret_top(k))
         } else {
             let row = self.track_row(y)?;
             let id = &self.data.project.tracks.get(row)?.id;
@@ -245,14 +251,18 @@ impl Timeline {
             (t.clone(), t.id.clone(), self.row_top(row))
         };
         if t.vca { return None; }
-        let ins: Vec<inserts::Line> = self.data.painted.lock().unwrap().get(&key).map_or(vec![], |p| inserts::inserts_in(&p.lines).to_vec());
+        let (lines, across): (Vec<inserts::Line>, Vec<(f32, f32)>) = self.data.painted.lock().unwrap().get(&key).map_or((vec![], vec![]), |p| (p.lines.clone(), p.across.clone()));
+        let ins = inserts::inserts_in(&lines);
         let y0 = self.lines_y0(&key);
-        let place = if on_lanes { ins.len() } else { inserts::place_at(y - top, y0, &ins) };
+        // Lanes and the "+N" box (plug-ins a short header hides) drop after every unit, not after the shown ones.
+        let total = inserts::units(&t).len();
+        // A header showing no plug-ins (no room for the row) drops at the end too.
+        let place = if on_lanes || (across.is_empty() && ins.is_empty()) { total } else if !across.is_empty() { inserts::place_across_all(x, &across, ins.len(), total) } else { inserts::place_at_all(y - top, y0, &lines, total) };
         Some(InsOver { track: t.id.clone(), key, place })
     }
-    /// Live's drop area: under the last track (not on Main), where a dropped plug-in or card makes a new track.
+    /// Live's drop area: under the last track (not on the returns or Main), where a dropped plug-in or card makes a new track.
     pub(super) fn below_tracks(&self, x: f32, y: f32) -> bool {
-        x >= 0.0 && y >= self.view.top() && !self.in_main(y) && self.track_row(y).is_none()
+        x >= 0.0 && y >= self.view.top() && !self.in_pin(y) && self.track_row(y).is_none()
             && y - self.view.top() + self.view.y_px >= self.data.rows.top(self.data.project.tracks.len())
     }
 
@@ -268,7 +278,10 @@ impl Timeline {
     pub(super) fn ins_up(&mut self, alt: bool, cx: &mut Context<Self>) {
         let over = self.ins_over.take();
         let Some(d) = self.ins_drag.take() else { return };
-        if !d.moved { return; }
+        if !d.moved {
+            if !d.unit.starts_with("rack:") && let Some(live) = self.live() { live.toggle_editor(&d.track, &d.unit); }
+            return;
+        }
         if let Some(o) = over { self.drop_unit(&d.track, &d.unit, &d.name, &o, alt, cx); }
         cx.notify();
     }
@@ -355,7 +368,7 @@ impl Timeline {
 
     /// The insert under a right press (x, y), on a track's header or Main's: its track and unit.
     pub(super) fn insert_for_menu(&self, x: f32, y: f32, cx: &App) -> Option<(String, String)> {
-        if x >= HEADER_W { return None; }
+        if x >= header_w() { return None; }
         let (id, lines, i, _) = if self.in_main(y) { self.main_insert_at(x, y, cx)? } else { self.insert_at(x, y, self.track_row(y)?, cx)? };
         let l = &lines[i];
         (l.kind == inserts::Kind::Insert).then(|| (id, l.unit.clone()))
@@ -381,7 +394,7 @@ impl Timeline {
             let running = self.live().is_some_and(|l| l.chains.lock().unwrap().slot(track, &s.key).is_some_and(|x| x.status == "ok"));
             let (tid, k) = (tid.clone(), k.clone());
             v.push(MenuItem::new("Show Plug-in Window", act(Box::new(move |t, _| {
-                if let Some(l) = t.live() { let _ = l.client.send(&applink::msg::ClientMsg::Editor { track: tid.clone(), key: k.clone() }); }
+                if let Some(l) = t.live() { let _ = l.client.send(&applink::msg::ClientMsg::Editor { track: tid.clone(), key: k.clone(), close: false }); }
             }))).disabled(!running));
         }
         {

@@ -6,6 +6,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>  // std::llabs (Homebrew's Clang and libc++ don't bring it with <cmath>)
 #include <vector>
 
 namespace {

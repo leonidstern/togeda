@@ -651,7 +651,6 @@ fn a_member_locked_for_agents_refuses_an_agent_edit_through_the_group() {
 
 // ALIAS-6 (new: the refusal says "protected", not "locked for agents")
 #[test]
-#[ignore = "gap NEW ALIAS-6: a refused group edit says \"Keys is protected\", not \"… is locked for agents\""]
 fn the_refused_group_edit_says_locked_for_agents() {
     let h = Home::new("alias6c");
     let p = h.project();
@@ -665,7 +664,6 @@ fn the_refused_group_edit_says_locked_for_agents() {
 
 // ALIAS-6 (new: a locked member that is not the lead is ignored)
 #[test]
-#[ignore = "gap NEW ALIAS-6: an agent edit through the group goes through when the locked member is not the lead"]
 fn a_locked_member_that_is_not_the_lead_also_refuses_the_group_edit() {
     let h = Home::new("alias6b");
     let p = h.project();

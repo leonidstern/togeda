@@ -1,0 +1,11 @@
+# Repeat 3 puts three copies end to end after the clip, as one Undo step.
+# covers: EDT-CLIP-7
+open: Demo Song
+click:@clip:Guitar
+do:Repeat
+type:3
+key:enter
+expect:clips=10
+expect:undo_steps=1
+do:Undo
+expect:clips=7

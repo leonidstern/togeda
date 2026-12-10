@@ -267,6 +267,10 @@ int limitMs(const char* env, int def) {
 }
 int startLimitMs() { return limitMs("DAW_BRIDGE_PLUGIN_START_MS", 60000); }
 int stopLimitMs() { return limitMs("DAW_BRIDGE_PLUGIN_STOP_MS", 10000); }
+// How many helpers copies of one plug-in may load in side by side (rec 1, Leo 2026-12-05): o11 Spot's 11 Omnisphere
+// were made one after another on one helper's main thread (each wakes its view there), the last 8.7 s after the
+// first. DAW_BRIDGE_PLUGIN_SPREAD sets it (1: one helper a plug-in, as before).
+int spreadHelpers() { return limitMs("DAW_BRIDGE_PLUGIN_SPREAD", 4); }
 
 // One helper process: its socket, the requests waiting for answers, the
 // instances living in it.
@@ -483,6 +487,7 @@ void deviceChanged() {
 // last lease goes, the helper is told to end (its socket closes).
 struct HelperLease {
     std::shared_ptr<HelperProcess> p;
+    std::atomic<int> making{0};  // creates sent to it and not answered yet
     explicit HelperLease(std::shared_ptr<HelperProcess> h) : p(std::move(h)) {}
     ~HelperLease() { p->close(); }
 };
@@ -512,10 +517,19 @@ public:
     // MIDI and automation are kept here and copied into the shared block when it's sent: while a block the output
     // gave up on (late) is still with the helper, the shared block is the helper's, and what this block got goes
     // with the next one sent (nothing lost, a note off least of all).
+    // Events held from blocks that never went are already late: they play at frame 0 of the block they go with,
+    // ahead of its own (still in order). When the holding fills up, controller moves give way to note ons and offs:
+    // a held controller with a newer value for the same controller is dropped.
+    // Still full, a note off, pedal or mode message makes the oldest replaceable controller give way, and a newer
+    // controller value takes its own older value's place (else the oldest replaceable one's).
     void midi(const MidiEvent* e, int n) override {
-        n = std::clamp(n, 0, kMaxEvents - nEvents_);
-        std::memcpy(events_ + nEvents_, e, sizeof(MidiEvent) * size_t(n));
-        nEvents_ += n;
+        for (int i = 0; i < n; ++i) {
+            if (nEvents_ == kMaxEvents && !squeeze()) {
+                const int k = replaceKey(e[i]);
+                if (!(k >= 0 ? evictOne(k) || evictOne() : mustGo(e[i]) && evictOne())) continue;  // this one drops, the rest still try
+            }
+            events_[nEvents_++] = e[i];
+        }
     }
 
     bool process(float* left, float* right, int frames, const BlockTime& t) override {
@@ -535,7 +549,10 @@ public:
         if (late_) {
             const Wait w = await(late_, t.deadlineNs);
             if (w == Wait::failed) return false;
-            if (w == Wait::late) return silence(left, right, frames);
+            if (w == Wait::late) {
+                for (int i = 0; i < nEvents_; ++i) events_[i].frame = 0;  // this block's events wait with the rest
+                return silence(left, right, frames);
+            }
             late_ = 0;
         }
         std::memcpy(b->left(), left, sizeof(float) * size_t(frames));
@@ -549,6 +566,7 @@ public:
         std::memcpy(b->event_, events_, sizeof(MidiEvent) * size_t(nEvents_));
         b->events = nEvents_;
         nAutos_ = nEvents_ = 0;
+        squeezed_ = false;
         const uint32_t n = ++seq_;
         sentAt_ = std::chrono::steady_clock::now();
         b->in.store(n, std::memory_order_release);
@@ -711,10 +729,59 @@ private:
     uint32_t late_ = 0;    // chain thread: a block sent but given up on, its answer not taken yet
     std::chrono::steady_clock::time_point sentAt_{};  // chain thread: when the last block went
     // Chain thread: what goes with the next block sent (copied into the shared block then).
+    // A held event a newer one of the same key replaces: controllers other than pedals, mode messages, bank select
+    // (CC 0, 32: its program change follows) and RPN/NRPN (ordered commands: CC 6, 38, 96-101), pressure and pitch
+    // bend; -1 for what always stays.
+    static bool ordered(const MidiEvent& m) {
+        const int cc = m.data1;
+        return (m.status & 0xF0) == 0xB0 && (cc == 0 || cc == 32 || cc == 6 || cc == 38 || (cc >= 96 && cc <= 101));
+    }
+    static int replaceKey(const MidiEvent& m) {
+        const int kind = m.status & 0xF0, cc = m.data1;
+        if (shapesNotes(m) || ordered(m)) return -1;
+        if (kind == 0xB0 || kind == 0xA0) return (m.status << 8) | cc;
+        if (kind == 0xD0 || kind == 0xE0) return m.status << 8;
+        return -1;
+    }
+    // Takes a replaceable event's place in a full holding: note offs, pedals, mode messages and ordered commands.
+    static bool mustGo(const MidiEvent& m) {
+        const int kind = m.status & 0xF0;
+        return kind == 0x80 || (kind == 0x90 && m.data2 == 0) || shapesNotes(m) || ordered(m);
+    }
+    // Drops held events a later one of the same key replaces; false when nothing could go. Once nothing could, nothing
+    // can until the holding is sent (what comes in meanwhile takes a replaceable event's place and replaces nothing),
+    // so it isn't scanned again for every event (squeezed_).
+    bool squeeze() {
+        if (squeezed_) return false;
+        int out = 0;
+        for (int i = 0; i < nEvents_; ++i) {
+            const int k = replaceKey(events_[i]);
+            bool replaced = false;
+            if (k >= 0)
+                for (int j = i + 1; j < nEvents_ && !replaced; ++j) replaced = replaceKey(events_[j]) == k;
+            if (!replaced) events_[out++] = events_[i];
+        }
+        const bool freed = out < nEvents_;
+        nEvents_ = out;
+        squeezed_ = !freed;
+        return freed;
+    }
+    // Drops the oldest replaceable event (of key `key`, or any); false when there is none.
+    bool evictOne(int key = -1) {
+        for (int i = 0; i < nEvents_; ++i)
+            if (const int k = replaceKey(events_[i]); k >= 0 && (key < 0 || k == key)) {
+                std::copy(events_ + i + 1, events_ + nEvents_, events_ + i);
+                --nEvents_;
+                return true;
+            }
+        return false;
+    }
+
     ShmBlock::Auto autos_[ShmBlock::kAutos] = {};
     int nAutos_ = 0;
     MidiEvent events_[kMaxEvents] = {};
     int nEvents_ = 0;
+    bool squeezed_ = false;  // chain thread: a squeeze freed nothing since the holding was last sent
     std::atomic<bool> dead_{false};
 };
 
@@ -990,21 +1057,40 @@ private:
         std::string error;
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            if (auto it = helpers_.find(key); it != helpers_.end()) lease = it->second.lock();
-            if (lease && lease->p->dead()) lease.reset();
+            // Per plug-in, copies made at once load side by side (rec 1): a helper of this plug-in that isn't making
+            // one takes it, else a new helper while there are fewer than spreadHelpers(), else the one making fewest.
+            // Each helper still holds only this plug-in: a crash takes the copies in it, as before.
+            std::vector<std::shared_ptr<HelperLease>> live;
+            if (auto it = helpers_.find(key); it != helpers_.end())
+                for (const auto& w : it->second)
+                    if (auto l = w.lock(); l && !l->p->dead()) live.push_back(std::move(l));
+            const size_t most = mode == PluginProcess::PerPlugin ? size_t(spreadHelpers()) : 1;
+            for (const auto& l : live)
+                if (l->making.load() == 0) { lease = l; break; }
+            if (!lease && !live.empty() && live.size() >= most)
+                lease = *std::min_element(live.begin(), live.end(), [](const auto& a, const auto& b) { return a->making.load() < b->making.load(); });
             if (!lease) {
                 if (auto started = HelperProcess::start(program_, inner_->format(), dataDir_, error, !group.empty())) {
                     lease = std::make_shared<HelperLease>(std::move(started));
-                    if (mode != PluginProcess::PerInstance) helpers_[key] = lease;
+                    live.push_back(lease);
                 }
             }
+            if (mode != PluginProcess::PerInstance) {
+                auto& kept = helpers_[key];
+                kept.clear();
+                for (const auto& l : live) kept.push_back(l);
+            }
+            if (lease) lease->making++;
         }
         if (!lease) return done(nullptr, error, json());  // not under mutex_: make's completion takes it
         const std::shared_ptr<HelperProcess> helper = lease->p;
         const int inst = gNextInst++;
         const std::string name = "/tgd" + std::to_string(getpid()) + "-" + std::to_string(gNextShm++);
         ShmMap shm;
-        if (!shm.open(name, maxFrames, true)) return done(nullptr, "could not share audio with the plug-in's process", json());
+        if (!shm.open(name, maxFrames, true)) {
+            lease->making--;
+            return done(nullptr, "could not share audio with the plug-in's process", json());
+        }
         auto box = std::make_shared<ShmMap>(std::move(shm));
         json req = {{"t", "create"}, {"inst", inst}, {"plugin", id}, {"recipe", inner_->recipe(id)}, {"rate", rate},
                     {"maxFrames", maxFrames}, {"shm", name}};
@@ -1012,6 +1098,7 @@ private:
         const int limit = startLimitMs();
         helper->askWithin(req, limit, std::string(kStartTimedOut) + " (" + std::to_string((limit + 500) / 1000) + " s)",
                           [lease, inst, box, name, done = std::move(done)](const json& r) {
+            lease->making--;
             ShmMap::unlink(name);  // both sides have it mapped (or never will)
             if (!r.value("ok", false)) {
                 const std::string e = str(r, "error");
@@ -1025,7 +1112,7 @@ private:
     std::string program_;
     fs::path dataDir_;
     std::mutex mutex_;
-    std::map<std::string, std::weak_ptr<HelperLease>> helpers_;
+    std::map<std::string, std::vector<std::weak_ptr<HelperLease>>> helpers_;  // per key, side by side (rec 1)
     std::map<std::string, std::vector<Waiting>> loading_;  // in the app: plug-ins being made, and the makes waiting on them
     struct Alive {
         std::recursive_mutex m;  // recursive: a completion can start the next load, which can complete at once
@@ -1186,6 +1273,10 @@ bool runPluginHelper(int argc, const char* const* argv, int& rc, const HelperHoo
         if (auto it = instances.find(inst); it != instances.end()) p = it->second->plugin.get();
         if (t == "create") {
             hangsAt("create");
+            // Tests of side-by-side loading (rec 1): DAW_BRIDGE_TEST_SLOW_CREATE=ms keeps the main thread that long, as
+            // a big instrument does while it is made.
+            if (const char* v = std::getenv("DAW_BRIDGE_TEST_SLOW_CREATE"); v && std::atoi(v) > 0)
+                std::this_thread::sleep_for(std::chrono::milliseconds(std::atoi(v)));
             const std::string id = str(req, "plugin"), shmName = str(req, "shm");
             const double rate = num(req, "rate", 48000);
             const int maxFrames = int(num(req, "maxFrames", 4096));

@@ -1,4 +1,4 @@
-//! Automation lanes in the GPUI timeline (M5b; web/src/arrange/autoEdit.ts, automation.ts, ui/Headers.tsx). A track's first
+//! Automation lanes in the GPUI timeline (M5b; web/src/arrange/autoEdit.ts (deleted with the web editor), automation.ts, ui/Headers.tsx). A track's first
 //! lane is drawn over its own clips (Live, Logic: no track changes height), a picker in the header chooses which lane
 //! (Volume, Pan, a plug-in's parameter) and its Read or Off switch; points are added, moved and deleted with the pointer,
 //! snapped to the grid, each edit one named undo step written through `project::edit::Editor::edit_auto`. Volume and pan

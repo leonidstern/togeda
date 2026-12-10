@@ -13,6 +13,7 @@
 //! The Clip View's Clip FX column (web ui/ProcessView.tsx) is the same state seen from the clip: Choose Plug-in opens this
 //! panel, whose pick closes it again; Plug-in Window, Preview, Render, Cancel and This Clip / All Copies act from the
 //! column. The panel shows only while `shown`; its pick stays with the column until another is picked or it is canceled.
+use crate::kit::ScrollBar;
 use project::util::plural;
 use super::timeline_float::small;
 use super::Timeline;
@@ -21,8 +22,7 @@ use editor_core::process::{self, Plug, Settings};
 use gpui::{AnyElement, Context, Entity, Subscription, div, prelude::*, px};
 use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
 
-const PANEL_W: f32 = 380.0; // the Quantize panel's width
-const PANEL_H: f32 = 420.0; // about its height, for keeping it in view
+const PANEL_W: f32 = crate::kit::theme::P_PANEL_LG;
 const LIST_H: f32 = 224.0; // eight list rows
 /// The list shows at most this many of the app's plug-ins that match.
 const LIB_MAX: usize = 40;
@@ -142,16 +142,16 @@ impl Timeline {
     }
     /// Plug-in Window: the picked plug-in's own window, on the preview's copy.
     fn process_window(&mut self, cx: &mut Context<Self>) {
-        let Some(live) = self.live() else { return self.process_fail("The plug-in's window needs the Togeda app.", cx) };
+        let Some(live) = self.live() else { return self.process_fail(crate::panels::audio::needs_engine("The plug-in's window"), cx) };
         if self.doc.as_ref().is_none_or(|d| d.read(cx).proc_preview.is_none()) { return self.process_fail("Pick a plug-in first.", cx); }
-        let _ = live.client.send(&applink::msg::ClientMsg::Editor { track: process::PREVIEW_TRACK.into(), key: process::PREVIEW_KEY.into() });
+        let _ = live.client.send(&applink::msg::ClientMsg::Editor { track: process::PREVIEW_TRACK.into(), key: process::PREVIEW_KEY.into(), close: false });
         if let Some(p) = self.process.as_mut() { p.window = true; p.error = None; }
         cx.notify();
     }
     /// Preview on or off.
     fn process_preview_toggle(&mut self, cx: &mut Context<Self>) {
         if self.process.as_ref().is_some_and(|p| p.preview.is_some()) { self.process_preview_off(cx); return; }
-        let Some(live) = self.live() else { return self.process_fail("Preview needs the Togeda app: it runs the plug-in.", cx) };
+        let Some(live) = self.live() else { return self.process_fail(crate::panels::audio::needs_engine("Preview"), cx) };
         let Some(doc) = self.doc.clone() else { return };
         let Some(clip) = self.process_clip(cx) else { return };
         let song = doc.read(cx).song.clone();
@@ -205,7 +205,7 @@ impl Timeline {
         let p = self.process.as_ref().filter(|p| p.edit.is_none());
         let picked = p.and_then(|_| self.process_picked(cx)).map(|s| s.plug.name);
         let copy = self.doc.as_ref().is_some_and(|d| d.read(cx).proc_preview.is_some());
-        let copies = match (self.doc.as_ref(), self.process_plan(cx)) { (Some(d), Ok(j)) => j.clips.first().map_or(0, |c| process::copies(&d.read(cx).song, c)), _ => 0 };
+        let copies = self.fx_copies(cx);
         let busy = p.is_some_and(|p| p.busy.is_some());
         crate::panels::clip::FxView {
             app: live.is_some(),
@@ -241,6 +241,23 @@ impl Timeline {
     }
 
     /// What would be rendered: the selected clips, else the audio under the selected time (only the first with This Clip).
+    /// How many clips a render of the selection reaches with All Copies, worked out once for each project version,
+    /// selection and selected time (it walks every clip, and the Clip View asks on every redraw and playing frame).
+    fn fx_copies(&self, cx: &gpui::App) -> usize {
+        use std::hash::{Hash, Hasher};
+        let Some(doc) = self.doc.as_ref() else { return 0 };
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (std::rc::Rc::as_ptr(&doc.read(cx).song) as usize, doc.read(cx).song.clips.len()).hash(&mut h);
+        self.sel.ids().hash(&mut h);
+        if let Some(r) = self.range(cx) { r.s.to_bits().hash(&mut h); r.e.to_bits().hash(&mut h); r.tracks.hash(&mut h); }
+        self.process.as_ref().is_none_or(|p| p.all).hash(&mut h);
+        self.live().map(|l| l.frames.lock().unwrap().len()).hash(&mut h);
+        let key = h.finish();
+        if let (Some((k, n)), _) = *self.fx_copies.borrow() && k == key { return n; }
+        let n = match self.process_plan(cx) { Ok(j) => j.clips.first().map_or(0, |c| process::copies(&doc.read(cx).song, c)), _ => 0 };
+        { let mut f = self.fx_copies.borrow_mut(); f.0 = Some((key, n)); f.1 += 1; }
+        n
+    }
     fn process_plan(&self, cx: &gpui::App) -> Result<process::Job, String> {
         let song = self.doc.as_ref().ok_or("Open a project first.")?.read(cx).song.clone();
         let range = self.range(cx);
@@ -299,7 +316,7 @@ impl Timeline {
     fn process_render_run(&mut self, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let job = match self.process_plan(cx) { Ok(j) => j, Err(e) => return self.process_fail(e, cx) };
-        let Some(live) = self.live() else { return self.process_fail("Render with Plug-in needs the Togeda app: it runs the plug-in.", cx) };
+        let Some(live) = self.live() else { return self.process_fail(crate::panels::audio::needs_engine("Render with Plug-in"), cx) };
         let Some(p) = self.process.as_ref() else { return };
         let (query, key) = (p.query.read(cx).text().to_string(), p.picked.clone());
         let Some(choice) = self.process_choices(&job, &query, cx).into_iter().find(|c| Some(&c.key) == key.as_ref()) else {
@@ -436,7 +453,7 @@ impl Timeline {
             return self.status(format!("{}: {} plays its original again. Cmd+Z brings the version back.", r.step_name(), r.name));
         }
         let Some(live) = self.live() else {
-            let m = "Rendering versions again needs the Togeda app: it runs the plug-ins.";
+            let m = "Rendering versions again needs the audio engine, which didn't start. Choose Try Native in the Audio menu to try again.";
             if self.process.is_some() { return self.process_fail(m, cx); }
             return self.status(m);
         };
@@ -537,7 +554,7 @@ impl Timeline {
                 .on_click(move |_, _, cx| { let key = key.clone(); m.update(cx, |t, cx| t.process_pick(key, cx)).ok(); })
                 .into_any_element()
         }).collect();
-        let empty = if live.is_none() { "Plug-ins come from the Togeda app, which isn't connected." } else { "No plug-ins match." };
+        let empty = if live.is_none() { "Plug-ins load once the audio engine starts." } else { "No plug-ins match." };
         let (m1, m2, m3, m4, m5) = (me.clone(), me.clone(), me.clone(), me.clone(), me);
         let previewing = p.preview.is_some();
         let tools = div().flex().gap(theme::sp(2.))
@@ -554,7 +571,7 @@ impl Timeline {
             .child(query)
             .child(div().id("process-list").h(px(LIST_H)).overflow_y_scroll().flex().flex_col().gap(px(theme::LINE_W))
                 .when(rows.is_empty(), |d| d.child(small(empty, theme::FG_3)))
-                .children(rows))
+                .children(rows).scroll_bar("process-list"))
             .child(tools)
             .child(small("A plug-in from the clip's track starts with the settings it has there, the others with their own defaults; Plug-in Window sets it before rendering, Preview loops the clip through it for you only. The clip keeps its original and every version.", theme::FG_2))
             .children(which)
@@ -563,7 +580,7 @@ impl Timeline {
                 .child(Push::new("process-cancel", if busy { "Cancel Render" } else { "Cancel" }).on_click(move |_, _, cx| { m1.update(cx, |t, cx| t.process_close(cx)).ok(); }))
                 .child(Push::new("process-ok", if busy { "Rendering…" } else { "Render" }).tone(Tone::Main).disabled(!ready)
                     .on_click(move |_, _, cx| { m3.update(cx, |t, cx| t.process_render(cx)).ok(); })));
-        Some(self.float_panel("process-panel", if edit.is_some() { "Edit Settings" } else { "Render with Plug-in" }, (PANEL_W, PANEL_H), room, |t, cx| t.process_close(cx), body, cx))
+        Some(self.float_panel("process-panel", if edit.is_some() { "Edit Settings" } else { "Render with Plug-in" }, PANEL_W, room, |t, cx| t.process_close(cx), body, cx))
     }
 }
 
@@ -575,7 +592,7 @@ async fn wait_ready(live: &Arc<editor_core::session::Live>, id: &str, cx: &mut g
     loop {
         match live.print_ready(id) {
             Some(r) => return r,
-            None if since.elapsed() > std::time::Duration::from_secs(120) => return Err("The Togeda app took too long to load the plug-in.".into()),
+            None if since.elapsed() > std::time::Duration::from_secs(120) => return Err("The plug-in took too long to load.".into()),
             None => cx.background_executor().timer(std::time::Duration::from_millis(50)).await,
         }
     }

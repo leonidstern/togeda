@@ -175,3 +175,19 @@ fn grid_auto_follows_the_zoom_and_never_goes_under_12_px() {
         assert!(s * ppb >= 12.0 || s >= 16.0, "ppb {ppb} step {s}");
     }
 }
+
+// EDT-GRID-10
+#[test]
+fn grid_10_the_lines_drawn_are_the_lines_edits_snap_to() {
+    use editor_core::grid::snap_in;
+    use editor_core::ruler::Bars;
+    let bars = Bars::steady(4.0);
+    // Leo 2026-12-08 ("it lands but grid is on zoom level invisible"): at 20 pt a beat Medium snaps every two beats, and
+    // only those lines are drawn; at 100 pt it snaps to sixteenths, and they are drawn, not only the beats.
+    for (ppb, want) in [(20.0, vec![44.0, 46.0, 48.0]), (100.0, vec![44.0, 44.25, 44.5, 44.75, 45.0])] {
+        let lines: Vec<f64> = Grid::default().lines(&bars, ppb, 44.0, want[want.len() - 1]).into_iter().map(|l| l.0).collect();
+        assert_eq!(lines, want);
+        for &l in &lines { assert_eq!(snap_in(&bars, l + 0.01, Grid::default().snap_step(ppb, 4.0)), l); }
+    }
+    assert!(!grid("8").toggle_snap().lines(&bars, 50.0, 0.0, 4.0).is_empty(), "Snap off still draws its grid");
+}

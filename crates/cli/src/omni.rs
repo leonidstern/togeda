@@ -107,7 +107,7 @@ pub fn edit_state(o: &mut Open, tid: &str, s: &FxSlot, data: &str, params: &[FxP
         if b64.len() <= togeda_project::edit::kit::MAX_FX_STATE { o.ed.set_fx_state(tid, &s.key, &s.plugin, &b64, params); }
         else {
             let hash = hex(&Sha256::digest(&bytes));
-            o.plugins.insert(hash.clone(), b64.into_bytes());
+            o.plugins.insert(hash.clone(), bytes);
             o.parts_changed = true;
             o.ed.set_fx_state_hash(tid, &s.key, &s.plugin, &hash, params);
         }

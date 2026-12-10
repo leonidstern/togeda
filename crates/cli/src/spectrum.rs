@@ -1,5 +1,5 @@
 #![allow(clippy::needless_range_loop, clippy::manual_range_contains, clippy::too_many_arguments)]
-//! The frequency measures of web/scripts/headless/hearing.ts and spectrum.ts: a signal's 1/3-octave spectrum, the ear's
+//! The frequency measures of web/scripts/headless/hearing.ts (deleted with the web editor) and spectrum.ts: a signal's 1/3-octave spectrum, the ear's
 //! balance of it (ISO 226 contours, sones), its tilt and bumps, and roughness in asper. Plain DSP, the same formulas in
 //! the same order so the numbers are the same ones (JS Math.round is `js_round`; Float32Array stores stay f32).
 use crate::util::{r1, r2};

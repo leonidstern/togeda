@@ -19,21 +19,13 @@
 
 #include "Bridge.h"
 #include "Hardware.h"
+#include "HostFor.h"
 #include "RemoteHost.h"
 #include "Scan.h"
-#ifdef DAW_BRIDGE_VST3
-#include "Vst3Host.h"
-#endif
-#ifdef DAW_BRIDGE_CLAP
-#include "ClapHost.h"
-#endif
 
 #ifdef __APPLE__
 #include <CoreFoundation/CoreFoundation.h>
 #include <dispatch/dispatch.h>
-namespace bridge {
-std::unique_ptr<Host> makeAuHost();
-}
 namespace togeda_embed {
 // EngineMac.mm: the Mac's own parts of the platform (the networking, AVFoundation, MIDI, the microphone), and the computer's name.
 void fillMacPlatform(bridge::Platform& p);
@@ -48,15 +40,6 @@ using namespace bridge;
 namespace {
 
 std::string str(const char* s) { return s ? s : ""; }
-
-std::vector<std::string> dirsFrom(const char* var) {
-    std::vector<std::string> dirs;
-    const char* v = std::getenv(var);
-    std::stringstream ss(v ? v : "");
-    for (std::string d; std::getline(ss, d, kPathListSeparator);)
-        if (!d.empty()) dirs.push_back(d);
-    return dirs;
-}
 
 // The main-thread queue when the host gives none and there is no Mac main queue: one thread of our own.
 class OwnLoop {
@@ -153,23 +136,6 @@ Post postFor(TogedaPostFn fn, void* ctx, std::shared_ptr<OwnLoop>& own, bool own
 // A helper process's own main-thread queue (helpers are this same program, started again).
 Post gHelperPost;
 std::shared_ptr<OwnLoop> gHelperLoop;
-
-std::unique_ptr<Host> makeHostFor(const std::string& format, const fs::path& dataDir, const Post& post) {
-    (void)dataDir;
-    (void)post;
-#ifdef __APPLE__
-    if (format == "AU") return makeAuHost();
-#endif
-#ifdef DAW_BRIDGE_VST3
-    if (format == "VST3") return makeVst3Host(dataDir, dirsFrom("DAW_BRIDGE_VST3_PATH"));
-#endif
-#ifdef DAW_BRIDGE_CLAP
-    if (format == "CLAP") return makeClapHost(dataDir, dirsFrom("DAW_BRIDGE_CLAP_PATH"), post);
-#endif
-    if (format == "Test") return makeTestHost();
-    if (format == "Togeda") return makeDeviceHost();  // user devices (issue #631)
-    return nullptr;
-}
 
 // A connection with no socket (togeda_engine_connect): what the bridge sends goes to the editor's callback.
 class LocalConnection : public Connection {

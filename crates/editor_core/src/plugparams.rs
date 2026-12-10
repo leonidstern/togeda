@@ -29,9 +29,28 @@ pub struct PlugParams {
     recording: BTreeMap<(String, String, String), u64>,
     /// Counts what a card shows: the panel draws again when it moves.
     pub ticks: u64,
+    /// Slots whose parameters were asked of the app on this connection (a new connection has a new PlugParams).
+    asked: BTreeSet<(String, String)>,
 }
 
 impl PlugParams {
+    /// Every slot of the project that runs (`ok`) but has no parameter list yet and wasn't asked for one: each is
+    /// marked asked. The app asks for all of them as soon as they run, so a card opens with its knobs (Leo 2026-12-04,
+    /// "plugin card opening not preloaded and blinking"), not only the slots of the track on show.
+    pub fn to_ask(&mut self, song: &project::Song, ok: impl Fn(&str, &str) -> bool) -> Vec<(String, String)> {
+        let mut out = vec![];
+        for t in song.tracks.iter().chain(song.returns.iter()).chain(song.main.iter()) {
+            for s in &t.fx {
+                let k = (t.id.clone(), s.key.clone());
+                if self.asked.contains(&k) || self.lists.contains_key(&k) || !ok(&t.id, &s.key) { continue; }
+                self.asked.insert(k.clone());
+                out.push(k);
+            }
+        }
+        out
+    }
+    /// A slot whose ask didn't go out (the connection refused it): asked again on the next look.
+    pub fn unask(&mut self, track: &str, key: &str) { self.asked.remove(&(track.to_string(), key.to_string())); }
     /// Folds one message in; true when a card shows something new.
     pub fn take(&mut self, msg: &ServerMsg) -> bool {
         match msg {
@@ -93,6 +112,11 @@ impl PlugParams {
     /// This side moved a knob: what the card shows follows at once, the app's echo brings the text.
     pub fn set(&mut self, track: &str, key: &str, i: i64, v: f64) {
         if let Some(p) = self.lists.get_mut(&(track.to_string(), key.to_string())).and_then(|l| l.iter_mut().find(|p| p.i == i)) { p.v = v; }
+        self.ticks += 1;
+    }
+    /// This side set a parameter by id (an Undo's value going back to the plug-in): the card shows it at once.
+    pub fn set_id(&mut self, track: &str, key: &str, id: &str, v: f64) {
+        if let Some(p) = self.lists.get_mut(&(track.to_string(), key.to_string())).and_then(|l| l.iter_mut().find(|p| p.id == id)) { p.v = v; }
         self.ticks += 1;
     }
     /// A Ping was sent: the card says "Pinging…" until the app answers.
@@ -169,6 +193,24 @@ mod tests {
         assert_eq!(v.iter().map(|h| h.name.as_str()).collect::<Vec<_>>(), ["Reverb", "EQ", "Comp"], "Idle is under 0.1 %");
         assert!(v[2].asleep);
         assert_eq!(c.heaviest(&song, 1).len(), 1);
+    }
+
+    #[test]
+    fn every_running_plug_in_on_every_track_is_asked_for_its_parameters_once() {
+        let mut song = project::open_song(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/parity/mix.togeda")).unwrap();
+        for t in song.tracks.iter_mut().chain(song.returns.iter_mut()).chain(song.main.iter_mut()) { t.fx.clear(); }
+        let slot = |k: &str| project::types::FxSlot { key: k.into(), name: k.into(), ..Default::default() };
+        let (a, b) = (song.tracks[0].id.clone(), song.tracks[1].id.clone());
+        song.tracks[0].fx = vec![slot("eq"), slot("off")];
+        song.tracks[1].fx = vec![slot("verb"), slot("listed")];
+        let mut p = PlugParams::default();
+        p.lists.insert((b.clone(), "listed".into()), vec![]);
+        let ok = |_: &str, k: &str| k != "off";
+        let first = p.to_ask(&song, ok);
+        assert_eq!(first, vec![(a.clone(), "eq".into()), (b.clone(), "verb".into())], "the track not on show is asked too; a listed or stopped one isn't");
+        assert!(p.to_ask(&song, ok).is_empty(), "asked once");
+        p.unask(&a, "eq");
+        assert_eq!(p.to_ask(&song, ok), vec![(a, "eq".into())], "an ask that didn't go out goes again");
     }
 
     fn param(track: &str, id: Option<&str>, echo: Option<bool>, v: f64) -> ServerMsg {

@@ -142,6 +142,11 @@ void tempoTests() {
             same = same && hitsOf(nullptr, 120, 4, 4, total, block) == want;
         check(same, "EB-TM5: at 120 BPM in 4/4 one hit per beat on its frame, accent on beat 1, at any block size");
         ClickHit h[8];
+        // A long block starting just after a beat (the tempo puts that beat a hair before it): the look behind
+        // doesn't take one of its 64 beats.
+        ClickHit many[64];
+        check(RT(clickHits(96000, 1536000, nullptr, 120.000006, 4, 4, kRate, many, 64)) == 64,
+              "EB-TM5: a block with 64 beats gets all 64 when one sits just before it");
         check(RT(clickHits(23900, 100, nullptr, 120, 4, 4, kRate, h, 8)) == 0, "EB-TM5: a beat on the block's end edge is not in that block");
         check(RT(clickHits(24000, 100, nullptr, 120, 4, 4, kRate, h, 8)) == 1 && h[0].offset == 0 && !h[0].accent,
               "EB-TM5: and the next block that starts on the beat has it at offset 0 (heard exactly once)");
@@ -157,6 +162,45 @@ void tempoTests() {
         }
         check(agree && once && exact && ref.size() == 130 * 40 / 60 + 1,
               "EB-TM5: at 130 BPM the beat frames are rounded the same way at 128, 64, 37 and 1000 frames");
+        // A beat a hair (0.001 frame) before a block's edge is on that frame: heard once, at frame 25600, at any block size.
+        {
+            const double bpm = 60.0 * kRate / 25599.999;  // beat 1 at frame 25599.999, the edge of block 200
+            bool onceEdge = true;
+            for (const int block : {128, 64, 37, 1}) {
+                const auto hs = hitsOf(nullptr, bpm, 4, 4, 30000, block);
+                onceEdge = onceEdge && hs.size() == 2 && hs[1].f == 25600;
+            }
+            check(onceEdge, "EB-TM5: a beat just before a block edge is heard once, on the same frame at any block size");
+            // Beats that land a hair before whole frames (every 5th eighth at this tempo in 3/8).
+            const auto ref = hitsOf(nullptr, 74.154942762, 3, 8, 48000 * 8, 128);
+            bool agreeFine = hitsOf(nullptr, 74.154942762, 3, 8, 48000 * 8, 1) == ref, distinct = true;
+            for (std::size_t k = 1; k < ref.size(); ++k) distinct = distinct && ref[k].f - ref[k - 1].f > 19000;
+            check(agreeFine && distinct, "EB-TM5: beats just before whole frames are heard once, the same at 1 and 128 frames");
+        }
+        // A tempo a hair off a whole one (120.000003 BPM): beat 4 lies within a hair of frame 96000, a block edge.
+        // It is heard once, on that frame, whether the edge is there or not (it was dropped: CodeRabbit on PR #666).
+        {
+            bool once4 = true;
+            for (const int block : {128, 64, 37, 1, 96000}) {
+                const auto hs = hitsOf(nullptr, 120.000003, 4, 4, 110000, block);
+                once4 = once4 && hs.size() == 5 && hs[4].f == 96000 && hs[4].accent;
+            }
+            check(once4, "EB-TM5: a beat within a hair of a block edge is never dropped, at any block size");
+        }
+        // A signature change on a block edge (4/4, then 3/8 from quarter 4 = frame 96000): the new bar's first click
+        // is heard, accented, then every eighth.
+        {
+            TempoMap m = steady(120.000003);
+            m.sigs = {{0, 4, 4}, {4, 3, 8}};
+            bool sigOk = true;
+            for (const int block : {128, 64, 37, 1}) {
+                const auto hs = hitsOf(&m, 120.000003, 4, 4, 96000 + 3 * 12000 + 100, block);
+                const double fq = 60.0 * kRate / 120.000003;  // frames a quarter
+                sigOk = sigOk && hs.size() == 8 && hs[4].f == 96000 && hs[4].accent && std::fabs(double(hs[5].f) - 4.5 * fq) < 1 &&
+                        !hs[5].accent && std::fabs(double(hs[7].f) - 5.5 * fq) < 1 && hs[7].accent;
+            }
+            check(sigOk, "EB-TM5: on a signature change at a block edge the new bar's first click is heard, accented");
+        }
         // 6/8 counts eighths: a hit every eighth, accent on every sixth.
         const auto h68 = hitsOf(nullptr, 120, 6, 8, 96000, 128);
         bool g68 = h68.size() == 8 && true;

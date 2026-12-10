@@ -58,16 +58,19 @@ pub fn stamp(file: &Path) -> (f64, i64) {
     }
 }
 
-static ALT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
-/// `--alt <name>`: every command works in that alternative of the project (ops_alt.rs).
-pub fn set_alt(a: Option<String>) { *ALT.lock().unwrap() = a; }
-pub fn current_alt() -> Option<String> { ALT.lock().unwrap().clone() }
-
-/// The .togeda of a project: the file itself, or the one in a project folder; with --alt, that alternative's.
+/// The .togeda of a project: the file itself, or the one in a project folder. An old alternative's file
+/// (`<Main>/Alternatives/<name>/`) is its Main's; a project that still has alternatives gets them as groups first
+/// (`togeda_project::alt_groups`, Leo 2026-12-07), unless the window has it open (it does that itself) or the run is dry.
 pub fn song_file_of(path: &str) -> Result<PathBuf> {
-    let file = main_file_of(path)?;
-    let alt = ALT.lock().unwrap().clone();
-    match alt { Some(a) => togeda_project::alt::alt_file(&file, &a), None => Ok(file) }
+    let mut file = main_file_of(path)?;
+    let folder = file.parent().map(Path::to_path_buf).unwrap_or_default();
+    let main = togeda_project::alt::main_dir_of(&folder);
+    if main != folder { file = togeda_project::alt::main_file_in(&main)?; }
+    if togeda_project::alt_groups::has_alternatives(&main) && !crate::frames::DRY.load(std::sync::atomic::Ordering::Relaxed) && window_state(&main).is_none() {
+        // (said on stderr: the command's own answer, --json too, stays as it was)
+        if let Some(g) = togeda_project::alt_groups::to_groups(&file, "agent")? { eprintln!("{}", togeda_project::alt_groups::line(&g)); }
+    }
+    Ok(file)
 }
 /// The .togeda of a project: the file itself, or the one in a project folder.
 pub fn main_file_of(path: &str) -> Result<PathBuf> {

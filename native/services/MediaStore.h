@@ -7,7 +7,7 @@
 // cache/<sha256>@<rate>.pxy (a decoded Opus quick copy). Every Togeda window on this Mac shares it.
 //
 // The page talks to it over its own WebSocket to the app (a second one beside the window's, so a long read never
-// holds up the window's messages; web/src/media/app.ts). A request is one text message:
+// holds up the window's messages; web/src/media/app.ts (deleted with the web editor)). A request is one text message:
 //   {t: "media", id, op, ...}  ->  {t: "media", id, result} | {t: "media", id, error} | {t: "media", id, progress}
 // A request's bytes (a file to import, a take's samples) come first as binary frames [u32 id][u32 0] + bytes; a
 // result's bytes (samples, peaks, an original) come before its text as binary frames [u32 id][u32 0] + bytes.

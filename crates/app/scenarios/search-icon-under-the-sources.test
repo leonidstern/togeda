@@ -1,0 +1,6 @@
+# The browser's search: its magnifier stands on the same x middle as the first source icon above it (sasa's bold themes
+# review, comment 6: "search icon horizontally centered with icon above").
+open: Demo Song
+size: 1440x900
+expect:cx@Projects=18.0
+expect:cx@Search icon=18.0

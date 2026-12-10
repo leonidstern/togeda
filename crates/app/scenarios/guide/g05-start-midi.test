@@ -1,0 +1,6 @@
+# Start a MIDI part: New MIDI Track adds "MIDI 1" right after the selected track.
+# covers: 05-arrangement "To start"
+open: Demo Song
+click:@track:Keys
+key:cmd-alt-shift-t
+expect:track_names=Drums, Bass, Keys, MIDI 1, Vocals, Guitar

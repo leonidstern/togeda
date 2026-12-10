@@ -1,7 +1,7 @@
 // An animated .svg or an .html page as the picture (Leo 2026-12-02, "Draw them in a hidden web view"): the page runs
 // in a web view of its own, off screen, under the same rules as the old app's sandboxed frame (no network, no
 // Togeda, nothing kept: crates/app/src/picture-frame.js holds its clock). The picture window asks for a frame at a time;
-// the page is set to that time, drawn, and its picture handed back as RGBA. Ports web/src/arrange/codePicture.ts.
+// the page is set to that time, drawn, and its picture handed back as RGBA. Ports crates/editor_core/src/code_picture.rs.
 import AppKit
 import WebKit
 

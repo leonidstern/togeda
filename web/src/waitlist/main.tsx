@@ -46,7 +46,7 @@ function Context({ c }: { c: Record<string, unknown> }) {
   const env = (c.env ?? {}) as Record<string, unknown>;
   const s = c.session as { from?: number; to?: number; events?: number; lines?: unknown } | undefined;
   const flags = lines(c.flags), events = lines(c.events);
-  const h = "m-0 text-xs font-medium text-fg-2";
+  const h = "m-0 text-xs text-fg-2";
   return (
     <div className="flex flex-col gap-2 mt-1" data-context="">
       <span className="text-sm text-fg-2">Togeda {String(c.build ?? "?")} · {String(env.browser ?? "?")} · {String(env.os ?? "?")} · {String(env.screen ?? "")}{env.memoryGB ? ` · ${String(env.memoryGB)} GB` : ""}</span>
@@ -111,10 +111,10 @@ function Feedback() {
   };
   const open = (notes ?? []).filter((n) => n.doneAt == null);
   const done = (notes ?? []).filter((n) => n.doneAt != null).sort((a, b) => b.doneAt! - a.doneAt!);
-  const h2 = "m-0 mt-4 text-base font-medium text-fg-2";
+  const h2 = "m-0 mt-4 text-base text-fg-2";
   return (
     <section className="max-w-[640px] mx-auto mt-10 flex flex-col gap-3">
-      <h1 className="m-0 text-display font-medium">Feedback</h1>
+      <h1 className="m-0 text-display">Feedback</h1>
       <p className={cx("m-0", problem ? "text-danger" : "text-fg-2")} id="feedback-summary" role="status">
         {problem || (notes === null ? "Loading…" : notes.length === 0 ? "No feedback yet. People send it with the bug button at the bottom right of a project."
           : "From people using Togeda, newest first. Tick Done when you've dealt with one; untick to bring it back.")}
@@ -204,10 +204,10 @@ function Waitlist() {
   };
   const waiting = (people ?? []).filter((p) => !p.letInAt);
   const letInList = (people ?? []).filter((p) => p.letInAt);
-  const h2 = "m-0 mt-4 text-base font-medium text-fg-2";
+  const h2 = "m-0 mt-4 text-base text-fg-2";
   return (
     <section className="max-w-[640px] mx-auto mt-8 flex flex-col gap-3">
-      <h1 className="m-0 text-display font-medium">Waitlist</h1>
+      <h1 className="m-0 text-display">Waitlist</h1>
       <p className="m-0 text-fg-2">
         Only people you let in can make projects. Anyone can still open a project through its share link.
         Togeda doesn't send emails yet, so write to people yourself when you let them in.

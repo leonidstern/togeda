@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 /// One commit of a run.
 #[derive(Clone, Debug)]
-pub struct Piece { pub peer: u64, pub counter: i32, pub len: i32, pub deps: Frontiers }
+pub struct Piece { pub peer: u64, pub counter: i32, pub len: i32, pub deps: Frontiers, pub lamport: u32 }
 
 /// One agent run: every commit by one peer that carries one name.
 #[derive(Clone, Debug)]
@@ -32,7 +32,7 @@ fn named(msg: &str) -> Option<(&str, &str)> {
     (ok && !what.is_empty()).then_some((by, what))
 }
 /// The thread an asked agent's commits answer, at the end of the name.
-fn thread_of(what: &str) -> (&str, Option<String>) {
+pub fn thread_of(what: &str) -> (&str, Option<String>) {
     if let Some(i) = what.rfind(" (re: comment ") {
         let id = &what[i + 14..];
         if let Some(id) = id.strip_suffix(')') {
@@ -121,6 +121,7 @@ pub fn agent_edits(doc: &LoroDoc) -> Vec<AgentEdit> { agent_edits_for(doc, &std:
 
 /// `agent_edits` where `own` are more peers of this person (earlier sessions on this computer): not agents' either.
 pub fn agent_edits_for(doc: &LoroDoc, own: &std::collections::HashSet<u64>) -> Vec<AgentEdit> {
+    READS.with(|n| n.set(n.get() + 1));
     let me = doc.peer_id();
     let mut runs: HashMap<(u64, String), AgentEdit> = HashMap::new();
     for c in all_changes(doc) {
@@ -132,7 +133,7 @@ pub fn agent_edits_for(doc: &LoroDoc, own: &std::collections::HashSet<u64>) -> V
             let (w, thread) = thread_of(what);
             AgentEdit { id: format!("{}@{}", c.id.peer, c.id.counter), pieces: vec![], by: by.to_string(), what: readable(w), at, order: c.lamport, thread }
         });
-        run.pieces.push(Piece { peer: c.id.peer, counter: c.id.counter, len: c.len as i32, deps: c.deps.clone() });
+        run.pieces.push(Piece { peer: c.id.peer, counter: c.id.counter, len: c.len as i32, deps: c.deps.clone(), lamport: c.lamport });
         run.at = run.at.max(at);
         run.order = run.order.max(c.lamport);
     }
@@ -145,9 +146,136 @@ fn same(a: &Option<ValueOrContainer>, b: &Option<ValueOrContainer>) -> bool {
     match (a, b) {
         (None, None) => true,
         (Some(ValueOrContainer::Container(x)), Some(ValueOrContainer::Container(y))) => x.id() == y.id(),
-        (Some(ValueOrContainer::Value(x)), Some(ValueOrContainer::Value(y))) => x == y,
+        // A number is the same number however it was stored (0 and 0.0: `lnum` keeps whole numbers as integers).
+        (Some(ValueOrContainer::Value(x)), Some(ValueOrContainer::Value(y))) => x == y || match (x, y) {
+            (LoroValue::I64(a), LoroValue::Double(b)) | (LoroValue::Double(b), LoroValue::I64(a)) => *a as f64 == *b,
+            _ => false,
+        },
         _ => false,
     }
+}
+
+/// What of each run in `es` (one ask, any order) still shows in the project: a value it set that is still there and
+/// isn't what the ask found when it started, a track it made that is still there, a move or delete that still holds.
+/// A run the ask took back later (−6 dB, then back, then −3 dB), its own reverts, and a run the person reverted or
+/// overwrote come out `false`: the Chat hides what cancels out (Leo 2026-12-03, quieter agent chat, pick 3).
+pub fn what_is_left(doc: &LoroDoc, es: &[AgentEdit]) -> Vec<bool> { traced(doc, es).left(doc) }
+
+/// What a set of runs did, read from the history (`trace`): it never changes once the runs are there, so the app keeps
+/// it and only checks it against the project as it is now (`left`, `params_left`) when the project changes. Reading
+/// it walks a diff per commit (milliseconds a run), and redoing that on every edit stalled the window (Leo 2026-12-04,
+/// "adding scenes is super laggy").
+pub struct Traced { start: Starts, did: Vec<Did> }
+
+pub fn traced(doc: &LoroDoc, es: &[AgentEdit]) -> Traced {
+    TRACES.with(|n| n.set(n.get() + 1));
+    let (start, did) = trace(doc, es);
+    Traced { start, did }
+}
+
+thread_local! {
+    /// How many times runs were read from the history on this thread (tests check an edit doesn't read them again).
+    static TRACES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+pub fn traces_read() -> usize { TRACES.with(|n| n.get()) }
+thread_local! {
+    /// How many times the whole history was walked for the agents' runs on this thread (`agent_edits_for`).
+    static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+pub fn agent_runs_read() -> usize { READS.with(|n| n.get()) }
+
+impl Traced {
+    /// `what_is_left` against the project now.
+    pub fn left(&self, doc: &LoroDoc) -> Vec<bool> { left_of(doc, &self.start, &self.did) }
+    /// `params_left` against the project now.
+    pub fn params_left(&self, doc: &LoroDoc) -> HashMap<(String, String), Option<f64>> { params_of(doc, &self.start, &self.did) }
+}
+
+type Starts = HashMap<(loro::ContainerID, String), Option<ValueOrContainer>>;
+#[derive(Default)]
+struct Did { sets: Vec<(loro::ContainerID, String, Option<ValueOrContainer>)>, made: Vec<loro::TreeID>, moved: Vec<(loro::TreeID, loro::TreeParentId)>, gone: Vec<loro::TreeID>, other: bool }
+
+/// A set of `es` that still shows: the key holds what the run wrote and the ask didn't find it there.
+fn still(doc: &LoroDoc, start: &Starts, cid: &loro::ContainerID, k: &str, v: &Option<ValueOrContainer>) -> bool {
+    let Some(Container::Map(now)) = doc.get_container(cid.clone()) else { return false };
+    if now.is_deleted() || !same(&now.get(k), v) { return false; }
+    !start.get(&(cid.clone(), k.to_string())).is_some_and(|was| same(was, v))
+}
+
+/// The plug-in parameters `es` set that still hold, by (slot key, parameter id), with what the ask found there (None:
+/// unset): the card's Claude mark and its "was" (Leo 2026-12-04, card system pick 5).
+pub fn params_left(doc: &LoroDoc, es: &[AgentEdit]) -> HashMap<(String, String), Option<f64>> { traced(doc, es).params_left(doc) }
+
+fn params_of(doc: &LoroDoc, start: &Starts, did: &[Did]) -> HashMap<(String, String), Option<f64>> {
+    let mut out = HashMap::new();
+    for (cid, k, v) in did.iter().flat_map(|d| d.sets.iter()) {
+        let Some(param) = k.strip_prefix("p:") else { continue };
+        if !still(doc, start, cid, k, v) { continue; }
+        // The slot's map sits under "fx:<key>" in its track's map.
+        let Some(path) = doc.get_path_to_container(cid) else { continue };
+        let Some(slot) = path.last().and_then(|(_, i)| match i { loro::Index::Key(s) => s.strip_prefix("fx:").map(str::to_string), _ => None }) else { continue };
+        let was = start.get(&(cid.clone(), k.clone())).and_then(|w| match w { Some(ValueOrContainer::Value(LoroValue::Double(f))) => Some(*f), Some(ValueOrContainer::Value(LoroValue::I64(i))) => Some(*i as f64), _ => None });
+        out.insert((slot, param.to_string()), was);
+    }
+    out
+}
+
+fn trace(doc: &LoroDoc, es: &[AgentEdit]) -> (Starts, Vec<Did>) {
+    // Every commit of every run in the order they were made (a run's commits can sit on both sides of another run's):
+    // the first old value seen for a key is the ask's start.
+    let mut pieces: Vec<(usize, &Piece)> = es.iter().enumerate().flat_map(|(i, e)| e.pieces.iter().map(move |p| (i, p))).collect();
+    pieces.sort_by_key(|(_, p)| (p.lamport, p.peer, p.counter));
+    let mut start: Starts = HashMap::new();
+    let mut did: Vec<Did> = (0..es.len()).map(|_| Did::default()).collect();
+    for (i, p) in pieces {
+        {
+            let to = Frontiers::from(ID::new(p.peer, p.counter + p.len - 1));
+            let Ok(diff) = doc.diff(&p.deps, &to) else { did[i].other = true; continue };
+            // The same diff backwards gives the values from just before the commit.
+            let back = doc.diff(&to, &p.deps).ok();
+            if let Some(back) = &back {
+                for (cid, d) in back.iter() {
+                    if let Diff::Map(m) = d { for (k, v) in m.updated.iter() { start.entry((cid.clone(), k.to_string())).or_insert_with(|| v.clone()); } }
+                }
+            }
+            for (cid, d) in diff.iter() {
+                match d {
+                    Diff::Map(m) => for (k, v) in m.updated.iter() {
+                        // A key the backwards diff didn't name was missing before (a new part's first values).
+                        start.entry((cid.clone(), k.to_string())).or_insert(None);
+                        did[i].sets.push((cid.clone(), k.to_string(), v.clone()));
+                    },
+                    Diff::Tree(t) => for it in t.diff.iter() {
+                        match &it.action {
+                            loro::TreeExternalDiff::Create { .. } => did[i].made.push(it.target),
+                            loro::TreeExternalDiff::Move { parent, .. } => did[i].moved.push((it.target, *parent)),
+                            loro::TreeExternalDiff::Delete { .. } => did[i].gone.push(it.target),
+                        }
+                    },
+                    _ => did[i].other = true,
+                }
+            }
+        }
+    }
+    (start, did)
+}
+
+fn left_of(doc: &LoroDoc, start: &Starts, did: &[Did]) -> Vec<bool> {
+    use loro::ContainerID;
+    let tree = doc.get_tree("structure");
+    // A track is gone when its node is, or when it is marked deleted (`delete_track` keeps the node).
+    let alive = |t: &loro::TreeID| tree.contains(*t) && !tree.is_node_deleted(t).unwrap_or(true)
+        && tree.get_meta(*t).ok().is_none_or(|m| matches!(m.get("deleted"), None | Some(ValueOrContainer::Value(LoroValue::Null))));
+    // What the ask wrote on a track it made and that is gone again doesn't show either.
+    let made_gone: std::collections::HashSet<ContainerID> = did.iter().flat_map(|d| d.made.iter())
+        .filter(|t| !alive(t)).filter_map(|t| tree.get_meta(*t).ok().map(|m| m.id())).collect();
+    did.iter().map(|d| {
+        d.other
+            || d.made.iter().any(|t| alive(t))
+            || d.moved.iter().any(|(t, p)| alive(t) && tree.parent(*t).as_ref() == Some(p))
+            || d.gone.iter().any(|t| !alive(t))
+            || d.sets.iter().filter(|(cid, _, _)| !made_gone.contains(cid)).any(|(cid, k, v)| still(doc, start, cid, k, v))
+    }).collect()
 }
 
 /// Values put back / things removed, and values someone changed since (left as they are).
@@ -227,6 +355,31 @@ pub struct EditPlace { pub track: String, pub s: f64, pub e: f64, pub whole: boo
 /// moved or changed, joined where they touch. A track's own settings (fader, pan, mute, plug-ins) give all the bars its
 /// clips play in, marked `whole` (Listen plays them, no pin goes there). `by_notes`: a MIDI clip's changed notes give
 /// only their own bars (the CLI's tint and `taste learn`), else the whole clip counts (the app's pins).
+/// The mix controls an edit set on tracks, returns or Main: (node id, "vol" | "pan") (motion rec 25: the box washes).
+pub fn edit_settings(doc: &LoroDoc, e: &AgentEdit) -> Vec<(String, &'static str)> {
+    use loro::{Index, LoroValue, ValueOrContainer};
+    let tree = doc.get_tree("structure");
+    let mut out: Vec<(String, &'static str)> = vec![];
+    for p in &e.pieces {
+        let to = Frontiers::from(ID::new(p.peer, p.counter + p.len - 1));
+        let Ok(diff) = doc.diff(&p.deps, &to) else { continue };
+        // A track the edit made sets its volume and pan as it's made: that's no change of a box.
+        let made: Vec<_> = diff.iter().filter_map(|(_, d)| if let Diff::Tree(t) = d { Some(t) } else { None })
+            .flat_map(|t| t.diff.iter().filter(|it| matches!(it.action, loro::TreeExternalDiff::Create { .. })).map(|it| it.target)).collect();
+        for (cid, d) in diff.iter() {
+            let Diff::Map(m) = d else { continue };
+            let Some(path) = doc.get_path_to_container(cid) else { continue };
+            let (Some((_, Index::Key(root))), Some((_, Index::Node(node)))) = (path.first(), path.get(1)) else { continue };
+            if root.as_ref() != "structure" || path.len() != 2 || made.contains(node) { continue; }
+            let t = match tree.get_meta(*node).ok().and_then(|m| m.get("id")) { Some(ValueOrContainer::Value(LoroValue::String(s))) => s.to_string(), _ => node.to_string() };
+            for (key, word) in [("volumeDb", "vol"), ("pan", "pan")] {
+                if m.updated.contains_key(key) && !out.iter().any(|(x, w)| x == &t && *w == word) { out.push((t.clone(), word)); }
+            }
+        }
+    }
+    out
+}
+
 pub fn edit_places(doc: &LoroDoc, song: &Song, e: &AgentEdit, by_notes: bool) -> Vec<EditPlace> {
     use loro::{ContainerID, Index, LoroValue, ValueOrContainer};
     let number = |v: &LoroValue| match v { LoroValue::I64(x) => Some(*x as f64), LoroValue::Double(x) => Some(*x), _ => None };

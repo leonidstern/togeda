@@ -1,0 +1,14 @@
+# Add Comment waits for a moment: a pan drag on a track's header meanwhile is only the pan (no comment box opens and takes the keyboard), so Cmd+Z undoes it; a click on the lanes then places the comment (monkey 2026-12-04).
+open: Demo Song
+size: 1440x900
+do:ShowComments
+type:k
+do:AddComment
+keep:song_sig
+drag:@Drums pan>+-64,-63
+changed:song_sig
+expect:draft=
+key:cmd-z
+same:song_sig
+click:@lane:Drums
+expect:draft=At Drums, bar 10

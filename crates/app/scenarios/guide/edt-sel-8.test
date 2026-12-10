@@ -1,0 +1,6 @@
+# Delete Time takes the time out of every track; sections after it move earlier.
+# covers: EDT-SEL-8
+open: Demo Song
+drag:@lane:Vocals|5>@lane:Vocals|9
+do:DeleteTime
+expect:sections~Chorus@32.00

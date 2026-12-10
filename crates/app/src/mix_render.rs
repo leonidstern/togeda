@@ -51,7 +51,7 @@ async fn render_with(live: Arc<Live>, song: Rc<project::Song>, mut job: crate::e
     let main = song.main.as_ref().map(|m| m.id.clone());
     // Outboard gear prints only in real time, which the app doesn't do yet: those chains are left out (the tracks play
     // without their plug-ins) and the line after the export names them; the other plug-ins print.
-    let (gear, to_print) = if printed { editor_core::hardware::split_gear(&song, editor_core::chains::print_tracks(&song)) } else { (vec![], vec![]) };
+    let (gear, to_print) = if printed { editor_core::hardware::split_gear(&song, editor_core::export::export_print_tracks(&song)) } else { (vec![], vec![]) };
     let to_print: Vec<(i64, String)> = to_print.into_iter().filter_map(|t| {
         if main.as_ref() == Some(&t) { return Some((-1, t)); }
         ids.iter().position(|x| x == &t).map(|i| (i as i64, t))
@@ -71,7 +71,7 @@ async fn render_with(live: Arc<Live>, song: Rc<project::Song>, mut job: crate::e
             let ready = loop {
                 if canceled(&cancel) { break Err("cancel".to_string()); }
                 if let Some(r) = live.print_ready(&id) { break r; }
-                if waited.elapsed() > Duration::from_secs(120) { break Err("The Togeda app took too long to load the plug-ins.".into()); }
+                if waited.elapsed() > Duration::from_secs(120) { break Err("The plug-ins took too long to load.".into()); }
                 cx.background_executor().timer(Duration::from_millis(50)).await;
             };
             if let Err(e) = ready { failed = Some(e); break; }

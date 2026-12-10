@@ -38,12 +38,16 @@ run_perf() {
 }
 
 T0=$(date +%s)
-# The native editor on a 100x50 project: open, one edit, a tempo change, the window offscreen (perf-native; builds
+# The native editor on a 100x50 project: open, one edit, a tempo change, a long history, the window offscreen, Session
+# View and the piano roll (perf-native; builds
 # its release benches first, so the first night takes longer).
 run_perf perf-native 1500
 # The C++ engine's benches: the player, a bounce, snapshots, stems, warps, decode, plug-in lanes (perf-engine; builds an
 # engine-only release tree in build-perf-engine first, then about 2 min).
 run_perf perf-engine 900
+# `togeda info` alone and through serve, and two user devices' CPU a block (perf-cli; uses build-bridge's togeda-render,
+# built there first if missing).
+run_perf perf-cli 900
 
 {
   echo "Performance stage: $(( ($(date +%s) - T0) / 60 )) min"

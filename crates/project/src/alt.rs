@@ -1,4 +1,4 @@
-//! Alternatives and look-alikes (web/scripts/headless/alternatives.ts, web/src/arrange/lookAlikes.ts): a variant of a
+//! Alternatives and look-alikes (web/scripts/headless/alternatives.ts (deleted with the web editor), web/src/arrange/lookAlikes.ts (deleted with the web editor)): a variant of a
 //! project lives inside its folder, `<Project>/Alternatives/<Name>/<Name>.togeda` with a `.togeda-alt.json` note and its
 //! own Backups, sharing the project's Audio Files, Bounced Files and Picture (the app's layout, SongFolders.h).
 use crate::file::{read_parts, write_parts, Parts};
@@ -43,7 +43,8 @@ pub fn write_note(dir: &Path, n: &AltNote) -> Result<()> {
 
 /// The project folder an alternative's folder is in, else the folder itself.
 pub fn main_dir_of(dir: &Path) -> PathBuf {
-    match dir.parent() { Some(p) if base(p) == "Alternatives" => p.parent().map(Path::to_path_buf).unwrap_or_else(|| dir.to_path_buf()), _ => dir.to_path_buf() }
+    // (an alternative kept in Backups/Alternatives once it became a group opens as a project of its own)
+    match dir.parent() { Some(p) if base(p) == "Alternatives" && p.parent().is_some_and(|m| base(m) != "Backups") => p.parent().map(Path::to_path_buf).unwrap_or_else(|| dir.to_path_buf()), _ => dir.to_path_buf() }
 }
 
 pub struct Alt { pub name: String, pub dir: PathBuf, pub file: PathBuf, pub note: Option<AltNote>, pub at: f64 }
@@ -82,19 +83,6 @@ pub fn main_file_in(dir: &Path) -> Result<PathBuf> {
     match f.iter().find(|n| **n == own).or(f.first()) { Some(n) => Ok(dir.join(n)), None => bail!("no project in {}", dir.display()) }
 }
 
-/// --alt <name>: that alternative's .togeda, by its name or folder name (any case).
-pub fn alt_file(main_file: &Path, name: &str) -> Result<PathBuf> {
-    let main = main_dir_of(main_file.parent().unwrap_or(Path::new("")));
-    let want = name.trim().to_lowercase();
-    if want == "main" { return main_file_in(&main); }
-    let all = alternatives_in(&main);
-    let hit = all.iter().find(|a| a.name.to_lowercase() == want).or_else(|| all.iter().find(|a| base(&a.dir).to_lowercase() == want));
-    match hit {
-        Some(h) => Ok(h.file.clone()),
-        None => bail!("no alternative \"{name}\" in {}{}", base(&main), if all.is_empty() { " (it has none: togeda alt <project> new \"<name>\" makes one)".to_string() } else { format!(" (it has: {})", all.iter().map(|a| a.name.clone()).collect::<Vec<_>>().join(", ")) }),
-    }
-}
-
 /// A name no alternative of the project has ("Claude cut 2"), "Main" never.
 pub fn free_name(main: &Path, want: &str) -> String {
     let mut taken: HashSet<String> = alternatives_in(main).iter().flat_map(|a| [a.name.to_lowercase(), base(&a.dir).to_lowercase()]).collect();
@@ -109,8 +97,8 @@ pub fn free_name(main: &Path, want: &str) -> String {
 fn project_id_of(file: &Path) -> Option<String> { read_parts(file).ok().and_then(|p| p.project) }
 fn no_id(main: &Path) -> anyhow::Error { anyhow!("{} has no project id (an old .togeda): open it in Togeda once, then try again", base(main)) }
 
-/// togeda alt <project> new "<name>": the project as it is now (the Main, or the alternative `from_file`) as a new
-/// alternative with its history and comments; its versions start empty. Returns its name and file.
+/// An alternative as projects made before 2026-12-07 had them (`<Main>/Alternatives/<name>`): the project as it is
+/// now with its history and comments, versions empty. Only tests make one now, to check they become groups.
 pub fn new_alternative(from_file: &Path, want: &str) -> Result<(String, PathBuf)> {
     let from_dir = from_file.parent().unwrap_or(Path::new("")).to_path_buf();
     let main = main_dir_of(&from_dir);
@@ -132,20 +120,6 @@ pub fn new_alternative(from_file: &Path, want: &str) -> Result<(String, PathBuf)
     Ok((name, file))
 }
 
-/// togeda alt <project> rename "<old>" "<new>": its folder and file take the new name. `open`: the Togeda window has the folder open.
-pub fn rename_alternative(main_file: &Path, from: &str, to: &str, open: &dyn Fn(&Path) -> bool) -> Result<String> {
-    let file = alt_file(main_file, from)?;
-    let dir = file.parent().unwrap_or(Path::new("")).to_path_buf();
-    let main = main_dir_of(&dir);
-    if open(&dir) { bail!("Togeda has that alternative open: rename it there (its name in the toolbar › Rename Alternative…)"); }
-    let note = note_of(&dir);
-    let name = free_name(&main, to);
-    let nd = main.join("Alternatives").join(&name);
-    fs::rename(&file, dir.join(format!("{name}.togeda")))?;
-    fs::rename(&dir, &nd)?;
-    if let Some(n) = note { write_note(&nd, &AltNote { name: name.clone(), ..n })?; }
-    Ok(name)
-}
 
 pub fn hash_file(p: &Path) -> Result<String> { Ok(crate::audio::sha256_hex(&fs::read(p)?)) }
 
@@ -159,11 +133,30 @@ fn free_path(dir: &Path, name: &str) -> PathBuf {
 }
 /// Into the Trash (the Mac's, else a .Trash beside the projects), never deleted.
 pub fn to_trash(path: &Path) -> Result<PathBuf> {
-    let bin = if cfg!(target_os = "macos") { PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".Trash") } else { path.parent().unwrap_or(Path::new("")).join(".Trash") };
+    // A test run never fills this Mac's Trash: its folders go to a .Trash beside them, as on Linux.
+    let bin = if cfg!(target_os = "macos") && !is_test_binary() { PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".Trash") } else { path.parent().unwrap_or(Path::new("")).join(".Trash") };
     fs::create_dir_all(&bin)?;
-    let to = free_path(&bin, &base(path));
-    fs::rename(path, &to)?;
-    Ok(to)
+    move_into(&bin, path, &free_path)
+}
+/// Whether this process is a cargo test binary: its file is named `<crate>-<16 hex digits>` (cargo's hash, in
+/// `deps/` or the build folder's `out/`); the app, the CLI and the shots tools never are.
+pub fn is_test_binary() -> bool {
+    let Some(name) = std::env::current_exe().ok().and_then(|e| e.file_name().map(|n| n.to_string_lossy().into_owned())) else { return false };
+    name.rsplit_once('-').is_some_and(|(_, h)| h.len() == 16 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// Moves `path` into `bin` under a free name. Another process (a second fold, a parallel test run sharing the Mac's
+/// Trash) can take the picked name between the pick and the rename: a folder then fails ENOTEMPTY, so pick again.
+fn move_into(bin: &Path, path: &Path, pick: &dyn Fn(&Path, &str) -> PathBuf) -> Result<PathBuf> {
+    let mut tries = 0;
+    loop {
+        let to = pick(bin, &base(path));
+        match fs::rename(path, &to) {
+            Ok(()) => return Ok(to),
+            Err(_) if tries < 50 && to.exists() && path.exists() => tries += 1,
+            Err(e) => return Err(e.into()),
+        }
+    }
 }
 
 pub struct FoldStep { pub from: PathBuf, pub name: String, pub project: Option<String>, pub moved: usize, pub same: usize, pub bounced: usize, pub picture: usize, pub alts: usize, pub trash: String }
@@ -282,7 +275,7 @@ pub fn fold_line(s: &FoldStep, dry: bool) -> String {
     if s.bounced > 0 { bits.push(pl(s.bounced, "bounce")); }
     if s.picture > 0 { bits.push(pl(s.picture, "picture file")); }
     if s.alts > 0 { bits.push(format!("{} along", pl(s.alts, "alternative"))); }
-    format!("{} → alternative \"{}\" ({}){}", base(&s.from), s.name, bits.join(", "), if dry { "" } else { "; the rest of its folder is in the Trash" })
+    format!("{} → group \"{}\" ({}){}", base(&s.from), s.name, bits.join(", "), if dry { "" } else { "; the rest of its folder is in the Trash" })
 }
 
 /// togeda new: a name that starts like an existing project's ("labit kinetic v4") is a variant, not a new project.
@@ -398,7 +391,9 @@ pub fn look_alikes(list: &[Item]) -> Vec<Family> {
 
 #[cfg(test)]
 mod fold_tests {
+    #[cfg(not(target_os = "macos"))]
     use super::*;
+    #[cfg(not(target_os = "macos"))]
     use crate::file::{write_parts, Parts};
 
     /// A folded project's backups read their plug-in settings from the Main's store afterwards.
@@ -424,5 +419,43 @@ mod fold_tests {
         assert_eq!(read_parts(&moved).unwrap().plugins, plugins);
         assert!(!d.join("Song/Alternatives/v2/Backups/plugins").exists());
         let _ = fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod trash_tests {
+    use super::*;
+
+    #[test]
+    fn a_trash_name_taken_between_pick_and_move_is_picked_again() {
+        let root = std::env::temp_dir().join(format!("togeda-trash-race-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let bin = root.join(".Trash");
+        fs::create_dir_all(&bin).unwrap();
+        let p = root.join("Night Drive v2");
+        fs::create_dir_all(&p).unwrap();
+        fs::write(p.join("a.togeda"), b"x").unwrap();
+        // Another run takes the free name right after it was picked.
+        let first = std::cell::Cell::new(true);
+        let racing = |b: &Path, n: &str| {
+            let to = free_path(b, n);
+            if first.replace(false) { fs::create_dir_all(&to).unwrap(); fs::write(to.join("theirs"), b"y").unwrap(); }
+            to
+        };
+        let to = move_into(&bin, &p, &racing).unwrap();
+        assert_eq!(to, bin.join("Night Drive v2 2"));
+        assert!(to.join("a.togeda").is_file() && bin.join("Night Drive v2/theirs").is_file() && !p.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_test_run_trashes_beside_the_folder_not_in_the_macs_trash() {
+        assert!(is_test_binary());
+        let root = std::env::temp_dir().join(format!("togeda-trash-beside-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let p = root.join("Bravo");
+        fs::create_dir_all(&p).unwrap();
+        assert_eq!(to_trash(&p).unwrap(), root.join(".Trash/Bravo"));
+        let _ = fs::remove_dir_all(&root);
     }
 }

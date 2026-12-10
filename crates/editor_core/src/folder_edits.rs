@@ -36,7 +36,7 @@ pub fn news(doc: &LoroDoc, song: &Song, file_song: &[u8]) -> Result<Option<News>
         }
     }
     let after = Editor::new(f, None, "peek", Env::real()).song();
-    Ok(Some(News { label: label(&messages), structural: structural(song, &after) }))
+    Ok(Some(News { label: label(&messages, Some(&after)), structural: structural(song, &after) }))
 }
 
 /// What the open project's file holds that its doc doesn't (read from disk; nothing is imported), with the file as it
@@ -52,20 +52,37 @@ pub fn news_in_file(ed: &crate::edit::EditDoc) -> Result<Option<(News, project::
 #[derive(Clone, Debug)]
 pub struct Playing { pub map: TempoMap, pub now: f64, pub sections: Vec<f64>, pub looped: Option<(f64, f64)> }
 
-/// Whose and what (web `editLabel`): "Claude: Bass −6 dB" for one run, else "Claude: 3 edits".
-pub fn label(messages: &[String]) -> String {
+/// Whose and what (web `editLabel`): "Claude: Bass −6 dB" for one run, else "Claude: 3 edits". Never the command line
+/// itself (Leo 2026-12-08, "less spam like this pls" on a toast with a MIDI clip's notes as JSON): the run's short line
+/// from `agent_say`, no flags, no notes, no comment id; names from the song as it is after the edit.
+pub fn label(messages: &[String], song: Option<&Song>) -> String {
     let runs: Vec<(&str, &str)> = messages.iter().filter_map(|m| {
         let (by, what) = m.split_once(": ")?;
         let ok = !by.is_empty() && by.chars().count() <= 40 && by.chars().all(|c| c.is_alphanumeric() || " _.'-".contains(c));
         (ok && !what.is_empty()).then_some((by, what))
     }).collect();
-    let Some(&(by, what)) = runs.first() else { return "An edit to the project file".into() };
+    let Some(&(by, what)) = runs.first() else { return GENERIC.into() };
+    let by = cap(by);
     if runs.len() > 1 { return format!("{by}: {} edits", runs.len()); }
-    let w = project::edit::agent_edits::readable(what);
+    let w = project::edit::agent_edits::readable(project::edit::agent_edits::thread_of(what).0);
     // "mix Bass --volume -6" reads as a fader: "Bass −6 dB".
     if let Some(rest) = w.strip_prefix("mix ") && let Some((track, db)) = rest.rsplit_once(" --volume ")
-        && db.parse::<f64>().is_ok() { return format!("{by}: {track} {} dB", db.replacen('-', "−", 1)); }
-    format!("{by}: {w}")
+        && !track.contains(" --") && db.parse::<f64>().is_ok() { return format!("{by}: {track} {} dB", db.replacen('-', "−", 1)); }
+    let say = crate::agent_say::say_edit(&w, song).say;
+    if say.is_empty() { format!("{by}: an edit") } else { format!("{by}: {say}") }
+}
+
+/// The label of a file edit no agent named.
+pub const GENERIC: &str = "An edit to the project file";
+
+/// The line said once a file edit is in: "Claude: New MIDI clip Chords on Keys at bar 1, 22 bars."
+pub fn brought_line(label: &str) -> String {
+    if label == GENERIC { "Brought in an edit from the project's folder.".into() } else { format!("{label}.") }
+}
+
+fn cap(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
 
 /// Whether the new song moves where things are: tempo, signature, sections, tracks added, removed or moved, clips
@@ -132,10 +149,23 @@ mod tests {
 
     #[test]
     fn the_label_names_the_agent_and_its_edit() {
-        assert_eq!(label(&["Claude: mix Bass --volume -6 --agent claude".into()]), "Claude: Bass −6 dB");
-        assert_eq!(label(&["Claude: tempo 98".into(), "Claude: mix Bass --volume -6".into()]), "Claude: 2 edits");
-        assert_eq!(label(&["just a commit".into()]), "An edit to the project file");
-        assert_eq!(label(&[]), "An edit to the project file");
+        assert_eq!(label(&["Claude: mix Bass --volume -6 --agent claude".into()], None), "Claude: Bass −6 dB");
+        assert_eq!(label(&["Claude: tempo 98".into(), "Claude: mix Bass --volume -6".into()], None), "Claude: 2 edits");
+        assert_eq!(label(&["just a commit".into()], None), "An edit to the project file");
+        assert_eq!(label(&[], None), "An edit to the project file");
+    }
+
+    #[test]
+    fn the_label_never_shows_the_command_line() {
+        // The name as `togeda` writes it: cut in the notes' JSON, then the asking comment's id.
+        let msg = r#"claude: midi Keys --at 1 --bars 22 --name Chords --notes [{"pitch":53,"at":0,"length":3.8,"velocity":62},{"pitch":53,"at":24," (re: comment e34Y_iB5eRCh5TrP)"#;
+        let l = label(&[msg.into()], None);
+        assert_eq!(l, "Claude: New MIDI clip Chords on Keys at bar 1, 22 bars");
+        assert_eq!(brought_line(&l), "Claude: New MIDI clip Chords on Keys at bar 1, 22 bars.");
+        assert_eq!(brought_line(GENERIC), "Brought in an edit from the project's folder.");
+        // A command `agent_say` has no words for keeps its words, never flags or values.
+        let l = label(&["Claude: humanize Drums --amount 0.3 --notes [{\"pitch\":36}]".into()], None);
+        assert_eq!(l, "Claude: Humanize Drums");
     }
 
     #[test]

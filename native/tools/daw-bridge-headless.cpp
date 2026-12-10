@@ -31,6 +31,7 @@
 #include "DeviceHost.h"
 #include "Bridge.h"
 #include "Hardware.h"
+#include "HostFor.h"
 #include "RemoteHost.h"
 #include "Scan.h"
 #ifdef DAW_BRIDGE_VST3
@@ -84,30 +85,9 @@ void post(std::function<void()> fn) {
 #endif
 }
 
-std::vector<std::string> dirsFrom(const char* var) {
-    std::vector<std::string> dirs;
-    std::stringstream ss(env(var));
-    for (std::string d; std::getline(ss, d, bridge::kPathListSeparator);)
-        if (!d.empty()) dirs.push_back(d);
-    return dirs;
-}
-
 // One format's host, here or in a plug-in helper (RemoteHost.h).
-std::unique_ptr<bridge::Host> makeHostFor(const std::string& format, const bridge::fs::path& dataDir) {
-    using namespace bridge;
-    (void)dataDir;
-#ifdef DAW_BRIDGE_AU
-    if (format == "AU") return makeAuHost();
-#endif
-#ifdef DAW_BRIDGE_VST3
-    if (format == "VST3") return makeVst3Host(dataDir, dirsFrom("DAW_BRIDGE_VST3_PATH"));
-#endif
-#ifdef DAW_BRIDGE_CLAP
-    if (format == "CLAP") return makeClapHost(dataDir, dirsFrom("DAW_BRIDGE_CLAP_PATH"), post);
-#endif
-    if (format == "Test") return makeTestHost();
-    if (format == "Togeda") return makeDeviceHost();  // user devices (issue #631)
-    return nullptr;
+std::unique_ptr<bridge::Host> hostFor(const std::string& format, const bridge::fs::path& dataDir) {
+    return bridge::makeHostFor(format, dataDir, post);
 }
 
 // A plug-in helper's main loop: until the bridge closes its socket.
@@ -174,7 +154,7 @@ int main(int argc, char** argv) {
     using namespace bridge;
     if (int rc = 0; runScanHelper(argc, argv, rc)) return rc;  // a scan helper (Scan.h)
     // A plug-in helper (RemoteHost.h): plug-ins in their own process.
-    if (int rc = 0; runPluginHelper(argc, argv, rc, {makeHostFor, post, runHelperMain, {}})) return rc;
+    if (int rc = 0; runPluginHelper(argc, argv, rc, {hostFor, post, runHelperMain, {}})) return rc;
     BridgeOptions o;
     o.dataDir = env("DAW_BRIDGE_DATA", "bridge-data");
     o.port = std::stoi(env("DAW_BRIDGE_PORT", "47800"));
@@ -222,7 +202,7 @@ int main(int argc, char** argv) {
     // DAW_BRIDGE_PLUGIN_PROCESS=off (RemoteHost.h); this program is the helper.
     const std::string pluginHelper = helperPath();
     const auto add = [&](const std::string& format) {
-        if (auto h = makeHostFor(format, o.dataDir)) b->addHost(makeRemoteHost(std::move(h), pluginHelper, o.dataDir));
+        if (auto h = hostFor(format, o.dataDir)) b->addHost(makeRemoteHost(std::move(h), pluginHelper, o.dataDir));
     };
 #ifdef DAW_BRIDGE_AU
     if (formats.find("au") != std::string::npos) add("AU");

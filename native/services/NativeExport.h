@@ -115,7 +115,7 @@ struct ExportOut {
 ExportOut runExport(const ExportJob& job, const std::function<void(double)>& progress, const std::atomic<bool>& cancel);
 
 // Render with Plug-in made in the app (Leo 2026-11-30, rec 4): a stretch of one file of the project's folder
-// (or one of its channels) through a plug-in chain loaded for it, as web/src/arrange/process.ts run(): the
+// (or one of its channels) through a plug-in chain loaded for it, as web/src/arrange/process.ts (deleted with the web editor) run(): the
 // same length, or with `tail` longer by where the plug-in falls silent (at most 10 s, faded off at the end);
 // a mono input comes out mono (the chain's two sides averaged). A 32-bit float WAV with a BWF stamp.
 struct ProcessJob {

@@ -26,10 +26,10 @@ use project::types::Clip;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-const FLAG_W: f32 = 8.0;
-const FLAG_H: f32 = 10.0;
+const FLAG_W: f32 = crate::kit::theme::P_FLAG_W;
+const FLAG_H: f32 = crate::kit::theme::P_FLAG_H;
 const COL_STEP: f32 = 2.0;
 
 /// A marker being dragged: its index, the beat it had and where the pointer started (pane px).
@@ -43,6 +43,10 @@ enum Kind { Pt(usize), Line, Fade(bool), Curve(bool, f64) }
 #[derive(Clone, Copy, Debug)]
 struct Grab { kind: Kind, x0: f32, y0: f32, moved: bool, gain0: f64 }
 
+/// What a press in the waveform took hold of, so the Clip View's row shows that task (pick 9).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WaveTook { Gain, Warp }
+
 pub struct WavePane {
     /// A gain or fade gesture in progress and what it has so far (the clip's own until it ends).
     grab: Option<Grab>,
@@ -55,7 +59,7 @@ pub struct WavePane {
     pt: Option<usize>,
     doc: Entity<Doc>,
     clip: Option<String>,
-    peaks: Arc<Mutex<HashMap<String, project::Peaks>>>,
+    peaks: crate::PeakStore,
     focus: FocusHandle,
     /// The pane's left, top, width, height in window px (set while painting).
     placed: Rc<Cell<(f32, f32, f32, f32)>>,
@@ -79,13 +83,26 @@ pub struct WavePane {
     sweep: Option<(f32, bool)>,
     /// The S or E flag being dragged (Live's Start and End): which, where the press began, where the pointer is now.
     edge: Option<(bool, f32, Option<f32>)>,
+    /// The right-click menu: where it opened (window px) and the press in pane px, its rows made from there.
+    menu: Option<(gpui::Point<Pixels>, f32, f32)>,
+    /// The mix, whose transport places the playhead while the song plays.
+    mix: Entity<crate::mixer::Mix>,
+    /// The view's first beat at the last press: a drag the edge scrolls reads its press point where it is now.
+    press_b0: f64,
+    /// A drag held at the pane's edge scrolls a zoomed view along (as the timeline's): the pointer (window px, past the
+    /// pane too) and its keys, whether the frame steps run, and the last step's time.
+    edge_ptr: Option<(gpui::Point<Pixels>, gpui::Modifiers)>,
+    edge_ticking: bool,
+    edge_at: Option<std::time::Instant>,
 }
 
 /// What a gesture needs of the clip, read once.
 struct Ctx { clip: Arc<Clip>, rate: f64, bpm: f64, src: f64 }
 
+impl gpui::EventEmitter<WaveTook> for WavePane {}
+
 impl WavePane {
-    pub fn new(doc: Entity<Doc>, cx: &mut Context<Self>) -> Self {
+    pub fn new(doc: Entity<Doc>, mix: Entity<crate::mixer::Mix>, cx: &mut Context<Self>) -> Self {
         cx.observe(&doc, |this, _, cx| { this.want_hits(cx); cx.notify(); }).detach();
         // A gain point, fade or warp marker dragged: Esc leaves the clip as it was.
         crate::drags::watch(cx, |w: &WavePane, _| w.grab.is_some() || w.drag.is_some() || w.edge.is_some(), |w, _| {
@@ -93,7 +110,7 @@ impl WavePane {
             (w.grab, w.draft_gp, w.draft_gain, w.draft_fades, w.gbase) = (None, None, None, None, None);
             (w.drag, w.draft, w.base) = (None, None, None);
         });
-        WavePane { grab: None, draft_gp: None, draft_gain: None, gbase: None, draft_fades: None, pt: None, doc, clip: None, peaks: Arc::default(), focus: cx.focus_handle(), placed: Rc::default(), picked: None, drag: None, draft: None, base: None, over: false, live: None, hits: HashMap::new(), asked: HashSet::new(), view: None, ruler: None, sweep: None, edge: None }
+        WavePane { grab: None, draft_gp: None, draft_gain: None, gbase: None, draft_fades: None, pt: None, doc, clip: None, peaks: Arc::default(), focus: cx.focus_handle(), placed: Rc::default(), picked: None, drag: None, draft: None, base: None, over: false, live: None, hits: HashMap::new(), asked: HashSet::new(), view: None, ruler: None, sweep: None, edge: None, menu: None, press_b0: 0.0, edge_ptr: None, edge_ticking: false, edge_at: None, mix }
     }
     pub fn set_live(&mut self, live: crate::panels::audio::LiveOf, cx: &mut Context<Self>) { self.live = Some(live); self.want_hits(cx); }
     /// Asks the app for the shown warped clip's hits once (never blocks; no hits yet draws and snaps as before).
@@ -120,7 +137,7 @@ impl WavePane {
         (!c.clip.wm.iter().any(|m| (m.f - f).abs() < 1.0)).then_some(f)
     }
     fn hits_of(&self, clip: &Clip) -> Arc<Vec<f64>> { clip.blob.as_ref().and_then(|b| self.hits.get(b)).cloned().unwrap_or_default() }
-    pub fn set_peaks(&mut self, peaks: Arc<Mutex<HashMap<String, project::Peaks>>>) { self.peaks = peaks; }
+    pub fn set_peaks(&mut self, peaks: crate::PeakStore) { self.peaks = peaks; }
     pub fn set_clip(&mut self, id: Option<String>, cx: &mut Context<Self>) {
         if self.clip != id { self.clip = id; self.pt = None; (self.grab, self.draft_gp, self.draft_gain, self.draft_fades, self.gbase) = (None, None, None, None, None); self.picked = None; self.drag = None; self.draft = None; self.want_hits(cx); cx.notify(); }
     }
@@ -176,7 +193,7 @@ impl WavePane {
     }
     /// The S or E flag under (x, y) on the ruler: Some(true) for Start.
     fn flag_at(&self, c: &Ctx, x: f32, y: f32) -> Option<bool> {
-        if c.clip.midi || c.clip.lock || !(4.0..4.0 + FLAG_ROW_H).contains(&y) { return None; }
+        if c.clip.midi || c.clip.lock || !(FLAG_Y..FLAG_Y + FLAG_ROW_H).contains(&y) { return None; }
         let (map, g, ..) = self.lay(c);
         let sp = &c.clip.span;
         let (sx, ex) = (g.x_of_frame(&map, sp.o), g.x_of_frame(&map, sp.o + sp.n) - 16.0);
@@ -246,6 +263,7 @@ impl WavePane {
     }
     fn sweep_to(&mut self, c: &Ctx, x: f32, free: bool, cx: &mut Context<Self>) {
         let Some((x0, _)) = self.sweep else { return };
+        let x0 = self.x_now(x0, &self.lay(c).1);
         let (a, b) = (self.tick_at(c, x0, free, cx), self.tick_at(c, x, free, cx));
         let r = (a.min(b) < a.max(b)).then(|| crate::ranges::TimeRange { s: a.min(b), e: a.max(b), tracks: vec![c.clip.span.t.clone()] });
         self.doc.update(cx, |d, cx| d.set_range(r, cx));
@@ -344,6 +362,7 @@ impl WavePane {
         window.focus(&self.focus, cx);
         let Some(c) = self.ctx(cx) else { return };
         let (x, y) = self.local(ev.position);
+        self.press_b0 = self.lay(&c).1.b0;
         if let Some(kind) = self.grab_at(&c, x, y) {
             // A gain point goes with a double-click or an Option-click; otherwise the press starts a gesture.
             if let (Kind::Pt(i), true) = (kind, ev.click_count >= 2 || ev.modifiers.alt) {
@@ -354,6 +373,7 @@ impl WavePane {
                 self.grab = Some(Grab { kind, x0: x, y0: y, moved: false, gain0: c.clip.gain_db });
                 self.gbase = Some((c.clip.gain_db, c.clip.gp.clone()));
                 if !matches!(kind, Kind::Pt(_)) { self.pt = None; }
+                cx.emit(WaveTook::Gain);
             }
             return cx.notify();
         }
@@ -385,6 +405,7 @@ impl WavePane {
                 self.picked = Some(c.clip.wm[i].f);
                 self.drag = Some(Drag { i, beat: c.clip.wm[i].b, x0: x, moved: false, slide: ev.modifiers.shift });
                 self.base = Some(c.clip.wm.clone());
+                cx.emit(WaveTook::Warp);
             }
         } else if let Some(f) = (ev.click_count < 2).then(|| self.hit_under(&c, &g, &map, x)).flatten() {
             // Live's grey marker on a hit: a press on it makes a warp marker there, and the drag moves it.
@@ -415,8 +436,14 @@ impl WavePane {
         cx.notify();
     }
 
-    fn mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn mouse_move(&mut self, ev: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.grab.is_some() { return self.grab_move(ev, cx); }
+        self.pointer_to(ev, cx);
+        if ev.pressed_button == Some(MouseButton::Left) { self.edge_pointer(ev.position, ev.modifiers, window, cx); }
+    }
+    /// The pointer at `ev` with a flag, a sweep, the bar numbers or a warp marker held (also from the edge's frame steps).
+    fn pointer_to(&mut self, ev: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if self.grab.is_some() { return; }
         if let Some((left, x0, at)) = self.edge {
             let (x, _) = self.local(ev.position);
             if at.is_none() && (x - x0).abs() < 2.0 { return; }
@@ -453,6 +480,7 @@ impl WavePane {
         let wb = c.clip.wb.unwrap_or(c.bpm);
         let map = WarpMap::new(&c.clip.wm, wb, c.rate);
         let g = self.geo(&c, &map);
+        let d = Drag { x0: self.x_now(d.x0, &g), ..d }; // where the press point is after the edge scrolled
         if d.slide {
             // Shift (Live): the audio under the marker slides; the marker keeps its beat.
             let f = g.frame_at(&map, x) - g.frame_at(&map, d.x0) + c.clip.wm[d.i].f;
@@ -464,8 +492,66 @@ impl WavePane {
             let b = wv::clamp_beat(&c.clip.wm, d.i, want, c.bpm, c.rate);
             self.draft = Some(wv::moved(&c.clip.wm, d.i, b));
         }
-        self.drag = Some(Drag { moved: true, ..d });
+        self.drag = Some(Drag { moved: true, x0: self.drag.map_or(d.x0, |o| o.x0), ..d });
         cx.notify();
+    }
+
+    /// Pane x of a point pressed at `x0` (pane px then), after the view scrolled since the press.
+    fn x_now(&self, x0: f32, g: &Geo) -> f32 { x0 - ((g.b0 - self.press_b0) * g.ppb()) as f32 }
+    /// A flag, a sweep or a warp marker is being dragged (past its first px).
+    fn edge_drag(&self) -> bool {
+        self.edge.is_some_and(|e| e.2.is_some()) || self.sweep.is_some_and(|s| s.1) || self.drag.is_some_and(|d| d.moved)
+    }
+    /// The scroll speed now, px a second: at or past the pane's left or right edge with a drag held, while zoomed.
+    fn edge_speed(&self, cx: &gpui::App) -> f32 {
+        let Some((p, _)) = self.edge_ptr.filter(|_| self.edge_drag()) else { return 0.0 };
+        let Some(c) = self.ctx(cx) else { return 0.0 };
+        let (map, g, ..) = self.lay(&c);
+        let whole = self.whole(&c, &map);
+        if g.beats >= whole.beats - 1e-9 { return 0.0; } // the whole file shows: nowhere to go
+        editor_core::edit::edge_scroll_speed(self.local(p).0, 0.0, self.width(), g.b0 > whole.b0 + 1e-9)
+    }
+    fn edge_pointer(&mut self, p: gpui::Point<Pixels>, m: gpui::Modifiers, window: &mut Window, cx: &mut Context<Self>) {
+        self.edge_ptr = Some((p, m));
+        if self.edge_ticking || self.edge_speed(cx) == 0.0 { return; }
+        self.edge_ticking = true;
+        self.edge_at = None;
+        let me = cx.entity().downgrade();
+        window.on_next_frame(move |window, cx| { let _ = me.update(cx, |w, cx| w.edge_frame(window, cx)); });
+    }
+    /// One frame: the zoomed view moves by the speed times this frame's time, the held drag follows, next frame.
+    fn edge_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let v = self.edge_speed(cx);
+        let (Some((p, m)), Some(c)) = (self.edge_ptr, self.ctx(cx)) else { self.edge_ticking = false; return };
+        if v == 0.0 { self.edge_ticking = false; self.edge_at = None; return; }
+        let now = cx.background_executor().now();
+        let dt = self.edge_at.map(|t| now.saturating_duration_since(t).as_secs_f64());
+        self.edge_at = Some(now);
+        let (map, g, ..) = self.lay(&c);
+        let whole = self.whole(&c, &map);
+        let next = wv::scroll_by(&whole, &g, editor_core::edit::edge_scroll_step(v, dt) as f32, self.least(&c));
+        let next = self.fit(&c, &map, &whole, next);
+        self.set_view(&c, next, cx);
+        self.pointer_to(&MouseMoveEvent { position: p, pressed_button: Some(MouseButton::Left), modifiers: m }, cx);
+        let me = cx.entity().downgrade();
+        window.on_next_frame(move |window, cx| { let _ = me.update(cx, |w, cx| w.edge_frame(window, cx)); });
+    }
+    /// While a flag, sweep or marker is held, moves anywhere in the window reach it (the pane's own listener hears
+    /// only moves over it): past the pane's edge the drag goes on and scrolls.
+    fn edge_watch(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        if self.edge.is_none() && self.sweep.is_none() && self.drag.is_none() { return None; }
+        let me = cx.entity().downgrade();
+        let placed = self.placed.clone();
+        Some(canvas(|_, _, _| (), move |_, _, window, _| {
+            let (me, placed) = (me.clone(), placed.clone());
+            window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
+                if phase != gpui::DispatchPhase::Capture || ev.pressed_button != Some(MouseButton::Left) { return; }
+                let (x, y, w, h) = placed.get();
+                let inside = (x..x + w).contains(&f32::from(ev.position.x)) && (y..y + h).contains(&f32::from(ev.position.y));
+                if inside { return; } // the pane's own listener has it
+                let _ = me.update(cx, |p, cx| { p.pointer_to(ev, cx); p.edge_pointer(ev.position, ev.modifiers, window, cx); });
+            });
+        }).absolute().size_0().into_any_element())
     }
 
     /// The resize cursor shows over a marker's line.
@@ -500,10 +586,15 @@ impl WavePane {
     /// Warp Marker (elsewhere) and Clear Warp Markers.
     fn context(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
-        let Some(c) = self.ctx(cx) else { return };
-        if !menu::native(cx) { return; }
-        let (map, g, ..) = self.lay(&c);
+        if self.ctx(cx).is_none() { return; }
         let (x, y) = self.local(ev.position);
+        self.menu = Some((ev.position, x, y));
+        cx.notify();
+    }
+    /// The right-click menu's rows for a press at pane (x, y).
+    fn context_items(&self, x: f32, y: f32, cx: &mut Context<Self>) -> Vec<MenuItem> {
+        let Some(c) = self.ctx(cx) else { return vec![] };
+        let (map, g, ..) = self.lay(&c);
         let me: WeakEntity<Self> = cx.entity().downgrade();
         let id = c.clip.id.clone();
         // Gain points: on a point delete it, else add one on the line at the press; Clear drops them all.
@@ -565,7 +656,7 @@ impl WavePane {
                 me.update(cx, |p, cx| p.doc.update(cx, |_, cx| cx.emit(crate::panels::state::DocEvent::Warp { clip, auto: true }))).ok();
             }));
         }
-        menu::pop(items, ev.position, window, cx, |_, _| {});
+        items
     }
 
     fn mouse_up(&mut self, ev: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -644,7 +735,7 @@ struct Frame {
     rate: f64,
     bpm: f64,
     warped: bool,
-    peaks: Arc<Mutex<HashMap<String, project::Peaks>>>,
+    peaks: crate::PeakStore,
     hits: Arc<Vec<f64>>,
     /// The clip's color (its own, else its track's), its gain, and the tempo map the ruler's bar lines come from.
     color: u32,
@@ -658,10 +749,13 @@ struct Frame {
     range: Option<(f32, f32)>,
     /// The S or E flag being dragged and where (pane px).
     edge: Option<(bool, f32)>,
+    /// Where the song plays in this clip (pane px), while it does.
+    playhead: Option<f32>,
 }
 
-const RULER: f32 = 22.0; // the bar numbers' strip on top (the web's RULER)
+const RULER: f32 = 18.0; // the bar numbers' strip on top, the piano roll's height (Leo 2026-12-04, pin 81)
 const FLAG_ROW_H: f32 = 16.0;
+const FLAG_Y: f32 = 1.0; // the S and E flags' top: inside the ruler, above its line (pin 120)
 
 fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) {
     let (ox, oy) = (f32::from(b.origin.x), f32::from(b.origin.y));
@@ -677,27 +771,50 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
     let g = whole.within(f.view);
     let map = WarpMap::new(if f.warped { &f.wm } else { none }, wb, f.rate);
     let col = theme::c(f.color);
-    let ink = theme::c(theme::PAGE);
+    let ink = theme::c(theme::LABEL);
     // The ruler: bar numbers, then the clip in its color below (the web's look D), as the old Clip View drew it.
-    quad(window, 0.0, 0.0, w, RULER, theme::c(theme::FILL_2));
-    quad(window, 0.0, RULER - 1.0, w, 1.0, theme::c(theme::EDGE));
+    // As the piano roll's ruler (Leo 2026-12-04, pin 81): its fill, a quiet bar-strength hairline at the foot.
+    let hair = crate::kit::line::hair(window);
+    quad(window, 0.0, 0.0, w, RULER, theme::c(theme::FILL_2_SOLID));
+    quad(window, 0.0, RULER - hair, w, hair, crate::kit::line::Grid::Bar.color());
     // The ticks on show: the clip's, or the zoomed part of it.
     let tick = |b: f64| f.clip.span.s + (b - whole.b0) / whole.beats * (f.clip.end_tick - f.clip.span.s);
     let marks = f.tempo.as_ref().map(|m| wv::bar_marks(m, tick(g.b0), tick(g.b0 + g.beats), w, 40.0)).unwrap_or_default();
-    for (x, bar) in marks {
-        quad(window, x.round(), 0.0, 1.0, RULER, theme::c(theme::FILL_3));
-        toggle::text(window, cx, &bar.to_string(), ox + x.round() + 4.0, oy + 5.0, theme::T_XS, theme::c(theme::FG_2), TextAlign::Left, false);
+    for &(x, bar) in &marks {
+        // The roll's ticks and numbers: a hairline from 40 % down, the number small and grey.
+        let d = window.scale_factor().max(1.0);
+        let xs = ((x + ox) * d).round() / d - ox;
+        quad(window, xs - hair, RULER * 0.4, hair, RULER * 0.6, theme::c(theme::RULER_TICK));
+        toggle::text(window, cx, &bar.to_string(), ox + xs + 3.0, oy + (RULER - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, theme::c(theme::FG_3), TextAlign::Left);
     }
     let (top, bottom) = (RULER + 4.0, h - 4.0);
-    quad(window, 0.0, RULER, w, h - RULER, gpui::Hsla { a: 0.85, ..col });
-    // Beat lines, once they are at least a few px apart.
+    // The piano roll's grid (Leo 2026-12-08, "maybe match clip midi and audio grid colors?"): the lane grey with every
+    // other bar a step lighter (the zebra, in groups of the bars the ruler numbers), bar and beat hairlines in the
+    // arrangement's grid tokens, so MIDI and audio clips show one grid in every theme. Was the near-black well.
+    quad(window, 0.0, RULER, w, h - RULER, theme::c(theme::PAGE));
+    let bars = wv_bar_lines(&marks, w);
+    for &(a, b) in &bars.zebra { quad(window, a, RULER, b - a, h - RULER, theme::c(theme::ZEBRA)); }
+    // The selected time on this clip as the arrangement draws it (Leo 2026-12-07, "maybe same selection?"): solid
+    // light blue under the waveform, the beat lines dark through it, its ends a 1 px accent line (drawn last, below).
+    let sel = f.range.map(|(a, b)| (a.clamp(0.0, w), b.clamp(0.0, w))).filter(|(a, b)| b > a);
+    if let Some((a, b)) = sel { quad(window, a, RULER, b - a, h - RULER, theme::c(theme::SEL_TIME)); }
+    // Beat lines once they are at least a few px apart, bar lines at the ruler's numbers: hairlines, as the roll's.
+    let d = window.scale_factor().max(1.0);
+    let line_at = |window: &mut Window, x: f32, kind: crate::kit::line::Grid| {
+        let xs = ((x + ox) * d).round() / d - ox;
+        let inside = sel.is_some_and(|(a, b)| xs > a + 1.0 && xs < b);
+        let c = if inside { gpui::Hsla { a: 0.14, ..theme::c(theme::PAGE) } } else { kind.color() };
+        quad(window, xs - hair, RULER, hair, h - RULER, c);
+    };
     if g.ppb() >= 12.0 {
         let mut beat = g.b0.ceil();
         while g.x_of_beat(beat) < w {
-            quad(window, g.x_of_beat(beat), RULER, 1.0, h - RULER, gpui::Hsla { a: 0.12, ..ink });
+            let x = g.x_of_beat(beat);
+            if !bars.lines.iter().any(|&b| (b - x).abs() < 0.5) { line_at(window, x, crate::kit::line::Grid::Beat); }
             beat += 1.0;
         }
     }
+    for &x in &bars.lines { line_at(window, x, crate::kit::line::Grid::Bar); }
     let mid = (top + bottom) * 0.5;
     let amp = (bottom - top) * 0.5;
     let peaks = f.peaks.lock().unwrap();
@@ -742,11 +859,11 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
                 for k in 1..n { pb.line_to(gpui::point(px(ox + cols[k].0), px(oy + edge(k, true)))); }
                 for k in (0..n).rev() { pb.line_to(gpui::point(px(ox + cols[k].0), px(oy + edge(k, false)))); }
                 pb.close();
-                if let Ok(p) = pb.build() { window.paint_path(p, gpui::Hsla { a: 0.85, ..ink }); }
+                if let Ok(p) = pb.build() { window.paint_path(p, gpui::Hsla { a: 0.85, ..col }); }
             }
         }
         // Peaks still loading (or no audio): the clip's color as it is, with the words, as the web drew it.
-        None => toggle::text(window, cx, if f.clip.blob.is_some() { "Loading audio…" } else { "No audio" }, ox + w * 0.5, oy + mid - 6.0, theme::T_SM, ink, TextAlign::Center, false),
+        None => toggle::text(window, cx, if f.clip.blob.is_some() { "Loading audio…" } else { "No audio" }, ox + w * 0.5, oy + mid - 6.0, theme::T_XS, theme::c(theme::FG_2), TextAlign::Center),
     }
     drop(peaks);
     // Fades: the part a fade quiets shaded, its curve as a line, handles on the top corners, a diamond in the middle.
@@ -802,15 +919,11 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
         if f.gp.is_empty() { String::new() } else { format!(" · {} point{}", f.gp.len(), if f.gp.len() == 1 { "" } else { "s" }) });
     let ly = (gy - 18.0).clamp(top + 2.0, bottom - 16.0);
     quad(window, 8.0, ly, 6.0 * label.chars().count() as f32 + 10.0, 15.0, gpui::Hsla { a: 0.85, ..theme::c(theme::PAGE) });
-    toggle::text(window, cx, &label, ox + 13.0, oy + ly + 2.0, theme::T_XS, theme::c(theme::FG), TextAlign::Left, false);
-    // The selected time on this clip: light blue with the lines through it, edged in the accent.
-    if let Some((a, b)) = f.range {
-        let (a, b) = (a.clamp(0.0, w), b.clamp(0.0, w));
-        if b > a {
-            quad(window, a, RULER, b - a, h - RULER, gpui::Hsla { a: 0.22, ..theme::c(theme::ACCENT) });
-            quad(window, a, RULER, 1.0, h - RULER, theme::c(theme::ACCENT));
-            quad(window, b - 1.0, RULER, 1.0, h - RULER, theme::c(theme::ACCENT));
-        }
+    toggle::text(window, cx, &label, ox + 13.0, oy + ly + 2.0, theme::T_XS, theme::c(theme::FG), TextAlign::Left);
+    // The selected time's ends: a 1 px accent line each, over the fades and gain (its fill is under the waveform).
+    if let Some((a, b)) = sel {
+        quad(window, a.round(), RULER, 1.0, h - RULER, theme::c(theme::ACCENT));
+        quad(window, b.round() - 1.0, RULER, 1.0, h - RULER, theme::c(theme::ACCENT));
     }
     // S and E flags on the ruler: where the clip starts and ends (off screen while zoomed past them).
     for (left, fx, t) in [(true, g.x_of_beat(whole.b0), "S"), (false, g.x_of_beat(whole.b0 + whole.beats) - 16.0, "E")] {
@@ -820,13 +933,16 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
             if left { x } else { x - 16.0 }
         } _ => fx };
         if fx < -16.0 || fx > w { continue; }
-        quad(window, fx, 4.0, 16.0, FLAG_ROW_H, col);
-        toggle::text(window, cx, t, ox + fx + 8.0, oy + 7.0, theme::T_XS, ink, TextAlign::Center, true);
+        // Inside the ruler, above its line, clear of the fade handles under it (Leo 2026-12-04, pin 120: "why its here
+        // overlaping?").
+        let fy = FLAG_Y;
+        quad(window, fx, fy, 16.0, FLAG_ROW_H, col);
+        toggle::text(window, cx, t, ox + fx + 8.0, oy + fy + 3.0, theme::T_XS, ink, TextAlign::Center);
     }
     // Detected hits, faint ticks along the top (the web's grey ticks): where a double-click snaps a new marker.
     for &hf in f.hits.iter().filter(|h| **h >= f.clip.span.o && **h < f.clip.span.o + f.clip.span.n) {
         let x = g.x_of_frame(&map, hf).round();
-        if (0.0..w).contains(&x) { quad(window, x, RULER, 1.0, 6.0, theme::c(theme::FG_3)); }
+        if (0.0..w).contains(&x) { quad(window, x, RULER, 1.0, 6.0, theme::c(theme::RULER_TICK)); }
     }
     // Markers: a line down and a small handle on top, the yellow of problems and warnings, bright when picked.
     for m in &f.wm {
@@ -837,6 +953,8 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
         quad(window, x, RULER + 12.0, 1.0, h - RULER - 12.0, c);
         quad(window, x, RULER, FLAG_W, FLAG_H, c);
     }
+    // The playhead while the song plays this clip (Live's Clip View), last, over everything, as on the timeline.
+    if let Some(x) = f.playhead { crate::kit::line::playhead(window, ox + x, oy, oy + h); }
 }
 
 impl WavePane {
@@ -850,6 +968,21 @@ impl WavePane {
         let x = |t: f64| g.x_of_frame(&map, sp.o + project::edit::ticks_to_src(&song, &c.clip, t - sp.s, sp.o));
         Some((x(r.s.max(sp.s)), x(r.e.min(c.clip.end_tick))))
     }
+    /// Where the song plays in this clip, as pane px: while it plays and the playhead is on the clip, and the track
+    /// isn't playing a Session clip instead. The pane draws a looping clip's repeats where they play (pick 28), so
+    /// the line runs on through them as the audio under it does.
+    fn playhead_px(&self, c: &Ctx, cx: &gpui::App) -> Option<f32> {
+        let m = self.mix.read(cx);
+        let pos = m.transport.pos;
+        if !m.transport.playing || m.launcher.cuts().get(&c.clip.span.t).is_some_and(|o| o.from <= pos && pos < o.to) { return None; }
+        let song = self.doc.read(cx).song.clone();
+        let t = song.tempo.as_ref()?.tick_at(pos);
+        let sp = &c.clip.span;
+        if t < sp.s || t >= c.clip.end_tick { return None; }
+        let (map, g, ..) = self.lay(c);
+        let x = g.x_of_frame(&map, sp.o + project::edit::ticks_to_src(&song, &c.clip, t - sp.s, sp.o));
+        (0.0..self.width()).contains(&x).then_some(x)
+    }
 }
 
 impl Render for WavePane {
@@ -862,7 +995,7 @@ impl Render for WavePane {
             .relative()
             .bg(theme::c(theme::SUNK))
             .border_l_1()
-            .border_color(theme::c(theme::FILL_2));
+            .border_color(crate::kit::line::outline());
         let Some(c) = self.ctx(cx) else { return base.into_any_element() };
         let warped = is_warped(&c.clip);
         let hits = self.hits_of(&c.clip);
@@ -875,13 +1008,20 @@ impl Render for WavePane {
         let fades = self.draft_fades.clone().unwrap_or_else(|| self.fades(&c));
         let view = self.view_of(&c);
         let range = self.range_px(&c, cx);
+        let playhead = self.playhead_px(&c, cx);
         let frame = Frame {
-            view, range, edge: self.edge.and_then(|(l, _, x)| x.map(|x| (l, x))),
+            view, range, playhead, edge: self.edge.and_then(|(l, _, x)| x.map(|x| (l, x))),
             color, gain_db, tempo, fades, pt: self.pt, gp: self.draft_gp.clone().unwrap_or_else(|| c.clip.gp.clone()),
             wm: self.draft.clone().unwrap_or_else(|| c.clip.wm.clone()),
             clip: c.clip, picked: self.picked, rate: c.rate, bpm: c.bpm, warped, peaks: self.peaks.clone(), hits,
         };
         let placed = self.placed.clone();
+        let menu = self.menu.map(|(at, x, y)| {
+            let items = self.context_items(x, y, cx);
+            let me = cx.entity().downgrade();
+            let close = move |_: &mut Window, cx: &mut gpui::App| { me.update(cx, |p, cx| { p.menu = None; cx.notify(); }).ok(); };
+            gpui::deferred(gpui::anchored().position(at).child(div().occlude().child(menu::Menu::new("wave-menu", items).right_click().min_w(200.).on_close(close)))).with_priority(theme::Z_POP)
+        });
         base
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
@@ -901,6 +1041,107 @@ impl Render for WavePane {
                 )
                 .size_full(),
             )
+            .children(menu)
+            .children(self.edge_watch(cx))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod edge_tests {
+    //! A sweep or a flag held at a zoomed Clip View's edge scrolls the view along, as the timeline's drags do.
+    use super::*;
+    use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, TestAppContext, VisualTestContext};
+    use std::time::Duration;
+
+    fn frames(cx: &mut VisualTestContext, n: usize) {
+        for _ in 0..n {
+            cx.executor().advance_clock(Duration::from_millis(8));
+            cx.update(|window, cx| { window.simulate_next_frame(cx); });
+            cx.run_until_parked();
+        }
+    }
+
+    #[gpui::test]
+    fn a_sweep_held_past_the_edge_scrolls_a_zoomed_clip_view(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+        cx.update(|cx| { crate::kit::init(cx); crate::info::Info::init(cx); });
+        let doc = cx.new(|_| Doc::new(crate::edit::EditDoc::open(&file, "gpui").unwrap(), "gpui".into()));
+        let mix = cx.new(|_| crate::mixer::Mix::new());
+        let (pane, cx) = cx.add_window_view(|_, cx| WavePane::new(doc.clone(), mix.clone(), cx));
+        // The project's first audio clip, long enough to zoom into, shown zoomed to its first eighth.
+        let id = doc.read_with(cx, |d, _| d.song.clips.iter().filter(|c| !c.midi && c.blob.is_some()).max_by(|a, b| a.span.n.total_cmp(&b.span.n)).map(|c| c.id.clone())).expect("an audio clip");
+        pane.update(cx, |p, cx| p.set_clip(Some(id.clone()), cx));
+        cx.run_until_parked();
+        pane.update(cx, |p, cx| {
+            let c = p.ctx(cx).unwrap();
+            let (_, g, ..) = p.lay(&c);
+            p.view = Some((id.clone(), wv::View { b0: g.b0, beats: g.beats / 8.0 }));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let (x0, y0, w, h) = pane.read_with(cx, |p, _| p.placed.get());
+        assert!(w > 100.0 && h > 60.0, "the pane was laid out: {w} x {h}");
+        let b0 = |cx: &mut VisualTestContext| pane.read_with(cx, |p, _| p.view.as_ref().map(|v| v.1.b0).unwrap());
+        let start = b0(cx);
+        let y = y0 + h - 8.0; // low in the waveform, away from the gain line
+        cx.simulate_event(MouseDownEvent { button: MouseButton::Left, position: point(px(x0 + 40.0), px(y)), modifiers: Modifiers::default(), click_count: 1, first_mouse: false });
+        cx.run_until_parked();
+        assert!(pane.read_with(cx, |p, _| p.sweep.is_some()), "the press began a sweep");
+        let mv = |x: f32, cx: &mut VisualTestContext| { cx.simulate_event(MouseMoveEvent { position: point(px(x), px(y)), pressed_button: Some(MouseButton::Left), modifiers: Modifiers::default() }); cx.run_until_parked(); };
+        mv(x0 + 120.0, cx);
+        frames(cx, 20);
+        assert_eq!(b0(cx), start, "inside the pane the view stays");
+        mv(x0 + w + 40.0, cx); // past the pane's right edge
+        frames(cx, 60);
+        let after = b0(cx);
+        assert!(after > start, "the zoomed view scrolled along: {start} → {after}");
+        let end = doc.read_with(cx, |d, _| d.range.as_ref().map(|r| r.e));
+        assert!(end.is_some(), "the sweep selected time");
+        cx.simulate_event(MouseUpEvent { button: MouseButton::Left, position: point(px(x0 + w + 40.0), px(y)), modifiers: Modifiers::default(), click_count: 1 });
+        cx.run_until_parked();
+        frames(cx, 10);
+        assert_eq!(b0(cx), after, "letting go stops it");
+    }
+}
+
+/// Where the audio Clip View's grid goes: bar lines at the ruler's numbered bars and the zebra's lighter stretches,
+/// every other group of them (the ruler numbers every bar, or every 2, 4 … zoomed out), as the piano roll's.
+pub struct BarLines { pub lines: Vec<f32>, pub zebra: Vec<(f32, f32)> }
+pub fn wv_bar_lines(marks: &[(f32, i64)], w: f32) -> BarLines {
+    let lines = marks.iter().map(|m| m.0).filter(|x| *x > 0.0 && *x < w).collect();
+    let Some(&(_, first)) = marks.first() else { return BarLines { lines, zebra: vec![] } };
+    let step = marks.get(1).map_or(1, |m| (m.1 - first).max(1));
+    // A group's number (bar 1 starts group 0); odd groups are the lighter ones.
+    let lit = |bar: i64| ((bar - 1).div_euclid(step)).rem_euclid(2) == 1;
+    let mut zebra = vec![];
+    if lit(first - step) && marks[0].0 > 0.0 { zebra.push((0.0, marks[0].0.min(w))); }
+    for (i, &(x, bar)) in marks.iter().enumerate() {
+        let end = marks.get(i + 1).map_or(w, |m| m.0).min(w);
+        if lit(bar) && end > x.max(0.0) { zebra.push((x.max(0.0), end)); }
+    }
+    BarLines { lines, zebra }
+}
+
+#[cfg(test)]
+mod grid_tests {
+    use super::*;
+    /// The audio Clip View's zebra lights every other bar, as the piano roll and the arrangement do.
+    #[test]
+    fn every_other_bar_is_lighter_as_in_the_piano_roll() {
+        let marks = [(10.0, 1), (60.0, 2), (110.0, 3), (160.0, 4)];
+        let g = wv_bar_lines(&marks, 200.0);
+        assert_eq!(g.lines, vec![10.0, 60.0, 110.0, 160.0]);
+        // Bars 2 and 4 lit, and the stretch before bar 1 (bar 0's) too, so the stripes keep alternating.
+        assert_eq!(g.zebra, vec![(0.0, 10.0), (60.0, 110.0), (160.0, 200.0)]);
+    }
+    /// Zoomed out the ruler numbers every 2 bars: the zebra goes by those groups, so it never turns to stripes.
+    #[test]
+    fn zoomed_out_the_zebra_goes_by_the_ruler_groups() {
+        let marks = [(20.0, 3), (40.0, 5), (60.0, 7)];
+        let g = wv_bar_lines(&marks, 80.0);
+        // Bars 1-2 group 0, 3-4 group 1 (lit), 5-6 group 2, 7-8 group 3 (lit).
+        assert_eq!(g.zebra, vec![(20.0, 40.0), (60.0, 80.0)]);
     }
 }

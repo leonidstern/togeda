@@ -85,10 +85,12 @@ The Comments panel has two tabs:
   chat app: the ones about the whole project and the pins on a clip, a
   track or some bars. A pin's message says where it is ("5.1.1 to 9.1.1 ·
   Bass"); click it to open the pin's card on the track. Type in the box at
-  its foot and choose **Send**. In the Togeda app, **Ask Agent** sends it to
-  the agent too. Yours sit on the right, everyone else's on the left. An
-  answer quotes the message it answers (click the quote to go there), and
-  your message gets a ✓ once someone answers it.
+  its foot and choose the arrow inside it (or press Return). In the Togeda
+  app the arrow asks the agent. Yours sit on the right, everyone else's on
+  the left, each person's in their own light color; a message on a track has
+  that track's color down its edge. An answer quotes the message it answers
+  (click the quote to go there), and your message gets a ✓ once someone
+  answers it.
 - **Notes** is one text for the whole project (see [Notes](#notes)).
 
 **Pins sit on the track.** A comment on a track, a clip or a selection is a
@@ -99,8 +101,7 @@ its pin on the ruler. Its messages and replies show in the Chat too.
 
 To pin a comment:
 
-1. Choose the pin button beside the microphone in the Chat's box (**Pin a
-   Comment…**).
+1. Type **/** in the Chat's box (**Pin it to**).
 2. Check where it goes in the box's pop-up. The spot shows on the timeline
    while you type.
 3. Type the comment and choose **Comment**.
@@ -305,8 +306,10 @@ everyone, so show Claude what it means to you.
 
 - In **Notes**, write a line that says **Words**, then one word a line, such
   as "dark: low end up, nothing bright over 8 kHz".
-- **Keep** and **Revert** on Claude's edits teach it too. Togeda remembers the
-  words you asked with, so "more energy" learns from what you kept.
+- Working with Claude in a terminal, `togeda taste decide keep` or `revert`
+  after a change, then `togeda taste learn`, teaches it too. Togeda remembers
+  the words you asked with, so "more energy" learns from what you kept and
+  what you reverted.
 
 
 **Get feedback from anyone.** A director, a client or an artist hears one
@@ -499,7 +502,7 @@ deleted, because reviewers listen to it.
 
 A project only on your Mac keeps its versions in its `.togeda` file, so a
 copy on another Mac sees the same list
-([Alternatives and versions](03-togeda-app.md#alternatives-and-versions)).
+([Versions and ideas](03-togeda-app.md#versions-and-ideas)).
 
 ![A version's menu: Bring Back Tracks…, Rename… and Delete Version…](images/version-menu.png)
 
@@ -601,6 +604,10 @@ project sooner. You always know which one you hear:
 - **My Library** holds audio from all your projects. A file from there needs
   no upload. Its clip is on the track the moment you drop it, and fills in
   as the audio arrives.
+- Click a file to hear it, for you only. The preview bar at the foot of the
+  browser shows its waveform once it has played. Click anywhere on the
+  waveform to jump there, or drag along it to scrub, as in Live's browser.
+  Clicking it before the file plays starts the file from that spot.
 - Files dragged in from the Finder are copied into the project, so everyone
   in the project can hear them. The file in your folder stays as it is.
 - **Save to Computer…** on a file or clip saves it as a WAV. In the Togeda

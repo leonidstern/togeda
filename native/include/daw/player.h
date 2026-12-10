@@ -17,7 +17,7 @@ namespace daw {
 
 class WarpStreams;
 
-// Streaming from disk (web/src/arrange/streamer.ts): a long file's samples
+// Streaming from disk (web/src/arrange/streamer.ts (deleted with the web editor)): a long file's samples
 // come in pages of kPageFrames frames, `channels` interleaved, in one page
 // cache (slots of kPageFrames * kPageChannels floats). A worker fills a slot
 // and then publishes it in the file's page table as slot + 1; 0 is "not here".
@@ -68,7 +68,7 @@ struct AutoLane {
     float valueAt(int64_t f) const;
 };
 
-// The fader law (web/src/arrange/values.ts): 0 dB at 0.8, +6 dB at 1, -60 dB
+// The fader law (web/src/arrange/values.ts (deleted with the web editor)): 0 dB at 0.8, +6 dB at 1, -60 dB
 // at 0 and silence below 0.001.
 float faderGain(float pos);
 
@@ -173,7 +173,15 @@ struct TrackPlay {
     float vca = 1.0f;   // the VCA it follows: a linear gain on top of its fader (1: none)
     int vcaLane = -1;   // that VCA's volume automation, used instead of vca
     int side = -1;      // sidechain: the track whose audio before its plug-ins this one's chain hears (-1 none)
+    bool cue = false;      // cue (pre-listen) on: its audio before the fader also goes to the cue bus
+    bool cueOnly = false;  // heard only on the cue (a sound being surfed with Preview to Cue): no Main, no sends
 };
+
+// Cue (Live's Solo/Cue switch in Cue mode; PFL, not solo in place; EB-R11): every track or return with `cue` on adds
+// its audio after its plug-ins and before its fader, pan, mute and solo to the cue bus, at the snapshot's cue volume.
+// Main plays on unchanged. The bus is playback only: the shell hands the player cue buffers (Player::cueL/cueR) while
+// Cue Out is a pair of the output device, and plays them there; exports, prints and takes never hear it. A `cueOnly`
+// track plays to the cue alone while the player has cue buffers, else to Main as before.
 
 using TrackSet = std::array<uint64_t, kMaxTracks / 64>;
 
@@ -192,6 +200,7 @@ struct Snapshot {
     uint64_t seq = 0;     // commit number (NativeEngine frees sources by it)
     const WarpStreams* streams = nullptr;  // live warp streams the clips' `stream` index (playback only)
     bool pageFades = false;  // a streamed page late: fade, don't cut (playback only; see kPageFade)
+    float cueGain = 1.0f;    // the cue bus's volume (linear)
 
     // Call once after filling, before handing to the audio thread: sorts
     // clips by track then order (top first), and drops the edge fade where
@@ -213,13 +222,20 @@ struct Snapshot {
     std::vector<uint8_t> soloPath;   // soloed, or on a soloed track's Audio To path (either way)
     std::vector<uint8_t> soloFeed;   // plays (Audio To) into a track that sends to a soloed return
     std::vector<TrackSet> upstream;  // every track whose audio reaches this one's input
+    std::vector<TrackSet> liveUpstream;  // upstream, plus tracks reaching it through a send at zero (a live drag)
     int retTrack[kMaxReturns] = {-1, -1, -1, -1};  // the track index of each return
     bool soloTracks = false;         // an audio track is soloed
     bool soloReturns = false;        // a return is soloed
+    bool anyCue = false;             // a track or return has its cue on (or plays to the cue only)
 
     bool feeds(int from, int to) const {
         return to >= 0 && std::size_t(to) < upstream.size() && from >= 0 && from < kMaxTracks &&
                (upstream[std::size_t(to)][std::size_t(from) / 64] >> (from % 64) & 1);
+    }
+    // feeds(), or through a send that is zero in this snapshot but can be dragged up live (or still fades out).
+    bool feedsLive(int from, int to) const {
+        return to >= 0 && std::size_t(to) < liveUpstream.size() && from >= 0 && from < kMaxTracks &&
+               (liveUpstream[std::size_t(to)][std::size_t(from) / 64] >> (from % 64) & 1);
     }
 };
 
@@ -242,6 +258,7 @@ struct LiveControls {
     std::atomic<float> gain[kMaxTracks + 1] = {};
     std::atomic<float> pan[kMaxTracks] = {};
     std::atomic<float> send[kMaxTracks][kMaxReturns] = {};
+    LiveControls();  // every value NaN: nothing dragged yet, even over a snapshot of seq 0
     // Main thread: sets one value, clearing the track's others when they
     // belong to an older snapshot. what: 0 gain, 1 pan, 2 + r send to return r.
     void set(int t, int what, float v, uint64_t snapshotSeq);
@@ -336,6 +353,11 @@ public:
     // declicks its transport.
     const LiveControls* live = nullptr;
     bool declick = false;
+    // Cue (playback only, the shell's; exports leave it off): process also makes the cue bus into cueL/cueR
+    // (kMaxBlock each, overwritten; silent when no cue is on), and cuePeak its block's peak after the cue volume.
+    float* cueL = nullptr;
+    float* cueR = nullptr;
+    float cuePeak = 0.0f;
     // The transport held in silence while plug-in streams cue up after play
     // or a locate (BridgeStreams::prepare returned false): fades out what was
     // playing instead of cutting it. outL/outR are overwritten.
@@ -350,7 +372,9 @@ private:
     // smoothed gains per track, and lv the live controls over s.
     static void route(const Snapshot& s, int64_t pos, int frames, const float* const* ext, int extOffset,
                       int target, RouteBuffers& rb, float* outL, float* outR, float* trackPeaks, int tap,
-                      float* tapL, float* tapR, TrackSmooth* sm = nullptr, const LiveControls* lv = nullptr) DAW_NONBLOCKING;
+                      float* tapL, float* tapR, TrackSmooth* sm = nullptr, const LiveControls* lv = nullptr,
+                      float* cueL = nullptr, float* cueR = nullptr) DAW_NONBLOCKING;
+    // cueL/cueR (the mix only): the cued tracks' audio before their faders, added.
     // The mix at pos with no plug-ins, after the master volume, for a fade
     // out of where playback was (into oldL/oldR, overwritten).
     void renderOld(const Snapshot& s, int64_t pos, int frames, float* oldL, float* oldR);

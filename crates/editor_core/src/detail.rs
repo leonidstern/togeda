@@ -69,6 +69,10 @@ impl HeightCache {
     pub fn forget(&mut self) { if let Some(was) = self.before.take() { self.now = was; } }
 }
 
+/// The Clip View's name field: about as wide as `chars` letters of its 14 px text, between 160 and 480 px, so a
+/// real file name shows whole where the bar has room (a longer one scrolls while typed in).
+pub fn name_field_w(chars: usize) -> f32 { (chars as f32 * 6.6 + 32.0).clamp(160.0, 480.0) }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,5 +124,11 @@ mod tests {
         let (s, e) = zoom_range(16.0, 32.0);
         assert!(s < 16.0 && e > 32.0);
         assert_eq!(zoom_range(0.0, 8.0).0, 0.0);
+    }
+    #[test]
+    fn the_clip_name_field_grows_with_the_name_within_its_bounds() {
+        assert_eq!(super::name_field_w(4), 160.0);
+        assert!(super::name_field_w(30) > 200.0);
+        assert_eq!(super::name_field_w(200), 480.0);
     }
 }

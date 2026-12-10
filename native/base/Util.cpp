@@ -33,6 +33,20 @@ extern "C" int posix_spawnattr_set_qos_class_np(posix_spawnattr_t* __restrict, q
 
 namespace bridge {
 
+bool readFileChunk(const fs::path& file, uint64_t offset, size_t max, uint64_t limit, std::vector<uint8_t>& out,
+                   uint64_t& size) {
+    std::error_code ec;
+    if (!fs::is_regular_file(file, ec)) return false;
+    size = fs::file_size(file, ec);
+    if (ec || size > limit || offset > size) return false;
+    std::ifstream f(file, std::ios::binary);
+    if (!f) return false;
+    f.seekg(std::streamoff(offset));
+    out.resize(size_t(std::min<uint64_t>(max, size - offset)));
+    f.read(reinterpret_cast<char*>(out.data()), std::streamsize(out.size()));
+    return f.gcount() == std::streamsize(out.size());
+}
+
 std::string readFile(const fs::path& p) {
     std::ifstream f(p, std::ios::binary);
     if (!f) return {};
@@ -156,8 +170,9 @@ std::string hex(const uint8_t* data, size_t n) {
 double nowMs() DAW_NONBLOCKING {
     using namespace std::chrono;
     DAW_RT_TRUSTED_BEGIN  // reads the clock (clock_gettime / mach_absolute_time): no lock, no allocation
-    return duration<double, std::milli>(steady_clock::now().time_since_epoch()).count();
+    const double ms = duration<double, std::milli>(steady_clock::now().time_since_epoch()).count();
     DAW_RT_TRUSTED_END
+    return ms;
 }
 
 

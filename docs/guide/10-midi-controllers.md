@@ -4,7 +4,7 @@
 your MIDI controller to volume, pan, sends, mutes, solos, rack macros,
 plug-in knobs, clip slots, scenes and transport. With feedback on, buttons
 light up and motor faders move to match the screen. Controllers work in
-[the Togeda app](03-togeda-app.md), on Mac and Windows.
+[the Togeda app](03-togeda-app.md) for Mac.
 
 ## Connect your controller
 
@@ -43,6 +43,9 @@ another app**. Close that app, or turn the controller off there.
    its mapping in small text: its channel and message, such as **1/CC 21**
    or **1/N 36**.
 4. Map more, then press **Cmd+M** again or **Esc** to finish.
+
+While Map mode is on, a control flashes a stronger blue when your
+controller starts moving it, once, so you can see which knob drives what.
 
 Mapping a control again replaces its old mapping. Each knob, fader or button
 on the controller moves one thing. Map mode maps what the Arrangement shows:

@@ -21,6 +21,13 @@ use std::time::{Duration, Instant};
 /// and freezes are looked for.
 pub fn init(data_dir: &std::path::Path, cx: &mut App) {
     trace::start(data_dir);
+    watch_keys(cx);
+    watch_freezes(cx);
+}
+
+/// Keys, as the app logs them (before and after anything handles them). Also `shots`' own, so a script's trace reads
+/// like a person's (`trace:` step).
+pub fn watch_keys(cx: &mut App) {
     cx.intercept_keystrokes(|ev, window, cx| {
         let k = &ev.keystroke;
         if k.is_modifier_key() { return; }
@@ -35,7 +42,6 @@ pub fn init(data_dir: &std::path::Path, cx: &mut App) {
         let words = key_words(&ev.keystroke);
         if ev.action.is_none() && !words.is_empty() { trace::log("key", words); }
     }).detach();
-    watch_freezes(cx);
 }
 
 /// A key as the trace writes it ("cmd-shift-z", "escape"), or "" for typing (a plain character, Space, Return,
@@ -177,8 +183,9 @@ fn watch_freezes(cx: &mut App) {
 
 // ---------- the pointer ----------
 
-/// A press held and moved: frames that took over 50 ms to show a move.
-struct Drag { t0: Instant, on: String, n: u32, worst: i64, waiting: bool }
+/// A press held and moved: frames that took over 50 ms to show a move. Also how the press began (button, keys held,
+/// clicks), which its `press` line says, so a feedback test can press the same way (scenarios/feedback).
+struct Drag { t0: Instant, on: String, n: u32, worst: i64, waiting: bool, how: String }
 /// A wheel gesture: where, how far, keys held, and its number (a newer one ends it).
 struct Roll { on: String, dy: f32, at: i64, with: String, n: u64 }
 thread_local! {
@@ -211,7 +218,13 @@ pub(crate) fn senses() -> impl IntoElement {
             trace::set_pointer(trace::Pointer { at: trace::now_ms(), x, y, on: on.clone() });
             begin(true, cx);
             measure(format!("pointerdown {on}").trim().to_string(), window, cx);
-            DRAG.with(|d| *d.borrow_mut() = Some(Drag { t0: Instant::now(), on, n: 0, worst: 0, waiting: false }));
+            let m = &ev.modifiers;
+            let mut how = String::new();
+            if ev.button == gpui::MouseButton::Right { how.push_str(" right"); }
+            if ev.click_count >= 2 { how.push_str(" twice"); }
+            let keys: Vec<&str> = [(m.shift, "shift"), (m.platform, "cmd"), (m.alt, "alt"), (m.control, "ctrl")].into_iter().filter(|k| k.0).map(|k| k.1).collect();
+            if !keys.is_empty() { how.push_str(&format!(" with {}", keys.join("-"))); }
+            DRAG.with(|d| *d.borrow_mut() = Some(Drag { t0: Instant::now(), on, n: 0, worst: 0, waiting: false, how }));
         });
         window.on_mouse_event(|ev: &gpui::MouseMoveEvent, phase, window, _| {
             if phase != DispatchPhase::Capture || ev.pressed_button.is_none() { return; }
@@ -233,7 +246,9 @@ pub(crate) fn senses() -> impl IntoElement {
             let (x, y) = (f32::from(ev.position.x), f32::from(ev.position.y));
             let on = region_at(x, y);
             measure(format!("click {on}").trim().to_string(), window, cx);
+            let mut how = String::new();
             if let Some(d) = DRAG.with(|d| d.borrow_mut().take()) {
+                how = d.how.clone();
                 let held = d.t0.elapsed();
                 if held >= Duration::from_millis(300) && d.n >= 3 {
                     let cause = trace::global().lock().map(|t| t.cause_since(trace::now_ms() - held.as_millis() as i64)).unwrap_or_default();
@@ -242,11 +257,13 @@ pub(crate) fn senses() -> impl IntoElement {
             }
             // After every handler and the commands they sent (a button's command runs deferred, so this waits behind
             // it): a click that logged nothing of its own (no command, press or edit) is a press at its place, so what
-            // it did still has a line.
+            // it did still has a line; a press that moved 4 pt or more says where it let go ("to x,y"), and how it
+            // began ("right", "twice", "with shift").
             let at = trace::pointer().map_or((x, y, on), |p| (p.x, p.y, p.on));
+            let to = if (x - at.0).hypot(y - at.1) >= 4.0 { format!(" to {x:.0},{y:.0}") } else { String::new() };
             cx.defer(move |cx| cx.defer(move |_| {
                 let bare = trace::global().lock().is_ok_and(|t| t.probe_open() && !t.probe_took());
-                if bare { trace::log("press", format!("{} at {:.0},{:.0}", if at.2.is_empty() { "window" } else { at.2.as_str() }, at.0, at.1)); }
+                if bare { trace::log("press", format!("{} at {:.0},{:.0}{to}{how}", if at.2.is_empty() { "window" } else { at.2.as_str() }, at.0, at.1)); }
             }));
         });
         window.on_mouse_event(|ev: &gpui::ScrollEvent, phase, _, cx| {
@@ -292,29 +309,33 @@ macro_rules! every_action {
     };
 }
 
-/// The root takes a capture listener for each action: it logs the command by its action's name ("Split", "ExportAudio")
-/// and never stops it, so it is seen whether a key, a menu or a button started it.
-pub fn capture<E: InteractiveElement>(root: E) -> E {
+/// The root's one capture listener for each action (every redraw builds the window again, so this runs each frame:
+/// one listener an action, not two, and no set built per frame). First it checks the command before whoever handles
+/// it (editor_core::canrun, web main.tsx `canRun`): one that can't run now (a drag in its middle, no clip, no selected
+/// time, nothing to undo...) stops there, whether a key, the menu bar or a button sent it, and the trace logs
+/// "cmd-off". One that may run is logged by its action's name ("Split", "ExportAudio") and never stopped, so it is
+/// seen whether a key, a menu or a button started it.
+pub(super) fn hooks<E: InteractiveElement>(tl: gpui::WeakEntity<super::timeline::Timeline>, root: E) -> E {
     macro_rules! hook {
         ($($a:ident),* $(,)?) => {{
+            // An action in two table rows is hooked once: which positions are first, worked out once.
+            static FIRST: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
+            let first = FIRST.get_or_init(|| {
+                let mut seen = std::collections::HashSet::new();
+                vec![$(seen.insert(TypeId::of::<crate::commands::$a>())),*]
+            });
             let mut root = root;
-            let mut seen = std::collections::HashSet::new(); // an action in two table rows is hooked once
-            $( if seen.insert(TypeId::of::<crate::commands::$a>()) { root = root.capture_action(|_: &crate::commands::$a, _, _| trace::log("cmd", stringify!($a))); } )*
-            root
-        }};
-    }
-    every_action!(hook)
-}
-
-/// The root checks each command before whoever handles it (editor_core::canrun, web main.tsx `canRun`): one that
-/// can't run now (a drag in its middle, no clip, no selected time, nothing to undo...) stops there, whether a key,
-/// the menu bar or a button sent it. Put it before `capture`, so the trace logs only what ran.
-pub(super) fn gate<E: InteractiveElement>(root: E, tl: gpui::WeakEntity<super::timeline::Timeline>) -> E {
-    macro_rules! hook {
-        ($($a:ident),* $(,)?) => {{
-            let mut root = root;
-            let mut seen = std::collections::HashSet::new();
-            $( if seen.insert(TypeId::of::<crate::commands::$a>()) { let tl = tl.clone(); root = root.capture_action(move |_: &crate::commands::$a, _, cx| allow(TypeId::of::<crate::commands::$a>(), &tl, cx)); } )*
+            let mut i = 0;
+            $(
+                if first[i] {
+                    let tl = tl.clone();
+                    root = root.capture_action(move |_: &crate::commands::$a, _, cx| {
+                        if allow(TypeId::of::<crate::commands::$a>(), &tl, cx) { trace::log("cmd", stringify!($a)); }
+                    });
+                }
+                i += 1;
+            )*
+            let _ = i;
             root
         }};
     }
@@ -328,14 +349,16 @@ fn command_of(t: TypeId) -> Option<&'static str> {
 }
 
 /// Whether the command can run now: the timeline's state and the drags. One that can't goes no further.
-fn allow(t: std::any::TypeId, tl: &gpui::WeakEntity<super::timeline::Timeline>, cx: &mut App) {
-    let Some(name) = command_of(t) else { return };
+fn allow(t: std::any::TypeId, tl: &gpui::WeakEntity<super::timeline::Timeline>, cx: &mut App) -> bool {
+    let Some(name) = command_of(t) else { return true };
     let mut now = tl.upgrade().map(|t| t.read(cx).can_now(cx)).unwrap_or_default();
     now.dragging = crate::drags::active(cx);
     if !editor_core::canrun::can_run(name, &now) {
         trace::log("cmd-off", name);
         cx.stop_propagation();
+        return false;
     }
+    true
 }
 
 /// What a sheet is called in the trace.

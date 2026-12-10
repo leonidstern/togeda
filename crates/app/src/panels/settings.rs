@@ -76,13 +76,18 @@ impl Render for SettingsSheet {
             }
         });
         let lw = 110.0;
-        sheet::sheet("Start Timecode", 400.0,
+        sheet::sheet("Start Timecode", theme::P_PANEL_LG,
             div().flex().flex_col().gap(theme::sp(2.5))
-                .child(sheet::field_row_to("Start Timecode", lw, &self.text, div().w(theme::sp(45.)).child(self.text.clone()), None, cx))
+                // Read only (the picture sets it, or a view-only project): words, not a field that takes typing Done drops.
+                .child(if self.read_only {
+                    sheet::field_row("Start Timecode", lw, div().text_size(px(theme::T_BASE)).child(self.text.read(cx).text().to_string()), None)
+                } else {
+                    sheet::field_row_to("Start Timecode", lw, &self.text, div().w(theme::sp(45.)).child(self.text.clone()), None, cx)
+                })
                 .child(sheet::field_row("Frame Rate", lw,
                     if from_picture { div().text_size(px(theme::T_BASE)).child(rate_label(self.rate)).into_any_element() } else { sel.into_any_element() }, None))
                 .when(from_picture, |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("The picture sets it. Spot Video in the picture track's menu moves it.")))
-                .when_some(self.error.clone(), |d, e| d.child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::DANGER)).child(e)))
+                .when_some(self.error.clone(), |d, e| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::DANGER)).child(e)))
                 .child(div().flex().justify_end().gap(theme::sp(2.))
                     .when(!self.read_only, |d| d.child(Push::new("cancel", "Cancel").on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Close)))))
                     .child(Push::new("ok", if self.read_only { "Done" } else { "Save" }).tone(Tone::Main).on_click(cx.listener(|this, _, _, cx| this.save(cx))))),
