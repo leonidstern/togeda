@@ -167,6 +167,8 @@ into the project's `.togeda` when you choose **File › Save** (**Cmd+S**).
   tab and **Restart** for an update ask **Save**, **Don't Save** or
   **Cancel** when a project has unsaved edits. **Don't Save** goes back to
   the project as you last saved it.
+- **Save under a new name or in a new place.** Choose **File › Save As…**
+  (**Cmd+Shift+S**). See [Save As](#save-as).
 - **These save too:** **Save Version…**, **Put Online and Share**, **Stop
   Sharing**, **Clean Up Project…** and **Save as Template…**: each writes
   the project first.
@@ -174,6 +176,36 @@ into the project's `.togeda` when you choose **File › Save** (**Cmd+S**).
   window, saved or not, and its edits come in unsaved, like your own.
 - A tab with unsaved edits stays loaded in the background until you save
   it or close it.
+
+### Save As
+
+**A new name, a new place, nothing left behind.** **File › Save As…** saves
+the project as you have it now, unsaved edits included, under a new name or
+in another folder, and goes on working there, as in Pro Tools and Live.
+
+To save a project under a new name or in a new place:
+
+1. Choose **File › Save As…** (**Cmd+Shift+S**).
+2. Type a name and pick where it goes. Togeda proposes **Music › Togeda ›
+   (project name)**.
+3. Click **Save**.
+
+- **The whole folder comes along.** The new folder holds the project under
+  its new name, with its **Audio Files**, **Bounced Files**, **Backups** and
+  whatever else you keep in the folder. The tab now has the new project open
+  at the same spot, and Open Recent lists it.
+- **The old project stays as you last saved it.** Your edits since the last
+  save went to the new one, so the old one doesn't offer to recover them.
+- **A new project on this Mac.** The new one isn't online, even when the old
+  one was shared: put it online with **Share** when you want to.
+- **Replace asks first.** Picking a name that's taken asks **Replace**, as on
+  any Mac; Togeda replaces only an empty folder or another project's (it goes
+  to the Trash), never the project's own folder. When the disk hasn't enough
+  room, nothing is written and Togeda says how much it needs.
+- **The way out of read-only.** On a [read-only project](#locked-projects-and-moved-files)
+  Save As works as usual and the new project can be saved.
+- **Save a Copy… stays.** It puts a copy with its history in **Music ›
+  Togeda** and opens it beside this one.
 
 ### Your project in a folder
 
@@ -237,8 +269,9 @@ backup or any saved version still uses.
   you can only read, or in a folder you can't write to opens as usual, with
   **Read-only** next to its name. You can play it, look around and try
   edits; Togeda doesn't write over the file. To keep your edits, choose
-  **File › Save a Copy…**: Togeda saves the project with its whole history
-  and its audio in **Music › Togeda** and opens the copy.
+  **File › Save As…** and pick a place you can write to, or **File › Save a
+  Copy…**: Togeda saves the project with its whole history and its audio in
+  **Music › Togeda** and opens the copy.
 - **Find moved audio by its sound.** When sounds are missing because a folder
   was moved or renamed, choose **File › Find Missing Audio…** (it's in the File menu while
   audio is missing) and pick the
@@ -347,7 +380,7 @@ the next section, track heights and the like) have no line of their own, and
 **Help › Keyboard Shortcuts** lists every one of them.
 
 - **File:** New Project, New from Template, Open…, Open Recent, Save, Save
-  Version…, Save a Copy…, Save as Template…, **Import** (audio, tracks from
+  As…, Save Version…, Save a Copy…, Collect All and Save, Save as Template…, **Import** (audio, tracks from
   another project, video, video from a link), Export…, Share…, Send for
   Review…, Set Start Timecode…, Show in Finder, **Picture**
   (the picture track's tools), Close Tab, Close Window and Reopen Closed Tab.

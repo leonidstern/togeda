@@ -125,6 +125,7 @@ pub mod warp_plan;
 pub mod versions;
 pub mod trackcopy;
 pub mod templates;
+pub mod save_as;
 pub mod lanes {
     pub mod geo;
     pub mod plan;

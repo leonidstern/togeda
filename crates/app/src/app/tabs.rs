@@ -103,6 +103,18 @@ pub(super) fn close_path(cx: &mut App, path: PathBuf) {
     });
 }
 
+/// File › Save As… (#835): the tab of `old` now holds `new`, in the same place in the row. The old project's tab closes
+/// with no save question (its edits went to the new one) and its hidden copy of unsaved edits goes, so the old project
+/// is left as last saved and never offers Recover. False when the window has no tabs.
+pub(super) fn replace(cx: &mut App, old: PathBuf, new: PathBuf, line: String) -> bool {
+    run(cx, move |t, window, cx| { t.replace(old, new, window, cx); t.say(cx, line) })
+}
+
+/// The window has its tab row (the app; not tests and shots, which hold one project).
+pub(super) fn has_tabs(cx: &App) -> bool {
+    cx.try_global::<Handle>().is_some_and(|h| h.tabs.upgrade().is_some())
+}
+
 /// Before the window closes or Togeda quits: each loaded tab's view is kept and its plug-in windows and controllers
 /// go into its project (`Timeline::keep_before_unlink`; nothing to read in a tab not linked); the caller saves.
 #[cfg(feature = "native")]
@@ -286,6 +298,20 @@ impl Tabs {
         self.tabs.push(Tab { file: path, name, body: None, used: 0, seen: 0, changed: false });
         let i = self.tabs.len() - 1;
         self.select(i, window, cx);
+    }
+
+    pub(super) fn replace(&mut self, old: PathBuf, new: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(i) = self.find(&old, cx) else { return self.open(new, window, cx) };
+        let name = name_of(&new);
+        self.tabs.insert(i + 1, Tab { file: new, name, body: None, used: 0, seen: 0, changed: false });
+        if self.front > i { self.front += 1; }
+        self.select(i + 1, window, cx);
+        let doc = self.tabs[i].body.as_ref().and_then(|b| b.doc.clone());
+        if let Some(d) = &doc { d.update(cx, |d, _| d.edit.discard()); }
+        self.close_tab(i, true, true, window, cx);
+        // Anything its closing wrote beside the old file goes too.
+        if let Some(d) = doc { d.update(cx, |d, _| d.edit.discard()); }
+        super::edited_dot(cx);
     }
 
     pub(super) fn new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {

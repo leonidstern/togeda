@@ -1561,6 +1561,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::ImportTracks, window, cx| this.open_import_tracks(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SaveAsNewProject, window, cx| this.open_save_as_new(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SaveACopy, window, cx| this.save_a_copy(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::SaveAs, window, cx| this.save_as(window, cx)))
             .on_action(cx.listener(|this, _: &commands::FindMissingAudio, window, cx| this.find_missing_audio(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SaveAsTemplate, window, cx| this.save_as_template(window, cx)))
             .on_action(cx.listener(|this, _: &commands::CleanUpProject, window, cx| this.clean_up_project(window, cx)))

@@ -2077,6 +2077,13 @@ follow, add one line here in the same PR.
   bytes (`project::find_audio`); every WAV writer turns RF64 past 4 GB (`daw/wav.h`; dr_wav needs decode.cpp's Guard
   to read one); exports and commits carry an ACID chunk and iXML note only when the tempo holds over the range
   (editor_core export.rs `fixed_tempo`); the Mac stays awake while playing, recording or exporting (io/KeepAwake).
+- Save As (Leo 2026-12-10, #835): File › Save As… (Cmd+Shift+S in every key set: Pro Tools, Live and Logic all publish
+  it) opens the Mac's save panel at Music › Togeda › <name>; the project with unsaved edits is written under the picked
+  folder's name with the whole folder (Audio Files, Bounced Files, Backups, Picture, anything else not hidden), as a new
+  local project (new id, never linked online, like Open as New), and the tab switches to it at the same spot; the old
+  project stays as last saved (its hidden copy of unsaved edits is dropped). Refused: its own folder, inside it, a
+  folder holding it, a folder that isn't empty or a project (Replace trashes only those), too little room; works on
+  read-only projects, whose messages now point to Save As (editor_core/save_as.rs). Save a Copy… stays.
 - Deeper options 15, 20, 23 (Leo 2026-12-02, "do recs"): safe mode brings plug-ins back a track at a time (Load Next on
   the bar and in the Audio menu: Main, returns, then tracks; a track's Load Plug-ins on This Track; chains.rs `safe_on`);
   the output pick is the Audio menu's Output Device (PR #597), and the microphone never opens a Bluetooth input on its own
