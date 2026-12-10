@@ -217,9 +217,10 @@ impl Doc {
         h
     }
     /// Whether a Chat message has anything to hear: one of its runs that still shows (all of them once reverted)
-    /// changed a sound, not only names, colors or the order of tracks. Unread yet (before `fill_places`): no.
+    /// changed a sound, not only names, colors or the order of tracks. A run not read yet (`fill_places` reads the
+    /// newest messages first) counts as heard, so an older message never loses Listen it should have.
     pub fn group_heard(&self, g: &EditGroup) -> bool {
-        g.edits.iter().zip(&g.left).any(|(e, l)| (*l || g.reverted) && self.agent.heard.get(&e.id).copied().unwrap_or(false))
+        g.edits.iter().zip(&g.left).any(|(e, l)| (*l || g.reverted) && self.agent.heard.get(&e.id).copied().unwrap_or(true))
     }
     /// The cached bars of an edit (empty before `fill_places`).
     pub fn agent_places_cached(&self, id: &str) -> Vec<EditPlace> { self.agent.places.get(id).cloned().unwrap_or_default() }

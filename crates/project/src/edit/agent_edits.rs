@@ -394,12 +394,15 @@ pub fn edit_heard(doc: &LoroDoc, song: &Song, e: &AgentEdit) -> bool {
     let tree = doc.get_tree("structure");
     let node_id = |n: &loro::TreeID| match tree.get_meta(*n).ok().and_then(|m| m.get("id")) { Some(ValueOrContainer::Value(LoroValue::String(s))) => s.to_string(), _ => n.to_string() };
     // Tracks that play something: those with clips, and the groups they sit in. Main and returns play everything.
-    let mut playing: std::collections::HashSet<String> = song.clips.iter().map(|c| c.span.t.clone()).collect();
+    // Session View clips play a track too, and a VCA's fader moves the tracks it controls.
+    let mut playing: std::collections::HashSet<String> = song.clips.iter().map(|c| c.span.t.clone()).chain(song.session.clips.iter().map(|c| c.track.clone())).collect();
     for n in tree.nodes() {
         if !playing.contains(&node_id(&n)) { continue; }
         let mut at = tree.parent(n);
         while let Some(loro::TreeParentId::Node(p)) = at { playing.insert(node_id(&p)); at = tree.parent(p); }
     }
+    let vcas: Vec<String> = song.tracks.iter().filter(|t| playing.contains(&t.id)).filter_map(|t| t.vca_of.clone()).collect();
+    playing.extend(vcas);
     let plays = |t: &str| playing.contains(t) || !song.tracks.iter().any(|x| x.id == t);
     let mut diffs = vec![];
     for p in &e.pieces {
