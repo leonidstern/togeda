@@ -191,6 +191,8 @@ pub(super) struct Timeline {
     pub(super) picture_code: u64,
     /// View › Keep Picture on Top: the picture in a window of its own that floats above the others (else docked).
     pub(super) picture_top: Option<gpui::AnyWindowHandle>,
+    /// That window while GPUI opens it (a number per ask, 0 when none): asking again or closing cancels it.
+    pub(super) picture_top_opening: u64,
     /// The picture file it plays (the 2-pop check opens its own reader on it) and its event subscription.
     pub(super) picture_path: Option<std::path::PathBuf>,
     pub(super) picture_sub: Option<Subscription>,

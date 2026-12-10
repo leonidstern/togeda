@@ -544,6 +544,7 @@ impl DevicePanel {
             let _ = h.update(cx, |v, window, cx| { v.closed(cx); window.remove_window() });
             return cx.notify();
         }
+        if self.inside_opening.remove(&k) { return cx.notify(); }
         let Some(live) = self.live.clone() else { return };
         let name = self.doc.read(cx).song.tracks.iter().chain(self.doc.read(cx).song.returns.iter()).chain(self.doc.read(cx).song.main.iter())
             .find(|t| t.id == track).and_then(|t| t.fx.iter().find(|s| s.key == key)).map(|s| s.name.clone()).unwrap_or_default();
@@ -560,7 +561,8 @@ impl DevicePanel {
             ..Default::default()
         };
         let back = k.clone();
-        let opened = cx.open_window(theme::p3_window(opts), move |window, cx| {
+        // GPUI opens windows on the next turn of the loop (0.3.0): the handle comes back in a task.
+        let opening = cx.open_window(theme::p3_window(opts), move |window, cx| {
             let me2 = me.clone();
             let view = cx.new(|cx| InsideView::new(me, doc, live, t2, k2, cx));
             let v2 = view.downgrade();
@@ -571,7 +573,20 @@ impl DevicePanel {
             });
             view
         });
-        if let Ok(h) = opened { self.inside_windows.insert(k, h); }
+        self.inside_opening.insert(k.clone());
+        cx.spawn(async move |this, cx| {
+            let opened = opening.await;
+            let _ = this.update(cx, |p, cx| {
+                let wanted = p.inside_opening.remove(&k);
+                match opened {
+                    Ok(h) if wanted => { p.inside_windows.insert(k, h); }
+                    Ok(h) => { let _ = h.update(cx, |v, window, cx| { v.closed(cx); window.remove_window() }); }
+                    Err(_) => {}
+                }
+                cx.notify()
+            });
+        })
+        .detach();
         cx.notify();
     }
 }
