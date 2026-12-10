@@ -1,0 +1,30 @@
+# project: hostile
+# An Option-drag of a clip's left edge to the project's start left it a hair before it (ticks to frames and back
+# aren't exact on the hostile tempo ramp; monkey 2026-12-10, fades seed 34425, shrunk 774 -> 24 steps).
+open: Demo Song
+size: 1440x900
+click:@clip:Drums
+do:SeparateOnGrid
+do:Undo
+do:Redo
+do:Delete
+click:@clip:Drums#1
+do:Cut
+do:NewAudioTrack
+do:NewReturnTrack
+do:Undo
+do:FitProject
+right:@Audio 52
+pick:Duplicate Track
+right:@Audio 52
+pick:Delete Track
+right:@lane:Audio 52 copy
+pick:Paste Here
+right:@ruler:loop
+pick:Add Section Here
+right:@ruler:loop
+pick:Move Section Earlier
+right:@bar:11
+pick:Move Section Later
+drag.alt:@clip:Drums|left>+-292,-74
+expect:sane=yes

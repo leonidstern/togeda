@@ -1,0 +1,10 @@
+# project: hostile
+# The Clip View's Fade In and Out fields keep every digit of a long fade (bug hunt 2026-12-10: Fade Out from Here at
+# 20 BPM read "61250" cut at the box's edge).
+open: Demo Song
+size: 1440x900
+click:@clip:Drums
+right:@clip:Drums
+pick:Fades › Fade Out from Here
+expect:fits@Clip Fade Out=yes
+expect:fits@Clip Fade In=yes

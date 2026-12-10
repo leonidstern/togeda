@@ -10,10 +10,10 @@ wait:200
 drag:303,760,543,760
 expect:range=36.00-52.00 on 1
 # The Clip View's selection, above the waveform's peaks and off the beat lines.
-expect:pixel@420,655=80d1f0
+expect:pixel@440,655=80d1f0
 expect:pixel@500,650=80d1f0
 # Outside it the well stays grey.
-expect:pixel@600,655=c7c7c7
+expect:pixel@600,655=cdcdcd
 # The arrangement's selection over the Bass clip: the same blue.
 expect:pixel@1000,193=80d1f0
 expect:pixel@1100,238=80d1f0

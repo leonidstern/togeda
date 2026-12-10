@@ -1,0 +1,8 @@
+# A press on the track headers' edge keeps its words in the info bar: the drag layer covered the edge, its hover
+# ended and the bar said "Point at anything" for a few frames (bug hunt 2026-12-10, monkey flicker).
+# The Detail View's edge too (it shows with a clip picked).
+open: Demo Song
+size: 960x600
+flicker:cmd:@Track headers edge
+flicker:click:@Browser edge
+flicker:click:@Detail View edge

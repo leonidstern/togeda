@@ -334,6 +334,9 @@ impl Doc {
     /// Agent features are in use and nothing is being read in the background: what Claude changed is known.
     pub fn agent_settled(&self) -> bool { self.agent.on && !self.agent.tracing }
     pub fn claude_params_kept(&self) -> Rc<ClaudeParams> { self.agent.params.as_ref().map(|(_, p)| p.clone()).unwrap_or_default() }
+    /// The agents' messages are still being read (in the background, the Chat's first open): the Chat isn't empty yet,
+    /// only not filled in (bug hunt 2026-12-10: it showed "Ask Claude to change this project…" for a frame, then them).
+    pub fn agent_reading(&self) -> bool { self.agent.tracing || self.agent.groups.is_none() }
     /// The messages as last read (the Chat draws these; `agent_groups` reads them before a frame).
     pub fn agent_groups_kept(&self) -> Rc<Vec<EditGroup>> { self.agent.groups.as_ref().map(|(_, g)| g.clone()).unwrap_or_default() }
     fn edit_adds_of(&mut self, e: &AgentEdit) -> (Vec<String>, Vec<String>) {

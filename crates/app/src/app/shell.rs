@@ -383,7 +383,7 @@ impl Shell {
     fn detail_edge(&self, h: f32, window_h: f32, cx: &Context<Self>) -> impl IntoElement + use<> {
         // The edge is a 1 px line; it takes presses over `hit` 16 pt centered on it (Leo 2026-12-04, hit size).
         crate::info::tip(crate::targets::mark(div().id("detail-edge"), "Detail View edge", "edge").absolute().top(px(-theme::P_HIT / 2.0)).left_0().w_full().h(px(theme::P_HIT)).cursor(gpui::CursorStyle::ResizeUpDown),
-            "Detail View's edge: drag up or down to size it · double-click: fill the room and back".to_string())
+            DETAIL_EDGE_WORDS.to_string())
             .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
                 cx.stop_propagation();
                 if ev.click_count >= 2 {
@@ -391,6 +391,8 @@ impl Shell {
                     this.set_detail_h(editor_core::detail::toggle_height(h, window_h), true, cx);
                 } else {
                     this.detail_grab = Some((f32::from(ev.position.y), h));
+                    // Its words stay while it's held (the drag layer covers it; bug hunt 2026-12-10, as the splitters).
+                    crate::info::drag(cx, DETAIL_EDGE_WORDS);
                     cx.notify();
                 }
             }))
@@ -401,14 +403,14 @@ impl Shell {
         self.detail_grab?;
         Some(div().id("detail-drag").absolute().top_0().left_0().size_full().occlude().cursor(gpui::CursorStyle::ResizeUpDown)
             // A new press while a drag is still held means its release was missed: that drag ends, keeping nothing.
-            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| { this.detail_grab = None; this.forget_detail_h(cx); }))
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| { this.detail_grab = None; crate::info::drag(cx, ""); this.forget_detail_h(cx); }))
             .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, window, cx| this.detail_moved(ev, window, cx)))
             .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, ev: &gpui::MouseUpEvent, window, cx| this.detail_follow(ev.position.y, true, window, cx))))
     }
     /// The held edge at window y: the height follows; `done` (letting go) keeps it.
     fn detail_follow(&mut self, y: gpui::Pixels, done: bool, window: &Window, cx: &mut Context<Self>) {
         let Some((y0, h0)) = self.detail_grab else { return };
-        if done { self.detail_grab = None; }
+        if done { self.detail_grab = None; crate::info::drag(cx, ""); }
         let h = editor_core::detail::clamp_height(h0 + y0 - f32::from(y), f32::from(window.viewport_size().height));
         // A press that never moved keeps nothing: the height a short window squeezed it to isn't the person's choice.
         let keep = done && (f32::from(y) - y0).abs() >= 1.0;
@@ -420,6 +422,7 @@ impl Shell {
         if self.detail_grab.is_none() { return; }
         if ev.pressed_button != Some(gpui::MouseButton::Left) {
             self.detail_grab = None;
+            crate::info::drag(cx, "");
             return self.forget_detail_h(cx);
         }
         self.detail_follow(ev.position.y, false, window, cx);
@@ -508,15 +511,16 @@ impl Shell {
             // The layer occludes: a press on it only closes the menu (kit::menu::swallow), so the Audio button under
             // it doesn't open it again and nothing else under it acts (Leo 2026-12-07). Any button closes it.
             return Some(div().absolute().inset_0()
-                .child(crate::targets::mark(div().id("audio-away").absolute().inset_0().occlude()
-                    .on_any_mouse_down(cx.listener(|this, _, window, cx| this.toggle_audio(window, cx))), "popup:audio-menu", "popup"))
-                .child(at().child(menu)));
+                .child(div().id("audio-away").absolute().inset_0().occlude()
+                    .on_any_mouse_down(cx.listener(|this, _, window, cx| this.toggle_audio(window, cx))))
+                // The menu's own box is the pop-up for `shots` (what floats over the controls under it, `looks`).
+                .child(at().child(crate::targets::mark(div().id("audio-menu-box").child(menu), "popup:audio-menu", "popup"))));
         }
         let menu = self.timeline.update(cx, |t, cx| t.midi_menu(cx))?;
         Some(div().absolute().inset_0()
-            .child(crate::targets::mark(div().id("midi-away").absolute().inset_0().occlude()
-                .on_any_mouse_down(cx.listener(|this, _, _, cx| this.timeline.update(cx, |t, cx| t.midi_menu_close(cx)))), "popup:midi-menu", "popup"))
-            .child(at().child(menu)))
+            .child(div().id("midi-away").absolute().inset_0().occlude()
+                .on_any_mouse_down(cx.listener(|this, _, _, cx| this.timeline.update(cx, |t, cx| t.midi_menu_close(cx)))))
+            .child(at().child(crate::targets::mark(div().id("midi-menu-box").child(menu), "popup:midi-menu", "popup"))))
     }
     /// While a version is previewed it is shown read-only: a layer over the timeline takes the mouse (the wheel still
     /// scrolls), so nothing can be dragged, clicked or dropped on what isn't the project.
@@ -1235,6 +1239,9 @@ impl Shell {
                     this.set_split_w(which, which.first(), true, cx);
                 } else {
                     this.split_grab = Some((which, super::splitter::Grab { x0: f32::from(ev.position.x), w0: w }));
+                    // The held edge keeps its words: the drag layer covers it, so its hover ends while it's held, and
+                    // the bar fell back to "Point at anything" for the press (bug hunt 2026-12-10, monkey flicker).
+                    crate::info::drag(cx, words);
                     cx.notify();
                 }
             }))
@@ -1275,6 +1282,7 @@ impl Shell {
     /// moved, the kept width comes back.
     fn split_let_go(&mut self, x: Option<f32>, cx: &mut Context<Self>) {
         let Some((which, g)) = self.split_grab.take() else { return };
+        crate::info::drag(cx, "");
         match x.filter(|&x| g.moved(x)) {
             Some(x) => self.set_split_w(which, g.width(x, |w| which.clamp(w)), true, cx),
             None => self.set_split_w(which, which.kept(), false, cx),
@@ -1953,3 +1961,6 @@ pub(crate) fn song_problems(s: &project::types::Song) -> Vec<String> {
     if !s.bpm.is_finite() || s.bpm <= 0.0 { out.push(format!("tempo {}", s.bpm)); }
     out
 }
+
+/// The Detail View's edge's words in the info bar (hovered, and while held).
+const DETAIL_EDGE_WORDS: &str = "Detail View's edge: drag up or down to size it · double-click: fill the room and back";

@@ -21,6 +21,9 @@ impl Timeline {
         let main_y = top + self.main_top();
         let bottom = main_y.min(ay + ah);
         let x_of = |beat: f64| left + ((beat - v.x_beats) * v.ppb) as f32;
+        // The lanes scroll across: a clip's name past their left edge is scrolled away, not cut (monkey 2026-12-10). Noted
+        // here, as the timeline's parts are, since its canvas may not be drawn again for the frame `shots` reads.
+        crate::targets::scroll_box((left, ay, right - left, ah));
         // The picture track's row under the ruler: `picture` a free spot in its header (a press picks it, D2),
         // `picture|lane` its filmstrip.
         if self.notes.pic_h > 0.0 {
