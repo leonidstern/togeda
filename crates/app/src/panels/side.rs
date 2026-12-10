@@ -272,10 +272,6 @@ pub struct SidePanel {
     pub(super) chat_sel: super::chat_text::Shared,
     chat_text_focus: gpui::FocusHandle,
     notes: Entity<super::notes::NotesEditor>,
-    /// Edit on your last ask put its words back in the box (#827): sending replaces that ask.
-    editing: Option<super::agent_state::LastAsk>,
-    /// A message's right-click menu (Copy, and Edit on your last ask): the message and where it was pressed.
-    msg_menu: Option<(String, (f32, f32))>,
     _subs: Vec<Subscription>,
 }
 
@@ -319,7 +315,7 @@ impl SidePanel {
         let notes = cx.new(|cx| super::notes::NotesEditor::new(doc.clone(), cx));
         let tab = if kind == Kind::Comments { Tab::Chat } else { Tab::Undo };
         SidePanel { chat_scroll: gpui::ScrollHandle::new(), chat_seen: Default::default(), chat_limit: std::cell::Cell::new(CHAT_LIMIT), chat_scope: None, chat_behind: Default::default(), versions, notes, doc, kind, tab, field, want_focus: false, line: None, picker: false, more: None, comments_tab: Tab::Chat, history_tab: Tab::Undo,
-            opened_at: super::now_ms(), back: Default::default(), chat_sel: Default::default(), chat_text_focus: cx.focus_handle(), editing: None, msg_menu: None, _subs: subs }
+            opened_at: super::now_ms(), back: Default::default(), chat_sel: Default::default(), chat_text_focus: cx.focus_handle(), _subs: subs }
     }
     pub fn kind(&self) -> Kind { self.kind }
     /// The Chat box's words (shots' `chat_box`).
@@ -375,19 +371,10 @@ impl SidePanel {
         if body.is_empty() { return; }
         // A reviewer's newer comment means the agent's answer isn't the newest: Ask Agent starts a new message.
         let reviewer_newest = self.review_answering(cx).is_some();
-        // An edited ask (#827): the old one goes (its run stopped, its unfinished answer with it) and this one takes its
-        // place: in its thread when it answered there, else a new thread where the old one was pinned.
-        let editing = self.editing.take();
         let sent = self.doc.update(cx, |d, cx| {
-            if let Some(e) = &editing { d.drop_ask(e, cx); }
-            let draft = if editing.is_some() { None } else { d.draft.take() };
-            let ask = ask || editing.is_some() || draft.as_ref().is_some_and(|x| x.ask);
-            let answering = match &editing {
-                Some(e) => e.reply.as_ref().map(|_| e.thread.clone()),
-                None if ask && draft.is_none() && !reviewer_newest && d.narrow.is_none() => d.answering(),
-                None => None,
-            };
-            let draft = match &editing { Some(e) => Some(super::state::Draft { anchor: e.anchor.clone(), place: String::new(), ask: true }), None => draft };
+            let draft = d.draft.take();
+            let ask = ask || draft.as_ref().is_some_and(|x| x.ask);
+            let answering = if ask && draft.is_none() && !reviewer_newest && d.narrow.is_none() { d.answering() } else { None };
             // Narrowed, a message without a place of its own goes where the Chat is narrowed to (rec 8): on that track,
             // or on the picture as a whole frame where the selected time or the insert line is, so it stays in view.
             let at = d.range.as_ref().map(|r| r.s).or(d.insert.as_ref().map(|i| i.tick)).unwrap_or(0.0);
@@ -408,7 +395,6 @@ impl SidePanel {
             // Your own message never counts as new: the chat reads up to it (narrowed, only what it shows).
             d.mark_shown_read();
             d.changed(cx);
-            if let (Some(id), true) = (&id, ask) { d.note_ask(id, answering.is_some(), &body, anchor.clone()); }
             let err = match (&id, ask) { (Some(id), true) => d.ask_agent(id, &body, cx).err(), _ => None };
             if let Some(e) = err { d.last_step = Some(format!("Couldn't ask the agent: {e}")); }
             id.is_some()
@@ -435,30 +421,6 @@ impl SidePanel {
                 }))
             }).collect::<Vec<_>>())
             .into_any_element()
-    }
-
-    /// A message's right-click menu: Copy (the selected words, else the whole message), and on your last ask Edit, which
-    /// puts its words back in the box to change and send again (#827; only the last ask, Leo 2026-12-10).
-    fn msg_items(&self, id: &str, cx: &mut Context<Self>) -> Vec<MenuItem> {
-        let d = self.doc.read(cx);
-        let threads = d.threads_kept();
-        let body = threads.iter().find_map(|t| if t.id == id { Some(t.body.clone()) } else { t.replies.iter().find(|r| r.id == id).map(|r| r.body.clone()) }).unwrap_or_default();
-        let picked = super::chat_text::selected(&self.chat_sel.borrow(), id, &body).map(str::to_string);
-        let ask = d.editable_ask().filter(|a| a.msg() == id).cloned();
-        let this = cx.entity().downgrade();
-        let mut items = vec![MenuItem::new("Copy", move |_, cx| super::chat_text::copy(picked.as_deref().unwrap_or(&body), cx))];
-        if let Some(a) = ask {
-            items.push(MenuItem::new("Edit", move |_, cx| { let _ = this.update(cx, |p, cx| p.edit_ask(a.clone(), cx)); }));
-        }
-        items
-    }
-    /// Edit on your last ask (#827): its words in the box with the keyboard, a line over the box saying Send replaces it.
-    pub(super) fn edit_ask(&mut self, a: super::agent_state::LastAsk, cx: &mut Context<Self>) {
-        self.field.update(cx, |f, cx| f.set_text(a.body.clone(), cx));
-        self.editing = Some(a);
-        self.msg_menu = None;
-        self.want_focus = true;
-        cx.notify();
     }
 
     /// The Comments head's ··· menu (web Collab.tsx "More for comments"): Go to Previous and Next Comment, Mark All
@@ -590,7 +552,6 @@ impl SidePanel {
         let (sel_copy, sel_all, sel_esc, sel_off) = (self.chat_sel.clone(), self.chat_sel.clone(), self.chat_sel.clone(), self.chat_sel.clone());
         let bodies_all = bodies.clone();
         let mut slots: Vec<Option<Vec<gpui::AnyElement>>> = slots.into_iter().map(Some).collect();
-        let this = cx.entity().downgrade();
         div().flex_1().min_h_0().relative().flex().flex_col().child(div()
             .id("chat")
             // Words selected in a message keep the keys here: Cmd+C copies them, Cmd+A takes that whole message, Esc
@@ -624,14 +585,7 @@ impl SidePanel {
                 // A reviewer's comment has no pin of its own: a click shows its time.
                 let tick = m.tick;
                 let open_words = format!("{}'s comment: click to open it here", m.author);
-                // A right-click opens the message's menu: Copy, and Edit on your last ask (#827).
-                let (menu_for, menu_id) = (this.clone(), m.id.clone());
-                let msg = message_sel(i, &m, &me, Some((&sel, &focus)))
-                    .on_mouse_down(gpui::MouseButton::Right, move |ev, _, cx| {
-                        cx.stop_propagation();
-                        let at = (f32::from(ev.position.x), f32::from(ev.position.y));
-                        let _ = menu_for.update(cx, |p, cx| { p.msg_menu = Some((menu_id.clone(), at)); cx.notify(); });
-                    }).when(pinned, |d| crate::info::tip(d, open_words).on_click(move |_, _, cx| doc.update(cx, |_, cx| match tick {
+                let msg = message_sel(i, &m, &me, Some((&sel, &focus))).when(pinned, |d| crate::info::tip(d, open_words).on_click(move |_, _, cx| doc.update(cx, |_, cx| match tick {
                     Some(tick) if editor_core::reviewback::is_review(&thread) => cx.emit(super::DocEvent::Show { tick }),
                     _ => cx.emit(super::DocEvent::OpenPin(thread.clone())),
                 })));
@@ -768,13 +722,10 @@ impl SidePanel {
     }
 
     /// The Chat's box at the panel's foot: one line that grows with its words up to `BOX_LINES` (#825), the arrow inside it
-    /// (Ask Agent, Answer Claude, answer a reviewer, or Send), Stop in its place while Claude works on your last ask (#827).
+    /// (Ask Agent, Answer Claude, answer a reviewer, or Send).
     fn composer(&self, ask_label: Option<String>, review_ask: Option<String>, review_note: Option<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         use crate::kit::icon::Icon;
         let empty = self.field.read(cx).text().is_empty();
-        // While Claude works on the newest ask the arrow is Stop (#827, Leo 2026-12-10), as the working message's Stop; once
-        // words are typed it is the arrow again, so a click never stops a run when you meant to send (Return sends either way).
-        let stop = self.doc.read(cx).newest_ask_working().filter(|_| empty);
         let focused = self.field.read(cx).focus_handle_is(window, cx);
         let answer = review_ask.as_ref().or(ask_label.as_ref().filter(|l| l.starts_with("Answer ")));
         let words = match (answer, &ask_label) {
@@ -806,16 +757,7 @@ impl SidePanel {
                     // nothing jumps on the first key (inputs audit 16a, Leo 2026-12-05: the hint was 13 px over 11 px).
                     .when(empty, |d| d.child(crate::kit::field::hint(div().min_w_0().truncate().child(words)))))
                 // The arrow in the field's bottom-right corner, over the column the field keeps for it.
-                .child(div().absolute().right(theme::sp(1.)).bottom(theme::sp(1.)).child(if let Some(t) = stop {
-                        let doc = self.doc.clone();
-                        crate::info::tip(div().id("stop-ask").debug_selector(|| "stop-ask".into()), "Stop: Claude stops working on your last ask; what it changed so far stays, with Revert")
-                            .role(gpui::Role::Button).aria_label("Stop")
-                            .flex().flex_none().items_center().justify_center().size(px(theme::H_CTL)).rounded(px(theme::R1))
-                            .bg(theme::c(theme::FG)).cursor_pointer()
-                            .child(crate::kit::icon::glyph(Icon::StopSm, theme::ICON).text_color(theme::c(theme::PAGE)))
-                            .on_click(move |_, _, cx| { cx.stop_propagation(); doc.update(cx, |d, cx| { d.stop_agent(&t); cx.notify(); }); })
-                            .into_any_element()
-                    } else {
+                .child(div().absolute().right(theme::sp(1.)).bottom(theme::sp(1.)).debug_selector(|| "box-arrow".into()).child({
                         let (tip, what) = match (&review_ask, &ask_label) {
                             (Some(l), _) => (format!("{l} (Return)"), 2u8),
                             (None, Some(l)) if l.starts_with("Answer") => (format!("{l}: sends it to the agent, who goes on where it was (Return)"), 1),
@@ -923,16 +865,6 @@ impl Render for SidePanel {
             let close = move |_: &mut Window, cx: &mut App| { let _ = this.update(cx, |p, cx| { p.more = None; cx.notify(); }); };
             gpui::deferred(gpui::anchored().position(gpui::point(px(at.0), px(at.1))).child(div().occlude().child(crate::kit::Menu::new("more-comments", items).min_w(300.).on_close(close))))
         });
-        let msg_menu = self.msg_menu.clone().filter(|_| self.tab == Tab::Chat).map(|(id, at)| {
-            let items = self.msg_items(&id, cx);
-            let this = cx.entity().downgrade();
-            let close = move |_: &mut Window, cx: &mut App| { let _ = this.update(cx, |p, cx| { p.msg_menu = None; cx.notify(); }); };
-            gpui::deferred(gpui::anchored().position(gpui::point(px(at.0), px(at.1))).child(div().occlude().child(crate::kit::Menu::new("chat-msg-menu", items).right_click().min_w(160.).on_close(close))))
-                .with_priority(theme::Z_POP)
-        });
-        // An edited ask whose message left the Chat (sent, or taken out elsewhere) is no longer edited.
-        if self.editing.as_ref().is_some_and(|e| self.doc.read(cx).editable_ask() != Some(e)) { self.editing = None; }
-        let editing = self.editing.is_some();
         let chat = self.tab == Tab::Chat;
         let composer = chat.then(|| self.composer(ask_label, review_ask, review_note, window, cx));
         div()
@@ -953,14 +885,6 @@ impl Render for SidePanel {
             .child(div().flex().flex_col().flex_1().min_h_0().child(body))
             .when(chat, |d| {
                 d.when(self.picker, |d| d.child(self.picker_list(cx)))
-                .when(editing, |d| d.child(
-                    // Editing your last ask: Send replaces it (its unfinished answer goes); × keeps it as it was.
-                    div().flex().items_center().gap(theme::sp(1.5)).px(theme::sp(2.5)).pt(theme::sp(2.)).flex_none()
-                        .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
-                        .child(div().flex_1().child("Editing your last ask: sending replaces it"))
-                        .child(crate::info::tip(div().id("edit-off").px(theme::sp(1.)).rounded(px(theme::R1)).hover(|s| s.bg(theme::c(theme::FILL_2))).child("×"), "Keep your last ask as it was")
-                            .on_click(cx.listener(|this, _, _, cx| { this.editing = None; this.field.update(cx, |f, cx| f.set_text("", cx)); cx.notify(); }))),
-                ))
                 .when_some(draft, |d, place| d.child(
                     // Where the comment goes, in full; × sends it to the whole project again.
                     div().flex().items_center().gap(theme::sp(1.5)).px(theme::sp(2.5)).pt(theme::sp(2.)).flex_none()
@@ -974,7 +898,6 @@ impl Render for SidePanel {
             })
             .children(composer)
             .children(more)
-            .children(msg_menu)
     }
 }
 
@@ -1223,31 +1146,22 @@ mod tests {
         assert!(view.read_with(cx, |v, _| v.chat_sel.borrow().is_none()), "Esc lets go");
     }
 
-    /// A project with a folder (the agent can be asked) and the Chat open on it; a run on another track holds every new
-    /// ask in the queue, so no Claude Code starts in a test.
-    fn asking(cx: &mut gpui::TestAppContext) -> (Entity<Doc>, Entity<SidePanel>, &mut gpui::VisualTestContext, tempfile::TempDir) {
+    /// A project with a folder (the agent can be asked) and the Chat open on it.
+    fn chat_open(cx: &mut gpui::TestAppContext) -> (Entity<Doc>, Entity<SidePanel>, &mut gpui::VisualTestContext, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         let file = editor_core::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
         let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
-        doc.update(cx, |d, _| { d.agent.working.insert("other".into(), std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))); });
         cx.update(crate::kit::init);
         let (view, vcx) = cx.add_window_view(|_, cx| SidePanel::new(doc.clone(), Kind::Comments, cx));
         view.update(vcx, |v, cx| v.show("chat", cx));
         vcx.run_until_parked();
         (doc, view, vcx, dir)
     }
-    fn ask(view: &Entity<SidePanel>, words: &str, cx: &mut gpui::VisualTestContext) {
-        view.update(cx, |v, cx| { v.field.update(cx, |f, cx| f.set_text(words.to_string(), cx)); v.send(true, cx); });
-        cx.run_until_parked();
-    }
-    fn bodies(doc: &Entity<Doc>, cx: &mut gpui::VisualTestContext) -> Vec<String> {
-        doc.read_with(cx, |d, _| d.edit.ed.threads().into_iter().flat_map(|t| std::iter::once(t.body.clone()).chain(t.replies.into_iter().map(|r| r.body))).collect())
-    }
 
     /// #825: the Chat's box grows up to 6 lines (the other fields stay one line, kit/field.rs's tests).
     #[gpui::test]
     fn the_chat_box_grows_up_to_six_lines(cx: &mut gpui::TestAppContext) {
-        let (_doc, view, cx, _dir) = asking(cx);
+        let (_doc, view, cx, _dir) = chat_open(cx);
         assert_eq!(view.read_with(cx, |v, cx| (v.field.read(cx).is_multi(), v.field.read(cx).lines)), (true, BOX_LINES));
         assert_eq!(BOX_LINES, 6);
     }
@@ -1256,85 +1170,13 @@ mod tests {
     /// down the arrow's column at the box's right, not beside the arrow in the middle of the box.
     #[gpui::test]
     fn the_box_scroll_bar_runs_down_the_right_edge_above_the_arrow(cx: &mut gpui::TestAppContext) {
-        let (_doc, view, cx, _dir) = asking(cx);
-        ask(&view, "make the pad wider", cx);
-        let (lines, arrow) = (cx.debug_bounds("field-lines").expect("the box's lines"), cx.debug_bounds("stop-ask").expect("the arrow"));
+        let (_doc, view, cx, _dir) = chat_open(cx);
+        view.update(cx, |v, cx| v.field.update(cx, |f, cx| f.set_text("make the pad wider".to_string(), cx)));
+        cx.run_until_parked();
+        let (lines, arrow) = (cx.debug_bounds("field-lines").expect("the box's lines"), cx.debug_bounds("box-arrow").expect("the arrow"));
         let mid = arrow.left() + arrow.size.width / 2.;
         assert!(lines.right() > mid, "the lines' right edge (the bar) is in the arrow's column: {lines:?} {arrow:?}");
         assert!(lines.right() <= arrow.right(), "and never past the box's right");
-    }
-
-    /// #827: while Claude works on (or waits with) your newest ask the box's arrow is Stop; Stop takes it out, and once
-    /// words are typed the arrow is Send again.
-    #[gpui::test]
-    fn while_claude_works_on_your_ask_the_arrow_is_stop(cx: &mut gpui::TestAppContext) {
-        let (doc, view, cx, _dir) = asking(cx);
-        assert!(cx.debug_bounds("stop-ask").is_none(), "nothing asked: the arrow");
-        ask(&view, "make the pad wider", cx);
-        let t = doc.read_with(cx, |d, _| d.newest_ask_working()).expect("the ask waits for its run");
-        assert!(cx.debug_bounds("stop-ask").is_some(), "the arrow is Stop");
-        view.update(cx, |v, cx| v.field.update(cx, |f, cx| f.set_text("and", cx)));
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("stop-ask").is_none(), "words typed: Send again");
-        view.update(cx, |v, cx| v.field.update(cx, |f, cx| f.set_text("", cx)));
-        cx.run_until_parked();
-        let at = cx.debug_bounds("stop-ask").unwrap().center();
-        cx.simulate_click(at, gpui::Modifiers::default());
-        cx.run_until_parked();
-        assert!(!doc.read_with(cx, |d, _| d.agent_working(&t)), "Stop took the ask out");
-        assert!(cx.debug_bounds("stop-ask").is_none());
-    }
-
-    /// #827: Edit is on your last ask only; it puts the words back in the box, and sending them replaces the ask: the old
-    /// ask and Claude's unfinished answer leave the Chat, the new ask goes in its place.
-    #[gpui::test]
-    fn edit_puts_the_last_ask_back_and_sending_replaces_it(cx: &mut gpui::TestAppContext) {
-        let (doc, view, cx, _dir) = asking(cx);
-        ask(&view, "make it louder", cx);
-        ask(&view, "make the pad wider", cx);
-        let (first, last) = doc.read_with(cx, |d, _| {
-            let ts = d.edit.ed.threads();
-            (ts.iter().find(|t| t.body == "make it louder").unwrap().id.clone(), ts.iter().find(|t| t.body == "make the pad wider").unwrap().id.clone())
-        });
-        // Claude started answering the last one.
-        doc.update(cx, |d, cx| { d.edit.ed.user = "agent:claude".into(); d.edit.ed.reply(&last, "Widening the Pad…", &[]); d.edit.ed.user = "anna".into(); d.changed(cx); });
-        let rows = |id: &str, cx: &mut gpui::VisualTestContext| view.update(cx, |v, cx| crate::kit::menu::labels(&v.msg_items(id, cx)));
-        assert_eq!(rows(&first, cx), ["Copy"], "an older ask can't be edited");
-        assert_eq!(rows(&last, cx), ["Copy", "Edit"], "the last one can");
-        let items = view.update(cx, |v, cx| v.msg_items(&last, cx));
-        let (_, edit) = crate::kit::menu::find(&items, "Edit").unwrap();
-        cx.update(|w, cx| edit(w, cx));
-        cx.run_until_parked();
-        assert_eq!(view.read_with(cx, |v, cx| v.box_text(cx)), "make the pad wider", "its words are back in the box");
-        ask(&view, "make the pad wider and darker", cx);
-        let b = bodies(&doc, cx);
-        assert!(!b.iter().any(|x| x == "make the pad wider" || x == "Widening the Pad…"), "the old ask and its answer are gone: {b:?}");
-        assert!(b.iter().any(|x| x == "make the pad wider and darker") && b.iter().any(|x| x == "make it louder"), "{b:?}");
-        assert!(!doc.read_with(cx, |d, _| d.agent_working(&last)), "the old ask's run is stopped");
-        let new = doc.read_with(cx, |d, _| d.editable_ask().map(|a| a.body.clone()));
-        assert_eq!(new.as_deref(), Some("make the pad wider and darker"), "the new ask is the one Edit reaches now");
-    }
-
-    /// #827: an ask that answered Claude in its thread is replaced in that thread; Claude's words after it go with it.
-    #[gpui::test]
-    fn an_edited_answer_stays_in_its_thread(cx: &mut gpui::TestAppContext) {
-        let (doc, view, cx, _dir) = asking(cx);
-        let id = doc.update(cx, |d, cx| {
-            let id = d.edit.ed.add_comment(&serde_json::json!({"k": "song"}), "make it louder", &[], None).unwrap();
-            d.edit.ed.user = "agent:claude".into();
-            d.edit.ed.reply(&id, "Done, +2 dB.", &[]);
-            d.edit.ed.user = "anna".into();
-            d.changed(cx);
-            id
-        });
-        ask(&view, "now the bass", cx);
-        doc.update(cx, |d, cx| { d.edit.ed.user = "agent:claude".into(); d.edit.ed.reply(&id, "Turning the Bass…", &[]); d.edit.ed.user = "anna".into(); d.changed(cx); });
-        let a = doc.read_with(cx, |d, _| d.editable_ask().cloned()).expect("the answer is the last ask");
-        assert_eq!(a.thread, id);
-        view.update(cx, |v, cx| v.edit_ask(a, cx));
-        ask(&view, "now the bass, −3 dB", cx);
-        let replies = doc.read_with(cx, |d, _| d.edit.ed.threads().into_iter().find(|t| t.id == id).map(|t| t.replies.into_iter().map(|r| r.body).collect::<Vec<_>>()));
-        assert_eq!(replies, Some(vec!["Done, +2 dB.".to_string(), "now the bass, −3 dB".to_string()]));
     }
 
     #[test]
