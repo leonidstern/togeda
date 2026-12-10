@@ -79,7 +79,7 @@ pub struct PictureNow {
 pub const ARRANGE_ONLY: &[&str] = &[
     "Center Playhead", "Cut", "Copy", "Paste", "Duplicate", "Split", "Heal", "Crossfade", "Fade In to Insert Line",
     "Fade Out from Insert Line", "Remove Crossfade", "Clip Gain Up 1 dB", "Clip Gain Down 1 dB", "Delete Time", "Insert Silence",
-    "Delete", "Select All", "Deselect", "Nudge Left", "Nudge Right", "Select Previous Clip", "Select Next Clip",
+    "Cut Time", "Paste Time", "Duplicate Time", "Delete", "Select All", "Deselect", "Nudge Left", "Nudge Right", "Select Previous Clip", "Select Next Clip",
     "Move Left One Frame", "Move Right One Frame", "Spot Clip…", "Go to Next Hit", "Go to Previous Hit", "Select to Next Hit",
     "Select to Previous Hit", "Select Track Above", "Select Track Below", "Taller Tracks", "Shorter Tracks", "Zoom In",
     "Zoom Out", "Zoom to Selection", "Zoom Back", "Zoom Toggle", "Fit Project in Window", "Fit Tracks in Window",
@@ -98,7 +98,8 @@ pub const RULED: &[&str] = &[
     "Reset Clip Gain", "Slice to MIDI Track at Transients", "Slice to MIDI Track on Grid", "New Drum Kit from Clips",
     "Mute Clip", "Rename Clip…", "Spot Clip…", "Render with Plug-in…", "Close Gaps", "Move Clip Start to Playhead",
     "Move Clip End to Playhead", "Save as MIDI File…", "Duplicate as Alias", "Link as Aliases", "Unlink Alias",
-    "Spot to Original Time Stamp", "Duplicate", "Trim to Selection", "Delete Time", "Insert Silence",
+    "Spot to Original Time Stamp", "Duplicate", "Trim to Selection", "Delete Time", "Insert Silence", "Cut Time", "Paste Time",
+    "Duplicate Time",
     "Insert Silence on These Tracks", "Delete and Close Gap", "Trim Start to Insert Line", "Trim End to Insert Line",
     "Copy Selection to Main", "Delete", "Rename Track…", "Solo", "Move Selected Tracks Up", "Move Selected Tracks Down",
     "Delete Track", "Mute", "Solo Safe", "Make Inactive", "Timebase: Bars", "Timebase: Time",
@@ -143,7 +144,8 @@ pub fn can_run(name: &str, n: &Now) -> bool {
         "Unlink Alias" => n.aliased,
         "Spot to Original Time Stamp" => n.stamped,
         "Duplicate" => sel || track.is_some_and(|t| t.holds_clips),
-        "Trim to Selection" | "Delete Time" | "Insert Silence" | "Insert Silence on These Tracks" | "Delete and Close Gap" => n.range,
+        "Paste Time" => n.clipboard,
+        "Trim to Selection" | "Delete Time" | "Insert Silence" | "Cut Time" | "Duplicate Time" | "Insert Silence on These Tracks" | "Delete and Close Gap" => n.range,
         "Trim Start to Insert Line" | "Trim End to Insert Line" => n.clips > 0 || n.insert,
         "Copy Selection to Main" => n.take_sel,
         // A picked last track still takes the key, which says it stays.

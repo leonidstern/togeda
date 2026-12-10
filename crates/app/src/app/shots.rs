@@ -1098,6 +1098,8 @@ impl Shooter {
             // `preview:0.25`: the browser's preview bar playing a made-up mix a quarter through, with its waveform
             // (shots have no engine to play one).
             "preview" => { let at: f64 = v.trim().parse()?; self.with_browser(move |b, cx| b.shot_preview("MIX 0006 [2026-05-05 180507]", at, cx))? }
+            // `engine:fake`: Play and Stop work with no app connected (the playhead stands where play started).
+            "engine" if v == "fake" => self.with_timeline(|t, _| t.fake_engine = true)?,
             // `reopen:project`, the project as the next launch opens it: the view kept now, the timeline's own marks gone, the kept view read.
             "reopen" => self.with_timeline(|t, cx| {
                 t.keep_view_now(cx);
@@ -1229,7 +1231,7 @@ impl Shooter {
                 std::fs::create_dir_all(out)?;
                 std::fs::write(out.join(format!("{v}.txt")), lines.join("\n") + "\n")?;
             }
-            _ => anyhow::bail!("step {step}: kinds are key, do, targets, click, right, shift, cmd, alt, dbl, drag, hold, up, move, scroll, type, wait, settle, reopen, update, shot, expect, keep, same, changed, pick, trace (and state, frame)"),
+            _ => anyhow::bail!("step {step}: kinds are key, do, targets, click, right, shift, cmd, alt, dbl, drag, hold, up, move, scroll, type, wait, settle, reopen, update, engine, shot, expect, keep, same, changed, pick, trace (and state, frame)"),
         }
         Ok(false)
     }

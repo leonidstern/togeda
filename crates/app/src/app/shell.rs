@@ -1833,6 +1833,8 @@ impl Shell {
             ("picture_window", yes(tl.picture_window_shown(cx))),
             ("playing", yes(tl.want_playing)),
             ("playhead", format!("{:.2}", tl.view.playhead)),
+            // A scrub click while playing waits for Launch Quantize's step: "20.00 at 8.00" (beats), else "none".
+            ("scrub", tl.scrub_at.map_or("none".into(), |(at, to, _)| format!("{to:.2} at {at:.2}"))),
             ("insert_pulses", if tl.insert_pulses(cx) { "yes" } else { "no" }.to_string()),
             ("snap_line", tl.snap_line_beat(cx).map_or("none".into(), |b| format!("{b:.2}"))), // motion rec 30, beats
             ("plays_from", format!("{:.2}", tl.play_from.unwrap_or(tl.stopped_at))), // where Play starts while stopped

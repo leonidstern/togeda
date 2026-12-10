@@ -30,7 +30,9 @@ impl Timeline {
                 };
             }
             if self.ruler_mark_at(x, y, cx).is_some() { return C::ResizeLeftRight; } // a flag or the playhead's triangle
-            return C::ResizeUpDown; // the bar numbers: drag down or up to zoom, sideways to scroll
+            // The bar numbers are Live's scrub area (issue #831): a click plays there. GPUI has no speaker cursor (Live's),
+            // so the pointing hand, as the loop strip's click-to-play; a drag still zooms and scrolls.
+            return C::PointingHand;
         }
         if self.in_pin(y) { return C::Arrow; }
         let Some(slot) = self.slot_at(y) else { return C::Arrow };
