@@ -400,9 +400,11 @@ impl Sounds {
 pub fn playing_tracks(song: &Song) -> std::collections::HashSet<String> {
     let mut playing: std::collections::HashSet<String> = song.clips.iter().map(|c| c.span.t.clone()).chain(song.session.clips.iter().map(|c| c.track.clone())).collect();
     let by_id: HashMap<&str, &Track> = song.tracks.iter().map(|t| (t.id.as_str(), t)).collect();
-    for t in playing.clone() {
-        let mut at = by_id.get(t.as_str()).and_then(|x| x.parent.clone());
-        while let Some(p) = at { if !playing.insert(p.clone()) { break; } at = by_id.get(p.as_str()).and_then(|x| x.parent.clone()); }
+    // Up through the groups they sit in and the tracks their Output goes to.
+    let mut todo: Vec<String> = playing.iter().cloned().collect();
+    while let Some(t) = todo.pop() {
+        let Some(x) = by_id.get(t.as_str()) else { continue };
+        for next in [x.parent.clone(), x.out.clone()].into_iter().flatten() { if playing.insert(next.clone()) { todo.push(next); } }
     }
     let vcas: Vec<String> = song.tracks.iter().filter(|t| playing.contains(&t.id)).filter_map(|t| t.vca_of.clone()).collect();
     playing.extend(vcas);
@@ -424,7 +426,8 @@ pub fn edit_sounds(doc: &LoroDoc, song: &Song, e: &AgentEdit) -> Sounds {
     let mut out = Sounds::default();
     // A track's own change: heard while it plays; Main and returns play everything.
     let mut on = |t: String, out: &mut Sounds| {
-        if !song.tracks.iter().any(|x| x.id == t) { out.always = true; } else if !out.tracks.contains(&t) { out.tracks.push(t); }
+        let bus = song.main.as_ref().is_some_and(|m| m.id == t) || song.returns.iter().any(|r| r.id == t);
+        if bus { out.always = true; } else if !out.tracks.contains(&t) { out.tracks.push(t); }
     };
     let mut diffs = vec![];
     for p in &e.pieces {
