@@ -58,7 +58,7 @@ pub fn write(src: &Path, to: &Path) -> Result<()> {
         }
         shared.push(h);
     }
-    let at = std::fs::metadata(src).ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0.0, |d| d.as_millis() as f64);
+    let at = modified_ms(src);
     let tmp = to.with_extension(format!("togeda.{}.part", std::process::id()));
     write_parts_with(&tmp, &parts, at, &shared)?;
     std::fs::rename(&tmp, to)?;
@@ -68,13 +68,26 @@ pub fn write(src: &Path, to: &Path) -> Result<()> {
 /// The `shared` list of a zipped `.togeda` (empty when it keeps none); None when its index can't be read, so a prune
 /// keeps everything rather than guess.
 fn shared_of(file: &Path) -> Option<Vec<String>> {
+    let v = index_of(file)?;
+    Some(v.get("shared").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect()).unwrap_or_default())
+}
+
+/// The modified time (ms) of the project file a backup was written from (its index's `at`).
+pub fn source_at(backup: &Path) -> Option<f64> { index_of(backup)?.get("at")?.as_f64() }
+
+/// The modified time of `src` as `write` records it.
+pub fn modified_ms(src: &Path) -> f64 {
+    std::fs::metadata(src).ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0.0, |d| d.as_millis() as f64)
+}
+
+/// A zipped `.togeda`'s `togeda.json` (an empty object when it has none); None when it can't be read.
+fn index_of(file: &Path) -> Option<Value> {
     let f = std::fs::File::open(file).ok()?;
     let mut z = zip::ZipArchive::new(f).ok()?;
-    let Ok(mut e) = z.by_name("togeda.json") else { return Some(vec![]) };
+    let Ok(mut e) = z.by_name("togeda.json") else { return Some(Value::Object(Default::default())) };
     let mut s = String::new();
     std::io::Read::read_to_string(&mut e, &mut s).ok()?;
-    let v = serde_json::from_str::<Value>(&s).ok()?;
-    Some(v.get("shared").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect()).unwrap_or_default())
+    serde_json::from_str::<Value>(&s).ok()
 }
 
 /// A folder's entries; an absent folder is empty, one that can't be read is None.
