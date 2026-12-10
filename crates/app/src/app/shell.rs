@@ -70,7 +70,8 @@ pub(super) fn kept() -> gpui::StyleRefinement {
 }
 
 /// The one Togeda Settings window, while it is open (every project window's Cmd+, brings it to the front).
-struct SettingsWindow(Option<gpui::AnyWindowHandle>);
+/// The Togeda Settings window, and whether GPUI is opening it now (a second Cmd+, then waits for it).
+struct SettingsWindow(Option<gpui::AnyWindowHandle>, bool);
 impl gpui::Global for SettingsWindow {}
 
 /// The window: the timeline alone for a made-up project, else the panels around it.
@@ -579,6 +580,7 @@ impl Shell {
         use crate::panels::app_settings::{AppSettings, AppSettingsEvent, System};
         if let Some(h) = cx.try_global::<SettingsWindow>().and_then(|g| g.0)
             && h.update(cx, |_, w, _| w.activate_window()).is_ok() { return; }
+        if cx.try_global::<SettingsWindow>().is_some_and(|g| g.1) { return; }
         let tl = self.timeline.clone();
         let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live());
         #[allow(unused_mut)]
@@ -604,11 +606,15 @@ impl Shell {
             cx.subscribe(&v, move |_, _: &AppSettingsEvent, cx| { let _ = me.update(cx, |_, w, _| w.remove_window()); }).detach();
             v
         });
+        cx.set_global(SettingsWindow(None, true));
         cx.spawn(async move |this, cx| {
             let opened = opening.await;
             let _ = this.update(cx, |this, cx| match opened {
-                Ok(h) => cx.set_global(SettingsWindow(Some(h.into()))),
-                Err(e) => this.timeline.update(cx, |t, _| t.status(format!("Couldn't open Togeda Settings: {e}"))),
+                Ok(h) => cx.set_global(SettingsWindow(Some(h.into()), false)),
+                Err(e) => {
+                    cx.set_global(SettingsWindow(None, false));
+                    this.timeline.update(cx, |t, _| t.status(format!("Couldn't open Togeda Settings: {e}")))
+                }
             });
         })
         .detach();

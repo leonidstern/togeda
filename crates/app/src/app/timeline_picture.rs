@@ -78,7 +78,7 @@ impl Timeline {
     /// stays above the other windows, other apps' too, at the picture's shape; again (or closing that window) docks
     /// it back over the tracks.
     pub(in crate::app) fn keep_picture_on_top(&mut self, cx: &mut Context<Self>) {
-        if self.picture_top.is_some() { self.close_picture_top(cx); return cx.notify(); }
+        if self.picture_top.is_some() || self.picture_top_opening != 0 { self.close_picture_top(cx); return cx.notify(); }
         if self.doc.as_ref().is_some_and(|d| d.read(cx).song.picture.video.is_none()) { return self.status("This project has no picture: Import Video… adds one"); }
         if !self.picture_on { self.toggle_picture(cx); }
         let Some(pv) = self.picture.clone() else { return };
@@ -103,14 +103,23 @@ impl Timeline {
             });
             cx.new(|_| PictureTop { pv })
         });
+        static ASKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let ask = ASKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.picture_top_opening = ask;
         cx.spawn(async move |this, cx| {
             let opened = opening.await;
-            let _ = this.update(cx, |this, cx| this.picture_top_opened(opened, title, cx));
+            let _ = this.update(cx, |this, cx| this.picture_top_opened(ask, opened, title, cx));
         })
         .detach();
     }
     #[cfg_attr(not(feature = "native"), allow(unused_variables))] // title: the Mac's keep-on-top finds it by name
-    fn picture_top_opened(&mut self, opened: anyhow::Result<gpui::WindowHandle<PictureTop>>, title: String, cx: &mut Context<Self>) {
+    fn picture_top_opened(&mut self, ask: u64, opened: anyhow::Result<gpui::WindowHandle<PictureTop>>, title: String, cx: &mut Context<Self>) {
+        // Turned off, or the picture hidden, while it opened: the window goes again.
+        if self.picture_top_opening != ask || !self.picture_on {
+            if let Ok(h) = opened { let _ = h.update(cx, |_, window, _| window.remove_window()); }
+            return;
+        }
+        self.picture_top_opening = 0;
         match opened {
             Ok(h) => {
                 self.picture_top = Some(h.into());
@@ -133,6 +142,7 @@ impl Timeline {
         cx.notify();
     }
     pub(in crate::app) fn close_picture_top(&mut self, cx: &mut Context<Self>) {
+        self.picture_top_opening = 0;
         if let Some(h) = self.picture_top.take() { let _ = h.update(cx, |_, window, _| window.remove_window()); }
     }
 

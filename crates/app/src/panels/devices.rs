@@ -277,6 +277,8 @@ pub struct DevicePanel {
     pub(super) dev_info: std::collections::HashMap<String, (u64, Option<std::rc::Rc<editor_core::devices::SlotInfo>>)>,
     /// Devices' Inside windows open now (devices_inside.rs), by (track, slot key).
     pub(super) inside_windows: std::collections::HashMap<(String, String), gpui::WindowHandle<inside::InsideView>>,
+    /// Inside windows GPUI is opening now: the wrench again cancels one.
+    pub(super) inside_opening: std::collections::HashSet<(String, String)>,
     /// A device output's Map mode (DEV-13: track, the device's slot key, output): a click on another plug-in's knob
     /// maps it (or unmaps it) instead of turning it.
     pub(super) mod_map: Option<(String, String, String)>,
@@ -366,7 +368,7 @@ impl DevicePanel {
         let surf = super::surf::SurfUi::new(cx);
         subs.push(surf.subscribe(cx));
         let sel_track = doc.read(cx).selected_track.clone();
-        DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), bands: Default::default(), looks: Default::default(), dev_info: Default::default(), inside_windows: Default::default(), mod_map: None, blank: None,
+        DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), bands: Default::default(), looks: Default::default(), dev_info: Default::default(), inside_windows: Default::default(), inside_opening: Default::default(), mod_map: None, blank: None,
             shown: None, room: Default::default(), thin: Default::default(), thin_search: Default::default(), ab_menu: Default::default(), held_shown: None, seq_lane: Default::default(), step_shown: None, claude: Default::default(), view: crate::prefs::get("cardView").and_then(|v| v.as_str().map(editor_core::look::View::from_code)).unwrap_or_default(), ab: Default::default(), ranks: Default::default(), rank_track: None, fit_track: None, fit: Default::default(), fit_pending: false, fit_drawn: false, widths: vec![], row_w: 0.0, auto_cards: Default::default(),
             used: crate::prefs::get("cardUse").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default(), building: None, chain: chain::ChainUi::new(), _subs: subs }
     }
