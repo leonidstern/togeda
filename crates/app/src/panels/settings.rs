@@ -14,7 +14,13 @@ pub enum SettingsEvent { Close }
 /// The song's start: (frames, rate, from the picture).
 pub fn start_of(song: &project::Song) -> (f64, Rate, bool) {
     let from_picture = song.picture.video.as_ref().is_some_and(|v| !v.is_null());
-    let v = song.picture.start_tc.as_ref().or_else(|| song.meta_extra.get("startTc"));
+    // With a picture its first frame's timecode and rate set the start, as the toolbar and the picture header show
+    // (bug hunt 2026-12-10: the sheet read only the stored start and said 00:00:00:00 at 25 fps under a 23.976 picture).
+    if from_picture && let Some((text, _, r)) = editor_core::comment_export::start_tc(song)
+        && let Some(f) = tc_to_frames(&text, r) {
+        return (f, r, true);
+    }
+    let v =song.picture.start_tc.as_ref().or_else(|| song.meta_extra.get("startTc"));
     match v.and_then(Value::as_array) {
         Some(a) if a.len() >= 2 => (
             a[0].as_f64().unwrap_or(0.0),
@@ -92,5 +98,25 @@ impl Render for SettingsSheet {
                     .when(!self.read_only, |d| d.child(Push::new("cancel", "Cancel").on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Close)))))
                     .child(Push::new("ok", if self.read_only { "Done" } else { "Save" }).tone(Tone::Main).on_click(cx.listener(|this, _, _, cx| this.save(cx))))),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// With a picture the sheet shows the picture's start and rate, as the toolbar and picture header do (bug hunt
+    /// 2026-12-10: it said 00:00:00:00 at 25 fps under a 01:00:00:00, 23.976 picture).
+    #[test]
+    fn the_start_with_a_picture_is_the_pictures() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+        let mut ed = editor_core::edit::EditDoc::open(&file, "Anna").unwrap();
+        let v = serde_json::json!({ "id": "r1", "name": "Reel 1.mp4", "size": 1, "dur": 120.0, "w": 1920, "h": 1080, "tc": 86400, "by": "anna" });
+        ed.ed.set_video(Some(&v), Some((24000.0 / 1001.0, false)));
+        let (frames, rate, from_picture) = start_of(&ed.song());
+        assert!(from_picture);
+        assert_eq!(rate_label(rate), "23.976 fps");
+        assert_eq!(frames_to_tc(frames, rate), "01:00:00:00");
     }
 }
