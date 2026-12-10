@@ -1495,7 +1495,7 @@ impl Render for DevicePanel {
         }
         let midi = t.midi;
         let adding = self.pick == Some(Pick::Add) || matches!(self.pick, Some(Pick::Insert(i, None)) if i >= t.fx.len());
-        let add = div().id("fx-add")
+        let add = crate::targets::mark(div().id("fx-add"), if midi { "Add Plug-in or Instrument" } else { "Add Plug-in" }, "control")
             .drag_over::<FxDrag>(|s, _, _, _| s.border_color(theme::c(theme::ACCENT)))
             .drag_over::<PluginDrag>(|s, _, _, _| s.border_color(theme::c(theme::ACCENT)))
             .on_drop(cx.listener(|p, d: &FxDrag, w, cx| p.dropped(d, None, w.modifiers().alt, cx)))
@@ -1504,14 +1504,17 @@ impl Render for DevicePanel {
             .aria_label(if midi { "Add Plug-in or Instrument" } else { "Add Plug-in" })
             // Lighter panels P-b (Leo 2026-12-03): "+ Add Plug-in" as words at the top, no dashed card; the whole column
             // still takes the click and a drop (its edge lights while something is over it).
-            .flex().flex_col().flex_none().items_start().w(px(ADD_W)).pl(theme::sp(1.))
+            .flex().flex_col().flex_none().items_start().w(px(ADD_W))
             .rounded(px(theme::R2)).border_1().border_color(crate::kit::line::clear())
             .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
             .hover(|s| s.text_color(theme::c(theme::FG)))
             .on_click(cx.listener(|p, _, w, cx| p.open_picker(Pick::Add, w, cx)))
             // A pick waiting for the end of an empty chain: its edge in the accent, as a drop there shows.
             .when(adding && t.fx.is_empty(), |d| d.border_color(theme::c(theme::ACCENT)))
-            .child(div().flex().items_center().h(px(theme::H_CTL)).child(if midi { "+ Add Plug-in or Instrument" } else { "+ Add Plug-in" }));
+            // While a pick waits for the chain's end the words stay lit, so what was pressed and the marked gap agree.
+            .child(div().flex().items_center().h(px(theme::H_CTL)).px(theme::sp(1.)).rounded(px(theme::R1))
+                .when(adding, |d| d.bg(theme::c(theme::ACCENT_WASH)).text_color(theme::c(theme::FG)))
+                .child(if midi { "+ Add Plug-in or Instrument" } else { "+ Add Plug-in" }));
         let menu = self.menu.clone().map(|(unit, at)| {
             let items = self.menu_items(&unit, cx);
             let this = cx.entity().downgrade();

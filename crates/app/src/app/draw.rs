@@ -94,6 +94,12 @@ pub(crate) fn text(window: &mut Window, cx: &mut App, s: &str, x: f32, y: f32, s
     line.paint(point(px(x), px(y)), px(sz + 4.0), TextAlign::Left, None, window, cx).ok();
 }
 
+/// A ruler notch at `x` stays clear of the bar numbers' words (`words`: each one's left and right, with a pixel spare
+/// on either side).
+pub(crate) fn clear_of(words: &[(f32, f32)], x: f32) -> bool {
+    !words.iter().any(|&(a, b)| x >= a - 2.0 && x <= b + 2.0)
+}
+
 /// Cheap min/max shape seeded by the clip id: value noise on a 1/4-beat lattice.
 fn lattice(seed: u32, k: i64) -> f32 {
     let mut h = seed ^ (k as u32).wrapping_mul(0x9E37_79B1);
@@ -535,6 +541,12 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         // the numbers' strip high and its number beside it, small (N5), bars bright and beats (1.2, 1.3) quieter; other
         // bars a short notch at the foot. Beats and sixteenths get numbers only when the zoom has room for them.
         let notch_foot = oy + RULER_H - 1.0 - LOOP_STRIP_H; // the brace's top
+        // Where the numbers are written: no notch crosses them (Leo 2026-12-10, "overlay lines": the beat notches ran
+        // through the digits).
+        let words: Vec<(f32, f32)> = marks.iter().filter_map(|m| m.label.as_ref().map(|l| {
+            let x = on_px(x_of(m.beat)).round() + 4.0;
+            (x, x + text_width(window, l.split(' ').next().unwrap_or(l), theme::T_XS))
+        })).collect();
         for m in &marks {
             let x = on_px(x_of(m.beat)); // the lanes' grid snaps to device pixels the same way
             let xr = x.round();
@@ -544,7 +556,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 // The number only (the time goes to the time ruler under it).
                 let label = label.split(' ').next().unwrap_or(label);
                 text(window, cx, label, xr + 4.0, oy + MARKERS_H + 2.0, theme::T_XS, hex(if bar { theme::RULER_TEXT } else { theme::FG_2 }));
-            } else if m.tick == crate::ruler::Tick::Bar {
+            } else if m.tick == crate::ruler::Tick::Bar && clear_of(&words, x) {
                 crate::kit::line::tick_v(window, x, notch_foot - 6.0, 6.0, hex(theme::FILL_2_SOLID));
             }
         }
@@ -552,7 +564,9 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         // ends read against them (Leo 2026-12-08: the beat notches sat under the brace and the grid looked missing).
         for &(b, bar) in glines.iter() {
             if bar { continue; } // bars have their line or notch above
-            crate::kit::line::tick_v(window, on_px(x_of(b)), notch_foot - 3.0, 3.0, hex(theme::FILL_2_SOLID));
+            let x = on_px(x_of(b));
+            if !clear_of(&words, x) { continue; }
+            crate::kit::line::tick_v(window, x, notch_foot - 3.0, 3.0, hex(theme::FILL_2_SOLID));
         }
         // The loop brace over the bar lines' feet, under the numbers (drawn after the lines so they don't cut it).
         if ov.looped.has() {
@@ -600,7 +614,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             let hin = draw_header::HeadIn {
                 head: &head, vol, pan, meter: ov.meters.get(&t.id).copied().unwrap_or_default(),
                 inserts: ov.inserts.get(&t.id).unwrap_or(&none), tail: ov.tails.get(&t.id).unwrap_or(&none),
-                auto, drop: ov.ins_drop.as_ref().filter(|(k, _)| k == &t.id).map(|(_, p)| *p), swap: ov.ins_swap.as_ref().filter(|(k, _)| k == &t.id).map(|(_, u)| u.as_str()), takes_open: rows.lanes_of(i) > 0,
+                auto, drop: ov.ins_drop.as_ref().filter(|(k, _)| k == &t.id).map(|(_, p)| *p), pick_end: ov.ins_pick_end.as_deref() == Some(t.id.as_str()), swap: ov.ins_swap.as_ref().filter(|(k, _)| k == &t.id).map(|(_, u)| u.as_str()), takes_open: rows.lanes_of(i) > 0,
                 group_open: !tracks.get(i + 1).is_some_and(|m| m.parents.contains(&t.id) && rows.hidden(i + 1)),
                 chat: ov.chats.get(&t.id).copied().unwrap_or((0, false)), map: ov.map.as_deref(),
                 picked: ov.box_picked.as_ref().filter(|(k, _)| k == &t.id).map(|(_, p)| *p),
@@ -666,7 +680,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 let hin = draw_header::HeadIn {
                     head: &head, vol, pan, meter: ov.meters.get(&t.id).copied().unwrap_or_default(),
                     inserts: ov.inserts.get(&t.id).unwrap_or(&none), tail: &none, auto: None,
-                    drop: ov.ins_drop.as_ref().filter(|(key, _)| key == &t.id).map(|(_, p)| *p), swap: ov.ins_swap.as_ref().filter(|(key, _)| key == &t.id).map(|(_, u)| u.as_str()), takes_open: false, group_open: true,
+                    drop: ov.ins_drop.as_ref().filter(|(key, _)| key == &t.id).map(|(_, p)| *p), pick_end: ov.ins_pick_end.as_deref() == Some(t.id.as_str()), swap: ov.ins_swap.as_ref().filter(|(key, _)| key == &t.id).map(|(_, u)| u.as_str()), takes_open: false, group_open: true,
                     chat: (0, false), map: ov.map.as_deref(),
                     picked: ov.box_picked.as_ref().filter(|(key, _)| key == &t.id).map(|(_, p)| *p),
                     automated: (ov.automated.contains(&format!("vol:{}", t.id)), ov.automated.contains(&format!("pan:{}", t.id))),
@@ -688,7 +702,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         let hin = draw_header::HeadIn {
             head: &head, vol: ov.mix.get(crate::mixer::MAIN_ID).map_or(0.0, |m| m.0), pan: 0.0, meter: ov.main_meter,
             inserts: ov.inserts.get(crate::mixer::MAIN_ID).unwrap_or(&none), tail: &none, auto,
-            drop: ov.ins_drop.as_ref().filter(|(k, _)| k == crate::mixer::MAIN_ID).map(|(_, p)| *p), swap: ov.ins_swap.as_ref().filter(|(k, _)| k == crate::mixer::MAIN_ID).map(|(_, u)| u.as_str()), takes_open: false, group_open: true, chat: (0, false), map: ov.map.as_deref(),
+            drop: ov.ins_drop.as_ref().filter(|(k, _)| k == crate::mixer::MAIN_ID).map(|(_, p)| *p), pick_end: ov.ins_pick_end.as_deref() == Some(crate::mixer::MAIN_ID), swap: ov.ins_swap.as_ref().filter(|(k, _)| k == crate::mixer::MAIN_ID).map(|(_, u)| u.as_str()), takes_open: false, group_open: true, chat: (0, false), map: ov.map.as_deref(),
             picked: ov.box_picked.as_ref().filter(|(k, _)| k == crate::mixer::MAIN_ID).map(|(_, p)| *p),
             automated: (ov.automated.contains(&format!("vol:{}", crate::mixer::MAIN_ID)), false),
             washes: [ov.box_washes.get(&format!("vol:{}", crate::mixer::MAIN_ID)).cloned(), None],
@@ -1679,6 +1693,16 @@ mod note_px_tests {
 
 #[cfg(test)]
 mod line_tests {
+    /// Leo 2026-12-10, "overlay lines": the ruler's notches stop at a bar number's words, before and after it.
+    #[test]
+    fn a_ruler_notch_never_crosses_a_bar_number() {
+        let words = [(104.0, 118.0)];
+        assert!(!super::clear_of(&words, 110.0), "inside the digits");
+        assert!(!super::clear_of(&words, 119.5), "a pixel past them");
+        assert!(super::clear_of(&words, 125.0), "clear of them");
+        assert!(super::clear_of(&words, 100.0), "the bar's own line, before its number");
+    }
+
     #[test]
     fn main_has_no_line_under_it_over_empty_space() {
         assert!(!super::line_under_main(0));

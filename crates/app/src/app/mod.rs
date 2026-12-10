@@ -189,6 +189,8 @@ pub struct Overlay {
     pub video: bool,
     /// Where a dragged insert or card would drop: the header's key in `inserts` (Main's `MAIN_ID`) and the place.
     pub ins_drop: Option<(String, usize)>,
+    /// The track whose chain's end a plug-in picked in the browser goes to (its header's "+" lit).
+    pub ins_pick_end: Option<String>,
     /// The insert a plug-in picked in the browser will replace (Swap… waiting): the header's key and the unit.
     pub ins_swap: Option<(String, String)>,
     /// The header volume or pan box a single click picked (its track, whether it is the pan): drawn with the ring (13a).

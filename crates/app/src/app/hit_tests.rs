@@ -108,18 +108,34 @@ fn a_selection_flag_takes_a_press_seven_pt_off(cx: &mut TestAppContext) {
     up(cx, x, y);
 }
 
-/// A track's bottom edge over an empty lane, 7 pt above it: the press sizes the track.
+/// A track header's bottom edge: the press sizes the track (the lanes' row line used to as well, 7 pt off; now only the
+/// header's, where its controls leave the line its few points).
 #[gpui::test]
-fn a_track_edge_takes_a_press_seven_pt_off_where_nothing_else_does(cx: &mut TestAppContext) {
+fn a_track_headers_edge_sizes_the_track(cx: &mut TestAppContext) {
+    let (t, _doc, cx, _dir) = open(cx);
+    cx.run_until_parked();
+    let (ox, oy) = origin(&t, cx);
+    let (x, y) = t.read_with(cx, |t, _| (ox + 40.0, oy + t.row_top(0) + t.data.rows.track_h_of(0) - 1.0));
+    over(cx, x, y, false);
+    assert!(info(cx).starts_with("Track edge"), "{}", info(cx));
+    down(cx, x, y);
+    assert!(t.read_with(cx, |t, _| t.height_drag.is_some()), "the header's edge sizes the track");
+    up(cx, x, y);
+}
+
+/// Leo 2026-12-10, "dont allow to expand track from arrangement, only from track panel": the lanes' row line never
+/// sizes a track.
+#[gpui::test]
+fn a_track_is_sized_only_from_its_header(cx: &mut TestAppContext) {
     let (t, _doc, cx, _dir) = open(cx);
     t.update(cx, |t, cx| { t.view.x_beats = 100_000.0; t.view.y_px = 0.0; cx.notify(); }); // past every clip
     cx.run_until_parked();
     let (ox, oy) = origin(&t, cx);
-    let (x, y) = t.read_with(cx, |t, _| (ox + t.view.lanes_x() + 100.0, oy + t.row_top(0) + t.data.rows.track_h_of(0) - OFF));
+    let (x, y) = t.read_with(cx, |t, _| (ox + t.view.lanes_x() + 100.0, oy + t.row_top(0) + t.data.rows.track_h_of(0)));
     over(cx, x, y, false);
-    assert!(info(cx).starts_with("Track edge"), "{}", info(cx));
+    assert!(!info(cx).starts_with("Track edge"), "{}", info(cx));
     down(cx, x, y);
-    assert!(t.read_with(cx, |t, _| t.height_drag.is_some()), "7 pt above the edge sizes the track");
+    assert!(t.read_with(cx, |t, _| t.height_drag.is_none()), "the lanes' row line doesn't size the track");
     up(cx, x, y);
 }
 

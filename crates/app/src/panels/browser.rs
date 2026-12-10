@@ -464,16 +464,21 @@ impl BrowserPanel {
         cx.notify();
     }
     pub fn placing(&self) -> Option<&str> { self.placing.as_deref() }
-    /// The strip at the top while a pick waits: where it goes and Cancel (Bitwig's insert header in its browser).
-    fn placing_strip(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    /// While a pick waits, the list's head line says where it goes, with Cancel (Bitwig's insert header in its
+    /// browser). It takes the head line's place at its height, so nothing under it moves (Leo 2026-12-10, "add this
+    /// cancel somehow without pushing"); a place too long for the line ends in "…", the info bar names it whole.
+    fn placing_line(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        use crate::kit::glyph::Fit;
         let words = self.placing.clone()?;
-        Some(div().id("placing").role(gpui::Role::Status).aria_label(gpui::SharedString::from(words.clone()))
-            .flex().flex_none().items_center().gap(theme::sp(2.)).mx(theme::sp(2.)).mt(theme::sp(2.)).pl(theme::sp(2.)).pr(theme::sp(1.)).py(theme::sp(1.)).min_h(px(theme::H_CTL))
-            .rounded(px(theme::R2)).bg(theme::c(theme::ACCENT_WASH))
-            // The whole place, on two lines when the browser is narrow: a cut name could be either of two inserts.
-            .child(div().flex_1().min_w_0().text_color(theme::c(theme::FG)).child(words))
-            .child(Push::new("placing-cancel", "Cancel").small().on_click(cx.listener(|_, _, _, cx| cx.emit(BrowserEvent::CancelPick))))
+        Some(crate::info::tip(div().id("placing"), words.clone()).role(gpui::Role::Status).aria_label(gpui::SharedString::from(words.clone()))
+            .flex().flex_none().items_center().gap(theme::sp(2.)).min_h(px(theme::H_CTL_SM)).pl(theme::sp(3.)).pr(theme::sp(1.))
+            .bg(theme::c(theme::ACCENT_WASH))
+            .child(div().flex_1().name_line().text_color(theme::c(theme::FG)).child(words))
+            .child(Self::placing_cancel(cx))
             .into_any_element())
+    }
+    fn placing_cancel(cx: &mut Context<Self>) -> Push {
+        Push::new("placing-cancel", "Cancel").small().on_click(cx.listener(|_, _, _, cx| cx.emit(BrowserEvent::CancelPick)))
     }
     /// The app link, for previews and My Library.
     pub fn with_live(mut self, live: super::audio::LiveOf) -> Self { self.live = Some(live); self }
@@ -1271,7 +1276,7 @@ impl Render for BrowserPanel {
             let h = gpui::Focusable::focus_handle(self.search.read(cx), cx);
             window.focus(&h, cx);
         }
-        let strip = self.placing_strip(cx);
+        let placing = self.placing_line(cx);
         let searching = !self.query.trim().is_empty();
         let rows = self.rows(cx);
         let song_counts: Vec<(Section, usize, String)> = {
@@ -1327,9 +1332,10 @@ impl Render for BrowserPanel {
                     let pick = [Src::Lib, Src::Own, Src::Mine].into_iter().find(|x| x.label() == v.as_ref());
                     if let Some(x) = pick { me.update(cx, |b, cx| b.set_source(x, cx)).ok(); }
                 }))
+                .when(self.placing.is_some(), |d| d.child(Self::placing_cancel(cx)))
         });
         // The head line: what the list shows (a collection's name, a field while it's renamed) and its buttons.
-        let head = (inside.is_none()).then(|| {
+        let head = if placing.is_some() { None } else { inside.is_none().then(|| {
             let (name, n) = if searching { ("Found".to_string(), String::new()) } else if let Some(i) = self.coll {
                 (self.colls.name(i), coll_counts.get(i).map(|c| c.1).filter(|&n| n > 0).map(|n| n.to_string()).unwrap_or_default())
             } else {
@@ -1346,7 +1352,9 @@ impl Render for BrowserPanel {
                         .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(n)).into_any_element(),
                 })
                 .when(!searching && self.coll.is_none() && matches!(self.section, Section::Library | Section::Projects), |d| d.child(self.head_buttons(cx)))
-        });
+        }) };
+        // Inside a plug-in's sounds the crumb is the head line: the pick's Cancel goes at its end, the place in the info bar.
+        let placing = if inside.is_some() { None } else { placing };
         let filters = plugin_list.then(|| self.filter_column(window, cx)).flatten();
         // No device kept yet: one sentence over New Device… (rec 1 of the device onboarding page).
         let devices_hint = (plugin_list && rows.first().is_some_and(|r| matches!(r.what, What::NewDevice)) && !self.lib.read(cx).plugins.iter().any(pf::is_device))
@@ -1417,7 +1425,6 @@ impl Render for BrowserPanel {
             // "much smaller text size pls": 10 pt).
             .text_size(px(theme::T_XS))
             .children(menu)
-            .children(strip)
             .child(sources)
             .child(div().flex().items_center().px(theme::sp(2.)).py(theme::sp(1.5)).flex_none().child(self.search.clone()))
             // Lighter panels P-e (Leo 2026-12-03): debossed, not black.
@@ -1427,6 +1434,7 @@ impl Render for BrowserPanel {
                 .children(filters)
                 .child(div().flex_1().min_w_0().flex().flex_col().pt(theme::sp(0.5))
                     .children(crumb)
+                    .children(placing)
                     .children(head)
                     .children(devices_hint)
             .child(if empty {

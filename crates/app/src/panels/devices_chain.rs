@@ -19,7 +19,7 @@ pub const GAP_W: f32 = theme::H_CTL_SM;
 
 /// A gap between cards (Bitwig's chain, Leo 2026-12-07 "maybe plugins like this?"): the cards' grey, the "+" in the
 /// middle of its height and the meter standing on its foot, under the "+". `marked`: a plug-in picked in the browser
-/// goes here, shown as a drop is (1 px of the accent down the gap's middle).
+/// goes here, shown as a drop is (1 px of the accent down the gap's middle, the "+" on it a picked box).
 fn gap_col(head: Option<gpui::AnyElement>, meter: Option<gpui::AnyElement>, bg: Option<theme::Col>, marked: bool) -> gpui::AnyElement {
     div().relative().flex().flex_col().flex_none().items_center().w(px(GAP_W)).h_full().map(|d| match bg { Some(c) => d.bg(theme::c(c)), None => d })
         .when(marked, |d| d.child(div().absolute().top_0().bottom_0().left(px((GAP_W - theme::LINE_W) / 2.0)).w(px(theme::LINE_W)).bg(theme::c(theme::ACCENT))))
@@ -49,14 +49,16 @@ impl DevicePanel {
         };
         let r = rack.map(str::to_string);
         let id = match rack { Some(rk) => format!("fx-insert-{rk}-{index}"), None => format!("fx-insert-{index}") };
-        let plus = crate::targets::mark(div().id(SharedString::from(id)), &said, "control").role(gpui::Role::Button).aria_label(said.clone())
-            .flex().flex_none().items_center().justify_center().size(px(theme::H_CTL_SM)).rounded(px(theme::R1))
-            .hover(|s| s.bg(theme::c(theme::FILL_3)))
-            .child(crate::kit::icon::glyph(crate::kit::icon::Icon::Plus, theme::ICON).text_color(theme::c(theme::FG_2)))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |p, _, w, cx| { cx.stop_propagation(); p.open_picker(Pick::Insert(index, r.clone()), w, cx) }));
         // A pick waiting in the browser for this place marks the gap.
         let marked = match &self.pick { Some(Pick::Insert(i, rr)) => *i == index && rr.as_deref() == rack, Some(Pick::Add) => rack.is_none() && index >= self.track(cx).map_or(0, |t| t.fx.len()), _ => false };
+        // The marked gap's "+" is a picked box, in the accent (Leo 2026-12-10, "its line looks like a bug": a bare line
+        // through a grey "+" read as a stray drag mark). Pressing it again stops the pick.
+        let plus = crate::targets::mark(div().id(SharedString::from(id)), &said, "control").role(gpui::Role::Button).aria_label(said.clone())
+            .flex().flex_none().items_center().justify_center().size(px(theme::H_CTL_SM)).rounded(px(theme::R1))
+            .map(|d| if marked { d.bg(theme::c(theme::ACCENT)) } else { d.hover(|s| s.bg(theme::c(theme::FILL_3))) })
+            .child(crate::kit::icon::glyph(crate::kit::icon::Icon::Plus, theme::ICON).text_color(theme::c(if marked { theme::ON_ACCENT } else { theme::FG_2 })))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |p, _, w, cx| { cx.stop_propagation(); p.open_picker(Pick::Insert(index, r.clone()), w, cx) }));
         gap_col(Some(crate::info::tip(plus, said).into_any_element()), meter, rack.is_none().then_some(theme::FILL_2_TWICE_SOLID), marked)
     }
 
