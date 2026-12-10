@@ -26,6 +26,7 @@
 pub mod expr;
 pub mod samples;
 pub mod look;
+pub mod inside;
 
 use std::collections::{BTreeMap, BTreeSet};
 use toml::Value;

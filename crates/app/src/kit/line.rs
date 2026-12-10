@@ -55,6 +55,23 @@ pub fn tick_v(window: &mut Window, x: f32, y: f32, h: f32, color: Hsla) {
     let w = hair(window);
     window.paint_quad(fill(super::bounds(x - w, y, w, h), color));
 }
+/// The playhead's color (a mark): white in every theme (Leo 2026-12-04, "trackhead white pls"). The WHITE token is
+/// the near-black ink in the light themes (Paper), where ON_ACCENT is the white.
+pub fn playhead_color() -> Hsla { theme::c(if theme::theme().light { theme::ON_ACCENT } else { theme::WHITE }) }
+/// The playhead at window x `x` (snapped to a device pixel): its triangle (7 x 5, T2 on the lab) from `top` and one
+/// 1 pt line down to `bottom`. The timeline, the Clip View and the piano roll draw the same one.
+pub fn playhead(window: &mut Window, x: f32, top: f32, bottom: f32) {
+    let d = window.scale_factor().max(1.0);
+    let x = (x * d).round() / d;
+    let mark = playhead_color();
+    let mut pb = gpui::PathBuilder::fill();
+    pb.move_to(gpui::point(gpui::px(x - 3.0), gpui::px(top)));
+    pb.line_to(gpui::point(gpui::px(x + 4.0), gpui::px(top)));
+    pb.line_to(gpui::point(gpui::px(x + 0.5), gpui::px(top + 5.0)));
+    pb.close();
+    if let Ok(p) = pb.build() { window.paint_path(p, mark); }
+    window.paint_quad(fill(super::bounds(x, top, theme::LINE_W, (bottom - top).max(0.0)), mark));
+}
 /// The edge of the rare control that needs one (a field on a well): its border color.
 pub fn outline() -> Hsla { theme::c(theme::LINE_OUTLINE) }
 /// The solid edge as a border color (a div that sits between regions).

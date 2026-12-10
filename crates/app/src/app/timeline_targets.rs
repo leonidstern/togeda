@@ -48,7 +48,7 @@ impl Timeline {
             }
             // The line under the header: a drag there sizes the track.
             if y + h > top + 2.0 && y + h < bottom - 1.0 {
-                out.push(Target::new(format!("track:{}|foot", t.name), "edge", ax, y + h - 1.5, HEADER_W, 3.0));
+                out.push(Target::new(format!("track:{}|foot", t.name), "edge", ax, y + h - 1.5, header_w(), 3.0));
             }
             for c in &t.clips {
                 let (x0, x1) = (x_of(c.start_beats), x_of(c.start_beats + c.len_beats));
@@ -91,6 +91,10 @@ impl Timeline {
                     part_at("loop", "clip", x1 - edge - edit::LOOP_GRAB + 2.0, y + 1.0, edit::LOOP_GRAB - 4.0, head - 2.0);
                 }
             }
+        }
+        // The drop area between the last track and the returns and Main: `drop area|5` is bar 5 there.
+        if let Some((t, h)) = rows.drop_zone(v.y_px, self.avail_h()) && h >= 2.0 {
+            out.push(Target::new("drop area", "lane", left, top + t, right - left, h));
         }
         // Main's header and lane, at the bottom.
         let mh = rows.main_h();

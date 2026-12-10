@@ -2,7 +2,7 @@
 //! `rename`; `editor_core::projects` does the work on the folders). Opening a project is what File › Open does: the
 //! tab (or the tab it is already in).
 use super::*;
-use crate::panels::alternatives::{AltEvent, Shape};
+use crate::panels::ask::{AskEvent, Shape};
 use crate::panels::browser::BrowserEvent;
 use editor_core::projects as pr;
 
@@ -23,7 +23,7 @@ impl Shell {
 
     fn is_open(&self, f: &Path, cx: &App) -> bool {
         let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-        // The project's own file, or anything inside its folder (an open alternative lives in <Main>/Alternatives/).
+        // The project's own file, or anything inside its folder.
         self.open_file(cx).is_some_and(|o| { let o = canon(&o); o == canon(f) || f.parent().is_some_and(|dir| o.starts_with(canon(dir))) })
     }
 
@@ -46,7 +46,7 @@ impl Shell {
             BrowserEvent::LockProject(f, want) => self.lock_project(&f, want, cx),
             BrowserEvent::ImportTracksFrom(f) => self.show_pick(f, window, cx),
             BrowserEvent::Combine(list) => self.combine_projects(list, window, cx),
-            BrowserEvent::AddPlugin(_) | BrowserEvent::AddPluginSound { .. } | BrowserEvent::AddPreset(_) | BrowserEvent::AddFetched { .. } | BrowserEvent::Say(_) | BrowserEvent::MoveSection { .. } => {}
+            BrowserEvent::AddPlugin(_) | BrowserEvent::AddPluginSound { .. } | BrowserEvent::AddPreset(_) | BrowserEvent::AddFetched { .. } | BrowserEvent::Say(_) | BrowserEvent::MoveSection { .. } | BrowserEvent::CancelPick => {}
         }
     }
 
@@ -81,17 +81,18 @@ impl Shell {
         self.lock_id(id.as_deref(), want, cx);
     }
 
-    /// Combine into One Project…: asked once, then the others become alternatives of the Main.
+    /// Combine into One Project…: asked once, then the others become Inactive groups of the Main.
     fn combine_projects(&mut self, list: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         let plan = match pr::combine_plan(&list) { Ok(p) => p, Err(e) => return self.say(cx, e.to_string()) };
         let names: Vec<String> = plan.others.iter().map(|(_, n)| format!("“{n}”")).collect();
-        let message = format!("{} become{} alternative{} of “{}”, with their history, comments and audio. Their old folders go to the Trash.",
+        let message = format!("{} become{} Inactive group{} of “{}”, with their tracks, plug-ins and audio. Their old folders go to the Trash; the projects as they were stay in its Backups.",
             names.join(", "), if names.len() == 1 { "s an" } else { "" }, if names.len() == 1 { "" } else { "s" }, plan.name);
-        self.show_alt(Shape::Ask { title: "Combine into One Project".into(), message, ok: "Combine".into(), danger: false }, window, cx, move |this, sheet, ev, window, cx| {
-            if !matches!(ev, AltEvent::Yes) { return; }
+        self.show_ask(Shape::Ask { title: "Combine into One Project".into(), message, ok: "Combine".into(), danger: false }, window, cx, move |this, sheet, ev, window, cx| {
+            if !matches!(ev, AskEvent::Yes) { return; }
             // The window writes the open project's folder: it can't be one of the projects being moved.
             let open = |d: &Path| this.is_open(&d.join("x"), cx);
-            match pr::combine(&plan, &open) {
+            let me = editor_core::account::id();
+            match pr::combine(&plan, &me, &open) {
                 Ok(line) => { this.reload_projects(cx); this.say(cx, line); this.close_sheet(window, cx); }
                 Err(e) => sheet.update(cx, |s, cx| s.set_error(&format!("Couldn't combine: {e}"), cx)),
             }
@@ -104,8 +105,8 @@ impl Shell {
         let title = if list.len() == 1 { format!("Delete “{}” now?", name_of(&list[0])) } else { format!("Delete {} projects now?", list.len()) };
         let (it, folder) = if list.len() == 1 { ("It leaves", "Its folder moves") } else { ("They leave", "Their folders move") };
         let message = format!("{it} Projects for good. {folder} into the hidden .Trash folder in Music › Togeda, so nothing is erased and Finder can put {} back.", if list.len() == 1 { "it" } else { "them" });
-        self.show_alt(Shape::Ask { title, message, ok: "Delete".into(), danger: true }, window, cx, move |this, sheet, ev, window, cx| {
-            if !matches!(ev, AltEvent::Yes) { return; }
+        self.show_ask(Shape::Ask { title, message, ok: "Delete".into(), danger: true }, window, cx, move |this, sheet, ev, window, cx| {
+            if !matches!(ev, AskEvent::Yes) { return; }
             let mut failed = None;
             for f in &list {
                 if this.is_open(f, cx) { failed = Some(format!("“{}” is open: open another project first.", name_of(f))); continue; }
@@ -125,8 +126,8 @@ impl Shell {
     fn rename_project(&mut self, f: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.library(cx).and_then(|l| l.read(cx).projects.iter().find(|p| p.file == f).map(|p| p.name.clone())).unwrap_or_else(|| name_of(&f));
         let was = text.clone();
-        self.show_alt(Shape::Name { title: "Rename Project".into(), ok: "Rename".into(), text }, window, cx, move |this, sheet, ev, window, cx| {
-            let AltEvent::Name(name) = ev else { return };
+        self.show_ask(Shape::Name { title: "Rename Project".into(), ok: "Rename".into(), text }, window, cx, move |this, sheet, ev, window, cx| {
+            let AskEvent::Name(name) = ev else { return };
             if *name == was { return this.close_sheet(window, cx); }
             // A project open in any tab is renamed from there, not from under it.
             let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
@@ -158,7 +159,7 @@ impl Shell {
                 doc.update(cx, |d, _| if d.edit.read_only().is_some() { d.edit.dirty = false; });
                 self.reload_projects(cx);
                 let folder = file.parent().map(|p| p.display().to_string()).unwrap_or_default();
-                if !super::alternatives::open_project(&file, cx) { self.say(cx, format!("Saved a copy in {folder}. Open it with File › Open….")); }
+                if !super::ask::open_project(&file, cx) { self.say(cx, format!("Saved a copy in {folder}. Open it with File › Open….")); }
                 else { self.say(cx, format!("Saved a copy in {folder}.")); }
             }
             Err(e) => self.say(cx, format!("Couldn't save a copy: {e}")),

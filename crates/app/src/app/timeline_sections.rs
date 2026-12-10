@@ -10,7 +10,8 @@ use gpui::{prelude::*, px, Context, Entity, Window};
 use project::PPQ;
 
 /// A press on a section's pill: which marker, where it began, where it was, and where it is being dragged to.
-pub struct SectionDrag { pub id: String, pub x0: f32, pub beat0: f64, pub at: f64, pub moved: bool }
+/// `xb0` is the view's left at the press: a drag the edge scrolls moves on with the view.
+pub struct SectionDrag { pub id: String, pub x0: f32, pub xb0: f64, pub beat0: f64, pub at: f64, pub moved: bool }
 
 /// A name or value typed in place: a section's over its pill, a tempo or signature over the tempo track.
 pub struct Naming { pub x: f32, pub y: f32, pub w: f32, pub field: Entity<TextField> }
@@ -77,14 +78,15 @@ impl Timeline {
             return;
         }
         let beat0 = self.doc.as_ref().and_then(|d| d.read(cx).song.markers.iter().find(|m| m.id == id).map(|m| m.tick / PPQ)).unwrap_or(beat);
-        self.sec_drag = Some(SectionDrag { id, x0: x, beat0, at: beat0, moved: false });
+        self.sec_drag = Some(SectionDrag { id, x0: x, xb0: self.view.x_beats, beat0, at: beat0, moved: false });
     }
     pub(super) fn section_move(&mut self, x: f32, cx: &mut Context<Self>) {
         let step = self.grid_step();
         let Some(d) = self.sec_drag.as_mut() else { return };
-        if !d.moved && (x - d.x0).abs() < 3.0 { return; }
+        let scrolled = self.view.x_beats - d.xb0;
+        if !d.moved && (x - d.x0).abs() < 3.0 && scrolled == 0.0 { return; }
         d.moved = true;
-        d.at = crate::edit::snap((d.beat0 + (x - d.x0) as f64 / self.view.ppb).max(0.0), step);
+        d.at = crate::edit::snap((d.beat0 + (x - d.x0) as f64 / self.view.ppb + scrolled).max(0.0), step);
         cx.notify();
     }
     /// The press ends: a drag moves the marker, a click goes there.

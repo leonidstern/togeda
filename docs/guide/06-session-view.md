@@ -101,7 +101,7 @@ against the song and keep the one you like.
 you, so each person can jam on their own. Changes to the clips and scenes themselves are
 shared like everything else.
 
-A **DAWproject** import adds the other DAW's clip launcher scenes and their
+A **DAWproject** or Live Set import adds the other DAW's clip launcher scenes and their
 clips after yours.
 
 **Tab** or **Cmd+=** goes back to the arrangement.

@@ -276,6 +276,15 @@ impl Editor {
         if commit { self.commit(); }
         lanes
     }
+    /// The track's own clips play everywhere, over every take lane (an imported track whose takes came with it: the
+    /// other DAW played the comp it had made).
+    pub fn comp_main_everywhere(&mut self, track: &str) {
+        let Some(node) = self.node(track) else { return };
+        let d = self.data(node);
+        let at = self.comp_at(&d);
+        let id = self.new_id();
+        d.insert(&format!("cmp:{id}"), lobj(vec![("s", lnum(0.0)), ("e", lnum(1e15)), ("lane", LoroValue::from("")), ("at", lnum(at))])).unwrap();
+    }
     /// Pro Tools' Copy Selection to Target Playlist.
     pub fn copy_to_main(&mut self, track: &str, s: f64, e: f64, lane: &str, commit: bool) {
         let song = self.song();

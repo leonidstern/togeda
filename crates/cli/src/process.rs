@@ -201,7 +201,7 @@ fn process(o: &mut Open, a: &Args) -> Result<Out> {
                 else {
                     let bytes = crate::host::b64_decode(state).unwrap_or_default();
                     let hash = sha256_hex(&bytes);
-                    o.plugins.insert(hash.clone(), state.clone().into_bytes());
+                    o.plugins.insert(hash.clone(), bytes);
                     o.parts_changed = true;
                     sh = Some(hash);
                 }

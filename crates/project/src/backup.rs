@@ -17,7 +17,11 @@ pub fn store_for(file: &Path) -> PathBuf {
     // dir is a Backups folder; an alternative's (<Main>/Alternatives/<name>/Backups) uses the Main's store.
     let owner = dir.parent().unwrap_or(Path::new("."));
     match owner.parent() {
-        Some(alts) if alts.file_name().is_some_and(|n| n == "Alternatives") => alts.parent().unwrap_or(Path::new(".")).join("Backups").join("plugins"),
+        Some(alts) if alts.file_name().is_some_and(|n| n == "Alternatives") => {
+            // Once they became groups the alternatives are kept in <Main>/Backups/Alternatives: the same store.
+            let up = alts.parent().unwrap_or(Path::new("."));
+            if up.file_name().is_some_and(|n| n == "Backups") { up.join("plugins") } else { up.join("Backups").join("plugins") }
+        }
         _ => dir.join("plugins"),
     }
 }
@@ -54,7 +58,7 @@ pub fn write(src: &Path, to: &Path) -> Result<()> {
         }
         shared.push(h);
     }
-    let at = std::fs::metadata(src).ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0.0, |d| d.as_millis() as f64);
+    let at = modified_ms(src);
     let tmp = to.with_extension(format!("togeda.{}.part", std::process::id()));
     write_parts_with(&tmp, &parts, at, &shared)?;
     std::fs::rename(&tmp, to)?;
@@ -64,13 +68,26 @@ pub fn write(src: &Path, to: &Path) -> Result<()> {
 /// The `shared` list of a zipped `.togeda` (empty when it keeps none); None when its index can't be read, so a prune
 /// keeps everything rather than guess.
 fn shared_of(file: &Path) -> Option<Vec<String>> {
+    let v = index_of(file)?;
+    Some(v.get("shared").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect()).unwrap_or_default())
+}
+
+/// The modified time (ms) of the project file a backup was written from (its index's `at`).
+pub fn source_at(backup: &Path) -> Option<f64> { index_of(backup)?.get("at")?.as_f64() }
+
+/// The modified time of `src` as `write` records it.
+pub fn modified_ms(src: &Path) -> f64 {
+    std::fs::metadata(src).ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0.0, |d| d.as_millis() as f64)
+}
+
+/// A zipped `.togeda`'s `togeda.json` (an empty object when it has none); None when it can't be read.
+fn index_of(file: &Path) -> Option<Value> {
     let f = std::fs::File::open(file).ok()?;
     let mut z = zip::ZipArchive::new(f).ok()?;
-    let Ok(mut e) = z.by_name("togeda.json") else { return Some(vec![]) };
+    let Ok(mut e) = z.by_name("togeda.json") else { return Some(Value::Object(Default::default())) };
     let mut s = String::new();
     std::io::Read::read_to_string(&mut e, &mut s).ok()?;
-    let v = serde_json::from_str::<Value>(&s).ok()?;
-    Some(v.get("shared").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect()).unwrap_or_default())
+    serde_json::from_str::<Value>(&s).ok()
 }
 
 /// A folder's entries; an absent folder is empty, one that can't be read is None.
@@ -88,7 +105,8 @@ fn served(store: &Path) -> Option<Vec<PathBuf>> {
     let backups = store.parent().unwrap_or(Path::new("."));
     let mut out = vec![backups.to_path_buf(), backups.join("Agents")];
     if let Some(main) = backups.parent() {
-        for alts in [main.join("Alternatives"), main.join("Alternatives").join(".Trash")] {
+        let kept = crate::alt_groups::kept_dir(main);
+        for alts in [main.join("Alternatives"), main.join("Alternatives").join(".Trash"), kept.clone(), kept.join(".Trash")] {
             for p in entries(&alts)? {
                 out.push(p.join("Backups"));
                 out.push(p.join("Backups").join("Agents"));
@@ -162,6 +180,13 @@ mod tests {
         assert_eq!(read_parts(&b2).unwrap().plugins, plugins);
         assert!(crate::check::salvage(&b2).unwrap().parts.plugins == plugins, "repair reads them too");
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn an_old_alternatives_backups_kept_in_backups_use_the_mains_store() {
+        let d = std::path::Path::new("/m");
+        assert_eq!(store_for(&d.join("Song/Backups/Alternatives/v2/Backups/v2 1.togeda")), d.join("Song/Backups/plugins"));
+        assert_eq!(store_for(&d.join("Song/Backups/Alternatives/v2/Backups/Agents/v2 1.togeda")), d.join("Song/Backups/plugins"));
     }
 
     #[test]

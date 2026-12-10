@@ -1,0 +1,13 @@
+# The loop lands on the grid you see (Leo 2026-12-08, "it lands but grid is on zoom level invisible"): at 20 pt a beat
+# the adaptive Medium grid is every two beats, and a loop drawn on the strip starts and ends on those lines.
+open: Demo Song
+size: 1440x900
+view:20@32
+drag:@ruler:loop|11.3>@ruler:loop|13.3
+expect:loop=on 42.00-50.00
+# A fixed 1/4 grid: every beat.
+do:FixedOrAdaptiveGrid
+do:WidenGrid
+do:WidenGrid
+drag:@ruler:loop|11.2>@ruler:loop|12.3
+expect:loop=on 41.00-46.00

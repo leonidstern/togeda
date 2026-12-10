@@ -232,12 +232,6 @@ pub fn items(section: Section, song: &Song, open_name: &str, lib: &Library, now:
                     // One line (Leo 2026-12-03, "list should be much smaller"): "Open", else when it was last edited.
                     it.right = Some(if p.name == open_name { "Open".to_string() } else { short_ago(p.at, now) });
                     v.push(it);
-                    for a in &p.alternatives {
-                        let mut it = item(format!("p:{}", a.file.display()), &a.name, What::Project(a.file.clone()));
-                        it.indent = 1;
-                        it.right = Some(format!("Alt · {}", short_ago(a.at, now)));
-                        v.push(it);
-                    }
                 }
             }
             if !trash.is_empty() {
@@ -287,13 +281,15 @@ pub fn items(section: Section, song: &Song, open_name: &str, lib: &Library, now:
     }
 }
 
-/// The collections' colors, as the Save sheet shows them.
 /// The sidebar's width (Live 12's browser sidebar, names only); the results take the rest of `theme::W_BROWSER`, so
 /// the timeline keeps its room.
 pub const W_SIDEBAR: f32 = 104.0;
 /// How many 11 px characters a plug-in line holds beside the filter column, name and maker together.
-const LINE_CHARS: usize = 20;
-pub(crate) const COLLECTION_COLORS: [u32; 5] = [theme::DANGER.rgb, theme::TRACK[0], theme::WARNING.rgb, theme::LEVEL.rgb, theme::ACCENT.rgb];
+const LINE_CHARS: usize = 18; // 11 pt words (Leo 2026-12-08): 20 at 10 pt
+/// The collections' colors (red, orange, yellow, green, blue), here, in the Add Plug-in list and the Save sheet: track
+/// colors (clay, sand, mustard, sage, steel blue), so they match the clips in the theme in use (Leo 2026-12-07, "match
+/// these to track colors"). An empty one is drawn at full color too; its words say it is empty.
+pub(crate) const COLLECTION_COLORS: [u32; 5] = [theme::TRACK[1], theme::TRACK[0], theme::TRACK[2], theme::TRACK[4], theme::TRACK[6]];
 
 /// The number beside a section (web Browser.tsx sectionCount): Plug-ins once the app has listed them, the others
 /// only when there are some.
@@ -361,6 +357,8 @@ pub enum BrowserEvent {
     Combine(Vec<std::path::PathBuf>),
     /// Section `key` dropped above (`after` false) or below section `onto` in the Sections list; `copy`: Option held.
     MoveSection { key: String, onto: String, after: bool, copy: bool },
+    /// The placing strip's Cancel, or Esc in an empty search: the "+" or Swap… stops waiting for a plug-in.
+    CancelPick,
 }
 
 impl gpui::EventEmitter<BrowserEvent> for BrowserPanel {}
@@ -388,9 +386,13 @@ pub struct BrowserPanel {
     /// The preview that plays, and Preview on Click.
     playing: Option<editor_core::browse::Playing>,
     preview_on: bool,
+    /// Waveforms of sounds heard, by row key, for the preview bar's line (Live's preview waveform); the last few.
+    peaks: Vec<(String, std::rc::Rc<Vec<u8>>)>,
+    /// The preview bar's line is held: a drag moves playback along it (Live's preview scrub).
+    seeking: bool,
     /// Signed in to the account (Projects' Sign Out), once the app has said.
     signed_in: bool,
-    /// The plug-in filters (Kind, Vendor, Category, Format).
+    /// The plug-in filters (Vendor, Category, Format; the column shows no Kind).
     filters: Filters,
     /// The plug-in whose sounds the list shows instead (by id), and from which source.
     inside: Option<(String, Src)>,
@@ -408,6 +410,11 @@ pub struct BrowserPanel {
     list_keys: Vec<String>,
     /// Each row's words that set its height (title, sub, right), so a row whose words change is measured again.
     list_words: Vec<u64>,
+    /// A "+" or Swap… waits for a plug-in (Leo 2026-12-07, "like in bitwig, from browser panel not dropdown"): where
+    /// it goes, in the strip at the top ("Insert on Bass before Pro-Q 3"); a double-click or Return puts it there.
+    placing: Option<String>,
+    /// The search takes the keyboard when the panel next draws (a pick just started).
+    focus_search: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -420,9 +427,16 @@ impl BrowserPanel {
             cx.subscribe(&search, |this: &mut Self, _, ev: &FieldEvent, cx| {
                 match ev {
                     FieldEvent::Changed(q) => this.query = q.clone(),
+                    // Esc: a search goes first, then a waiting pick.
+                    FieldEvent::Cancel if this.query.is_empty() && this.placing.is_some() => cx.emit(BrowserEvent::CancelPick),
                     FieldEvent::Cancel => {
                         this.query.clear();
                         this.search.update(cx, |f, cx| f.set_text("", cx));
+                    }
+                    // Return while a pick waits: the first plug-in (or sound, or preset) in the list goes there.
+                    FieldEvent::Submit(_) if this.placing.is_some() => {
+                        let first = this.rows(cx).into_iter().find(|r| matches!(r.what, What::Plugin(_) | What::Sound { .. } | What::Preset(_)));
+                        if let Some(it) = first { this.activate(&it, cx); }
                     }
                     FieldEvent::Submit(_) => {}
                 }
@@ -430,9 +444,41 @@ impl BrowserPanel {
             }),
         ];
         BrowserPanel { doc, lib, search, query: String::new(), section: Section::Plugins, selected: None, coll: None, colls: editor_core::collections::Collections::load(), picked: vec![], renaming: None, menu: None, sec_over: None,
-            live: None, playing: None, preview_on: editor_core::browse::preview_on(), signed_in: false, filters: Filters::default(), inside: None,
+            live: None, playing: None, preview_on: editor_core::browse::preview_on(), peaks: vec![], seeking: false, signed_in: false, filters: Filters::default(), inside: None,
             lib_lists: Default::default(), files: Default::default(), vendor: Default::default(), builtins: Default::default(), flipped: Default::default(),
-            list: gpui::ListState::new(0, gpui::ListAlignment::Top, theme::sp(50.)), list_keys: vec![], list_words: vec![], _subs: subs }
+            list: gpui::ListState::new(0, gpui::ListAlignment::Top, theme::sp(50.)), list_keys: vec![], list_words: vec![], placing: None, focus_search: false, _subs: subs }
+    }
+    /// A "+" or Swap… waits for a plug-in (`words` say where it goes), or stopped waiting (None). Starting shows the
+    /// plug-ins with an empty search that takes the keyboard; the filters and collections stay as the person left them.
+    pub fn set_placing(&mut self, words: Option<String>, cx: &mut Context<Self>) {
+        if words == self.placing { return; }
+        let start = self.placing.is_none() && words.is_some();
+        self.placing = words;
+        if start {
+            if self.coll.is_none() && self.section != Section::Plugins { self.set_section(Section::Plugins, cx); }
+            self.inside = None;
+            self.query.clear();
+            self.search.update(cx, |f, cx| f.set_text("", cx));
+            self.focus_search = true;
+        }
+        cx.notify();
+    }
+    pub fn placing(&self) -> Option<&str> { self.placing.as_deref() }
+    /// While a pick waits, the list's head line says where it goes, with Cancel (Bitwig's insert header in its
+    /// browser). It takes the head line's place at its height, so nothing under it moves (Leo 2026-12-10, "add this
+    /// cancel somehow without pushing"); a place too long for the line ends in "…", the info bar names it whole.
+    fn placing_line(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        use crate::kit::glyph::Fit;
+        let words = self.placing.clone()?;
+        Some(crate::info::tip(div().id("placing"), words.clone()).role(gpui::Role::Status).aria_label(gpui::SharedString::from(words.clone()))
+            .flex().flex_none().items_center().gap(theme::sp(2.)).min_h(px(theme::H_CTL_SM)).pl(theme::sp(3.)).pr(theme::sp(1.))
+            .bg(theme::c(theme::ACCENT_WASH))
+            .child(div().flex_1().name_line().text_color(theme::c(theme::FG)).child(words))
+            .child(Self::placing_cancel(cx))
+            .into_any_element())
+    }
+    fn placing_cancel(cx: &mut Context<Self>) -> Push {
+        Push::new("placing-cancel", "Cancel").small().on_click(cx.listener(|_, _, _, cx| cx.emit(BrowserEvent::CancelPick)))
     }
     /// The app link, for previews and My Library.
     pub fn with_live(mut self, live: super::audio::LiveOf) -> Self { self.live = Some(live); self }
@@ -518,12 +564,43 @@ impl BrowserPanel {
     /// Plays a row to this person only (a second click on the one playing stops it), on the next beat while the
     /// project plays. A library file is fetched and kept by the app first.
     pub fn preview(&mut self, it: &Item, cx: &mut Context<Self>) {
-        use editor_core::browse::{Playing, Sound};
         if self.playing.as_ref().is_some_and(|p| p.key == it.key) { return self.stop_preview(cx); }
+        self.preview_from(it, 0.0, cx);
+    }
+    /// A press or drag on the preview bar's line at `at` (0..1): what plays jumps there; else the picked file plays
+    /// from there (Live's preview waveform). A drag only moves what plays.
+    fn seek_to(&mut self, at: f64, target: Option<&Item>, start: bool, cx: &mut Context<Self>) {
+        if let Some(p) = self.playing.as_mut().filter(|p| p.secs > 0.0) {
+            p.seek(at, super::now_ms());
+            if let Some(l) = self.live.as_ref().and_then(|l| l(cx)) { l.preview_seek(at); }
+            cx.notify();
+        } else if start && self.playing.is_none() && let Some(t) = target {
+            self.preview_from(t, at, cx);
+        }
+    }
+    /// A preview playing `at` (0..1) through a made-up minute-long mix with a waveform, for shots (no engine there).
+    pub fn shot_preview(&mut self, title: &str, at: f64, cx: &mut Context<Self>) {
+        let peaks: Vec<u8> = (0..400).map(|i| { let x = i as f64; (60.0 + 120.0 * (x / 23.0).sin().abs() * (0.6 + 0.4 * (x / 7.0).cos().abs()) + if i % 25 < 2 { 60.0 } else { 0.0 }).min(255.0) as u8 }).collect();
+        self.keep_peaks("shots:preview", peaks);
+        self.playing = Some(editor_core::browse::Playing { key: "shots:preview".into(), title: title.into(), at_ms: super::now_ms(), delay_s: 0.0, secs: 60.0, from_s: at.clamp(0.0, 1.0) * 60.0 });
+        cx.notify();
+    }
+    /// 0..1 through what plays (shots' `expect:`).
+    pub fn preview_progress(&self) -> Option<f64> { self.playing.as_ref().map(|p| p.progress(super::now_ms())) }
+    /// The waveform kept for row `key`, if it was heard.
+    fn peaks_of(&self, key: &str) -> Option<std::rc::Rc<Vec<u8>>> { self.peaks.iter().find(|(k, _)| k == key).map(|(_, p)| p.clone()) }
+    fn keep_peaks(&mut self, key: &str, peaks: Vec<u8>) {
+        if peaks.is_empty() { return; }
+        self.peaks.retain(|(k, _)| k != key);
+        self.peaks.push((key.to_string(), std::rc::Rc::new(peaks)));
+        if self.peaks.len() > 32 { self.peaks.remove(0); }
+    }
+    fn preview_from(&mut self, it: &Item, at: f64, cx: &mut Context<Self>) {
+        use editor_core::browse::{Playing, Sound};
         let Some(mut sound) = Self::sound_of(&it.what) else { return };
         let Some(live) = self.live.as_ref().and_then(|l| l(cx)) else { return self.say(&super::audio::needs_engine("Preview"), cx) };
         let (key, title, lib_file) = (it.key.clone(), it.title.clone(), if let What::LibFile(f) = &it.what { Some(f.clone()) } else { None });
-        self.playing = Some(Playing { key: key.clone(), title: title.clone(), at_ms: super::now_ms(), delay_s: 0.0, secs: 0.0 });
+        self.playing = Some(Playing { key: key.clone(), title: title.clone(), at_ms: super::now_ms(), delay_s: 0.0, secs: 0.0, from_s: 0.0 });
         cx.notify();
         cx.spawn(async move |this, cx| {
             // A library file the app doesn't have yet: downloaded and kept by the app (as the web's adopt), then played.
@@ -550,12 +627,14 @@ impl BrowserPanel {
                 }
                 sound = Sound::Hash(f.hash.clone());
             }
-            let got = live.clone().preview(sound).await;
+            let got = live.clone().preview(sound, at).await;
             let _ = this.update(cx, |this, cx| {
                 if !this.playing.as_ref().is_some_and(|p| p.key == key) { return; } // another one or Stop since
                 match got {
-                    Ok((secs, delay_s)) => {
-                        this.playing = Some(Playing { key, title, at_ms: super::now_ms(), delay_s, secs });
+                    Ok(heard) => {
+                        this.keep_peaks(&key, heard.peaks);
+                        let (secs, delay_s) = (heard.secs, heard.delay_s);
+                        this.playing = Some(Playing { key, title, at_ms: super::now_ms(), delay_s, secs, from_s: at.clamp(0.0, 1.0) * secs });
                         this.tick(cx);
                     }
                     Err(e) => { this.playing = None; this.say(&app_words(&e.to_string(), "The Togeda app can't play that file."), cx); }
@@ -623,8 +702,9 @@ impl BrowserPanel {
             let mut v = if let Some(i) = self.coll { self.collection_rows(i, lib) } else if self.section == Section::Plugins {
                 let kept: Vec<applink::msg::PluginDesc> = pf::share_tags(&lib.plugins).into_iter().filter(|p| self.filters.keeps(p)).collect();
                 let mut v = plugin_rows(&kept, &editor_core::presets::Store::load().entries, !self.filters.any());
-                // Devices: New Device… first (Live's blank Max Audio Effect), then My Devices.
-                if self.filters.kind == Some(pf::Kind::Device) { v.insert(0, item("new-device", "New Device…", What::NewDevice)); }
+                // New Device… first on the whole list (Live's blank Max Audio Effect); My Devices sit among the plug-ins
+                // by name. No Kind filter (Leo 2026-12-08, "remove kind").
+                if !self.filters.any() { v.insert(0, item("new-device", "New Device…", What::NewDevice)); }
                 v
             } else {
                 items(self.section, &doc.song, doc.name(), lib, now)
@@ -963,19 +1043,21 @@ impl BrowserPanel {
         self.renaming = Some((i, f));
         cx.notify();
     }
-    /// Bitwig's filter column beside a plug-in list (Leo 2026-12-03, the Bitwig sketch): Kind, Category, Maker and
-    /// Format, each with All and its choices counted (a filter with nothing to choose is left out). A click narrows the
+    /// Bitwig's filter column beside a plug-in list (Leo 2026-12-03, the Bitwig sketch): Category, Maker and Format
+    /// (no Kind: Leo 2026-12-08, "remove kind"), each with All and its choices counted (a filter with nothing to choose is left out). A click narrows the
     /// list to that choice, a click on it again (or All) shows all.
-    fn filter_column(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let plugins = self.filterable(cx);
-        // Each heading is the list's head line's box, so "Kind" sits on the row of "Plug-ins 19" beside it (Leo 2026-12-04,
+    fn filter_column(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let groups = self.column_groups(&self.filterable(cx));
+        if groups.is_empty() { return None; }
+        // Each heading is the list's head line's box, so the first sits on the row of "Plug-ins 19" beside it (Leo 2026-12-04,
         // board pin 148: "align it maybe same row").
-        let label = |t: &'static str| div().px(theme::sp(1.)).min_h(px(theme::H_CTL_SM)).flex().items_center().text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_3)).child(t);
+        let label = |t: &'static str| div().px(theme::sp(1.)).min_h(px(theme::H_CTL_SM)).flex().items_center().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(t);
         let mut col = div().id("filter-column").w(px(W_SIDEBAR)).flex_none().h_full().overflow_y_scroll().pt(theme::sp(0.5)).pb(theme::sp(1.)) /* level with the list's head line and rows (pin 148) */.px(theme::sp(0.5)).relative()
             .child(div().absolute().top_0().bottom_0().right_0().child(crate::kit::line::edge(crate::kit::line::Side::Right)));
-        for (w, word, opts) in self.column_groups(&plugins) {
+        for (g, (w, word, opts)) in groups.into_iter().enumerate() {
             let now = self.filters.shown(w);
-            col = col.child(label(word));
+            // 8 px after a group's last choice before the next heading (sasa's bold themes review, comment 5).
+            col = col.child(label(word).when(g > 0, |d| d.mt(px(theme::SPACE_GAP))));
             let choices = std::iter::once((None, String::new())).chain(opts.into_iter().map(|(n, c)| (Some(n), c.to_string())));
             for (k, (value, count)) in choices.enumerate() {
                 let on = value == now;
@@ -989,25 +1071,24 @@ impl BrowserPanel {
                 let press: std::rc::Rc<dyn Fn(&mut Window, &mut App)> = std::rc::Rc::new(move |_, cx| { let p = p2.clone(); me.update(cx, |b, cx| b.set_filter(w, p.as_deref(), cx)).ok(); });
                 let el = crate::info::tip(div().id(id), words).role(gpui::Role::Button).aria_selected(on).aria_label(format!("{word} {name}"))
                     .flex().items_center().gap(theme::sp(1.)).min_h(px(theme::H_CTL_XS)).px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
-                    .text_size(px(theme::T_MICRO)).text_color(theme::c(if on { theme::FG } else { theme::FG_2 })) // the list's and headings' size (Leo 2026-12-04, pins 77, 87)
+                    .text_size(px(theme::T_XS)).text_color(theme::c(if on { theme::FG } else { theme::FG_2 })) // the list's and headings' size (Leo 2026-12-04, pins 77, 87)
                     .when(on, |d| d.bg(theme::c(theme::FILL_3)))
                     .when(!on, |d| d.hover(|st| st.bg(theme::c(theme::ROW_HOVER))))
                     .child(div().flex_1().min_w_0().child(name))
-                    .child(div().flex_none().text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_3)).child(count))
+                    .child(div().flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(count))
                     .on_click(cx.listener(move |b, _, _, cx| b.set_filter(w, pick.as_deref(), cx)));
                 col = col.child(crate::kit::focus::control(el, &fh, window, cx, Some(press)));
             }
         }
-        col.into_any_element()
+        Some(col.into_any_element())
     }
     /// The filter column's groups: each filter with its choices counted. One choice and nothing picked is nothing to
     /// narrow (left out); a pick that nothing here has stays, counted 0, so All clears it.
     fn column_groups(&self, plugins: &[applink::msg::PluginDesc]) -> Vec<(Which, &'static str, Vec<(String, usize)>)> {
-        [(Which::Kind, "Kind"), (Which::Category, "Category"), (Which::Vendor, "Maker"), (Which::Format, "Format")].into_iter().filter_map(|(w, word)| {
+        [(Which::Category, "Category"), (Which::Vendor, "Maker"), (Which::Format, "Format")].into_iter().filter_map(|(w, word)| {
             let mut opts = self.filters.options(plugins, w);
             let now = self.filters.shown(w);
-            // Kind always shows (Devices stays reachable at 0); the others only when they offer a choice.
-            if w != Which::Kind && now.is_none() && opts.len() < 2 { return None; }
+            if now.is_none() && opts.len() < 2 { return None; }
             if let Some(v) = now.filter(|v| !opts.iter().any(|o| &o.0 == v)) { opts.push((v, 0)); }
             Some((w, word, opts))
         }).collect()
@@ -1171,7 +1252,7 @@ impl BrowserPanel {
         };
         let me = cx.entity().downgrade();
         let close = move |_: &mut Window, cx: &mut App| { me.update(cx, |t, cx| { t.menu = None; cx.notify(); }).ok(); };
-        Some(deferred(anchored().position(at).child(div().occlude().child(crate::kit::menu::Menu::new("projects-menu", items).min_w(200.).on_close(close)))).with_priority(crate::kit::theme::Z_POP).into_any_element())
+        Some(deferred(anchored().position(at).child(div().occlude().child(crate::kit::menu::Menu::new("projects-menu", items).right_click().min_w(200.).on_close(close)))).with_priority(crate::kit::theme::Z_POP).into_any_element())
     }
 
     fn head_buttons(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -1191,6 +1272,11 @@ impl BrowserPanel {
 
 impl Render for BrowserPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.focus_search) {
+            let h = gpui::Focusable::focus_handle(self.search.read(cx), cx);
+            window.focus(&h, cx);
+        }
+        let placing = self.placing_line(cx);
         let searching = !self.query.trim().is_empty();
         let rows = self.rows(cx);
         let song_counts: Vec<(Section, usize, String)> = {
@@ -1221,10 +1307,12 @@ impl Render for BrowserPanel {
         let menu = self.menu_layer(cx);
         self.sync_list(&rows);
 
-        // The preview bar shows where something can play: My Library, a selected file of it (a search from
-        // anywhere finds them too), or while a preview plays.
-        let picked_sound = self.selected.as_ref().and_then(|k| rows.iter().find(|r| &r.key == k)).is_some_and(|r| Self::sound_of(&r.what).is_some());
-        let preview = (self.section == Section::Library && self.inside.is_none()) || picked_sound || self.playing.is_some();
+        // The preview bar shows where something can play: My Library, inside a plug-in, a list with sounds in it (a
+        // search from anywhere finds them too), or while a preview plays. It stays for the whole list, so stepping
+        // from a sound to a folder or a header never takes it away and moves the rows (Leo 2026-12-07, "make browser
+        // not jump while surfing").
+        let has_sound = rows.iter().any(|r| Self::sound_of(&r.what).is_some());
+        let preview = (self.section == Section::Library && self.inside.is_none()) || self.inside.is_some() || has_sound || self.playing.is_some();
         let crumb = inside.clone().map(|(p, src)| {
             let mut sel = crate::kit::Select::new("inside-src", src.label()).small().fit().info("Where its sounds come from");
             for x in self.sources(&p, cx) { sel = sel.option(x.label(), x.label()); }
@@ -1236,7 +1324,7 @@ impl Render for BrowserPanel {
                 .child(crate::kit::focus::control(crate::info::tip(div().id("inside-back"), "Back to the plug-ins").role(gpui::Role::Button).aria_label("Back to Plug-ins")
                     .flex().items_center().gap(theme::sp(1.)).px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
                     .hover(|st| st.bg(theme::c(theme::HOVER)))
-                    .text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_2)).child("‹")
+                    .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("‹")
                     .child(div().text_color(theme::c(theme::FG)).child(p.name.clone()))
                     .on_click(cx.listener(|this, _, _, cx| this.close_inside(cx))), &back_fh, window, cx, Some(back_press)))
                 .child(div().flex_1())
@@ -1244,37 +1332,37 @@ impl Render for BrowserPanel {
                     let pick = [Src::Lib, Src::Own, Src::Mine].into_iter().find(|x| x.label() == v.as_ref());
                     if let Some(x) = pick { me.update(cx, |b, cx| b.set_source(x, cx)).ok(); }
                 }))
+                .when_some(self.placing.clone(), |d, w| d.child(crate::info::tip(div().id("placing-sounds"), w.clone()).aria_label(w).child(Self::placing_cancel(cx))))
         });
         // The head line: what the list shows (a collection's name, a field while it's renamed) and its buttons.
-        let head = (inside.is_none()).then(|| {
+        let head = if placing.is_some() { None } else { inside.is_none().then(|| {
             let (name, n) = if searching { ("Found".to_string(), String::new()) } else if let Some(i) = self.coll {
                 (self.colls.name(i), coll_counts.get(i).map(|c| c.1).filter(|&n| n > 0).map(|n| n.to_string()).unwrap_or_default())
             } else {
                 let c = song_counts.iter().find(|c| c.0 == self.section).map(|c| c.2.clone()).unwrap_or_default();
-                if self.section == Section::Plugins && self.filters.kind == Some(pf::Kind::Device) {
-                    let n = rows.iter().filter(|r| matches!(r.what, What::Plugin(_))).count();
-                    ("Devices".to_string(), if n > 0 { n.to_string() } else { String::new() })
-                } else {
-                    (self.section.name().to_string(), if self.section == Section::Plugins && scanning && !c.is_empty() { format!("{c}…") } else { c })
-                }
+                (self.section.name().to_string(), if self.section == Section::Plugins && scanning && !c.is_empty() { format!("{c}…") } else { c })
             };
             let field = self.coll.and_then(|i| self.renaming.as_ref().filter(|r| r.0 == i)).map(|r| r.1.clone());
             div().flex().items_center().gap(theme::sp(2.)).min_h(px(theme::H_CTL_SM)).px(theme::sp(3.)).flex_none()
-                .text_size(px(theme::T_MICRO))
+                .text_size(px(theme::T_XS))
                 .child(match field {
                     Some(f) => div().flex_1().min_w_0().child(f).into_any_element(),
                     None => div().flex_1().min_w_0().flex().gap(theme::sp(1.5)).items_baseline()
                         .child(div().text_color(theme::c(theme::FG_2)).child(name))
-                        .child(div().text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_3)).child(n)).into_any_element(),
+                        .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(n)).into_any_element(),
                 })
                 .when(!searching && self.coll.is_none() && matches!(self.section, Section::Library | Section::Projects), |d| d.child(self.head_buttons(cx)))
-        });
-        // Always there on a plug-in list: Kind keeps Devices (and New Device…) in reach with no plug-ins scanned.
-        let filters = plugin_list.then(|| self.filter_column(window, cx));
-        // Devices with none kept yet: one sentence over New Device… (rec 1 of the device onboarding page).
-        let devices_hint = (plugin_list && self.filters.kind == Some(pf::Kind::Device) && !rows.iter().any(|r| matches!(r.what, What::Plugin(_))))
-            .then(|| div().px(theme::sp(3.)).pb(theme::sp(1.5)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_2)).child(DEVICES_EMPTY));
-        let details = if preview { None } else { self.details(&rows, cx) };
+        }) };
+        // Inside a plug-in's sounds the crumb is the head line: the pick's Cancel goes at its end, the place in its info text.
+        let placing = if inside.is_some() { None } else { placing };
+        let filters = plugin_list.then(|| self.filter_column(window, cx)).flatten();
+        // No device kept yet: one sentence over New Device… (rec 1 of the device onboarding page).
+        let devices_hint = (plugin_list && rows.first().is_some_and(|r| matches!(r.what, What::NewDevice)) && !self.lib.read(cx).plugins.iter().any(pf::is_device))
+            .then(|| div().px(theme::sp(3.)).pb(theme::sp(1.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(DEVICES_EMPTY));
+        // The selected plug-in's details keep their two lines on any list of plug-ins, empty while no plug-in is
+        // picked, so picking one (or a rack, a header) never shortens the list under the pointer.
+        let details_slot = !preview && (plugin_list || rows.iter().any(|r| matches!(r.what, What::Plugin(_))));
+        let details = if details_slot { Some(self.details(&rows, cx).unwrap_or_default()) } else { None };
         // Bitwig's quick source icons, then the Collections as color squares at the row's end (the head line names
         // the open one; right-click or double-click renames it).
         let source = |id: gpui::ElementId, on: bool, words: String| crate::info::tip(div().id(id), words)
@@ -1307,7 +1395,7 @@ impl Render for BrowserPanel {
                 let me = cx.entity().downgrade();
                 let press: std::rc::Rc<dyn Fn(&mut Window, &mut App)> = std::rc::Rc::new(move |_, cx| { me.update(cx, |b, cx| b.show_collection(i, cx)).ok(); });
                 let el = source(id, on, words).aria_label(name.clone()).size(px(theme::H_CTL_SM))
-                    .child(div().size(theme::sp(2.5)).rounded(px(theme::R1)).bg(theme::c(COLLECTION_COLORS[i])).when(n == 0 && !on, |d| d.opacity(theme::O_DIM)))
+                    .child(div().size(theme::sp(2.5)).rounded(px(theme::R1)).bg(theme::c(COLLECTION_COLORS[i])))
                     .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| this.side_menu(MenuOn::Collection(i), ev.position, window, cx)))
                     .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
                         // A double-click renames it, as the guide says.
@@ -1335,7 +1423,7 @@ impl Render for BrowserPanel {
             .text_color(theme::c(theme::FG))
             // Live's small words everywhere in the browser (Leo 2026-12-03, "font size smaller like in live"; 2026-12-04,
             // "much smaller text size pls": 10 pt).
-            .text_size(px(theme::T_MICRO))
+            .text_size(px(theme::T_XS))
             .children(menu)
             .child(sources)
             .child(div().flex().items_center().px(theme::sp(2.)).py(theme::sp(1.5)).flex_none().child(self.search.clone()))
@@ -1346,6 +1434,7 @@ impl Render for BrowserPanel {
                 .children(filters)
                 .child(div().flex_1().min_w_0().flex().flex_col().pt(theme::sp(0.5))
                     .children(crumb)
+                    .children(placing)
                     .children(head)
                     .children(devices_hint)
             .child(if empty {
@@ -1353,7 +1442,7 @@ impl Render for BrowserPanel {
                     .flex_1()
                     .px(theme::sp(4.))
                     .py(theme::sp(2.))
-                    .text_size(px(theme::T_MICRO))
+                    .text_size(px(theme::T_XS))
                     .text_color(theme::c(theme::FG_3))
                     .child(if inside.is_some() { self.inside_empty(cx) } else if searching { "Nothing found.".to_string() } else if self.coll.is_some() && self.filters.any() { "No plug-in here passes the filters.".to_string() } else if self.coll.is_some() { "Nothing in this collection yet. Right-click a plug-in to add it.".to_string() } else if plugin_list && self.filters.any() { "No plug-in passes the filters.".to_string() } else { empty_line })
                     .into_any_element()
@@ -1462,9 +1551,10 @@ impl Render for BrowserPanel {
             })))
             .when(preview, |d| d.child(bar))
             .when_some(details, |d, (name, line)| d.child(crate::kit::line::across()).child(
-                div().id("plugin-details").flex_none().px(theme::sp(3.)).py(theme::sp(1.5)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_2))
-                    .child(div().text_color(theme::c(theme::FG)).child(name))
-                    .child(div().child(line))))
+                // One line each, ending in "…" when long (design-system rule 7): the foot is always two lines high.
+                div().id("plugin-details").flex_none().px(theme::sp(3.)).py(theme::sp(1.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
+                    .child(div().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_color(theme::c(theme::FG)).child(if name.is_empty() { "\u{a0}".to_string() } else { name }))
+                    .child(div().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().child(if line.is_empty() { "\u{a0}".to_string() } else { line }))))
     }
 }
 
@@ -1523,6 +1613,7 @@ impl BrowserPanel {
         let has_target = target.is_some();
         let on = self.preview_on;
         let (v1, v2) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let line_el = self.preview_line(progress, target.clone(), cx);
         let square = |id: &'static str, name: &'static str| div().id(id).role(gpui::Role::Button).aria_label(name).size(px(theme::H_CTL)).flex_none().flex().items_center().justify_center().rounded(px(theme::R2));
         // Preview on Click: the headphones, lit blue while on (web PreviewBar).
         let phones = crate::info::tip(square("preview-on-click", "Preview on Click"), if on { "Preview on click is on" } else { "Preview on click is off" })
@@ -1560,9 +1651,56 @@ impl BrowserPanel {
             .child(phones)
             .child(play)
             .child(div().flex_1().min_w_0().flex().flex_col().gap(theme::sp(1.))
-                .child(div().text_size(px(theme::T_MICRO)).text_color(theme::c(if playing || has_target { theme::FG } else { theme::FG_2 })).child(line))
-                .child(div().h(theme::sp(0.5)).w_full().rounded(px(theme::R1)).bg(theme::c(theme::FILL_2))
-                    .child(div().h_full().w(gpui::relative(progress)).bg(theme::c(theme::FG)))))
+                .child(div().text_size(px(theme::T_XS)).text_color(theme::c(if playing || has_target { theme::FG } else { theme::FG_2 })).child(line))
+                .child(line_el))
+            .into_any_element()
+    }
+
+    /// The preview bar's line: the sound's waveform once it was heard (Live's preview), else a thin line, played part
+    /// bright. A press jumps playback there (or plays the picked file from there) and a drag scrubs, as in Live.
+    fn preview_line(&self, progress: f32, target: Option<Item>, cx: &mut Context<Self>) -> gpui::AnyElement {
+        use gpui::{Bounds, fill, point, size};
+        let key = self.playing.as_ref().map(|p| p.key.clone()).or_else(|| target.as_ref().map(|t| t.key.clone()));
+        let peaks = key.as_deref().and_then(|k| self.peaks_of(k));
+        let can = self.playing.as_ref().is_some_and(|p| p.secs > 0.0) || (self.playing.is_none() && target.is_some());
+        let area: std::rc::Rc<std::cell::Cell<Option<Bounds<gpui::Pixels>>>> = Default::default();
+        let (a1, a2) = (area.clone(), area.clone());
+        let (v1, v2, v3) = (cx.entity().downgrade(), cx.entity().downgrade(), cx.entity().downgrade());
+        let held = self.seeking;
+        let paint = gpui::canvas(move |b, _, _| a1.set(Some(b)), move |b, _, window, _| {
+            let (x0, y0, w, h) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
+            let cols = w.floor().max(0.0) as usize;
+            let played = (progress * w).round();
+            let mid = y0 + h / 2.0;
+            let ink = |x: f32| theme::c(if x < played { theme::FG } else { theme::FG_3 });
+            let px1 = 1.0; // ds-ok: one pixel column a slice
+            match peaks.as_ref().map(|p| editor_core::browse::wave_columns(p, cols)) {
+                Some(cs) if !cs.is_empty() => for (i, v) in cs.iter().enumerate() {
+                    // Mirrored around the middle, at least a hairline so silence still shows the line.
+                    let half = (v * h / 2.0).max(0.5);
+                    window.paint_quad(fill(Bounds::new(point(px(x0 + i as f32), px(mid - half)), size(px(px1), px(2.0 * half))), ink(i as f32))); // ds-ok: one column a waveform slice
+                },
+                _ => {
+                    window.paint_quad(fill(Bounds::new(point(px(x0), px(mid - 0.5)), size(px(w), px(px1))), theme::c(theme::FG_3)));
+                    window.paint_quad(fill(Bounds::new(point(px(x0), px(mid - 0.5)), size(px(played), px(px1))), theme::c(theme::FG)));
+                }
+            }
+            // Where it plays: a hairline across the whole height while something plays.
+            if progress > 0.0 { window.paint_quad(fill(Bounds::new(point(px(x0 + played.min(w - px1)), px(y0)), size(px(px1), px(h))), theme::c(theme::FG))); }
+        }).size_full();
+        let at = move |x: f32| area.get().map_or(0.0, |b| editor_core::browse::line_fraction(x, f32::from(b.origin.x), f32::from(b.size.width)));
+        let at2 = std::rc::Rc::new(move |x: f32| a2.get().map_or(0.0, |b| editor_core::browse::line_fraction(x, f32::from(b.origin.x), f32::from(b.size.width))));
+        let t1 = target.clone();
+        crate::info::tip(div().id("preview-line").relative().h(theme::sp(5.)).w_full().child(paint), "Preview position: click or drag to play from there")
+            .when(can, |d| d.on_mouse_down(gpui::MouseButton::Left, move |ev, _, cx| {
+                let f = at(f32::from(ev.position.x));
+                v1.update(cx, |this, cx| { this.seeking = true; this.seek_to(f, t1.as_ref(), true, cx); }).ok();
+                cx.stop_propagation();
+            }))
+            .when(held, |d| d.child(crate::kit::value::follow(
+                move |x, _, _, _, cx| { let f = at2(x); v2.update(cx, |this, cx| this.seek_to(f, None, false, cx)).ok(); },
+                move |_, cx| { v3.update(cx, |this, cx| { this.seeking = false; cx.notify(); }).ok(); },
+            )))
             .into_any_element()
     }
 }
@@ -1631,15 +1769,15 @@ mod tests {
         view.update(cx, |b, _| b.filters.set(Which::Category, Some("EQ")));
         assert_eq!(plugins(cx), vec!["Pro-Q 4"]);
         view.update(cx, |b, _| b.filters = Filters::default());
-        let kinds = view.update(cx, |b, cx| {
+        let cats = view.update(cx, |b, cx| {
             b.colls = Default::default();
             b.colls.toggle("Maker", "Pro-Q 4", Some(0));
             b.coll = Some(0);
-            let kinds = b.filters.options(&b.filterable(cx), Which::Kind);
+            let cats = b.filters.options(&b.filterable(cx), Which::Category);
             b.coll = None;
-            kinds
+            cats
         });
-        assert_eq!(kinds, vec![("Audio Effects".to_string(), 1), ("Devices".to_string(), 0)], "in a collection the filters count only its plug-ins; Devices always shows");
+        assert_eq!(cats, vec![("EQ".to_string(), 1)], "in a collection the filters count only its plug-ins");
         view.update(cx, |b, cx| {
             b.files.insert("q".into(), std::rc::Rc::new(vec![pf::PresetFile { name: "Vocal Air".into(), folder: "Mix".into(), path: "/x".into(), builtin: false }]));
             b.open_inside("q", cx);
@@ -1653,10 +1791,11 @@ mod tests {
         assert_eq!(plugins(cx), vec!["Diva", "Pro-Q 4"], "‹ Plug-ins goes back to the list");
     }
 
-    /// Rec 1 of the device onboarding page (Leo 2026-12-03): Devices is always in Kind, it lists My Devices under
-    /// New Device…, and New Device… asks for a blank device.
+    /// Rec 1 of the device onboarding page (Leo 2026-12-03), with no Kind filter (Leo 2026-12-08, "remove kind"):
+    /// New Device… tops the plug-in list, My Devices sit among the plug-ins by name, and New Device… asks for a blank
+    /// device.
     #[gpui::test]
-    fn devices_in_kind_list_my_devices_under_new_device(cx: &mut gpui::TestAppContext) {
+    fn new_device_tops_the_plugin_list_and_my_devices_sit_by_name(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let file = editor_core::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
         let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
@@ -1667,22 +1806,21 @@ mod tests {
         let s = seen.clone();
         let _sub = cx.update(|_, cx| cx.subscribe(&view, move |_, ev: &BrowserEvent, _| s.borrow_mut().push(ev.clone())));
         view.update(cx, |b, cx| b.set_section(Section::Plugins, cx));
-        let kinds = view.update(cx, |b, cx| b.filters.options(&b.filterable(cx), Which::Kind));
-        assert_eq!(kinds, vec![("Audio Effects".to_string(), 1), ("Devices".to_string(), 0)], "Devices shows with none kept");
-        view.update(cx, |b, cx| b.set_filter(Which::Kind, Some("Devices"), cx));
-        let rows = view.update(cx, |b, cx| b.rows(cx));
-        assert_eq!(rows.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), vec!["New Device…"], "none kept: only New Device… (the sentence sits over it)");
+        let titles = |cx: &mut gpui::VisualTestContext| view.update(cx, |b, cx| b.rows(cx).iter().map(|r| r.title.clone()).collect::<Vec<_>>());
+        assert_eq!(titles(cx), vec!["New Device…", "Pro-Q 4"]);
         lib.update(cx, |l, cx| { l.plugins.push(pd("Togeda:Device:wobble", "Tape Wobble", "Togeda", "Claude")); cx.notify() });
+        assert_eq!(titles(cx), vec!["New Device…", "Pro-Q 4", "Tape Wobble"]);
+        let groups = view.update(cx, |b, cx| b.column_groups(&b.filterable(cx)));
+        assert!(groups.iter().all(|g| g.1 != "Kind"), "no Kind in the filter column");
         let rows = view.update(cx, |b, cx| b.rows(cx));
-        assert_eq!(rows.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), vec!["New Device…", "Tape Wobble"]);
         view.update(cx, |b, cx| b.activate(&rows[0], cx));
         cx.run_until_parked();
         assert_eq!(*seen.borrow(), vec![BrowserEvent::AddPlugin(editor_core::devices::NEW.into())]);
     }
 
-    /// With no plug-ins scanned the Kind column still offers Devices, so New Device… is in reach.
+    /// With no plug-ins scanned New Device… is still on the list, and the empty filter column isn't drawn.
     #[gpui::test]
-    fn kind_stays_with_no_plugins_so_devices_are_in_reach(cx: &mut gpui::TestAppContext) {
+    fn new_device_stays_with_no_plugins(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let file = editor_core::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
         let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
@@ -1690,8 +1828,9 @@ mod tests {
         let (view, cx) = cx.add_window_view(|_, cx| BrowserPanel::new(doc.clone(), lib, cx));
         view.update(cx, |b, cx| b.set_section(Section::Plugins, cx));
         let groups = view.update(cx, |b, cx| b.column_groups(&b.filterable(cx)));
-        assert_eq!(groups.iter().map(|g| g.1).collect::<Vec<_>>(), vec!["Kind"], "only Kind: the others offer no choice");
-        assert!(groups[0].2.iter().any(|o| o.0 == "Devices"));
+        assert!(groups.is_empty(), "nothing to choose: no groups");
+        let rows = view.update(cx, |b, cx| b.rows(cx));
+        assert_eq!(rows.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), vec!["New Device…"]);
     }
 
     /// Leo 2026-12-03 (the Bitwig sketch): one line a plug-in by name with its maker on the right; the filter
@@ -1704,7 +1843,7 @@ mod tests {
         let pd = |id: &str, name: &str, vendor: &str, format: &str, tags: Option<&str>| applink::msg::PluginDesc { id: id.into(), format: format.into(), name: name.into(), vendor: vendor.into(), version: "1".into(), category: "Effect".into(), tags: tags.map(str::to_string) };
         let lib = cx.new(|_| Library { plugins: vec![pd("a", "Efx", "Arturia", "au", None), pd("e1", "UltraTap", "Eventide", "au", None), pd("e1v", "UltraTap", "Eventide", "vst3", Some("Fx|Delay")), pd("e2", "Emote", "Eventide", "au", None)], app: true, ..Default::default() });
         let (view, cx) = cx.add_window_view(|_, cx| BrowserPanel::new(doc.clone(), lib, cx));
-        let shown = |cx: &mut gpui::VisualTestContext| view.update(cx, |b, cx| b.rows(cx).iter().map(|r| format!("{} {}", r.title, r.right.clone().unwrap_or_default())).collect::<Vec<_>>());
+        let shown = |cx: &mut gpui::VisualTestContext| view.update(cx, |b, cx| b.rows(cx).iter().filter(|r| matches!(r.what, What::Plugin(_))).map(|r| format!("{} {}", r.title, r.right.clone().unwrap_or_default())).collect::<Vec<_>>());
         assert_eq!(shown(cx), vec!["Efx Arturia", "Emote Eventide", "UltraTap Eventide"]);
         view.update(cx, |b, cx| b.set_filter(Which::Vendor, Some("Eventide"), cx));
         assert_eq!(shown(cx), vec!["Emote Eventide", "UltraTap Eventide"]);
@@ -1852,7 +1991,7 @@ mod tests {
 
     #[test]
     fn projects_list_pins_first_and_trash_last() {
-        let entry = |n: &str, at: f64| ProjectEntry { name: n.into(), file: format!("/m/{n}/{n}.togeda").into(), at, alternatives: vec![] };
+        let entry = |n: &str, at: f64| ProjectEntry { name: n.into(), file: format!("/m/{n}/{n}.togeda").into(), at };
         let mut lib = Library { projects: vec![entry("New", 3.0), entry("Old", 2.0), entry("Gone", 1.0)], ..Default::default() };
         lib.marks.pin(&lib.projects[1].file.clone(), true);
         lib.marks.trash(&lib.projects[2].file.clone(), true, 5.0);

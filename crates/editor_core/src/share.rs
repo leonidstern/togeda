@@ -243,9 +243,6 @@ pub const SHARED_KEY: &str = "togeda.sharedCopies";
 /// project that stays on this Mac): {"<project id>": true}. They are not online: no rooms, no sharing state.
 pub const REVIEW_KEY: &str = "togeda.reviewOnly";
 pub const LOCKED_TEXT: &str = "This project is locked to this Mac, so it can't go online. Unlock it in Projects first. Send for Review still works, and sends only the mix.";
-/// Share on an alternative (Leo 2026-12-03, "this is weird" on a sheet with only Done): the sheet offers the two ways on,
-/// Use as Main… and Send for Review…, as buttons.
-pub const ALT_TEXT: &str = "Alternatives stay on this Mac. To put this one online, use it as Main first. Send for Review sends only its mix.";
 
 /// Lock to This Mac is on for `project` in the projects list (`text`: the value under `LOCAL_KEY`).
 pub fn is_locked(text: Option<&str>, project: &str) -> bool {

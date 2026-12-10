@@ -89,7 +89,7 @@ fn a_long_track_name_stays_on_one_line_and_moves_nothing(cx: &mut TestAppContext
     assert_eq!(after.name.2, crate::header::NAME_DY.1, "the name is one line high");
     assert_eq!(after.y0, before.y0, "the inserts start where they did");
     assert_eq!(after.chips.iter().map(|c| c.2).collect::<Vec<_>>(), before.chips.iter().map(|c| c.2).collect::<Vec<_>>(), "the chips stay on their line");
-    assert!(after.name.0 + after.name.1 <= crate::header::CHAT.0, "the cut name ends before the chat button");
+    assert!(after.name.0 + after.name.1 <= crate::header::chat().0, "the cut name ends before the chat button");
 }
 
 #[gpui::test]
@@ -106,6 +106,50 @@ fn the_header_output_chooser_opens_the_output_menu_and_a_tall_track_shows_input(
     cx.run_until_parked();
     assert!(io(&t, cx).inp.is_some(), "made taller, it shows Input");
     editor_core::track_layout::set_heights(std::slice::from_ref(&id), None, false);
+}
+
+/// Leo 2026-12-07 (a header's "Out Main" with its menu open): a click on the open drop-down's button closes it and doesn't
+/// open it again; a click anywhere else (a lane, a clip) closes it and does nothing there, as in Live and on the Mac.
+/// The same for a right-click menu.
+#[gpui::test]
+fn a_header_output_menu_closes_on_its_button_and_a_click_outside_does_nothing_else(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    let (id, x, y) = first_head(&t, cx);
+    let out = t.read_with(cx, |t, _| t.data.painted.lock().unwrap().get(&id).map(|p| p.io.out)).flatten().expect("a 64 px track shows Output");
+    let (bx, by) = (x + 40.0, y + out + 9.0);
+    let open_menu = |t: &Entity<Timeline>, cx: &mut VisualTestContext| t.read_with(cx, |t, _| t.ctx_menu.as_ref().map(|m| m.what.clone()));
+    click(cx, bx, by, 1);
+    assert!(matches!(open_menu(&t, cx), Some(super::timeline_menu::Ctx::Io { input: false, .. })), "a click opens Output's menu");
+    click(cx, bx, by, 1);
+    assert!(open_menu(&t, cx).is_none(), "a second click on its button closes it, and it doesn't open again");
+    click(cx, bx, by, 1);
+    assert!(open_menu(&t, cx).is_some(), "the next click opens it");
+    // A click on a lane while it is open: it closes, and the insert line, selection and selected track stay.
+    let seen = |t: &Entity<Timeline>, doc: &Entity<Doc>, cx: &mut VisualTestContext| {
+        let tl = t.read_with(cx, |t, _| (t.stopped_at, t.play_from));
+        let d = doc.read_with(cx, |d, _| (d.selected_clips.ids().len(), d.selected_track.clone()));
+        (tl, d)
+    };
+    let before = seen(&t, &doc, cx);
+    let lane = t.read_with(cx, |t, _| { let (ox, oy, w, _) = t.area.get(); (ox + w - 60.0, oy + t.row_top(1) + 30.0) });
+    click(cx, lane.0, lane.1, 1);
+    assert!(open_menu(&t, cx).is_none(), "a click outside closes it");
+    assert_eq!(seen(&t, &doc, cx), before, "and the click did nothing on the lane under it");
+    // A right-click menu on the lane: the drop-down's button closes it without opening the drop-down.
+    let right = |cx: &mut VisualTestContext, at: (f32, f32)| {
+        let position = point(px(at.0), px(at.1));
+        cx.simulate_event(MouseDownEvent { button: MouseButton::Right, position, modifiers: Modifiers::default(), click_count: 1, first_mouse: false });
+        cx.simulate_event(MouseUpEvent { button: MouseButton::Right, position, modifiers: Modifiers::default(), click_count: 1 });
+        cx.run_until_parked();
+    };
+    right(cx, lane);
+    assert!(open_menu(&t, cx).is_some_and(|m| !matches!(m, super::timeline_menu::Ctx::Io { .. })), "a right-click opens the lane's menu");
+    click(cx, bx, by, 1);
+    assert!(open_menu(&t, cx).is_none(), "a click on Output's button only closes the right-click menu");
+    // A right-click elsewhere while one is open only closes it (as on the Mac).
+    right(cx, lane);
+    right(cx, (bx, by));
+    assert!(open_menu(&t, cx).is_none(), "a second right-click closes the menu and opens none");
 }
 
 #[gpui::test]
@@ -134,7 +178,7 @@ fn a_press_outside_a_track_name_field_keeps_the_name_and_gives_the_keys_back(cx:
     dbl(cx, x + name_x + 4.0, y + 10.0);
     cx.simulate_keystrokes("cmd-a");
     cx.simulate_input("Drumz");
-    click(cx, x + super::HEADER_W + 300.0, y + 30.0, 1);
+    click(cx, x + super::header_w() + 300.0, y + 30.0, 1);
     assert!(t.read_with(cx, |t, _| t.head_naming.is_none()), "the press closes the field");
     let name = |cx: &mut VisualTestContext| doc.read_with(cx, |d, _| d.song.tracks.iter().find(|x| x.id == id).map(|x| x.name.clone())).unwrap();
     assert_eq!(name(cx), "Drumz", "and keeps the typed name, as the Finder does");
@@ -173,7 +217,7 @@ fn a_volume_box_types_on_a_double_click_only_and_option_click_resets_it(cx: &mut
     let (id, x, y) = first_head(&t, cx);
     cx.update(|_, cx| crate::mixer::write_volume(&doc, &id, -6.0, cx));
     cx.run_until_parked();
-    let v = crate::header::VOL;
+    let v = crate::header::vol();
     let (bx, by) = (x + v.0 + v.2 / 2.0, y + v.1 + v.3 / 2.0);
     let vol = |cx: &mut VisualTestContext| doc.read_with(cx, |d, _| d.song.tracks.iter().find(|x| x.id == id).map(|x| x.volume_db));
     // A single click: no field, nothing changes (values are typed on double-click only, Leo 2026-12-04).
@@ -394,6 +438,28 @@ fn the_selected_track_is_lit_and_only_it(cx: &mut TestAppContext) {
     let lit: Vec<bool> = t.read_with(cx, |t, cx| { let ov = t.overlay(cx); ids.iter().map(|id| ov.heads[id].sel).collect() });
     assert!(lit[1], "{lit:?}");
     assert_eq!(lit.iter().filter(|x| **x).count(), 1, "{lit:?}");
+}
+
+/// A selected clip keeps its colors, so the tracks holding selected clips light up instead, every one of them (Leo
+/// 2026-12-08, "dont change clip color change only track timeline color lightly like live does").
+#[gpui::test]
+fn tracks_holding_selected_clips_are_lit_and_only_they(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    let (ids, with_clips): (Vec<String>, Vec<usize>) = t.read_with(cx, |t, _| {
+        let tr = &t.data.project.tracks;
+        (tr.iter().map(|x| x.id.clone()).collect(), tr.iter().enumerate().filter(|(_, x)| !x.clips.is_empty()).map(|(i, _)| i).collect())
+    });
+    assert!(with_clips.len() >= 3, "the test project has clips on three tracks: {with_clips:?}");
+    let (a, b, left) = (with_clips[0], with_clips[2], with_clips[1]);
+    doc.update(cx, |d, cx| d.select_track(Some(ids[a].clone()), cx));
+    t.update(cx, |t, _| {
+        let pick: Vec<String> = [a, b].iter().map(|&i| t.data.project.tracks[i].clips[0].id.clone()).collect();
+        t.sel.replace(pick);
+    });
+    cx.run_until_parked();
+    let lit: Vec<bool> = t.read_with(cx, |t, cx| { let ov = t.overlay(cx); ids.iter().map(|id| ov.heads[id].sel).collect() });
+    assert!(lit[a] && lit[b], "both tracks with a selected clip: {lit:?}");
+    assert!(!lit[left], "a track with no selected clip stays unlit: {lit:?}");
 }
 
 #[gpui::test]
@@ -981,7 +1047,7 @@ fn a_click_picks_a_volume_box_and_the_arrows_step_it(cx: &mut TestAppContext) {
     let (id, x, y) = first_head(&t, cx);
     cx.update(|_, cx| crate::mixer::write_volume(&doc, &id, -6.0, cx));
     cx.run_until_parked();
-    let v = crate::header::VOL;
+    let v = crate::header::vol();
     let (bx, by) = (x + v.0 + v.2 / 2.0, y + v.1 + v.3 / 2.0);
     let vol = |cx: &mut VisualTestContext| doc.read_with(cx, |d, _| d.song.tracks.iter().find(|x| x.id == id).map(|x| x.volume_db));
     click(cx, bx, by, 1);
@@ -1068,4 +1134,92 @@ fn tab_commits_a_typed_number_field(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(cx, |v, _| v.got.clone()), vec!["7".to_string()], "Tab kept the typed 7");
     let hb = b.read_with(cx, |f, cx| gpui::Focusable::focus_handle(f, cx));
     assert!(cx.update(|window, _| hb.is_focused(window)), "and moved on to the next field");
+}
+
+/// Leo 2026-12-07 ("delete track just delete key", "make one track always there"): a track picked by its header goes on
+/// Cmd+R with Live keys renames what is picked: a track picked by its header opens its name (Leo 2026-12-07).
+#[gpui::test]
+fn cmd_r_renames_a_picked_track(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    cx.run_until_parked();
+    let first = doc.read_with(cx, |d, _| d.song.tracks[0].id.clone());
+    t.update(cx, |t, cx| { let y = t.row_top(0) + 20.0; assert!(t.header_body_down(y, false, false, cx)); t.reorder = None; });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("cmd-r");
+    cx.run_until_parked();
+    assert!(t.read_with(cx, |t, _| t.head_naming.as_ref().is_some_and(|n| n.track == first && n.clip.is_none())), "the track's name opens");
+}
+
+/// Delete, as in Live; clips picked go first and a second Delete doesn't take their track; the last track stays.
+#[gpui::test]
+fn delete_takes_a_picked_track_and_the_last_track_stays(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    t.update(cx, |t, cx| { t.view.x_beats = 0.0; cx.notify(); });
+    cx.run_until_parked();
+    let tracks = |cx: &mut VisualTestContext| doc.read_with(cx, |d, _| d.song.tracks.iter().map(|t| t.id.clone()).collect::<Vec<_>>());
+    let n = tracks(cx).len();
+    assert!(n >= 2);
+    // A clip picked: Delete takes the clip, and Delete again leaves its track.
+    let (cid, cx0, cy0) = t.read_with(cx, |t, _| {
+        let (ox, oy, _, _) = t.area.get();
+        let (row, c) = t.data.project.tracks.iter().enumerate().find_map(|(i, tr)| tr.clips.first().map(|c| (i, c.clone()))).unwrap();
+        let x = ox + t.view.lanes_x() + ((c.start_beats - t.view.x_beats) * t.view.ppb) as f32 + 12.0;
+        (c.id.clone(), x, oy + t.row_top(row) + editor_core::edit::NAME_H / 2.0)
+    });
+    click(cx, cx0, cy0, 1);
+    assert!(t.read_with(cx, |t, _| t.sel.ids().contains(&cid)));
+    cx.simulate_keystrokes("backspace");
+    cx.run_until_parked();
+    assert!(doc.read_with(cx, |d, _| d.song.clips.iter().all(|c| c.id != cid)), "the clip went");
+    cx.simulate_keystrokes("backspace");
+    cx.run_until_parked();
+    assert_eq!(tracks(cx).len(), n, "its track stays");
+    // A header picked: Delete takes the track.
+    let pick = |row: usize, cx: &mut VisualTestContext| {
+        t.update(cx, |t, cx| { let y = t.row_top(row) + 20.0; assert!(t.header_body_down(y, false, false, cx)); t.reorder = None; });
+        cx.run_until_parked();
+    };
+    let first = tracks(cx)[0].clone();
+    pick(0, cx);
+    cx.simulate_keystrokes("backspace");
+    cx.run_until_parked();
+    assert!(!tracks(cx).contains(&first), "the picked track went");
+    assert_eq!(tracks(cx).len(), n - 1);
+    // Down to one: the last track stays, and says why.
+    while tracks(cx).len() > 1 { pick(0, cx); cx.simulate_keystrokes("backspace"); cx.run_until_parked(); }
+    pick(0, cx);
+    cx.simulate_keystrokes("backspace");
+    cx.run_until_parked();
+    assert_eq!(tracks(cx).len(), 1, "a project keeps one track");
+    assert!(t.read_with(cx, |t, _| t.shared.status.lock().unwrap().contains("keeps one track")));
+    assert!(t.read_with(cx, |t, cx| t.menu_disabled(cx).contains(&"Delete Track")), "the menu greys Delete Track");
+}
+
+/// Leo 2026-12-07 ("duplicate track cmdd?"): Cmd+D on a track picked by its header copies the track, as in Live; with
+/// a clip picked it copies the clip.
+#[gpui::test]
+fn cmd_d_copies_a_picked_track_and_a_picked_clip(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    t.update(cx, |t, cx| { t.view.x_beats = 0.0; cx.notify(); });
+    cx.run_until_parked();
+    let tracks = |cx: &mut VisualTestContext| doc.read_with(cx, |d, _| d.song.tracks.len());
+    let n = tracks(cx);
+    let (row, cx0, cy0) = t.read_with(cx, |t, _| {
+        let (ox, oy, _, _) = t.area.get();
+        let (row, c) = t.data.project.tracks.iter().enumerate().find_map(|(i, tr)| tr.clips.first().map(|c| (i, c.clone()))).unwrap();
+        let x = ox + t.view.lanes_x() + ((c.start_beats - t.view.x_beats) * t.view.ppb) as f32 + 12.0;
+        (row, x, oy + t.row_top(row) + editor_core::edit::NAME_H / 2.0)
+    });
+    click(cx, cx0, cy0, 1);
+    let before: Vec<String> = doc.read_with(cx, |d, _| d.song.clips.iter().map(|c| c.id.clone()).collect());
+    cx.simulate_keystrokes("cmd-d");
+    cx.run_until_parked();
+    assert_eq!(tracks(cx), n, "a picked clip is copied, not its track");
+    assert!(t.read_with(cx, |t, _| t.sel.ids().iter().any(|id| !before.contains(id))), "the copy is a new clip, picked");
+    t.update(cx, |t, cx| { let y = t.row_top(row) + 20.0; assert!(t.header_body_down(y, false, false, cx)); t.reorder = None; });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("cmd-d");
+    cx.run_until_parked();
+    assert_eq!(tracks(cx), n + 1, "the picked track is copied");
+    assert!(t.read_with(cx, |t, _| t.shared.status.lock().unwrap().starts_with("Duplicated")));
 }

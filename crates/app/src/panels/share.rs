@@ -24,10 +24,8 @@ pub enum ShareEvent {
     Moved(Placed, String),
     /// Stop Sharing worked: the project is local again in this window; the line says so.
     Stopped(String),
-    /// The project can't go online (an alternative, or locked): Send for Review… instead.
+    /// The project can't go online (locked): Send for Review… instead.
     Review,
-    /// An alternative: Use as Main… (its confirm), the way to put it online.
-    UseAsMain,
 }
 
 /// Where a togeda-bridge://auth link goes when the system hands it to this program: on to the app's sign-in
@@ -46,10 +44,8 @@ struct Local {
     /// Put Online is running: its step in words.
     going: Option<Arc<Mutex<String>>>,
     error: Option<String>,
-    /// Locked to this Mac, or an alternative: why it can't go online.
+    /// Locked to this Mac: why it can't go online.
     blocked: Option<&'static str>,
-    /// An alternative: the sheet offers Use as Main….
-    alt: bool,
 }
 
 /// Stop Sharing, from the button or File › Stop Sharing….
@@ -101,16 +97,9 @@ fn linkbox(s: impl Into<SharedString>) -> gpui::Div { div().flex_1().min_w_0().t
 
 impl ShareSheet {
     pub fn new(doc: Entity<Doc>, live: LiveOf, cx: &mut Context<Self>) -> Self {
-        let alt = editor_core::alternatives::is_alternative(doc.read(cx).path());
         let mut s = ShareSheet { doc, live, site: Site::from_env(), stage: Stage::Loading, msg: None, copied: None, linking: false, stop: Stop::default(), stop_when_ready: false, focus: cx.focus_handle() };
-        // An alternative never goes online, so there is nothing to sign in to or look up: its ways on show at once.
-        if alt { s.stage = Stage::Local(Local { blocked: Some(share::ALT_TEXT), alt: true, ..Default::default() }); } else { s.load(None, cx); }
+        s.load(None, cx);
         s
-    }
-    /// Why it can't go online, and whether Use as Main… shows, for tests.
-    #[cfg(test)]
-    pub(crate) fn blocked_seen(&self) -> Option<(&'static str, bool)> {
-        match &self.stage { Stage::Local(l) => l.blocked.map(|b| (b, l.alt)), _ => None }
     }
     pub fn focus_handle(&self) -> &FocusHandle { &self.focus }
     /// Tests put the sheet where the app's answers would: only here with a plan, or online.
@@ -424,10 +413,8 @@ impl ShareSheet {
                 .child(div().flex_1())
                 .child(Push::new("cancel", if going.is_some() { "Close" } else { "Cancel" }).on_click(cx.listener(|_, _, _, cx| cx.emit(ShareEvent::Close))))
                 // Can't go online: the ways on instead of a sheet that only explains (Leo 2026-12-03).
-                .when(l.blocked.is_some(), |d| d.child(Push::new("send-review", "Send for Review…").tone(if l.alt { Tone::Plain } else { Tone::Main })
+                .when(l.blocked.is_some(), |d| d.child(Push::new("send-review", "Send for Review…").tone(Tone::Main)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ShareEvent::Review)))))
-                .when(l.alt, |d| d.child(Push::new("use-as-main", "Use as Main…").tone(Tone::Main)
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ShareEvent::UseAsMain)))))
                 .when(l.blocked.is_none(), |d| d.child(Push::new("put-online", if going.is_some() { "Putting Online…" } else { "Put Online and Share" }).tone(Tone::Main)
                     .disabled(going.is_some() || l.plan.is_none()).on_click(cx.listener(|this, _, _, cx| this.put_online(cx))))))
     }
@@ -491,10 +478,8 @@ impl ShareSheet {
 
 impl Render for ShareSheet {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // An alternative's sheet names it as its tab does ("o11 Spot · V6"), so it reads apart from the Main's.
         let name = match &self.stage {
             Stage::Online { info, .. } => info.name.clone(),
-            Stage::Local(l) if l.alt => { let d = self.doc.read(cx); editor_core::alternatives::tab_name(d.name(), d.path()) }
             _ => self.doc.read(cx).name().to_string(),
         };
         let cancel = |cx: &mut Context<Self>| div().flex().child(div().flex_1()).child(Push::new("cancel", "Cancel").on_click(cx.listener(|_, _, _, cx| cx.emit(ShareEvent::Close))));

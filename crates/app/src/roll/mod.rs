@@ -20,6 +20,7 @@ mod pin;
 pub use editor_core::roll::prefs;
 pub use editor_core::roll::view;
 
+use crate::kit::glyph::Fit as _;
 use crate::kit::ScrollBar;
 use crate::kit::{theme, Checkbox, Menu, MenuItem, Push, Select, Seg, Tone};
 use crate::kit::field::{FieldEvent, TextField};
@@ -128,10 +129,30 @@ pub fn clip_data(song: &Song, id: &str) -> Option<ClipData> {
 /// The pitches sounding at timeline tick `ph` (motion rec 10): notes under it, a loop's repeats folded back, a short
 /// note held lit for a sixth of a beat so it still shows.
 pub fn sounding(notes: &[Note], shift: f64, clip: (f64, f64), lp: Option<(f64, f64)>, ph: f64) -> BTreeSet<i64> {
-    if ph < clip.0 || ph >= clip.1 { return BTreeSet::new(); }
-    let ph = match lp { Some((a, b)) if b > a && ph >= b => a + (ph - a) % (b - a), _ => ph };
+    let Some(ph) = in_clip(clip, lp, ph) else { return BTreeSet::new() };
     let min = PPQ / 6.0;
     notes.iter().filter(|n| { let s = n.t + shift; ph >= s && ph < s + n.d.max(min) }).map(|n| n.p).collect()
+}
+
+/// Where the clip plays at timeline tick `ph`, in the roll's ticks: past its loop's end folded back into the loop, as
+/// Live's playhead wraps in a looping clip; None off the clip.
+pub fn in_clip(clip: (f64, f64), lp: Option<(f64, f64)>, ph: f64) -> Option<f64> {
+    if ph < clip.0 || ph >= clip.1 { return None; }
+    Some(match lp { Some((a, b)) if b > a && ph >= b => a + (ph - a) % (b - a), _ => ph })
+}
+
+/// The tick the song plays at on this clip's timeline while it plays (the roll's own ticks before any loop fold), or
+/// None. An Arrangement clip: the playhead's tick, unless its track plays a Session clip there. A Session clip: where
+/// the launcher has it (it loops the whole clip from its start), only while it is the one launched on its track.
+pub fn play_tick(song: &Song, mix: &crate::mixer::Mix, d: &ClipData) -> Option<f64> {
+    let tr = &mix.transport;
+    if !tr.playing { return None; }
+    if is_slot_clip(song, &d.id) {
+        let st = mix.launcher.state(&d.track_id, tr.pos);
+        return (st.playing.as_deref() == Some(d.id.as_str())).then(|| d.clip.0 + st.phase * (d.clip.1 - d.clip.0));
+    }
+    if mix.launcher.cuts().get(&d.track_id).is_some_and(|o| o.from <= tr.pos && tr.pos < o.to) { return None; }
+    Some(song.tempo.as_ref().map_or(0.0, |m| m.tick_at(tr.pos)))
 }
 
 pub fn notes_in_range(notes: &[Note], shift: f64, s: f64, e: f64) -> BTreeSet<String> {
@@ -237,6 +258,10 @@ pub struct RollView {
     lane_field: Entity<TextField>,
     /// Where the canvas was last painted: its origin in window px and the geometry of that frame.
     placed: Rc<RefCell<((f32, f32), Geom)>>,
+    /// What `data` read last, by the song it read it from (a song is never changed in place: an edit makes a new
+    /// one) and the clip: a redraw reads the clip again only after an edit, not 20,000 notes every frame (waste benches,
+    /// Leo 2026-12-07: a still roll of 20,000 notes made 88,000 allocations a frame).
+    data_kept: RefCell<Option<(Rc<Song>, String, Rc<ClipData>)>>,
     /// The app, which plays the notes a click sounds on the clip's instrument (None in tests and shots).
     live: Option<crate::panels::audio::LiveOf>,
     /// The note sounding now (track, pitch) and how many have sounded, so only the newest one's timer lets it go.
@@ -256,8 +281,6 @@ pub struct RollView {
     /// The Doc's time selection as this roll last took it: a new one over this clip's track selects the notes that
     /// start inside it (Live: one selection for the Arrangement and the Detail View).
     seen_range: Option<editor_core::ranges::TimeRange>,
-    /// A repaint is queued while the song plays, so the keys light as their notes sound (motion rec 10).
-    ticking: bool,
 }
 
 /// How long a click sounds a note (the web roll's tone was as short).
@@ -319,7 +342,7 @@ impl RollView {
         });
         RollView {
             doc, focus: cx.focus_handle(), clip: None, sel: BTreeSet::new(), prefs: Prefs::default(), view: Rc::new(RefCell::new(View::default())),
-            drag: None, draft: vec![], draw: false, tab: Tab::Settings, cfields, cshown: None, mix: None, last_len: 0.0, info: String::new(), said: String::new(), cursor: gpui::CursorStyle::Arrow, ptr: None, cc_draft: None, menu: None, notes_menu: None, fields, lane_field, placed: Rc::new(RefCell::new(((0.0, 0.0), Geom::default()))), live: None, heard: None, heard_n: 0, zoom_back: vec![], step_at: None, chord: false, bar: None, seen_range: None, ticking: false,
+            drag: None, draft: vec![], draw: false, tab: Tab::Settings, cfields, cshown: None, mix: None, last_len: 0.0, info: String::new(), said: String::new(), cursor: gpui::CursorStyle::Arrow, ptr: None, cc_draft: None, menu: None, notes_menu: None, fields, lane_field, placed: Rc::new(RefCell::new(((0.0, 0.0), Geom::default()))), data_kept: RefCell::new(None), live: None, heard: None, heard_n: 0, zoom_back: vec![], step_at: None, chord: false, bar: None, seen_range: None,
             #[cfg(test)]
             sent: vec![],
         }
@@ -401,7 +424,14 @@ impl RollView {
         }
     }
 
-    fn data(&self, cx: &gpui::App) -> Option<ClipData> { clip_data(&self.doc.read(cx).song, self.clip.as_deref()?) }
+    fn data(&self, cx: &gpui::App) -> Option<Rc<ClipData>> {
+        let id = self.clip.as_deref()?;
+        let song = &self.doc.read(cx).song;
+        if let Some((at, kept_id, d)) = &*self.data_kept.borrow() && Rc::ptr_eq(at, song) && kept_id == id { return Some(d.clone()); }
+        let d = Rc::new(clip_data(song, id)?);
+        *self.data_kept.borrow_mut() = Some((song.clone(), id.to_string(), d.clone()));
+        Some(d)
+    }
     fn step(&self) -> f64 { grid_ticks(&self.prefs.grid) }
     fn keep(&self) { self.prefs.save(); }
 
@@ -435,12 +465,12 @@ impl RollView {
     /// The clip's notes as shown: the drag's draft in place of the originals.
     /// The draft is looked up by id once (a drag of 5,000 selected notes searched the whole draft for each note:
     /// 25 million compares a step).
-    fn shown(&self, d: &ClipData) -> Vec<Note> {
-        if self.draft.is_empty() { return d.notes.clone(); }
+    fn shown<'a>(&self, d: &'a ClipData) -> std::borrow::Cow<'a, [Note]> {
+        if self.draft.is_empty() { return std::borrow::Cow::Borrowed(&d.notes); }
         let by_id: std::collections::HashMap<&str, &Note> = self.draft.iter().map(|n| (n.id.as_str(), n)).collect();
         let mut v: Vec<Note> = d.notes.iter().map(|n| by_id.get(n.id.as_str()).map(|x| (*x).clone()).unwrap_or_else(|| n.clone())).collect();
         v.extend(self.draft.iter().filter(|n| n.id.starts_with("copy:") || n.id.starts_with("new:")).cloned());
-        v
+        std::borrow::Cow::Owned(v)
     }
 
     // ---------- step input ----------
@@ -1108,7 +1138,7 @@ impl RollView {
         let ends = self.bar.clone().map(|b| b.update(cx, |b, cx| b.ends(window, cx)));
         let (left_end, right_end) = match ends { Some(e) => (Some(e.left), Some(e.right)), None => (None, None) };
         bar = bar.children(left_end);
-        if self.bar.is_none() { bar = bar.child(div().flex_none().max_w(px(LABEL_W * 2.0)).overflow_x_hidden().whitespace_nowrap().text_color(theme::c(theme::FG)).child(d.name.clone())); }
+        if self.bar.is_none() { bar = bar.child(div().flex_none().max_w(px(LABEL_W * 2.0)).name_line().text_color(theme::c(theme::FG)).child(d.name.clone())); }
         let Some(c) = find_clip(&song, &d.id) else { return bar.children(right_end) };
         let Some(map) = song.tempo.clone() else { return bar.children(right_end) };
         let t = crate::clipprops::texts(&song, &c, None);
@@ -1133,7 +1163,7 @@ impl RollView {
             self.cshown = Some((c.id.clone(), texts));
         }
         let field = |f: CF| div().w(px(SLOT_BOX)).flex_none().child(self.cfields.iter().find(|x| x.0 == f).unwrap().1.clone());
-        let label = |s: &'static str| div().flex_1().min_w_0().whitespace_nowrap().text_color(theme::c(theme::FG_3)).child(s);
+        let label = |s: &'static str| div().flex_1().name_line().text_color(theme::c(theme::FG_3)).child(s);
         let slot = |s: &'static str, f: CF| div().w(px(SLOT_W)).flex_none().flex().items_center().gap(theme::sp(1.)).child(label(s)).child(field(f));
         let sep = || div().flex_none().w(px(theme::LINE_W)).h(px(theme::H_CTL_XS)).bg(theme::c(theme::FILL_3));
         let me = cx.entity().downgrade();
@@ -1482,24 +1512,16 @@ impl Render for RollView {
         }
         let shade = range.filter(|r| r.tracks.contains(&d.track_id)).map(|r| (r.s, r.e));
         // Motion rec 10: while the song plays, the keys of the notes sounding on this track light in its color, as
-        // Live's piano roll does; a repaint every 60 ms follows them, as the kit's pads do.
-        let sounding = match self.mix.as_ref().map(|m| m.read(cx).transport.clone()) {
-            Some(tr) if tr.playing => {
-                if !std::mem::replace(&mut self.ticking, true) {
-                    cx.spawn(async move |this, cx| {
-                        cx.background_executor().timer(std::time::Duration::from_millis(60)).await;
-                        let _ = this.update(cx, |r, cx| { r.ticking = false; cx.notify(); });
-                    }).detach();
-                }
-                let song = self.doc.read(cx).song.clone();
-                let ph = song.tempo.as_ref().map_or(0.0, |m| m.tick_at(tr.pos));
-                sounding(&d.notes, d.shift, d.clip, d.lp, ph)
-            }
-            _ => BTreeSet::new(),
-        };
+        // Live's piano roll does, and the playhead runs over the notes (folded into the loop past its end); the roll
+        // is drawn again each frame while the song plays (the window draws every frame then).
+        let at = self.mix.as_ref().and_then(|m| play_tick(&self.doc.read(cx).song, m.read(cx), &d));
+        // A Session clip's tick is already inside its pass: the launcher loops the whole clip, not its loop marks.
+        let lp_heard = if is_slot_clip(&self.doc.read(cx).song, &d.id) { None } else { d.lp };
+        let sounding = at.map_or_else(BTreeSet::new, |ph| sounding(&d.notes, d.shift, d.clip, lp_heard, ph));
+        let playhead = at.and_then(|ph| in_clip(d.clip, lp_heard, ph));
         let top = self.top_bar(&d, window, cx);
         let side = self.panel(&d, window, cx);
-        let shown = self.shown(&d);
+        let shown = if self.draft.is_empty() { paint::NoteList::Clip(d.clone()) } else { paint::NoteList::Own(self.shown(&d).into_owned()) };
         let (step, lanes, color, scale, clip, bar) = (self.step(), self.prefs.lanes.clone(), d.color, d.scale.clone(), d.clip, d.bar);
         let mut cc = d.cc.clone();
         if let Some((l, pts)) = &self.cc_draft { cc.insert(l.clone(), pts.clone()); }
@@ -1512,13 +1534,13 @@ impl Render for RollView {
             let items = self.lane_menu(at, &d, cx);
             let me = cx.entity().downgrade();
             let close = move |_: &mut Window, cx: &mut gpui::App| { let _ = me.update(cx, |t, cx| { t.menu = None; cx.notify(); }); };
-            deferred(anchored().position(point(px(pos.0), px(pos.1))).child(div().occlude().child(Menu::new("roll-lane-menu", items).min_w(180.).on_close(close))))
+            deferred(anchored().position(point(px(pos.0), px(pos.1))).child(div().occlude().child(Menu::new("roll-lane-menu", items).right_click().min_w(180.).on_close(close))))
         });
         let notes_menu = self.notes_menu.map(|pos| {
             let items = self.notes_menu_items(&d, cx);
             let me = cx.entity().downgrade();
             let close = move |_: &mut Window, cx: &mut gpui::App| { let _ = me.update(cx, |t, cx| { t.notes_menu = None; cx.notify(); }); };
-            deferred(anchored().position(point(px(pos.0), px(pos.1))).child(div().occlude().child(Menu::new("roll-notes-menu", items).min_w(200.).on_close(close))))
+            deferred(anchored().position(point(px(pos.0), px(pos.1))).child(div().occlude().child(Menu::new("roll-notes-menu", items).right_click().min_w(200.).on_close(close))))
         });
         let (sel, ghosts) = (self.sel.clone(), vec![]);
         let step_line = self.step_line(cx);
@@ -1572,7 +1594,7 @@ impl Render for RollView {
                             },
                             move |b, g, window, cx| {
                                 // The paint runs once a frame (FnOnce): what it reads moves in, never copied again.
-                                let f = Frame { geom: g, notes: shown, ghosts, sel, color, scale, lanes, cc, bar, step, clip, boxed, step_line, lp, held, fold, pads, range: shade, sounding };
+                                let f = Frame { geom: g, notes: shown, ghosts, sel, color, scale, lanes, cc, bar, step, clip, boxed, step_line, lp, held, fold, pads, range: shade, sounding, playhead };
                                 paint::paint(&f, b, window, cx);
                             },
                         )
@@ -1861,5 +1883,16 @@ mod sounding_tests {
         assert_eq!(sounding(&notes, shift, clip, lp, 3840.0 + PPQ + 1.0), BTreeSet::from([64]));
         assert_eq!(sounding(&notes, shift, clip, lp, 3840.0 + 2.0 * PPQ + 1.0), BTreeSet::from([60, 67]), "the loop comes round");
         assert!(sounding(&notes, shift, clip, lp, 100.0).is_empty(), "nothing before the clip");
+    }
+
+    #[test]
+    fn the_playhead_wraps_inside_a_looping_clip() {
+        // Four beats on the timeline from bar 2, looped over its first two beats: the second pass plays them again.
+        let (clip, lp) = ((3840.0, 3840.0 + 4.0 * PPQ), Some((3840.0, 3840.0 + 2.0 * PPQ)));
+        assert_eq!(in_clip(clip, lp, 3840.0 + PPQ), Some(3840.0 + PPQ));
+        assert_eq!(in_clip(clip, lp, 3840.0 + 2.5 * PPQ), Some(3840.0 + 0.5 * PPQ), "past the loop's end, back in it");
+        assert_eq!(in_clip(clip, None, 3840.0 + 2.5 * PPQ), Some(3840.0 + 2.5 * PPQ), "no loop: straight on");
+        assert_eq!(in_clip(clip, lp, 3839.0), None, "not before the clip");
+        assert_eq!(in_clip(clip, lp, 3840.0 + 4.0 * PPQ), None, "nor after it");
     }
 }

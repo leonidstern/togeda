@@ -229,6 +229,6 @@ mod tests {
         let r = picker_rect(0.0, 128.0);
         assert!(in_rect(r, 30.0, 160.0) && !in_rect(r, 200.0, 160.0));
         let m = mode_rect(0.0, 128.0);
-        assert!(m.0 > r.0 + r.2 && m.0 + m.2 <= crate::header::BODY_R, "both under the name, left of the boxes");
+        assert!(m.0 > r.0 + r.2 && m.0 + m.2 <= crate::header::body_r(), "both under the name, left of the boxes");
     }
 }

@@ -3,7 +3,7 @@
 //! (Live's Cmd+Shift+C: the last phrase of the last 10 minutes becomes a MIDI clip without Record) and, while a
 //! take records, for the take. Nothing here draws or talks to the app: ring, phrase finding, turning messages into
 //! notes and lanes, and writing a take into the project.
-use project::edit::notes::NotePut;
+use project::edit::notes2::NoteEdit;
 use project::edit::Editor;
 use project::PPQ;
 use std::collections::{BTreeMap, HashMap};
@@ -190,8 +190,8 @@ pub fn put_take(e: &mut Editor, track: &str, take: &Take, name: &str) -> Option<
     let id = if let Some(c) = host {
         let fpt = 60.0 / 120.0 / PPQ * song.rate;
         let src = |t: f64| t - c.span.s + c.span.o / fpt;
-        let put: Vec<NotePut> = take.notes.iter().map(|n| NotePut { p: n.p as f64, t: src(n.t).round(), d: n.d, v: n.v as f64, ..Default::default() }).collect();
-        e.edit_notes(&c.id, &put, &[], true, false)?;
+        let put: Vec<NoteEdit> = take.notes.iter().map(|n| NoteEdit { p: n.p as f64, t: src(n.t).round(), d: n.d, v: n.v as f64, ..Default::default() }).collect();
+        e.edit_notes_full(&c.id, &put, &[], true, false).ids?;
         let (a, b) = (src(take.s), src(end));
         for (lane, pts) in &take.cc {
             let mut all: Vec<(f64, f64)> = c.cc.as_ref().and_then(|m| m.get(lane)).map(|w| w.iter().copied().filter(|p| p.0 < a || p.0 > b).collect()).unwrap_or_default();

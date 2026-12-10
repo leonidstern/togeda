@@ -366,7 +366,7 @@ fn serve_guardrails_and_answers_match_node() {
 
 #[test]
 fn serve_runs_one_command_at_a_time_and_keeps_options_apart() {
-    // --alt, --json and --dry-run of one request don't reach the next
+    // --json and --dry-run of one request don't reach the next
     let root = scratch("serve-state");
     let side = ("rust", RS.to_string(), vec![]);
     let dir = project(&root, "rust");

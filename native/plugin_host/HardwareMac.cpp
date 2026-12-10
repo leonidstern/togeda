@@ -68,6 +68,15 @@ std::vector<AudioObjectID> allDevices() {
     return ids;
 }
 
+// Bluetooth and AirPlay: a headset shows as a device with inputs and outputs, and opening its microphone drops its
+// sound to call quality, so the Hardware Interface never lists or opens one (2026-12-10, as the microphone, rec 20).
+bool wirelessDevice(AudioObjectID id) {
+    AudioObjectPropertyAddress ta{kAudioDevicePropertyTransportType, kAudioObjectPropertyScopeGlobal, kElement};
+    UInt32 t = 0, ts = sizeof t;
+    if (AudioObjectGetPropertyData(id, &ta, 0, nullptr, &ts, &t) != noErr) return false;
+    return t == kAudioDeviceTransportTypeBluetooth || t == kAudioDeviceTransportTypeBluetoothLE || t == kAudioDeviceTransportTypeAirPlay;
+}
+
 class CoreAudioDuplex final : public AudioDuplex {
 public:
     CoreAudioDuplex() {
@@ -83,7 +92,7 @@ public:
             Device d;
             d.ins = channels(id, true);
             d.outs = channels(id, false);
-            if (d.ins == 0 || d.outs == 0) continue;
+            if (d.ins == 0 || d.outs == 0 || wirelessDevice(id)) continue;
             d.id = stringProp(id, kAudioDevicePropertyDeviceUID);
             d.name = stringProp(id, kAudioObjectPropertyName);
             if (!d.id.empty()) out.push_back(std::move(d));
@@ -97,7 +106,7 @@ public:
         Info info;
         for (AudioObjectID id : allDevices()) {
             const int ins = channels(id, true), outs = channels(id, false);
-            if (ins == 0 || outs == 0) continue;
+            if (ins == 0 || outs == 0 || wirelessDevice(id)) continue;
             const std::string uid = stringProp(id, kAudioDevicePropertyDeviceUID);
             if (!want.empty() && uid != want) continue;
             dev = id;

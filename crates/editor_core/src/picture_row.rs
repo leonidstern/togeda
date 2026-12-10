@@ -28,14 +28,14 @@ pub enum Part { Cut, Chat, Name, Rate, Show, Lock, Offset, Sync, Pass, Pops }
 pub fn parts(cut_w: f32, line3: Option<Part>) -> Vec<(Part, f32, f32, f32, f32)> {
     let mut out = vec![
         (Part::Cut, hd::BODY_X + NAME_W, hd::NAME_DY.0 + hd::CHIP_DY, cut_w, hd::CHIP_H),
-        (Part::Chat, hd::CHAT.0, hd::CHAT.1, hd::CHAT.2, hd::CHAT.3),
-        (Part::Show, hd::MONO.0, hd::MONO.1, hd::MONO.2, hd::MONO.3),
-        (Part::Lock, hd::BYPASS.0, hd::BYPASS.1, hd::BYPASS.2, hd::BYPASS.3),
-        (Part::Name, hd::BODY_X, hd::VOL.1, hd::BODY_R - hd::BODY_X, hd::VOL.3),
-        (Part::Offset, hd::VOL.0, hd::VOL.1, hd::VOL.2, hd::VOL.3),
-        (Part::Sync, hd::PAN.0, hd::PAN.1, hd::PAN.2, hd::PAN.3),
+        (Part::Chat, hd::chat().0, hd::chat().1, hd::chat().2, hd::chat().3),
+        (Part::Show, hd::mono().0, hd::mono().1, hd::mono().2, hd::mono().3),
+        (Part::Lock, hd::bypass().0, hd::bypass().1, hd::bypass().2, hd::bypass().3),
+        (Part::Name, hd::BODY_X, hd::vol().1, hd::body_r() - hd::BODY_X, hd::vol().3),
+        (Part::Offset, hd::vol().0, hd::vol().1, hd::vol().2, hd::vol().3),
+        (Part::Sync, hd::pan().0, hd::pan().1, hd::pan().2, hd::pan().3),
     ];
-    if let Some(p) = line3 { out.push((p, hd::BODY_X, LINE3, hd::PAN.0 + hd::PAN.2 - hd::BODY_X, hd::VOL.3)); }
+    if let Some(p) = line3 { out.push((p, hd::BODY_X, LINE3, hd::pan().0 + hd::pan().2 - hd::BODY_X, hd::vol().3)); }
     out
 }
 
@@ -89,6 +89,30 @@ pub fn offset_text(frames: f64) -> String {
 /// picture's first frame. `x_of` turns seconds of the project into x; `first_x`/`last_x` are the picture's ends and
 /// `left`/`right` the lanes' edges. Each tile gets the picture's frame at its left edge, whole frames so scrolling
 /// reuses them: (x, frame).
+/// Zoomed in so far that one frame is wider than a tile (`x_of_frame` gives a frame's left edge), every frame starts its
+/// own tiles at its own place and repeats until the next one, so a frame's picture lines up with its time and the
+/// ruler, as Pro Tools' frame view does; the next frame's first tile covers what the last one ran past.
+pub fn frame_tiles(start_x: f32, end_x: f32, left: f32, right: f32, tile_w: f32, frame_at_x: impl Fn(f32) -> i64, x_of_frame: impl Fn(i64) -> f32) -> Vec<(f32, i64)> {
+    let tw = tile_w.max(16.0);
+    let mid = frame_at_x(((left + right) / 2.0).clamp(start_x, end_x)).max(0);
+    if x_of_frame(mid + 1) - x_of_frame(mid) < tw {
+        return tiles(start_x, end_x, left, right, tile_w, frame_at_x);
+    }
+    let mut out = Vec::new();
+    let mut f = frame_at_x(left.max(start_x) + 0.5).max(0);
+    loop {
+        let (fs, fe) = (x_of_frame(f), x_of_frame(f + 1).min(end_x));
+        if fs > right.min(end_x) || out.len() > 400 { break; }
+        let mut x = fs;
+        while x < fe && x <= right {
+            if x + tw >= left { out.push((x, f)); }
+            x += tw;
+        }
+        f += 1;
+    }
+    out
+}
+
 pub fn tiles(start_x: f32, end_x: f32, left: f32, right: f32, tile_w: f32, frame_at_x: impl Fn(f32) -> i64) -> Vec<(f32, i64)> {
     let tw = tile_w.max(16.0);
     let mut out = Vec::new();
@@ -192,6 +216,20 @@ mod tests {
     }
 
     #[test]
+    fn zoomed_past_a_frame_each_frame_starts_at_its_own_time() {
+        // Frames 130 wide, tiles 50: frame 0 at 0, 50, 100; frame 1 at 130, 180, 230; frame 2 at 260 …
+        let t = frame_tiles(0.0, 10_000.0, 0.0, 300.0, 50.0, |x| (x / 130.0).floor() as i64, |f| f as f32 * 130.0);
+        assert_eq!(t, vec![(0.0, 0), (50.0, 0), (100.0, 0), (130.0, 1), (180.0, 1), (230.0, 1), (260.0, 2)]);
+        // Scrolled into frame 3 (390..520): its tile that reaches the left edge, then on.
+        let t = frame_tiles(0.0, 10_000.0, 450.0, 600.0, 50.0, |x| (x / 130.0).floor() as i64, |f| f as f32 * 130.0);
+        assert_eq!(t.first(), Some(&(440.0, 3)));
+        assert_eq!(t.iter().find(|t| t.1 == 4).map(|t| t.0), Some(520.0));
+        // Frames narrower than a tile: the plain strip, a tile every 50.
+        let t = frame_tiles(0.0, 10_000.0, 0.0, 200.0, 50.0, |x| (x / 10.0) as i64, |f| f as f32 * 10.0);
+        assert_eq!(t.iter().map(|t| t.0).collect::<Vec<_>>(), vec![0.0, 50.0, 100.0, 150.0, 200.0]);
+    }
+
+    #[test]
     fn the_window_fits_its_room_and_keeps_its_shape() {
         // A width under 560 has the two-line bar: it still fits a short room.
         let (_, _, w, h) = place((0.0, 0.0, 550.0), 900.0, 350.0, 16.0 / 9.0);
@@ -218,13 +256,13 @@ mod tests {
     fn presses_land_on_their_parts() {
         let at = |r: (f32, f32, f32, f32)| (r.0 + 2.0, r.1 + 2.0);
         let p = |xy: (f32, f32), l3| part_at(xy.0, xy.1, 30.0, l3);
-        assert_eq!(p(at(hd::MONO), Some(Part::Rate)), Some(Part::Show));
-        assert_eq!(p(at(hd::BYPASS), Some(Part::Rate)), Some(Part::Lock));
-        assert_eq!(p(at(hd::VOL), Some(Part::Rate)), Some(Part::Offset));
-        assert_eq!(p(at(hd::PAN), Some(Part::Rate)), Some(Part::Sync));
-        assert_eq!(p(at(hd::io_rect(0.0, hd::VOL.1)), Some(Part::Rate)), Some(Part::Name));
+        assert_eq!(p(at(hd::mono()), Some(Part::Rate)), Some(Part::Show));
+        assert_eq!(p(at(hd::bypass()), Some(Part::Rate)), Some(Part::Lock));
+        assert_eq!(p(at(hd::vol()), Some(Part::Rate)), Some(Part::Offset));
+        assert_eq!(p(at(hd::pan()), Some(Part::Rate)), Some(Part::Sync));
+        assert_eq!(p(at(hd::io_rect(0.0, hd::vol().1)), Some(Part::Rate)), Some(Part::Name));
         assert_eq!(p((hd::BODY_X + 2.0, LINE3 + 4.0), Some(Part::Pass)), Some(Part::Pass));
         assert_eq!(p((hd::BODY_X + 2.0, LINE3 + 4.0), None), None);
-        assert!(LINE3 + hd::VOL.3 <= H, "three lines fit a track's height");
+        assert!(LINE3 + hd::vol().3 <= H, "three lines fit a track's height");
     }
 }

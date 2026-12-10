@@ -45,9 +45,19 @@ struct Slot {
     int latency = 0;
     std::vector<float> delay[2];
     size_t delayPos = 0;
+    // The block's sidechain delayed by the latency of the slots before this one (`scBefore` frames), so it
+    // lines up with the track's audio reaching this slot. Sized by Chain::refreshLatency (main thread).
+    int scBefore = 0;
+    std::vector<float> scDelay[2];
+    size_t scPos = 0;
     // 1 = processing, 0 = bypassed; ramps between them so on/off doesn't click.
     // Negative until the slot's first block.
     float mix = -1;
+    // Switched back on (bypass, Low Latency, newly added) from fully off: the plug-in wasn't run meanwhile, so it is
+    // reset (notes it held whose offs it never got, audio left in its buffers) and run for its latency (`warm`
+    // frames) with the dry signal still heard before it fades in. Chain thread.
+    bool waking = false;
+    int warm = 0;
     // Taken out of the chain while playing: it stays a moment, fading to its dry signal (Chain::setSlots), so a
     // removed plug-in or its tail doesn't cut off. Never listed by slots().
     bool leaving = false;
@@ -73,6 +83,8 @@ struct Slot {
         int8_t bandsIn[Spectrum::kBands], bandsOut[Spectrum::kBands];
         uint8_t nShown = 0;      // a device's displays (DEV-19): lowest and highest of each
         float shown[16];
+        uint8_t nTaps = 0;       // a device's Inside window: Plugin::taps
+        float taps[240];
     };
     std::atomic<bool> metered{false};
     // With the spectrum too (EQ pictures). The analyser is made on the main
@@ -345,6 +357,16 @@ private:
     // gets note ons for them with its first block.
     uint8_t held_[16][128] = {};  // velocity of each note held now, by channel and pitch
     const Slot* noteSlot_ = nullptr;
+    // The notes the instrument at the end of the note path got (after MIDI devices), and which devices were on in
+    // that path (pathKey_): when that changes mid-note, the instrument is let go of what it holds and the notes
+    // held now are played through the new path, so a transposed note isn't left on.
+    uint8_t got_[16][128] = {};
+    const Slot* gotSlot_ = nullptr;  // the slot got_ is about (compared, never followed)
+    bool letGo_ = false;             // got_ owes the instrument its note offs (a path change, woken from off)
+    uint64_t pathKey_ = 0;
+    bool pathKnown_ = false;
+    MidiEvent instEv_[kMaxEvents] = {};  // the instrument's events with those note offs first (slotsMutex_)
+    float scBuf_[2][kMaxFrames] = {};    // a slot's delayed sidechain (slotsMutex_)
     std::atomic<int> epochLatency_{0};  // written under slotsMutex_, read by the chain's thread
     // Output of this epoch: where the next frame goes, and the last kept_
     // frames sent before it (at the end of last_) to fade from when the

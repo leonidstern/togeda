@@ -142,13 +142,19 @@ pub fn say_edit(what: &str, song: Option<&Song>) -> Said {
                 let i = mixes.iter().position(|(k, _)| *k == tn).unwrap_or_else(|| { mixes.push((tn.clone(), vec![])); mixes.len() - 1 });
                 let m = &mut mixes[i].1;
                 let mut set = |k: &str, v: String| { if let Some(x) = m.iter_mut().find(|(a, _)| a == k) { x.1 = v } else { m.push((k.into(), v)) } };
-                if let Some(v) = flag("volume") { set("volume", format!("volume {}", db(v))); }
+                if let Some(v) = flag("volume") { set("volume", format!("to {}", db(v))); }
                 if let Some(v) = flag("pan") {
                     let s = match v.parse::<f64>() { Ok(0.0) => "center".to_string(), Ok(x) => format!("{}% {}", (x.abs() * 100.0).round(), if x < 0.0 { "left" } else { "right" }), Err(_) => v.to_string() };
-                    set("pan", format!("pan {s}"));
+                    set("pan", format!("panned {s}"));
                 }
                 if let Some(v) = flag("mute") { set("mute", if v == "off" { "unmuted".into() } else { "muted".into() }); }
-                let line = format!("{tn} {}", m.iter().map(|x| x.1.as_str()).collect::<Vec<_>>().join(", "));
+                // In plain words (Leo 2026-12-08, "less technical"): "Set Bass to −3 dB, panned 30% left".
+                let ws: Vec<&str> = m.iter().map(|x| x.1.as_str()).collect();
+                let line = match ws.first().copied() {
+                    Some(w) if w.starts_with("to ") => format!("Set {tn} {}", ws.join(", ")),
+                    Some(w) if w.starts_with("panned ") => format!("Panned {tn} {}", std::iter::once(&w["panned ".len()..]).chain(ws[1..].iter().copied()).collect::<Vec<_>>().join(", ")),
+                    _ => format!("{tn} {}", ws.join(", ")),
+                };
                 put(format!("mix:{tn}"), line);
             }
             "fx" => {
@@ -197,8 +203,12 @@ pub fn say_edit(what: &str, song: Option<&Song>) -> Said {
                 };
                 put(format!("notes:{tn}:{step}"), line);
             }
-            "midi" => put(format!("midi:{step}"), format!("New MIDI clip on {tn}{}", flag("at").map(|a| format!(" at bar {a}")).unwrap_or_default())),
-            "track" | "midi-track" => put(format!("track:{step}"), format!("New {}track {}", if cmd == "midi-track" { "MIDI " } else { "" }, pos.join(" "))),
+            "midi" => {
+                let name = flag("name").filter(|n| !n.is_empty()).map(|n| format!(" {n}")).unwrap_or_default();
+                let bars = flag("bars").filter(|b| is_num(b)).map(|b| format!(", {b} bar{}", if b == "1" { "" } else { "s" })).unwrap_or_default();
+                put(format!("midi:{step}"), format!("New MIDI clip{name} on {tn}{}{bars}", flag("at").map(|a| format!(" at bar {a}")).unwrap_or_default()))
+            }
+            "track" | "midi-track" => put(format!("track:{step}"), format!("Added the {} {}track", pos.join(" "), if cmd == "midi-track" { "MIDI " } else { "" })),
             "return" => put(format!("return:{step}"), "New return track".into()),
             "rename" => put(format!("rename:{t}"), format!("Renamed {} to {}", if t.starts_with('#') { tn.clone() } else { t.to_string() }, pos.get(1..).map(|x| x.join(" ")).unwrap_or_default())),
             "delete" => put(format!("delete:{step}"), format!("Deleted {}", list(&pos.iter().map(|x| if x.starts_with('#') { "a clip".to_string() } else { cx.name(x) }).collect::<Vec<_>>(), 3))),
@@ -235,7 +245,11 @@ pub fn say_edit(what: &str, song: Option<&Song>) -> Said {
                     else if clips == 1 { std::iter::once(cx.name(pos.iter().find(|x| x.starts_with('#')).unwrap())).chain(named).collect() } else { named };
                 put(format!("{c}:{step}"), format!("{}{}", verb(c).unwrap(), if what2.is_empty() { String::new() } else { format!(" {}", list(&what2, 3)) }));
             }
-            _ => put(format!("line:{step}"), step.clone()),
+            // A command with no words here: its name and what it worked on, never flags, values or notes.
+            _ => {
+                let on: Vec<String> = rest.iter().take_while(|x| !x.starts_with("--")).filter(|x| !x.starts_with(['[', '{']) && !is_num(x)).map(|x| cx.name(x)).collect();
+                put(format!("line:{step}"), format!("{cmd}{}", if on.is_empty() { String::new() } else { format!(" {}", list(&on, 3)) }));
+            }
         }
     }
     let phrases: Vec<String> = said.iter().map(|(_, v)| cap(v)).collect();
@@ -260,14 +274,14 @@ mod tests {
     #[test]
     fn mix_lines_on_one_track_merge() {
         let s = say_edit("batch of 2: mix Whoosh --volume -9; mix Whoosh --pan -0.3", None);
-        assert_eq!(s.say, "Whoosh volume −9 dB, pan 30% left");
+        assert_eq!(s.say, "Set Whoosh to −9 dB, panned 30% left");
         assert_eq!(s.n, 2);
         assert_eq!(s.steps.len(), 2);
     }
     #[test]
     fn single_commands_say_what_they_did() {
         assert_eq!(say_edit("tempo 98", None).say, "Tempo 98 BPM");
-        assert_eq!(say_edit("mix Bass --volume 3", None).say, "Bass volume +3 dB");
+        assert_eq!(say_edit("mix Bass --volume 3", None).say, "Set Bass to +3 dB");
         assert_eq!(say_edit("notes Lead --clear", None).say, "Cleared the notes in Lead");
         assert_eq!(say_edit("section 17 Chorus", None).say, "Section Chorus at bar 17");
     }

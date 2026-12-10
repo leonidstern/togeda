@@ -517,10 +517,19 @@ public:
     // MIDI and automation are kept here and copied into the shared block when it's sent: while a block the output
     // gave up on (late) is still with the helper, the shared block is the helper's, and what this block got goes
     // with the next one sent (nothing lost, a note off least of all).
+    // Events held from blocks that never went are already late: they play at frame 0 of the block they go with,
+    // ahead of its own (still in order). When the holding fills up, controller moves give way to note ons and offs:
+    // a held controller with a newer value for the same controller is dropped.
+    // Still full, a note off, pedal or mode message makes the oldest replaceable controller give way, and a newer
+    // controller value takes its own older value's place (else the oldest replaceable one's).
     void midi(const MidiEvent* e, int n) override {
-        n = std::clamp(n, 0, kMaxEvents - nEvents_);
-        std::memcpy(events_ + nEvents_, e, sizeof(MidiEvent) * size_t(n));
-        nEvents_ += n;
+        for (int i = 0; i < n; ++i) {
+            if (nEvents_ == kMaxEvents && !squeeze()) {
+                const int k = replaceKey(e[i]);
+                if (!(k >= 0 ? evictOne(k) || evictOne() : mustGo(e[i]) && evictOne())) continue;  // this one drops, the rest still try
+            }
+            events_[nEvents_++] = e[i];
+        }
     }
 
     bool process(float* left, float* right, int frames, const BlockTime& t) override {
@@ -540,7 +549,10 @@ public:
         if (late_) {
             const Wait w = await(late_, t.deadlineNs);
             if (w == Wait::failed) return false;
-            if (w == Wait::late) return silence(left, right, frames);
+            if (w == Wait::late) {
+                for (int i = 0; i < nEvents_; ++i) events_[i].frame = 0;  // this block's events wait with the rest
+                return silence(left, right, frames);
+            }
             late_ = 0;
         }
         std::memcpy(b->left(), left, sizeof(float) * size_t(frames));
@@ -554,6 +566,7 @@ public:
         std::memcpy(b->event_, events_, sizeof(MidiEvent) * size_t(nEvents_));
         b->events = nEvents_;
         nAutos_ = nEvents_ = 0;
+        squeezed_ = false;
         const uint32_t n = ++seq_;
         sentAt_ = std::chrono::steady_clock::now();
         b->in.store(n, std::memory_order_release);
@@ -716,10 +729,59 @@ private:
     uint32_t late_ = 0;    // chain thread: a block sent but given up on, its answer not taken yet
     std::chrono::steady_clock::time_point sentAt_{};  // chain thread: when the last block went
     // Chain thread: what goes with the next block sent (copied into the shared block then).
+    // A held event a newer one of the same key replaces: controllers other than pedals, mode messages, bank select
+    // (CC 0, 32: its program change follows) and RPN/NRPN (ordered commands: CC 6, 38, 96-101), pressure and pitch
+    // bend; -1 for what always stays.
+    static bool ordered(const MidiEvent& m) {
+        const int cc = m.data1;
+        return (m.status & 0xF0) == 0xB0 && (cc == 0 || cc == 32 || cc == 6 || cc == 38 || (cc >= 96 && cc <= 101));
+    }
+    static int replaceKey(const MidiEvent& m) {
+        const int kind = m.status & 0xF0, cc = m.data1;
+        if (shapesNotes(m) || ordered(m)) return -1;
+        if (kind == 0xB0 || kind == 0xA0) return (m.status << 8) | cc;
+        if (kind == 0xD0 || kind == 0xE0) return m.status << 8;
+        return -1;
+    }
+    // Takes a replaceable event's place in a full holding: note offs, pedals, mode messages and ordered commands.
+    static bool mustGo(const MidiEvent& m) {
+        const int kind = m.status & 0xF0;
+        return kind == 0x80 || (kind == 0x90 && m.data2 == 0) || shapesNotes(m) || ordered(m);
+    }
+    // Drops held events a later one of the same key replaces; false when nothing could go. Once nothing could, nothing
+    // can until the holding is sent (what comes in meanwhile takes a replaceable event's place and replaces nothing),
+    // so it isn't scanned again for every event (squeezed_).
+    bool squeeze() {
+        if (squeezed_) return false;
+        int out = 0;
+        for (int i = 0; i < nEvents_; ++i) {
+            const int k = replaceKey(events_[i]);
+            bool replaced = false;
+            if (k >= 0)
+                for (int j = i + 1; j < nEvents_ && !replaced; ++j) replaced = replaceKey(events_[j]) == k;
+            if (!replaced) events_[out++] = events_[i];
+        }
+        const bool freed = out < nEvents_;
+        nEvents_ = out;
+        squeezed_ = !freed;
+        return freed;
+    }
+    // Drops the oldest replaceable event (of key `key`, or any); false when there is none.
+    bool evictOne(int key = -1) {
+        for (int i = 0; i < nEvents_; ++i)
+            if (const int k = replaceKey(events_[i]); k >= 0 && (key < 0 || k == key)) {
+                std::copy(events_ + i + 1, events_ + nEvents_, events_ + i);
+                --nEvents_;
+                return true;
+            }
+        return false;
+    }
+
     ShmBlock::Auto autos_[ShmBlock::kAutos] = {};
     int nAutos_ = 0;
     MidiEvent events_[kMaxEvents] = {};
     int nEvents_ = 0;
+    bool squeezed_ = false;  // chain thread: a squeeze freed nothing since the holding was last sent
     std::atomic<bool> dead_{false};
 };
 

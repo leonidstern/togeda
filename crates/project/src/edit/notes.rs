@@ -42,13 +42,16 @@ impl Editor {
         if on { m.insert("nl", true).unwrap(); } else if m.get("nl").is_some() { m.delete("nl").unwrap(); }
         if commit { self.commit(); }
     }
-    /// A MIDI clip's loop `[start, length]` in source ticks (None clears it).
+    /// A MIDI clip's loop `[start, length]` in source ticks (None clears it); every Clip Alias of the clip loops alike.
     pub fn set_midi_loop(&mut self, clip: &str, lp: Option<(f64, f64)>, commit: bool) {
         let Some(m) = self.clip(clip) else { return };
         if !is_true(&m, "midi") { return; }
-        match lp {
-            Some((a, b)) if b > 0.0 => m.insert("ml", llist(vec![lnum(a.max(0.0)), lnum(b)])).unwrap(),
-            _ => if m.get("ml").is_some() { m.delete("ml").unwrap() },
+        for id in std::iter::once(clip.to_string()).chain(self.aliases_of(clip)) {
+            let Some(m) = self.clip(&id) else { continue };
+            match lp {
+                Some((a, b)) if b > 0.0 => m.insert("ml", llist(vec![lnum(a.max(0.0)), lnum(b)])).unwrap(),
+                _ => if m.get("ml").is_some() { m.delete("ml").unwrap() },
+            }
         }
         if commit { self.commit(); }
     }

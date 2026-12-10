@@ -92,6 +92,10 @@ struct MidiEvent {
 #pragma pack(pop)
 static_assert(sizeof(MidiEvent) == 8, "an event is 8 bytes");
 constexpr int kMaxEvents = 1024;  // per block
+// Pedals (CC 64-69) and channel mode messages (CC 120+) change what notes do: a full queue never drops one.
+inline bool shapesNotes(const MidiEvent& m) {
+    return (m.status & 0xF0) == 0xB0 && ((m.data1 >= 64 && m.data1 <= 69) || m.data1 >= 120);
+}
 // Modulation (user devices, DEV-13): outputs a plug-in may have, and a value every kModStep frames of a block.
 constexpr int kMaxMods = 8, kModStep = 128, kModSteps = kMaxFrames / kModStep;
 

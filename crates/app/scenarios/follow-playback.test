@@ -1,0 +1,10 @@
+# Follow Playback is off until you turn it on (Leo 2026-12-08, "by default not follow"): playing past the window's right
+# edge leaves the view where it is; Cmd+Shift+F (View › Follow Playback) turns the page-by-page following on.
+open: Demo Song
+size: 1440x900
+expect:follow=off
+expect:scroll_x=0.00
+do:FollowPlayback
+expect:follow=on
+do:FollowPlayback
+expect:follow=off

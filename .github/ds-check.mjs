@@ -102,7 +102,6 @@ for (const file of walk(join(ROOT, "crates/editor_core/src"), (p) => p.endsWith(
     ["crates/app/src/panels/side.rs", 'div().id("chat-box")', "PANEL"],
     ["crates/app/src/panels/audio.rs", "pub fn pop(", "POP"],
     ["crates/app/src/panels/pin_card.rs", '.id("pin-card")', "POP"],
-    ["crates/app/src/panels/devices.rs", '.id("fx-picker")', "POP"],
     ["crates/app/src/panels/devices_card.rs", "// Lighter panels P-b (Leo 2026-12-03): the line over the foot", "CARD", "x"],
     ["crates/app/src/panels/devices_card.rs", ".children(said.map(|w| div()", "CARD", "x"],
     // The picture's Track View cards and the picture window's title row (Leo 2026-12-05, picture track B and D3).

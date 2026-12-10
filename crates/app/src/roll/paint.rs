@@ -14,10 +14,17 @@ use project::types::Note;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Everything one frame paints.
+/// A frame's notes: the clip's own as `RollView::data` keeps them (no copy while nothing is dragged), or a drag's.
+pub enum NoteList { Clip(std::rc::Rc<super::ClipData>), Own(Vec<Note>) }
+impl std::ops::Deref for NoteList {
+    type Target = [Note];
+    fn deref(&self) -> &[Note] { match self { NoteList::Clip(d) => &d.notes, NoteList::Own(v) => v } }
+}
+
 pub struct Frame {
     pub geom: Geom,
     /// The notes as shown: the clip's, with a drag in progress applied.
-    pub notes: Vec<Note>,
+    pub notes: NoteList,
     /// Copies being dragged out (Option-drag), drawn as outlines.
     pub ghosts: Vec<Note>,
     pub sel: BTreeSet<String>,
@@ -48,6 +55,8 @@ pub struct Frame {
     pub pads: Option<BTreeMap<i64, String>>,
     /// Pitches sounding now on the clip's track while the song plays: their keys light in the track's color.
     pub sounding: BTreeSet<i64>,
+    /// Where the song plays in the clip (timeline ticks, a loop's repeats folded back), while it does.
+    pub playhead: Option<f64>,
 }
 
 /// How strong a note's color is: its velocity, never under 45 % so a soft note stays in sight, less with a chance under
@@ -271,6 +280,16 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     // The bar (its tabs and readout are elements over it).
     block(window, ox, oy, 0.0, g.bar_y(), g.w, LANE_BAR, theme::c(theme::FILL_2_SOLID));
     block(window, ox, oy, 0.0, g.bar_y(), g.w, 1.0, theme::c(theme::LINE_EDGE));
+    // The playhead while the song plays the clip (Live's piano roll): from the ruler's top down through the notes and
+    // the lanes, last, as on the timeline; a looping clip's wraps back to the loop's start.
+    if let Some(t) = f.playhead {
+        let x = g.x(t);
+        if x >= g.kw() && x < g.w {
+            window.with_content_mask(Some(ContentMask { bounds: rb(ox, oy, g.kw(), 0.0, g.grid_w(), g.bar_y()) }), |window| {
+                crate::kit::line::playhead(window, ox + x, oy, oy + g.bar_y());
+            });
+        }
+    }
 }
 
 /// The lane's scale as the corner under the keys labels it: (value 0..1, words) at its top, middle and foot. Velocity

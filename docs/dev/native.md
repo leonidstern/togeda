@@ -54,6 +54,9 @@ One Cargo workspace at the root (`Cargo.toml`, one `Cargo.lock`, one `rust-toolc
 | `crates/video` | `togeda-video` | Picture decoding with AVFoundation, frame cache, a fake source for tests | none of ours |
 | `crates/engine` | `togeda-engine` | Builds `native/` with CMake and links `libtogeda_engine` | none of ours |
 | `crates/macshell` | `togeda-macshell` | Safe Rust calls to the Swift shell; no-ops off macOS | none of ours |
+| `crates/device` | `togeda-device` | User devices: reads, checks and compiles a `.togeda-device` file into the program the engine's Togeda format runs | none of ours |
+| `crates/play` | `togeda-play` | A project played live through the engine with no window (`togeda play`, `togeda tui`) | editor_core, engine |
+| `crates/fixtures` | (no crate) | Projects and the TypeScript model's frozen answers the crates' tests read | |
 
 `default-members` leaves out `crates/engine` (CMake) and `crates/macshell` (needs swiftc). Name them with `-p`, or
 they come with the app's `native` feature.
@@ -124,7 +127,7 @@ In the editor (`crates/app/src/picture.rs`, `picture_mount.rs`), as the guide's 
   the picture in the Detail View right of the clip or track (at most 45 % of it), or first in the picture's own Track
   View, with Float. The burn-in reads the project's picture timecode (`picture::burn_in`, D4: the picture's `tc` and
   the project's rate), as the toolbar does, not the file's own count. Nothing the window says moves its layout (Leo 2026-12-05, pin "be sure out of sync message wont
-  jump"): the sync chip is a fixed slot (`P_SYNC_CHIP`, one line, "…"), and Pin's hint, a failing 2-pop and the last
+  jump"): the sync chip is a slot as wide as "Out of Sync by 9999 Frames" (`P_SYNC_CHIP`, one line, never cut: longer words grow it), and Pin's hint, a failing 2-pop and the last
   play's late frames are one-line boxes over the picture at fixed spots (top, top, foot), never rows that push it
   (scenarios/picture-track.test keeps `picture_frame` while Pin's hint shows). The place, width and dock are
   this person's (`Person::win`, `dock`); the View menu's sizes set the width. Moving or trimming a clip shows the frame
@@ -219,7 +222,9 @@ SHA-256) drag from the browser onto a track at the drop's grid line once fetched
 `Timeline::drop_browser_file`, `Timeline::fetch_then_import`, a 1 px accent drop mark). A click on a My Library file
 previews it to this person only: `nativePreview` decodes it in the engine, which adds it
 after Main at about -3 dB on the next beat while playing (`NativeEngine::preview`); the panel's foot is the preview bar
-with Preview on Click (`editor_core::browse`).
+with Preview on Click (`editor_core::browse`). Its line is the file's waveform (`peaks` in the answer,
+`NativeEngine::previewPeaks`); a press or drag on it sends `nativePreviewSeek {at}` (0..1), and a press before it plays
+sends `nativePreview` with `at`.
 
 ## Loop Playback
 
@@ -339,9 +344,12 @@ hit tests (`edit::hit`, `Geo::range`), the launcher's strips, scrolling and pins
 default `track_h`. A click selects the track (the device chain follows it), the square turns a plug-in on or off
 (`set_fx_bypass`, one Undo step). Only a name wider than the line (about 35 letters) is cut with "…" (the web wraps it;
 a native measure for the height is not built). Not yet: each insert's latency in ms, drag to reorder, the insert menu.
-The "+" line and an insert's Swap… open the device chain's picker as a pop-up under that line, 240 by 260 px, as the
-web's Inserts.tsx Popover (`DocEvent::PickPlugin { at }` from `Timeline::pick_plugin`, drawn by `devices::PluginPop`
-over the window whether Track View shows or not); Track View's own Add Plug-in keeps it in the chain.
+The "+" line and an insert's Swap… (like Track View's gaps, its Add Plug-in and Session View's empty instrument box)
+show the browser's Plug-ins, as Bitwig's browser does (Leo 2026-12-07): `DevicePanel` keeps the waiting `Pick` and
+emits `PickInBrowser`; the Shell shows the browser (hiding it again after, if it was hidden) and keeps
+`BrowserPanel::placing` (the strip's words) and `Doc::plugin_place` (the header's accent line, or the outline of the
+insert a Swap… replaces) in step with it; the browser's double-click or Return goes through `DevicePanel::place`.
+There is no pop-up picker.
 
 Main's header takes the same inserts (Main's own chain, `song.main`, the same lines, bypass square and height) and a
 level meter at its right edge: the engine's output level (`Mix::meters` under `MAIN_ID`, the Session View strip's source;
@@ -367,7 +375,7 @@ tracks have no meter in the timeline header). Main's automation lanes are built 
   its `.togeda` with the online id, the comments and the audio it plays, made aside and moved in last) and renames
   the original's folder and file to "<Name> (before sharing)" (the open document follows; a failed step puts back
   what it moved). The app's projects list (`togeda.localProjects`) then names the original that way with
-  `sharedAs` set and doesn't list the copy. The shell opens the copy like an alternative (`moved_to_copy`) and says
+  `sharedAs` set and doesn't list the copy. The shell opens the copy in the window's place (`moved_to_copy`) and says
   "The project is online. This window now has the online copy; “<Name> (before sharing)” stays on this Mac." Without
   the app shell it says where the copy is.
 - **Online**: the project link's mode (Off, listen, comment; an old edit link shows as comment) and address with
@@ -500,7 +508,7 @@ Steps run in order: `key:cmd-e` (GPUI keystrokes), `do:<Command>` (a name from `
 `drag:x1,y1,x2,y2` (released) and `hold:x1,y1,x2,y2` (still held; points as names too, below), `type:text` (keystrokes), `wait:ms` (the app's
 clock), `settle:ms` (real time, for work off the window's thread), `reopen:project` (the view kept and read back, as the next
 launch opens it), `update:ready` (the update bar shows), `loader:<ms>` (the project loader at that moment of its motions, 2 of 12 plug-ins; `loader:off`), `pick:Ask Agent…` (runs a row of the open right-click menu as a click on it does; `pick:Timebase › Set All Tracks to Bars` for a submenu's), `timed:<step>` (how long a press takes to show: the step's
-handlers and the frame after it, in ms), `shot:name`; `--bench N` times N more shots. Tests use
+handlers and the frame after it, in ms), `run:<kind>[@<point>][:<frames>]` (a motion, one input a frame for 240 frames at 8 ms of clock each: `scroll`, `zoom`, `drag@clip:Name`, `detail`, `browser` and `headers` (a splitter dragged right and back), `play`, `edge@<point>` (a press carried past the window's right edge and held: the timeline's edge scroll); prints frame times at p50/p95/p99, frames over 8.3 and 16.7 ms, jumps and wave flips (a clip's waveform drawn from its samples, then its peaks for a frame or two, then its samples again, or the other way; `expect:run.wave_flips=0` after it), `SHOTS_RUN_FRAMES=1` each frame's input and draw, `SHOTS_RUN_SHOT=<dir>` its middle frame), `media:fake` (every audio clip gets peaks as the media store writes them and its samples by the next frame, as the app does, so motions draw waveforms the app's way), `view:<px a beat>[@<beat>]` (the timeline at that zoom and beat), `shot:name`; `--bench N` times N more shots. Tests use
 `app::Shooter` (src/app/shots.rs) the same way. The editor runs with no Togeda app connected.
 
 On a Mac from GitHub: the manual **Native shots on a Mac** run (native-shots.yml, inputs `ref` and `only`) draws the
@@ -510,17 +518,20 @@ guide pictures on the Mac Studio with the Mac's own font and keeps them as its a
 
 Most checks don't need a picture (Leo 2026-12-02, after LoopUI's agent CLI). `state` prints what the window shows as
 words (`Shell::glance` in shell.rs): `view`, `sheet`, `menu`, `audio_menu`, `plugin_picker`, `detail`, `side`,
-`browser`, `panel` (Render with Plug-in, Quantize Audio or Strip Silence open), `menu_items` (the open right-click menu's rows, greyed ones marked), `status` (the message at the bottom), `playing`, `playhead`, `zoom`, `cursor` (the pointer's look), `info` (the info bar's words), `tracks`, `clips`, `selected_track`,
+`browser`, `panel` (Render with Plug-in, Quantize Audio or Strip Silence open), `menu_items` (the open right-click menu's rows, greyed ones marked), `popups` (every pop-up open now by name, `popup:select-menu`, or `none`), `status` (the message at the bottom), `playing`, `playhead`, `zoom`, `cursor` (the pointer's look), `info` (the info bar's words), `tracks`, `clips`, `selected_track`,
 `selected_clips`, `selected_clip_names`, `range`, `insert`, `insert_pulses` (the insert line pulses: there is one and nothing plays), `plays_from` (where Play starts
 while stopped), `last_step`, and the song as words: `track_names`,
 `muted_tracks`, `hidden_tracks`, `group_tracks`, `vca_tracks`, `mix_groups`, `sections` ("Verse@16.00", in beats), `bpm`,
 `selected_clip_starts`, `selected_clip_tracks`, `selected_clip_gains`, `selected_clip_fades`, `selected_clip_muted`, `comments`, `draft` (where a menu's Add Comment… or Ask Agent… comments, "(ask)" for the agent), `chat_box` (the Chat box's words), `armed_track`, `comps` (the
 selected track's comp: "16.00-32.00 Take 3"), and `looks`: what looks wrong, "" when nothing does (option 6 of the agentic UI testing
 page: a window part past the edge or squeezed, the feedback trace's words; a control past the edge, two controls
-overlapping, a control under 10 points either way, from `crate::targets::problems`; crates/app/scenarios/looks.test
+overlapping, a control under 10 points either way, from `crate::targets::problems`; words cut at a box's edge or
+run under the next box instead of ending in "…", from `crate::targets::cut_words`; crates/app/scenarios/looks.test
 expects it empty at the smallest window and a big one). `frame` draws one frame the way the app does
 (views that didn't change are replayed) and keeps its cost: `frame.ms`, `frame.quads`, `frame.paths`, `frame.glyphs`,
-`frame.images`, `frame.shadows`. `expect:` checks one of them: `=` equal, `~` contains, `<` and `>` numbers. A failed
+`frame.images`, `frame.shadows`. `expect:` checks one of them: `=` equal, `~` contains, `<` and `>` numbers. A named control measures too: `w@`, `h@`, `x@`, `y@`, `cx@`, `cy@` (its size, sides and middle in
+points), `dy@a..b` (how far below a b is), `gap@a..b` (the room from a's right side to b's left), `fill@` (the color 2 points inside its top left corner), `fits@`
+and `overlaps`. A failed
 expect stops with `check failed: expect:…` and what the window showed. Something new a step can change goes into `glance`.
 
 Saved scripts run with `shots --test a.test [b.test …]`: one step a line, `#` comments, `open:` (a project, found from
@@ -706,6 +717,12 @@ itself is checked (`expect:pixel@…`).
 perf.json: opening the file, one edit (write, read, timeline, save), a tempo change, and the window offscreen (open,
 a frame's work, a frame to pixels).
 
+
+A device's Inside window (crates/app/src/panels/devices_inside.rs) opens in its own window, which the steps above
+don't reach: `shots --inside <file.togeda-device> <out.png> [playing] [pick:<block>] [listen:<block>] [size:WxH]` draws
+it alone, `playing` with made-up levels and scopes. The guide's `images/device-inside.png` is
+`shots --inside` of the Ducking Delay (crates/device's test `DUCK`) with `playing pick:dly`.
+
 ## Design judge
 
 **Pictures read against the rules.** `crates/app/scenarios/design-judge/design-judge.mjs` opens the editor's main
@@ -755,14 +772,17 @@ https://claude.ai/artifact/KJYcENhZrb2SuFivcCpWZ1).
 
 ### Theme tuner
 
-The lab's Theme tuner page is the quick way to try a theme: hold a seed's value (hue, tint, page and float lightness,
-fill steps, the three text strengths, accent, selection, track lightness and chroma, label) and move up or down, Shift
-finer. Each move writes `design/themes.live.json` (git-ignored; `TOGEDA_LIVE_THEME` for another file), and the lab and
-a running app with Settings › General › Theme › Live file (or `TOGEDA_THEME=live`) redraw in it within a second, with
-no build. Under the seeds: every kept track color on a head and a clip, and the WCAG contrast of text on each surface
-and of a clip's name and waveform on each track color, low pairs marked. Save as Theme puts the seeds into
-design/tokens.json `themes`; the next build ships it. `node design/tokens.mjs --theme FILE` prints the theme a seeds
-file makes, the same derivation the shipped themes come from.
+Togeda Settings › Theme › Custom and the lab's Theme tuner page are the quick way to try a theme
+(panels/theme_tuner.rs draws the controls for both): pick a theme to start from, hold a seed's value (hue, tint, page
+and float lightness, fill steps, the three text strengths, accent, selection, track lightness and chroma, label) and
+move up or down, Shift finer; each track color's L, C and H too. Each move writes the custom theme,
+`custom-theme.json` in the app's data folder (`TOGEDA_LIVE_THEME` for another file), reads it at once and redraws every
+window; a write by hand or from another process is picked up within a second (`TOGEDA_THEME=live` starts in it). The
+seeds become colors in the app (kit/theme_derive.rs: design/tokens.mjs's `themeCols`/`themeData` and oklch.mjs in Rust,
+with design/tokens.json built in), so no repository or Node is needed; tests hold it to THEMES and, where Node is
+there, every start to tokens.mjs. The lab adds every kept track color on a head and a clip, and the WCAG contrast of
+text on each surface and of a clip's name and waveform on each track color, low pairs marked. Its Save as Theme puts
+the seeds into design/tokens.json `themes` (`node design/tokens.mjs --save FILE`); the next build ships it.
 
 ## Guide pictures
 
@@ -818,6 +838,14 @@ the engine's and the editor's every night against a baseline: [nightly.md](night
 | `cargo xtask licenses` | `cargo deny check licenses bans` with `deny.toml`, for the app workspace and `services/` |
 | `cargo xtask bundle [--dev]` | `crates/app/macos/bundle.sh` (macOS only) |
 | `cargo xtask ci` | what CI's `editor` job runs: tests of the default members |
+| `cargo xtask sweep [--days N] [--dry-run]` | deletes `target/` (and `services/target/`) in this repo's worktrees whose HEAD is in origin/main and unbuilt for a day, or unbuilt for N days (7); the main checkout goes only by the N days |
+| `cargo xtask sweep --install` | macOS: a LaunchAgent (`app.togeda.sweep`) runs the sweep every Monday at 04:00 from the main checkout, log in `~/Library/Logs/togeda-sweep.log` |
+
+Builds go through [cargo-gc](https://github.com/leostera/cargo-gc) where it is installed (`cargo install cargo-gc --locked`):
+`cargo gc build`, `cargo gc test`, `cargo gc clippy`. After the command it drops what no recent Cargo.lock or toolchain
+used; `.cargo/config.toml`'s `[gc]` keeps 2 generations and drops older ones once a profile folder passes 20G (the newest stays even when it alone is bigger). Measured on 13 builds of
+togeda-cli + editor-core across a Cargo.lock change: 9.05 GB with plain cargo, 6.7 GB at one generation, same build
+times. It never goes under one clean build, so the weekly sweep is what clears idle worktrees.
 
 `deny.toml` allows permissive licenses only and bans Zed's GPL crates (`ui`, `theme`, `settings`, `editor`, `rope`,
 `text`, ...) coming from the zed repository. Our own crates are `LicenseRef-Proprietary` with `publish = false`.

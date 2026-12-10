@@ -150,6 +150,15 @@ pub fn grey(items: Vec<MenuItem>, off: &dyn Fn(&str) -> bool) -> Vec<MenuItem> {
     }).collect()
 }
 
+/// A press outside an open pop-up (a menu, a drop-down, the Audio menu, a list over a card) only closes it, as in Live
+/// and on the Mac (Leo 2026-12-07, a mixer strip's Output drop-down): nothing under the pointer acts on it, so a press on
+/// the button that opened it closes it and doesn't open it again, and a press on a fader or a clip doesn't move it.
+/// Called from the pop-up's `on_mouse_down_out`, which runs in the capture phase before any control's own press.
+pub fn swallow(cx: &mut App) { cx.stop_propagation(); }
+
+/// The name `shots` lists an open pop-up under (crate::targets, kind "popup"; state `popups`).
+pub fn popup_name(id: &impl std::fmt::Display) -> String { format!("popup:{id}") }
+
 #[derive(IntoElement)]
 pub struct Menu {
     id: ElementId,
@@ -164,6 +173,11 @@ pub struct Menu {
     /// menus): Up and Down move along the rows (from the picked one), Return runs the row, Esc and Tab close, and typed
     /// letters go to the first row that starts with them.
     keys: bool,
+    /// The picked row lights as it opens (a drop-down's current choice); a right-click menu opens with none lit, as
+    /// the Mac's do (Leo 2026-12-07: a checked Snap to Grid stayed lit beside the row under the pointer).
+    lit_pick: bool,
+    /// The most it may be tall; past it the rows scroll (a drop-down keeps to the room under its button).
+    max_h: Option<f32>,
 }
 
 /// A drop-down menu's keyboard (Leo 2026-12-02 option 1 on drop-downs, the kit's own menu): the row the arrows are on,
@@ -204,16 +218,22 @@ pub fn step_row(rows: &[(usize, SharedString, bool)], from: Option<usize>, step:
 }
 
 /// The open submenu (by row) and where it was drawn, so a click in it isn't a click outside its parent.
-struct SubState { open: Option<usize>, want: Option<usize>, ask: u32, area: Rc<Cell<Option<Bounds<Pixels>>>> }
+/// `at` and `toward`: where the pointer last was over the menu and whether it was last moving toward the open submenu.
+struct SubState { open: Option<usize>, want: Option<usize>, ask: u32, area: Rc<Cell<Option<Bounds<Pixels>>>>, at: Option<gpui::Point<Pixels>>, toward: bool }
 
-/// A submenu opens 100 ms after the pointer rests on its row, and an open one waits 250 ms before another row closes
-/// or replaces it, so a pointer crossing a row on its way into the submenu (the diagonal) doesn't lose it (as the Mac's
-/// NSMenu does). Only the newest wish counts: an older timer
-/// finds its ask number gone and does nothing.
+/// A submenu opens as soon as the pointer is on its row (Leo 2026-12-07, "menu here lagging af": it waited 100 ms), and
+/// another row closes or replaces an open one at once too, unless the pointer is heading for the open submenu (moving
+/// right more than up or down, the Mac's diagonal): then it waits 250 ms, so crossing a row on the way in doesn't lose
+/// it. Only the newest wish counts: an older timer finds its ask number gone and does nothing.
 fn want_sub(o: &gpui::Entity<SubState>, want: Option<usize>, cx: &mut App) {
     if o.read(cx).want == want { return; } // already wished for: its timer is running, or it is open
     let ask = o.update(cx, |s, _| { s.want = want; s.ask = s.ask.wrapping_add(1); s.ask });
-    let wait = if want.is_some() && o.read(cx).open.is_none() { 100 } else { 250 };
+    let (open, toward) = { let s = o.read(cx); (s.open, s.toward) };
+    if open.is_none() || !toward {
+        o.update(cx, |s, cx| if s.open != want { s.open = want; cx.notify(); });
+        return;
+    }
+    let wait = 250;
     let o = o.downgrade();
     cx.spawn(async move |cx| {
         cx.background_executor().timer(std::time::Duration::from_millis(wait)).await;
@@ -223,11 +243,15 @@ fn want_sub(o: &gpui::Entity<SubState>, want: Option<usize>, cx: &mut App) {
 
 impl Menu {
     pub fn new(id: impl Into<ElementId>, items: Vec<MenuItem>) -> Self {
-        Menu { id: id.into(), items: tidy(items), min_w: 160., on_close: None, nested: false, size: theme::T_BASE, keys: true }
+        Menu { id: id.into(), items: tidy(items), min_w: 160., on_close: None, nested: false, size: theme::T_BASE, keys: true, lit_pick: true, max_h: None }
     }
     /// At least as wide as the button that opened it.
     pub fn min_w(mut self, w: f32) -> Self { self.min_w = w; self }
     pub fn text_size(mut self, size: f32) -> Self { self.size = size; self }
+    /// At most `h` tall: the rows past it scroll, so the menu never has to move over the button that opened it.
+    pub fn max_h(mut self, h: f32) -> Self { self.max_h = Some(h); self }
+    /// A right-click menu: nothing lit as it opens (the arrows start at the first row), only the row under the pointer.
+    pub fn right_click(mut self) -> Self { self.lit_pick = false; self }
     /// Called after an item runs and on a click outside.
     pub fn on_close(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self { self.on_close = Some(Rc::new(f)); self }
 }
@@ -236,7 +260,7 @@ impl RenderOnce for Menu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let mut close = self.on_close.clone();
         // Which submenu is open: the one whose row the pointer last went over.
-        let open = window.use_keyed_state(ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "open".into()), cx, |_, _| SubState { open: None, want: None, ask: 0, area: Rc::new(Cell::new(None)) });
+        let open = window.use_keyed_state(ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "open".into()), cx, |_, _| SubState { open: None, want: None, ask: 0, area: Rc::new(Cell::new(None)), at: None, toward: false });
         let (shown, area) = { let s = open.read(cx); (s.open, s.area.clone()) };
         if shown.is_none() { area.set(None); }
         let id = self.id.clone();
@@ -260,7 +284,7 @@ impl RenderOnce for Menu {
             // Opened: the picked row lights. Later frames find the lit row again by its words.
             let first = !n.read(cx).focused;
             n.update(cx, |n, _| match (first, n.hi_label.clone()) {
-                (true, _) => n.set(&rows, picked),
+                (true, _) => n.set(&rows, if self.lit_pick { picked } else { None }),
                 (false, Some(k)) => n.hi = row_at(&rows, &k),
                 _ => {}
             });
@@ -320,6 +344,14 @@ impl RenderOnce for Menu {
         div()
             .id(self.id)
             .role(gpui::Role::Menu)
+            // Which way the pointer goes (want_sub): toward the open submenu is right more than up or down.
+            .on_mouse_move({
+                let o = open.clone();
+                move |ev: &gpui::MouseMoveEvent, _, cx| o.update(cx, |s, _| {
+                    if let Some(p) = s.at { let (dx, dy) = (f32::from(ev.position.x - p.x), f32::from(ev.position.y - p.y)); if dx != 0. || dy != 0. { s.toward = dx > 0. && dy.abs() <= dx * 2.; } }
+                    s.at = Some(ev.position);
+                })
+            })
             .when_some(keyed, |d, (f, run, on)| d.track_focus(&f).key_context("DropMenu").on_action(run).on_key_down(on)
                 // Tab and Shift-Tab (focus.rs FocusNext/FocusPrev) would take the keys from the open menu: they close it.
                 .when_some(close.clone(), |d, c| { let c2 = c.clone(); d.on_action(move |_: &super::focus::FocusNext, w, cx| { c(w, cx); cx.stop_propagation(); })
@@ -338,12 +370,18 @@ impl RenderOnce for Menu {
             .children(traced)
             .when_some(close.clone().filter(|_| !self.nested), |d, f| {
                 let area = area.clone();
-                d.on_mouse_down_out(move |ev, w, cx| if !area.get().is_some_and(|b| b.contains(&ev.position)) { f(w, cx) })
+                d.on_mouse_down_out(move |ev, w, cx| if !area.get().is_some_and(|b| b.contains(&ev.position)) { f(w, cx); swallow(cx) })
             })
+            .map(|d| if self.nested { d } else { crate::targets::mark(d, &popup_name(&id), "popup") })
+            // The rows in a box of their own: a drop-down kept to the room under its button scrolls them inside its padding,
+            // and a block (not flex) box never squeezes a row to fit (Off ran out past the menu's foot).
+            .child(div().id("menu-rows").when_some(self.max_h, |d, h| d.max_h(px(h - 2. * theme::SPACE_TIGHT - 2.)).overflow_y_scroll())
             .children(self.items.into_iter().enumerate().map(move |(i, it)| match it {
                 MenuItem::Divider => div().my(px(4.)).h(px(1.)).bg(theme::c(theme::FILL_2)).into_any_element(),
                 MenuItem::Colors { label, swatches } => div()
                     .id(i)
+                    // Like any row, it closes an open submenu (not its own).
+                    .on_hover({ let o = open.clone(); move |over, _, cx| if *over { want_sub(&o, None, cx) } })
                     .role(gpui::Role::Group)
                     .aria_label(label)
                     .flex()
@@ -397,7 +435,14 @@ impl RenderOnce for Menu {
                         .px(px(theme::SPACE_GAP))
                         .rounded(px(theme::R1))
                         .when(shown == Some(i), |d| row_look(d, State::Focus))
-                        .on_hover({ let o = o.clone(); move |over, _, cx| if *over { want_sub(&o, Some(i), cx) } })
+                        .on_hover({
+                            let (o, nv) = (o.clone(), nav.clone());
+                            move |over, _, cx| if *over {
+                                want_sub(&o, Some(i), cx);
+                                // One row lit: the submenu's, not a row the pointer or the opening lit before.
+                                if let Some(n) = nv.as_ref() { n.update(cx, |n, cx| if n.hi.is_some() { n.hi = None; n.hi_label = None; cx.notify(); }); }
+                            }
+                        })
                         .child(div().w(px(12.)))
                         .child(div().flex_1().child(label))
                         .child(div().child("›"))
@@ -446,7 +491,7 @@ impl RenderOnce for Menu {
                         .when_some(key, |d, k| d.child(div().text_color(theme::c(theme::FG_3)).child(glyphs(&k))))
                         .into_any_element()
                 }
-            }))
+            })))
     }
 }
 
@@ -642,5 +687,40 @@ mod tests {
             gone.iter().find(|g| s.contains(*g)).map(|g| format!("{}: {g}", f.display()))
         }).collect();
         assert!(bad.is_empty(), "the Mac's menus are gone: {bad:?}");
+    }
+
+    /// Leo 2026-12-07 (a mixer strip's Output drop-down): a press outside any pop-up only closes it, as in Live and on
+    /// the Mac. Every pop-up that closes on a press outside (`on_mouse_down_out`) calls `swallow` there, and every layer
+    /// that closes one on a press (`-away`) occludes, so the press reaches nothing under it: not the button that opened
+    /// it (no opening again) and not a fader, clip or button elsewhere.
+    #[test]
+    fn every_press_outside_a_pop_up_only_closes_it() {
+        fn walk(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() { walk(&p, out) } else if p.extension().is_some_and(|x| x == "rs") { out.push(p) }
+            }
+        }
+        let mut files = vec![];
+        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        let mut bad = vec![];
+        let mut seen = 0;
+        for f in &files {
+            let Ok(s) = std::fs::read_to_string(f) else { continue };
+            for (n, line) in s.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or("");
+                if code.contains("code.contains(") { continue; } // this test's own lines
+                if code.contains(".on_mouse_down_out(") {
+                    seen += 1;
+                    if !code.contains("swallow(cx)") { bad.push(format!("{}:{}: on_mouse_down_out without swallow", f.display(), n + 1)); }
+                }
+                if code.contains("-away\")") {
+                    seen += 1;
+                    if !code.contains(".occlude()") { bad.push(format!("{}:{}: a layer that closes a pop-up without occlude", f.display(), n + 1)); }
+                }
+            }
+        }
+        assert!(seen >= 4, "the menus, the Audio and MIDI menus and the preset list: {seen}");
+        assert!(bad.is_empty(), "a press outside a pop-up must only close it: {bad:#?}");
     }
 }

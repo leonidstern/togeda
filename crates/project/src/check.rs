@@ -167,7 +167,7 @@ pub fn salvage(path: &Path) -> Result<Salvaged> {
     for (n, b) in &list {
         let Some(hash) = n.strip_prefix("plugins/") else { continue };
         if !crate::schema::is_sha(hash) { continue; }
-        match b { Some(b) if crate::audio::sha256_hex(b) == hash => { s.parts.plugins.insert(hash.to_string(), b.clone()); } _ => s.found.plugins_bad += 1 }
+        match b.as_deref().and_then(|b| crate::file::settings_part(hash, b)) { Some(b) => { s.parts.plugins.insert(hash.to_string(), b); } None => s.found.plugins_bad += 1 }
     }
     if let Some(doc) = &song { s.found.plugins_missing = missing_in(doc, &s.parts); }
     Ok(s)
@@ -258,7 +258,10 @@ pub fn fill_from_backups(s: &mut Salvaged, backups: &[PathBuf]) {
 /// A copy in Backups that is the person's to keep, never pruned with the timed backups: a recovery copy, a damaged
 /// original, a copy from before a newer Togeda converted the file.
 pub fn is_kept_copy(name: &str) -> bool {
-    name.ends_with(" (recovered).togeda") || name.contains(" (damaged ") || name.contains(" (before format ") || name.contains(" (not recovered ") || name.contains(" (from crash ")
+    // Only the last brackets, the ones Togeda adds: a project named "Demo (damaged goods)" has timed backups too.
+    let Some(stem) = name.strip_suffix(").togeda") else { return false };
+    let Some((_, tag)) = stem.rsplit_once(" (") else { return false };
+    tag == "recovered" || ["damaged ", "before format ", "not recovered ", "from crash "].iter().any(|p| tag.starts_with(p))
 }
 
 /// The file's format is older than the one the next save writes: a copy is kept first (rec 3).
@@ -468,6 +471,8 @@ mod tests {
         assert!(is_kept_copy("A (recovered).togeda") && is_kept_copy("A (damaged 2026-12-02 10.00.00).togeda") && is_kept_copy("A (before format 1).togeda"));
         assert!(is_kept_copy("A (not recovered 2026-12-02 10.00.00).togeda"));
         assert!(!is_kept_copy("A 2026-12-02 10.00.00.togeda"));
+        // A project's own name is not Togeda's tag: its timed backups are pruned.
+        assert!(!is_kept_copy("Demo (damaged goods) 2026-12-02 10.00.00.togeda") && !is_kept_copy("B (before format x) 2026-12-02 10.00.00.togeda"));
         let d = dir("newer");
         let f = d.join("n.togeda");
         let mut z = zip::ZipWriter::new(std::fs::File::create(&f).unwrap());

@@ -2,9 +2,9 @@
 //! buttons in the corner above them, and each track's inserts, one per line right of the knobs. A click on an insert
 //! selects the track (the device chain follows the selected track); the square at its left turns a plug-in on or off.
 //! Each line says its latency (or why it isn't running), a drag moves it in its chain or onto another track (Option
-//! copies), the right-click menu is the card's, and the "+" under them opens the plug-in picker.
+//! copies), the right-click menu is the card's, and the "+" under them shows the browser's Plug-ins for the end of the chain.
 use super::draw::{hex, text, text_width};
-use super::{Timeline, HEADER_W, RULER_H};
+use super::{Timeline, header_w, RULER_H};
 use crate::inserts::{self, Add};
 use crate::kit::theme::{self, T_XS};
 use gpui::{px, quad, transparent_black, App, BorderStyle, Context, Corners, Edges, Window};
@@ -24,7 +24,9 @@ pub(in crate::app) fn paint_corner(window: &mut Window, cx: &mut App, tracks: us
     for (i, (a, label, _)) in inserts::ADD.iter().enumerate() {
         let r = inserts::add_rect(ox, oy, RULER_H, i);
         if *a == Add::Video && video {
+            // A count keeps its digits: "52 tracks", else "52" where the box is too narrow (the truncation rules).
             let n = format!("{tracks} track{}", if tracks == 1 { "" } else { "s" });
+            let n = crate::kit::glyph::fit_value(&n, r.2 - 4.0, |t| text_width(window, t, T_XS));
             text(window, cx, &n, r.0 + 4.0, r.1 + (r.3 - T_XS - 4.0) / 2.0, T_XS, hex(theme::FG_3));
             continue;
         }
@@ -85,7 +87,7 @@ impl Timeline {
     pub(super) fn has_video(&self, cx: &App) -> bool { self.doc.as_ref().is_some_and(|d| d.read(cx).song.picture.video.is_some()) }
     /// The corner's button under (x, y).
     pub(super) fn corner_at(&self, x: f32, y: f32, cx: &App) -> Option<Add> {
-        if self.doc.is_none() || y >= RULER_H || x >= HEADER_W { return None; }
+        if self.doc.is_none() || y >= RULER_H || x >= header_w() { return None; }
         inserts::add_at(x, y, RULER_H, self.has_video(cx))
     }
     /// The corner's buttons: a new audio or MIDI track after the selected one (as the right-click menu's items do), or
@@ -149,7 +151,7 @@ impl Timeline {
         if l.kind == inserts::Kind::Tail { return; } // where it plays and the like: the header's own click
         if let Some(doc) = self.doc.clone() { let t = id.clone(); doc.update(cx, |d, cx| d.select_track(Some(t), cx)); }
         match l.kind {
-            // The "+": the device chain's picker, adding at the end of this track's chain.
+            // The "+": the browser's plug-ins, for the end of this track's chain.
             inserts::Kind::Plus => { self.pick_plugin(&id, None, cx); return; }
             // "N more": the track's devices show (the device chain follows the selected track).
             inserts::Kind::More => { self.status("Every plug-in of the track is in Track View below"); return; }
@@ -172,8 +174,8 @@ impl Timeline {
         self.ins_drag = Some(InsDrag { track: id, unit: key, name: l.name.clone(), x0: x, y0: y, moved: false });
     }
 
-    /// The plug-in picker for a track's "+" (`swap` None) or an insert's Swap…, as a pop-up under that line
-    /// (Inserts.tsx AddInsert and its swap Popover).
+    /// A track's "+" (`swap` None) or an insert's Swap…: the browser shows its plug-ins for that place (Leo 2026-12-07,
+    /// "like in bitwig, from browser panel not dropdown"); the header marks where the pick goes.
     pub(super) fn pick_plugin(&self, track: &str, swap: Option<String>, cx: &mut Context<Self>) {
         let at = self.line_anchor(track, swap.as_deref().unwrap_or(inserts::PLUS), cx);
         if let Some(doc) = self.doc.clone() { doc.update(cx, |_, cx| cx.emit(crate::panels::DocEvent::PickPlugin { swap, at })); }
@@ -232,7 +234,7 @@ impl Timeline {
     /// Over a track's lanes (Live: a device dropped on a track's clips), the place is after its last insert.
     pub(super) fn ins_target(&self, x: f32, y: f32, cx: &App) -> Option<InsOver> {
         if x < 0.0 || y < self.view.top() { return None; }
-        let on_lanes = x >= HEADER_W;
+        let on_lanes = x >= header_w();
         let song = self.doc.as_ref()?.read(cx).song.clone();
         let (t, key, top) = if self.in_main(y) {
             let m = song.main.as_ref()?;
@@ -312,8 +314,7 @@ impl Timeline {
         let Some(song) = self.doc.as_ref().map(|d| d.read(cx).song.clone()) else { return };
         let Some(f) = song.tracks.iter().chain(&song.returns).chain(&song.main).find(|t| t.id == from) else { return };
         let midi = f.midi;
-        let n = song.tracks.iter().filter(|t| t.midi == midi && t.kind == "audio").count() + 1;
-        let track_name = format!("{} {n}", if midi { "MIDI" } else { "Audio" });
+        let track_name = project::edit::new_track_name(&song, midi);
         let last = song.tracks.iter().filter(|t| t.kind == "audio").last().map(|t| t.id.clone());
         let (from, unit) = (from.to_string(), unit.to_string());
         let what = if alt { format!("Copy {name} to New Track") } else { format!("Move {name} to New Track") };
@@ -366,7 +367,7 @@ impl Timeline {
 
     /// The insert under a right press (x, y), on a track's header or Main's: its track and unit.
     pub(super) fn insert_for_menu(&self, x: f32, y: f32, cx: &App) -> Option<(String, String)> {
-        if x >= HEADER_W { return None; }
+        if x >= header_w() { return None; }
         let (id, lines, i, _) = if self.in_main(y) { self.main_insert_at(x, y, cx)? } else { self.insert_at(x, y, self.track_row(y)?, cx)? };
         let l = &lines[i];
         (l.kind == inserts::Kind::Insert).then(|| (id, l.unit.clone()))
@@ -432,15 +433,11 @@ impl Timeline {
         let i = slot.as_ref().and_then(|s| t.fx.iter().position(|x| x.key == s.key));
         let (first, last) = match i { Some(i) => (i == 0, i + 1 == t.fx.len()), None => (at == 0, at + 1 == us.len()) };
         for (label, dir, off) in [("Move Left", -1i32, first), ("Move Right", 1, last)] {
-            let (tid, k, r, name) = (tid.clone(), k.clone(), rack_id.clone(), u.name.clone());
+            let (tid, k, name) = (tid.clone(), k.clone(), u.name.clone());
             v.push(MenuItem::new(label, act(Box::new(move |t, cx| {
                 let what = format!("Move {name} {}", if dir < 0 { "Left" } else { "Right" });
-                let (tid, k, r) = (tid.clone(), k.clone(), r.clone());
-                t.write(&what, cx, move |e| match (&r, i) {
-                    (Some(r), _) => e.move_rack(&tid, r, dir),
-                    (None, Some(i)) => e.place_unit(&tid, &k, (i as i64 + dir as i64).max(0) as usize),
-                    _ => {}
-                });
+                let (tid, k) = (tid.clone(), k.clone());
+                t.write(&what, cx, move |e| e.move_unit(&tid, &k, dir));
             }))).disabled(off));
         }
         v.push(MenuItem::Divider);

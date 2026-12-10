@@ -23,6 +23,9 @@ const LABEL_W: f32 = crate::kit::theme::P_LABEL;
 const NUM_W: f32 = crate::kit::theme::P_NUM;
 /// The Clip row's value pills hug their words, as the loop fields (50) (Leo 2026-12-04, "smaller pills").
 const ROW_W: f32 = 50.0; // ds-ok: the loop field's width
+/// Clip Start while it reads the picture's timecode ("01:00:41:12"): a number keeps its digits, so the field makes
+/// room for all eleven (the truncation rules, Leo 2026-12-07; it cut to "01:00:4").
+const TC_W: f32 = 74.0; // ds-ok: eleven tabular characters at the field's size and its padding
 const ROW_NUM_W: f32 = 40.0; // ds-ok: a 3-digit number in 11 pt
 
 /// What the Clip FX column shows, from the timeline's Render with Plug-in (app/timeline_process.rs).
@@ -99,6 +102,8 @@ impl ClipPanel {
                 t.length = f == F::Length;
                 // Option-click: 0 dB, no transpose.
                 if matches!(f, F::Gain | F::Transpose) { t.default = Some("0".into()); }
+                // Fades are whole ms whose step grows with them: 1318 drags by 50s, 12 by 1s (Leo 2026-12-07).
+                if matches!(f, F::FadeIn | F::FadeOut) { t.scaled = Some(1.0); }
                 crate::panels::state::Doc::drag_writes(&doc, &mut t);
                 t
             }))
@@ -119,7 +124,7 @@ impl ClipPanel {
             // The run of Gain steps ends with the drag or the pick: the next run starts from the gains then.
             if f == F::Gain { subs.push(cx.observe(e, |this: &mut Self, field, cx| if !field.read(cx).stepping() { this.gain_from = None; })); }
         }
-        let wave = cx.new(|cx| super::clip_wave::WavePane::new(doc.clone(), cx));
+        let wave = cx.new(|cx| super::clip_wave::WavePane::new(doc.clone(), mix.clone(), cx));
         subs.push(cx.subscribe(&wave, |this: &mut Self, _, ev: &super::clip_wave::WaveTook, cx| {
             this.set_task(match ev { super::clip_wave::WaveTook::Gain => Task::Gain, super::clip_wave::WaveTook::Warp => Task::Warp }, cx);
         }));
@@ -450,7 +455,7 @@ impl Render for ClipPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let base = div()
             .id("clip-view")
-            .overflow_x_scroll()
+            .overflow_x_scroll().child(crate::targets::scroll_area())
             .flex()
             .h_full()
             .w_full()
@@ -512,6 +517,8 @@ impl Render for ClipPanel {
         let slot = |s: &'static str, e: Entity<TextField>, w: f32| div().flex().flex_none().items_center().gap(theme::sp(1.))
             .child(div().whitespace_nowrap().text_color(theme::c(theme::FG_3)).child(s.to_string()))
             .child(crate::targets::mark(div().id(s).w(px(w)).flex_none().child(e), &format!("Clip {s}"), "field"));
+        // A value with its unit after the box, as the Strip Silence panel's ("dB", "ms": a bare 1318 didn't say what it was).
+        let slot_u = |s: &'static str, e: Entity<TextField>, w: f32, u: &str| slot(s, e, w).child(unit(u));
         // The clip's half (pick 9): Start and Length, then Warp's state, always in sight (a folded Warp hid it).
         let warp_btn = Push::new("clip-warp", "Warp").small().tone(if warp_on { Tone::Lit } else { Tone::Plain }).disabled(!has_audio)
             .on_click(on(&me, Box::new(move |p, c, cx| {
@@ -532,7 +539,7 @@ impl Render for ClipPanel {
                 if !all.is_empty() { p.write(if on { "Warp On" } else { "Warp Off" }, cx, move |e| for (id, w) in all { e.set_warp(&id, &w, None); }); }
             })));
         let clip_half = div().flex().flex_none().items_center().gap(theme::sp(2.))
-            .child(slot("Start", self.field(F::Start), ROW_W))
+            .child(slot("Start", self.field(F::Start), if editor_core::comment_export::tick_tc(&song, c.span.s).is_some() { TC_W } else { ROW_W }))
             .child(slot("Length", self.field(F::Length), ROW_W))
             .child(sep())
             .child(warp_btn).child(mode_sel)
@@ -548,8 +555,8 @@ impl Render for ClipPanel {
         let long = c.wb.is_none() && song.files.iter().find(|f| Some(&f.hash) == c.blob.as_ref()).is_some_and(|f| f.frames / song.rate.max(1.0) > editor_core::warp_plan::LOOP_SECONDS);
         let task_half: gpui::AnyElement = match task {
             Task::Gain => div().flex().flex_none().flex_wrap().items_center().gap(theme::sp(2.))
-                .child(slot("Gain", self.field(F::Gain), ROW_NUM_W)).child(steps)
-                .child(slot("Fade In", self.field(F::FadeIn), ROW_NUM_W)).child(slot("Fade Out", self.field(F::FadeOut), ROW_NUM_W)).child(shape_sel)
+                .child(slot_u("Gain", self.field(F::Gain), ROW_NUM_W, "dB")).child(steps)
+                .child(slot_u("Fade In", self.field(F::FadeIn), ROW_NUM_W, "ms")).child(slot_u("Fade Out", self.field(F::FadeOut), ROW_NUM_W, "ms")).child(shape_sel)
                 .child(Push::new("clip-loop", "Loop").small().tone(if c.ml.is_some() { Tone::Lit } else { Tone::Plain })
                     .disabled(!has_audio || c.lock).info("Loop: drag the clip's end and its audio plays again and again")
                     .on_click(on(&me, Box::new(move |p, c, cx| p.toggle_loop(c, cx)))))
@@ -600,7 +607,7 @@ impl ClipPanel {
             crate::kit::MenuItem::new("Set Clip End to Playhead", go(Box::new(move |p, c, cx| p.trim_end(c, playhead - c.span.s, cx)))).disabled(playhead <= c.span.s),
         ];
         let close = move |_: &mut Window, cx: &mut gpui::App| { me.update(cx, |p, cx| { p.menu = None; cx.notify(); }).ok(); };
-        Some(gpui::deferred(gpui::anchored().position(gpui::point(px(pos.0), px(pos.1))).child(div().occlude().child(crate::kit::Menu::new("clip-row-menu", items).min_w(200.).on_close(close)))).into_any_element())
+        Some(gpui::deferred(gpui::anchored().position(gpui::point(px(pos.0), px(pos.1))).child(div().occlude().child(crate::kit::Menu::new("clip-row-menu", items).right_click().min_w(200.).on_close(close)))).into_any_element())
     }
 
     /// Clip FX (web ui/ProcessView.tsx, Pro Tools' AudioSuite): the Version that plays (with Edit Settings…, Delete Version
