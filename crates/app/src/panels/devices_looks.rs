@@ -9,6 +9,7 @@
 //!   slot can be, a line to ask Claude for a change, Revert and Done);
 //! - the Look menu (the foot's "Look: …", and Look › in the card's ··· and right-click menus): Auto, this project's,
 //!   Mine (a pick plays as a try until Keep), Edit Look, Save Look….
+use crate::kit::glyph::Fit as _;
 use crate::kit::ScrollBar;
 use super::card::{self, pin_dot, tiny, tiny_said, Fit, COL_W};
 use super::*;
@@ -340,7 +341,7 @@ impl DevicePanel {
                     .child(words("No picture", theme::FG_2))).into_any_element(),
             },
             Kind::Heading => div().relative().size_full().flex().items_end().px(theme::sp(0.5))
-                .child(div().text_size(px(theme::T_MICRO)).line_height(px(crate::kit::theme::TS_LABEL.lead)).font_weight(FontWeight::NORMAL).text_color(theme::c(theme::FG_2)).whitespace_nowrap().overflow_hidden().child(p.text.clone().unwrap_or_default()))
+                .child(div().text_size(px(theme::T_MICRO)).line_height(px(crate::kit::theme::TS_LABEL.lead)).font_weight(FontWeight::NORMAL).text_color(theme::c(theme::FG_2)).name_line().child(p.text.clone().unwrap_or_default()))
                 .child(crate::kit::line::edge(crate::kit::line::Side::Bottom)).into_any_element(),
             Kind::Page => self.page_line(t, s, &cl.r, page, sw, cx),
             Kind::Search => {
@@ -406,7 +407,7 @@ impl DevicePanel {
             .child(crate::info::tip(div().id(SharedString::from(format!("fx-button-{}-{}", s.key, k.i))), format!("{}: hold to press (on while held).", k.name))
                 .role(gpui::Role::Button).aria_label(SharedString::from(k.name.clone())).aria_toggled(if held { gpui::Toggled::True } else { gpui::Toggled::False })
                 .flex().items_center().justify_center().w_full().h(px(theme::H_CTL_XS)).px(theme::sp(1.)).rounded(px(theme::R2))
-                .text_size(px(theme::T_MICRO)).whitespace_nowrap().overflow_hidden()
+                .text_size(px(theme::T_MICRO)).name_line()
                 .bg(theme::c(if held { theme::ACCENT } else { theme::FILL_3 })).text_color(theme::c(if held { theme::ON_ACCENT } else { theme::FG }))
                 .when(!running, |d| d.opacity(theme::O_DIM))
                 .child(name)
@@ -425,7 +426,7 @@ impl DevicePanel {
             let (tid, s2, k2) = (t.id.clone(), s.clone(), k.clone());
             row = row.child(crate::info::tip(div().id(SharedString::from(format!("fx-two-{}-{}-{j}", s.key, k.i))), format!("{}: {word}", k.name))
                 .role(gpui::Role::Button).aria_label(SharedString::from(format!("{} {word}", k.name)))
-                .flex_1().min_w_0().h_full().flex().items_center().justify_center().rounded(px(theme::R1)).whitespace_nowrap().overflow_hidden()
+                .flex_1().min_w_0().h_full().flex().items_center().justify_center().rounded(px(theme::R1)).name_line()
                 .when(lit, |d| d.bg(theme::c(theme::FILL_4))).text_size(px(theme::T_XS)).text_color(theme::c(if lit { theme::FG } else { theme::FG_2 }))
                 .child(word)
                 .when(running && !lit, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, _: &MouseDownEvent, _, cx| { cx.stop_propagation(); p.set_param(&tid, &s2, &k2, j as f32 / (n - 1) as f32, cx) }))));
@@ -577,8 +578,13 @@ impl DevicePanel {
                     .when(can, |d| d.cursor(gpui::CursorStyle::Arrow).on_mouse_down(MouseButton::Left, cx.listener(move |p, _: &MouseDownEvent, _, cx| { cx.stop_propagation(); p.set_param(&tid, &s2, &k2, w, cx) })))
             }))
             .child(if segs.is_some() { div().flex_none().size(px(ROW_MARK)).into_any_element() } else { mark })
-            .child(div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_color(theme::c(theme::FG_2)).child(name))
-            .map(|d| match segs { Some(sg) => d.child(sg), None => d.child(div().flex_none().whitespace_nowrap().text_color(if held { theme::c(theme::ACCENT) } else { ink.unwrap_or(theme::c(theme::WHITE)) }).child(text)) });
+            // The truncation rules: the name keeps a few letters and ends in "…"; a choice's name ("Sounds From The
+            // Next Room") shrinks after it and ends in "…"; a number keeps its digits.
+            .child(div().flex_1().name_line().min_w(theme::sp(6.)).text_color(theme::c(theme::FG_2)).child(name))
+            .map(|d| match segs { Some(sg) => d.child(sg), None => {
+                let v = div().text_color(if held { theme::c(theme::ACCENT) } else { ink.unwrap_or(theme::c(theme::WHITE)) });
+                d.child(if crate::kit::glyph::is_number(&text) { v.value_line() } else if crate::kit::glyph::is_file(&text) { v.path_line() } else { v.name_line() }.child(text))
+            } });
         // A pin's dot sits at the row's start, clear of the value (Auto's pins are their own block).
         let _ = pinned;
         let row = match act {
@@ -735,7 +741,7 @@ impl DevicePanel {
                 let lit = j == page;
                 row = row.child(crate::info::tip(div().id(SharedString::from(format!("fx-tab-{}-{j}", s.key))), format!("Page {}: {}", j + 1, r.pages[j].name))
                     .role(gpui::Role::Tab).aria_label(SharedString::from(r.pages[j].name.clone())).aria_selected(lit)
-                    .flex_1().min_w_0().h_full().flex().items_center().justify_center().rounded(px(theme::R1)).whitespace_nowrap().overflow_hidden()
+                    .flex_1().min_w_0().h_full().flex().items_center().justify_center().rounded(px(theme::R1)).name_line()
                     .when(lit, |d| d.bg(theme::c(theme::FILL_4))).text_size(px(theme::T_MICRO)).text_color(theme::c(if lit { theme::WHITE } else { theme::FG_2 }))
                     .child(nm)
                     .when(!lit, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, _: &MouseDownEvent, _, cx| { cx.stop_propagation(); p.looks.page.insert(me.clone(), j); cx.notify(); }))));
@@ -1317,7 +1323,7 @@ pub fn display_of(p: &Picture, band: Option<usize>) -> lk::Display {
 
 /// Words in one line, 11 pt.
 fn words(s: &str, c: theme::Col) -> gpui::Div {
-    div().text_size(px(theme::T_XS)).line_height(px(crate::kit::theme::TS_LABEL.lead)).text_color(theme::c(c)).whitespace_nowrap().overflow_hidden().child(s.to_string())
+    div().text_size(px(theme::T_XS)).line_height(px(crate::kit::theme::TS_LABEL.lead)).text_color(theme::c(c)).name_line().child(s.to_string())
 }
 
 /// A meter slot: the parameter as a level, green from the bottom, or amber from the top for a squash (GR).

@@ -75,7 +75,9 @@ enum Kind {
 }
 /// Positions are arrangement-relative (right of the headers, under the ruler), as `edit::hit` takes them.
 #[derive(Clone, Debug)]
-struct Drag { node: String, target: String, ti: usize, own: Option<usize>, kind: Kind, start: (f32, f32), cur: (f32, f32), moved: bool, mods: Mods, grab_tick: f64, geo: Geo }
+struct Drag { node: String, target: String, ti: usize, own: Option<usize>, kind: Kind, start: (f32, f32), cur: (f32, f32), moved: bool, mods: Mods, grab_tick: f64, geo: Geo,
+    /// The view's left at the press (beats): the timeline scrolling at its edge moves a held point on with it.
+    xb0: f64 }
 
 #[derive(Clone, Debug, Default)]
 struct Sel { node: String, target: String, ids: BTreeSet<String>, range: Option<(f64, f64)> }
@@ -180,6 +182,10 @@ impl Lanes {
         (self.show && !self.sel.ids.is_empty()).then(|| (self.sel.node.clone(), self.sel.target.clone(), self.sel.ids.iter().cloned().collect()))
     }
     pub fn dragging(&self) -> bool { self.drag.is_some() }
+    /// A held drag has moved past its first px (the timeline scrolls it at the edge).
+    pub fn drag_moved(&self) -> bool { self.drag.as_ref().is_some_and(|d| d.moved) }
+    /// The keys the held drag has now.
+    pub fn drag_mods(&self) -> Option<Mods> { self.drag.as_ref().map(|d| d.mods) }
     /// Points or time picked on a lane (Delete takes them).
     pub fn any_sel(&self) -> bool { self.show && (!self.sel.ids.is_empty() || self.sel.range.is_some()) }
     pub fn cancel(&mut self) { self.drag = None; }
@@ -256,7 +262,7 @@ impl Lanes {
         let pts = ops::points(env.song, &node, &target);
         let st = ops::static_value(env.song, &node, &target);
         let clip = if own.is_some() || ti == MAIN { None } else { crate::edit::hit(env.tl, ax, ay, g.x_beats, g.y_px, g.ppb, &g.rows) };
-        let drag = |kind: Kind, grab_tick: f64| Drag { node: node.clone(), target: target.clone(), ti, own, kind, start: (ax, ay), cur: (ax, ay), moved: false, mods: m, grab_tick, geo: g.clone() };
+        let drag = |kind: Kind, grab_tick: f64| Drag { node: node.clone(), target: target.clone(), ti, own, kind, start: (ax, ay), cur: (ax, ay), moved: false, mods: m, grab_tick, geo: g.clone(), xb0: g.x_beats };
         let found = hit(&g, ti, pts, &target, st, ax, ay);
         // Option-drag anywhere but on a point draws the line freehand; an Option-click adds a point at that height.
         if m.alt && !matches!(found, LaneHit::Point(_)) && clip.as_ref().is_none_or(|h| h.zone == Zone::Body) {
@@ -404,7 +410,7 @@ impl Lanes {
         let g = d.geo.clone();
         let (top, bottom) = g.range(d.ti);
         let d_frac = ((d.start.1 - d.cur.1) / (bottom - top).max(1.0)) as f64 * if d.mods.shift { 0.1 } else { 1.0 };
-        let d_ticks = (d.cur.0 - d.start.0) as f64 / g.ppb * PPQ;
+        let d_ticks = ((d.cur.0 - d.start.0) as f64 / g.ppb + (g.x_beats - d.xb0)) * PPQ;
         let free = d.mods.cmd;
         match &d.kind {
             Kind::Points { orig } => plan::move_points(&d.node, &d.target, orig, d.grab_tick, d_ticks, d_frac, g.step_ticks(free)),
@@ -726,7 +732,7 @@ impl Lanes {
         let m = self.menu.as_ref()?;
         let items = self.menu_items(this, doc, mix, mode, song, &m.track, fx);
         let close = { let this = this.clone(); move |_: &mut Window, cx: &mut App| { this.update(cx, |l, cx| { l.menu = None; cx.notify(); }); } };
-        Some(deferred(anchored().position(point(px(m.at.0), px(m.at.1))).child(div().occlude().child(Menu::new("lane-menu", items).min_w(m.w).on_close(close)))).into_any_element())
+        Some(deferred(anchored().position(point(px(m.at.0), px(m.at.1))).child(div().occlude().child(Menu::new("lane-menu", items).right_click().min_w(m.w).on_close(close)))).into_any_element())
     }
 }
 

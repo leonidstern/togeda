@@ -9,11 +9,11 @@ use std::cell::{Cell, RefCell};
 
 /// One thing that can be pressed: its name, what kind it is and where it was drawn (window points).
 #[derive(Clone, Debug, PartialEq)]
-pub struct Target { pub name: String, pub kind: &'static str, pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+pub struct Target { pub name: String, pub kind: &'static str, pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub cut: bool }
 
 impl Target {
     pub fn new(name: impl Into<String>, kind: &'static str, x: f32, y: f32, w: f32, h: f32) -> Target {
-        Target { name: name.into(), kind, x, y, w, h }
+        Target { name: name.into(), kind, x, y, w, h, cut: false }
     }
     pub fn center(&self) -> (f32, f32) { (self.x + self.w / 2.0, self.y + self.h / 2.0) }
     /// "Split [button] 812,12 24x20".
@@ -24,6 +24,25 @@ thread_local! {
     static RECORDING: Cell<bool> = const { Cell::new(false) };
     static DRAWN: RefCell<Vec<Target>> = const { RefCell::new(Vec::new()) };
 }
+
+thread_local! {
+    /// The visible boxes of the lists that scroll across (the device chain, the tab strip, the Clip View's row): words
+    /// cut at their edges are scrolled away, not cut words (`cut_words`).
+    static SCROLLS: RefCell<Vec<(f32, f32, f32, f32)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A child of a list that scrolls across: notes the box it shows, so words scrolled past its edge aren't taken for
+/// cut words. Paints nothing; only while recording.
+pub fn scroll_area() -> gpui::AnyElement {
+    use gpui::{IntoElement, Styled};
+    if !recording() { return gpui::Empty.into_any_element(); }
+    gpui::canvas(move |_, window, _| {
+        let m = window.content_mask().bounds;
+        SCROLLS.with(|s| s.borrow_mut().push((m.origin.x.into(), m.origin.y.into(), m.size.width.into(), m.size.height.into())));
+    }, |_, _, _, _| {}).absolute().top_0().left_0().size_0().into_any_element()
+}
+/// The scrolling lists' boxes drawn since the last `clear`.
+pub fn scroll_areas() -> Vec<(f32, f32, f32, f32)> { SCROLLS.with(|s| s.borrow().clone()) }
 
 thread_local! {
     /// Panels that take the mouse over what is drawn before them (the Chat and History, the picture window): their box
@@ -96,7 +115,7 @@ pub fn covered(t: &Target) -> bool {
 pub fn set_recording(on: bool) { RECORDING.with(|r| r.set(on)); }
 pub fn recording() -> bool { RECORDING.with(|r| r.get()) }
 /// Forgets what was drawn (before a frame that draws everything again).
-pub fn clear() { DRAWN.with(|d| d.borrow_mut().clear()); COVERS.with(|c| c.borrow_mut().clear()); COVER_END.with(|e| e.set(0)); }
+pub fn clear() { DRAWN.with(|d| d.borrow_mut().clear()); SCROLLS.with(|s| s.borrow_mut().clear()); COVERS.with(|c| c.borrow_mut().clear()); COVER_END.with(|e| e.set(0)); }
 /// What was drawn since the last `clear`, in drawing order (later ones are on top).
 pub fn drawn() -> Vec<Target> { DRAWN.with(|d| d.borrow().clone()) }
 
@@ -115,7 +134,10 @@ pub fn mark(d: Stateful<Div>, name: &str, kind: &'static str) -> Stateful<Div> {
         // isn't a tiny control (monkey 2026-12-04, a real project: a Chat row's More half under the panel's top).
         let ten = gpui::px(10.0); // ds-ok: the "tiny" check's size, not drawn
         if b != whole && ((b.size.width < ten && whole.size.width >= ten) || (b.size.height < ten && whole.size.height >= ten)) { return; }
-        DRAWN.with(|v| v.borrow_mut().push(Target::new(name.clone(), kind, b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into())));
+        // `cut`: part of it scrolled or clipped away (its size on screen isn't its own; shots' `run:` jumps skip it).
+        let mut t = Target::new(name.clone(), kind, b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into());
+        t.cut = b != whole;
+        DRAWN.with(|v| v.borrow_mut().push(t));
     }, |_, _, _, _| {}).absolute().top_0().left_0().size_full())
 }
 
@@ -195,6 +217,70 @@ pub fn problems(all: &[Target], w: f32, h: f32) -> Vec<String> {
     out
 }
 
+/// A letter (or line icon) a frame drew, in window points: its box, the box it was clipped to and when it was drawn.
+#[derive(Clone, Copy, Debug)]
+pub struct Glyph { pub b: (f32, f32, f32, f32), pub mask: (f32, f32, f32, f32), pub order: u32 }
+
+/// A solid fill a frame drew, in window points: the part shown, its whole box, and when it was drawn.
+#[derive(Clone, Copy, Debug)]
+pub struct Fill { pub shown: (f32, f32, f32, f32), pub whole: (f32, f32, f32, f32), pub order: u32 }
+
+/// Words cut instead of shortened (the truncation rules, Leo 2026-12-07: a Bank preset on a plug-in card read
+/// "…om The Next Ro…", clipped on both sides). A letter is cut when under 80% of its width shows (more than nothing)
+/// while its height shows, either at its box's edge (`mask`) or under a solid fill drawn after it on its own line (a
+/// section name under the next one's chip). A row scrolled half out of a list is a scroll, not a cut; so is a letter
+/// at the window's edge (`w`, a timeline scrolled past it) or a scrolling list's (`scrolls`, `scroll_area`), one whose own box is cut at that edge too (a card or a
+/// strip scrolled under the panel's edge) and one under a pop-up (a fill over 120x60 points also over it). The cut letters of one box are one finding per side, named by the smallest target holding the cut
+/// ("Bass volume"), else by place. Words that end in "…" (`glyph::Fit`, `glyph::ellipsize`) never show in part, so
+/// every finding is a bug.
+pub fn cut_words(glyphs: &[Glyph], fills: &[Fill], scrolls: &[(f32, f32, f32, f32)], named: &[Target], w: f32) -> Vec<String> {
+    use std::collections::BTreeMap;
+    let mut cuts: BTreeMap<(i32, i32, i32, i32), Vec<(&'static str, f32, f32)>> = BTreeMap::new();
+    let mut note = |key: (f32, f32, f32, f32), side: &'static str, px: f32, py: f32| {
+        let k = (key.0.round() as i32, key.1.round() as i32, key.2.round() as i32, key.3.round() as i32);
+        let v = cuts.entry(k).or_default();
+        if !v.iter().any(|c| c.0 == side) { v.push((side, px, py)); }
+    };
+    for g in glyphs {
+        let ((x, y, gw, gh), (mx, my, mw, mh)) = (g.b, g.mask);
+        if gw < 2.0 || gh < 2.0 { continue; } // a dot, not a letter
+        let (l, r) = (x.max(mx), (x + gw).min(mx + mw));
+        let (t, b) = (y.max(my), (y + gh).min(my + mh));
+        let (vw, vh) = (r - l, b - t);
+        if vw <= 0.0 || vh < gh * 0.6 { continue; }
+        let cy = y + gh / 2.0;
+        if vw < gw * 0.8 {
+            let (side, at) = if x < mx { ("left", mx) } else { ("right", mx + mw) };
+            let scrolled = fills.iter().any(|f| f.whole.0 < at - 1.0 && f.whole.0 + f.whole.2 > at + 1.0 && f.whole.1 <= cy && f.whole.1 + f.whole.3 >= cy
+                && (f.shown.0 - at).abs().min((f.shown.0 + f.shown.2 - at).abs()) < 1.0);
+            let scrolled = scrolled || scrolls.iter().any(|a| ((a.0 - at).abs() < 1.0 || (a.0 + a.2 - at).abs() < 1.0) && a.1 <= cy && a.1 + a.3 >= cy);
+            if at > 1.0 && at < w - 1.0 && !scrolled { note(g.mask, side, at, cy); }
+            continue;
+        }
+        // Under a fill drawn later on its own line: part of the letter covered, part not.
+        let over = |f: &(f32, f32, f32, f32)| f.0 < x + gw && f.0 + f.2 > x && f.1 < y + gh && f.1 + f.3 > y;
+        let later: Vec<&(f32, f32, f32, f32)> = fills.iter().filter(|f| f.order > g.order).map(|f| &f.shown).filter(|f| over(f)).collect();
+        if later.iter().any(|f| f.2 > 120.0 && f.3 > 60.0) { continue; }
+        if let Some(f) = later.iter().find(|f| f.1 <= cy && f.1 + f.3 >= cy && f.3 <= gh * 3.0) {
+            let covered = (x + gw).min(f.0 + f.2) - x.max(f.0);
+            if covered > gw * 0.2 && covered < gw * 0.95 {
+                let side = if f.0 > x { "right" } else { "left" };
+                note(**f, if side == "right" { "covered" } else { "covered-left" }, if side == "right" { f.0 } else { f.0 + f.2 }, cy);
+            }
+        }
+    }
+    cuts.into_iter().map(|((x, y, w, h), sides)| {
+        let (px, py) = (sides[0].1, sides[0].2);
+        let holder = named.iter().filter(|t| px >= t.x - 1.0 && px <= t.x + t.w + 1.0 && py >= t.y && py <= t.y + t.h)
+            .min_by(|a, b| (a.w * a.h).total_cmp(&(b.w * b.h))).map(|t| format!(" in {}", t.name)).unwrap_or_default();
+        if sides[0].0.starts_with("covered") {
+            return format!("cut words{holder}: run under the {w}x{h} fill at {x},{y} (near {px:.0},{py:.0}) drawn after them, not ended in \u{2026}");
+        }
+        let ends = if sides.len() > 1 { "both ends".to_string() } else { format!("its {} end", sides[0].0) };
+        format!("cut words{holder}: clipped at {ends} of a {w}x{h} box at {x},{y} (near {px:.0},{py:.0}), not ended in \u{2026}")
+    }).collect()
+}
+
 fn words_meet(a: &str, b: &str) -> bool {
     let (a, b) = (a.to_lowercase(), b.to_lowercase());
     a.contains(&b) || b.contains(&a) || b.split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() > 2).any(|w| a.contains(w))
@@ -218,6 +304,43 @@ mod tests {
         let halves = [pan.clone(), Target::new("Left", "slider", 840.0, 175.0, 32.0, 40.0), Target::new("Right", "slider", 870.0, 175.0, 40.0, 40.0)];
         assert!(press_point(&halves, &pan).unwrap_err().contains("covered by"), "{:?}", press_point(&halves, &pan));
         assert_eq!(press_point(&[pan.clone(), wide], &pan).unwrap(), pan.center(), "a control holding all of it is its backing");
+    }
+
+    #[test]
+    fn words_clipped_at_a_box_edge_are_named_and_shortened_ones_are_not() {
+        let mask = (100.0, 10.0, 60.0, 16.0);
+        let g = |x: f32, y: f32| Glyph { b: (x, y, 7.0, 10.0), mask, order: 1 };
+        let knob = Target::new("Bank", "slider", 100.0, 0.0, 60.0, 40.0);
+        // Centered and too wide: letters cut at both edges ("…om The Next Ro…" with no "…").
+        let p = cut_words(&[g(96.0, 12.0), g(104.0, 12.0), g(157.0, 12.0)], &[], &[], &[knob.clone()], 1000.0);
+        // Its box cut at the same edge: a card scrolled under the panel's edge, not cut words.
+        let card = Fill { shown: (140.0, 10.0, 20.0, 16.0), whole: (140.0, 10.0, 60.0, 16.0), order: 0 };
+        assert!(cut_words(&[g(157.0, 12.0)], &[card], &[], &[], 1000.0).is_empty());
+        assert_eq!(p.len(), 1, "{p:?}");
+        assert!(p[0].starts_with("cut words in Bank") && p[0].contains("both ends"), "{p:?}");
+        // Ended in "…" inside the box: nothing cut.
+        assert!(cut_words(&[g(104.0, 12.0), g(150.0, 12.0)], &[], &[], &[knob.clone()], 1000.0).is_empty());
+        // A row scrolled half out of its list is a scroll, not a cut; a letter wholly outside isn't drawn.
+        assert!(cut_words(&[g(104.0, 4.0), g(170.0, 12.0)], &[], &[], &[], 1000.0).is_empty());
+        // Cut at one end, with no target under it: named by place. At the window's edge it is a scroll.
+        let p = cut_words(&[g(157.0, 12.0)], &[], &[], &[], 1000.0);
+        assert_eq!(p, vec!["cut words: clipped at its right end of a 60x16 box at 100,10 (near 160,17), not ended in \u{2026}".to_string()]);
+        assert!(cut_words(&[g(157.0, 12.0)], &[], &[], &[], 160.0).is_empty());
+        // Or a scrolling list's edge (the device chain past the panel).
+        assert!(cut_words(&[g(157.0, 12.0)], &[], &[(0.0, 0.0, 160.0, 40.0)], &[], 1000.0).is_empty());
+    }
+
+    #[test]
+    fn words_run_under_the_next_chip_are_cut_and_under_a_pop_up_are_not() {
+        let mask = (0.0, 0.0, 900.0, 36.0);
+        let g = Glyph { b: (100.0, 12.0, 7.0, 10.0), mask, order: 1 };
+        let f = |b: (f32, f32, f32, f32), order: u32| Fill { shown: b, whole: b, order };
+        let chip = f((104.0, 8.0, 60.0, 18.0), 2);
+        let p = cut_words(&[g], &[chip], &[], &[], 1000.0);
+        assert!(p.len() == 1 && p[0].contains("run under the 60x18 fill"), "{p:?}");
+        // The chip drawn first (under the letter), or a pop-up's body over it all: fine.
+        assert!(cut_words(&[g], &[f((104.0, 8.0, 60.0, 18.0), 0)], &[], &[], 1000.0).is_empty());
+        assert!(cut_words(&[g], &[chip, f((90.0, 0.0, 300.0, 200.0), 3)], &[], &[], 1000.0).is_empty());
     }
 
     #[test]

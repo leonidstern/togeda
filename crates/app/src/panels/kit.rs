@@ -3,6 +3,7 @@
 //! those notes), pads light while their notes play, and the picked pad as Bitwig's strip: M, S, a Level knob (zone
 //! gain, one Undo step) and the sounds an agent offered for it (‹ name ›, Keep, Back; a step plays only for this
 //! person). What needs no window is in editor_core::kitpads and editor_core::offers.
+use crate::kit::glyph::Fit as _;
 use super::devices::DevicePanel;
 use crate::kit::{knob, theme, Push, Tone, Tool};
 use editor_core::kitpads as kp;
@@ -257,7 +258,7 @@ impl DevicePanel {
             let lit = st == view;
             let (this, t2, s2, pads2) = (weak.clone(), t.clone(), s.clone(), pads.clone());
             tabs = tabs.child(div().id(SharedString::from(format!("kit-tab-{key}-{st}"))).role(gpui::Role::Tab).aria_label(SharedString::from(format!("Pads {st} to {}", st + kp::PAGE - 1))).aria_selected(lit)
-                .flex_1().min_w_0().h_full().flex().items_center().justify_center().rounded(px(theme::R1)).whitespace_nowrap().overflow_hidden()
+                .flex_1().min_w_0().h_full().flex().items_center().justify_center().rounded(px(theme::R1)).name_line()
                 .when(lit, |d| d.bg(theme::c(theme::FILL_4))).text_size(px(theme::T_MICRO)).text_color(theme::c(if lit { theme::WHITE } else { theme::FG_2 }))
                 .child(format!("{st}–{}", st + kp::PAGE - 1))
                 .when(!lit, |d| d.on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| { cx.stop_propagation(); let (t, s, pads) = (t2.clone(), s2.clone(), pads2.clone()); let _ = this.update(cx, |p, cx| p.kit_scroll(&t, &s, &pads, st, cx)); })));

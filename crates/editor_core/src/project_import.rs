@@ -1,4 +1,4 @@
-//! File › Import Audio… given an .aaf or a .dawproject (web main.tsx `importProjectFile`, "Audio, DAWproject or AAF…"):
+//! File › Import Audio… given an .aaf, a .dawproject or a Live Set (.als; web main.tsx `importProjectFile`, "Audio, DAWproject or AAF…"):
 //! its tracks join the open project as one Undo step ("Import AAF", "Import DAWproject"), not a new project. The file is
 //! read the way opening it does (`aaf::import_new`, `dawproject::import_new`) into a scratch folder, and its tracks are
 //! copied in with `Editor::copy_tracks_from`, as Import Tracks… does. As the web's apply.ts: an empty project takes a
@@ -13,15 +13,15 @@ use project::edit::trackcopy::CopyOpts;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind { Aaf, Dawproject }
+pub enum Kind { Aaf, Dawproject, Als }
 
 impl Kind {
     pub fn of(p: &Path) -> Option<Kind> {
         let ext = p.extension()?.to_string_lossy().to_ascii_lowercase();
-        match ext.as_str() { "aaf" => Some(Kind::Aaf), "dawproject" => Some(Kind::Dawproject), _ => None }
+        match ext.as_str() { "aaf" => Some(Kind::Aaf), "dawproject" => Some(Kind::Dawproject), "als" => Some(Kind::Als), _ => None }
     }
     /// The Undo step's name.
-    pub fn step(self) -> &'static str { match self { Kind::Aaf => "Import AAF", Kind::Dawproject => "Import DAWproject" } }
+    pub fn step(self) -> &'static str { match self { Kind::Aaf => "Import AAF", Kind::Dawproject => "Import DAWproject", Kind::Als => "Import Live Set" } }
 }
 
 /// A folder of its own under the system's temporary folder, removed when this goes.
@@ -52,13 +52,14 @@ pub struct Prepared {
 
 /// Reads `file` into a scratch project (slow: it reads and writes audio; off the window's thread).
 pub fn prepare(file: &Path) -> Result<Prepared> {
-    let kind = Kind::of(file).ok_or_else(|| anyhow!("That isn't an AAF or DAWproject file."))?;
+    let kind = Kind::of(file).ok_or_else(|| anyhow!("That isn't an AAF, DAWproject or Live Set file."))?;
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let scratch = Scratch(std::env::temp_dir().join(format!("togeda-import-{}-{nanos}", std::process::id())));
     std::fs::create_dir_all(&scratch.0)?;
     let (made, skipped) = match kind {
         Kind::Aaf => { let r = crate::aaf::import_new(file, &scratch.0)?; (r.file, r.skipped) }
         Kind::Dawproject => { let r = crate::dawproject::import_new(file, &scratch.0)?; (r.file, r.skipped) }
+        Kind::Als => { let r = crate::als::import_new(file, &scratch.0)?; (r.file, r.skipped) }
     };
     let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     Ok(Prepared { kind, file: name, made, skipped, scratch })
@@ -200,7 +201,7 @@ pub fn done_line(inc: &Incoming, d: &Done) -> String {
     if d.main_fx > 0 { came.push(format!("{} on Main", n(d.main_fx, "plug-in"))); }
     if d.main_lanes > 0 { came.push(format!("{} on Main", n(d.main_lanes, "automation lane"))); }
     let mut s = format!("Imported {}: {}.", inc.file, came.join(", "));
-    if !d.took_tempo && inc.kind == Kind::Dawproject { s += " The project keeps its tempo; the audio plays at the times it was heard."; }
+    if !d.took_tempo && inc.kind != Kind::Aaf { s += " The project keeps its tempo; the audio plays at the times it was heard."; }
     for note in &d.notes { s += &format!(" {note}"); }
     let mut left = inc.skipped.clone();
     if d.got.missing > 0 { left.push(n(d.got.missing, "audio file")); }

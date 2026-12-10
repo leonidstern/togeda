@@ -1,6 +1,7 @@
 # Developer docs
 
 - [Run Togeda locally](setup.md): tools, builds, tests, dev sign-in
+- [Code map](map.md): every part of Togeda and the folders and files it lives in (agents start here)
 - [How the code is laid out](architecture.md): folders, sync, engine, audio pipeline
 - [CI and deploy](deploy.md): workflows, hosts and domains
 - [The nightly](nightly.md): every test and the performance numbers each night; where new tests and benches go

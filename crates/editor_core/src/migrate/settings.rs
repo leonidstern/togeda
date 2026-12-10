@@ -9,7 +9,7 @@
 //! | `togeda.pins`, account `togedaPins`; `togeda.localProjects[].trashed` | prefs `projects` (by .togeda path) |
 //! | `daw.infoHelp` "0"/"1" | `infoHelp` |
 //! | `togeda.launcher` | `launcher` |
-//! | `daw.follow` "page"/"center"/"off" | `follow` (off: false) |
+//! | `daw.follow` | not carried: Follow Playback starts off (Leo 2026-12-08), pref `followPlayback` |
 //! | `daw.stopReturn` | `stopReturn` |
 //! | `daw.overview` | `overview` |
 //! | `togeda.autoFollows` | `autoFollows` |
@@ -55,7 +55,6 @@ pub fn apply(old: &Old, prefs: &mut dyn Prefs, paths: &HashMap<String, PathBuf>)
         ("daw.detailHidden", "detailHidden"), ("daw.previewOn", "previewOn")] {
         put(to, flag(old.get(from)).map(Value::Bool));
     }
-    put("follow", old.get("daw.follow").filter(|v| ["page", "center", "off"].contains(v)).map(|v| Value::Bool(v != "off")));
     let num = |k: &str| old.get(k).and_then(|v| v.trim().parse::<f64>().ok()).filter(|x| x.is_finite());
     put("sessionMixer", num("daw.sessionMixer").filter(|h| *h >= 40.0).map(|h| json!(h)));
     put("buffer", num("togeda.nativeBuffer").filter(|b| crate::audio::BUFFER_SIZES.contains(&(*b as u32))).map(|b| json!(b)));

@@ -51,7 +51,8 @@ impl Timeline {
         if self.quant.is_some() { self.quant_close(cx); } // one floating panel at a time
         self.process_hide(cx);
         let v: Settings = crate::prefs::get(PREF).and_then(|j| serde_json::from_value(j).ok()).unwrap_or_default();
-        let fields: Vec<Entity<TextField>> = (0..FIELDS.len()).map(|i| cx.new(|cx| { let mut f = TextField::number(cx); f.set_text(text(get(&v, i)), cx); f })).collect();
+        // The ms fields' steps grow with them (a 2,000 ms pad drags by 100s; Leo 2026-12-07), the dB one by its last place.
+        let fields: Vec<Entity<TextField>> = (0..FIELDS.len()).map(|i| cx.new(|cx| { let mut f = TextField::number(cx); if FIELDS[i].1 == "ms" { f.scaled = Some(1.0); } f.set_text(text(get(&v, i)), cx); f })).collect();
         let subs = fields.iter().enumerate().map(|(i, f)| cx.subscribe(f, move |t: &mut Self, f, ev: &FieldEvent, cx| {
             let Some(s) = t.strip.as_mut() else { return };
             match ev {

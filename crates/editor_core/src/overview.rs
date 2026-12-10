@@ -2,8 +2,9 @@
 //! the sections, the loop, the playhead, and a box for what the timeline shows. Drag the box to scroll (it keeps its
 //! size), an end of it to zoom, click elsewhere to go there. Beats throughout.
 
-/// The strip's height (web OVERVIEW_H).
-pub const H: f32 = 38.0;
+/// The strip's height: the ruler's two rows, sections and bar numbers (Leo 2026-12-08, "timeline+ intro line"; was
+/// the web's OVERVIEW_H 38).
+pub const H: f32 = crate::looping::BARS_END;
 /// How near (px) a press must be to the box's ends to drag that end.
 pub const EDGE: f32 = crate::hit::REACH;
 

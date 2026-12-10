@@ -1,13 +1,16 @@
 //! Togeda › Settings… (Cmd+,): the app's one "Togeda Settings" window (web guide 03-togeda-app.md "Settings", the old
 //! app's App.mm showSettings), its own window beside the projects with two tabs as a row of buttons, the chosen one
-//! blue. General: Open at Login, Theme (only while the tuner's live file exists), the version and Check for Updates…. Plug-ins: the
+//! blue. General: Open at Login, Zoom, the version and Check for Updates…. Theme: Paper or Custom, and Custom's tuner (a theme
+//! to start from, its mode, its seeds and track colors as drag values; panels::theme_tuner, Leo 2026-12-08). Plug-ins: the
 //! formats the picker lists, Keep plug-in windows in front, how many were found with Rescan. No Places tab (the browser's Places
 //! went, Leo 2026-12-02). MIDI controllers are the MIDI menu's (Leo 2026-12-02). Short settings
 //! text (Leo 2026-11-10): settings and numbers, a line only where something needs doing.
 use crate::kit::theme::UiType;
 use super::audio::LiveOf;
 use crate::audio::AudioStatus;
-use crate::kit::{theme, Checkbox, Push, Select, Tone};
+use crate::kit::{theme, theme_live, Checkbox, Push, Select, Tone};
+use crate::kit::scroll::ScrollBar;
+use super::theme_tuner::{self as tt, Tunes, Tuner};
 use gpui::{Context, EventEmitter, FocusHandle, KeyDownEvent, SharedString, Window, div, prelude::*, px};
 use std::rc::Rc;
 use std::time::Duration;
@@ -16,11 +19,11 @@ use std::time::Duration;
 pub enum AppSettingsEvent { Close }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum Tab { #[default] General, Plugins }
+pub enum Tab { #[default] General, Theme, Plugins }
 
 impl Tab {
-    const ALL: [(Tab, &'static str, &'static str); 2] =
-        [(Tab::General, "general", "General"), (Tab::Plugins, "plugins", "Plug-ins")];
+    const ALL: [(Tab, &'static str, &'static str); 3] =
+        [(Tab::General, "general", "General"), (Tab::Theme, "theme", "Theme"), (Tab::Plugins, "plugins", "Plug-ins")];
     #[cfg(test)]
     fn code(self) -> &'static str { Self::ALL.iter().find(|t| t.0 == self).map_or("general", |t| t.1) }
     #[cfg(test)]
@@ -44,6 +47,13 @@ pub struct AppSettings {
     focus: FocusHandle,
     /// A guide picture: `status` stands for the app (guide-shots, no app running).
     picture: bool,
+    /// Custom's tuner.
+    tuner: Tuner,
+}
+
+impl Tunes for AppSettings {
+    fn tuner(&self) -> &Tuner { &self.tuner }
+    fn tuner_mut(&mut self) -> &mut Tuner { &mut self.tuner }
 }
 
 impl EventEmitter<AppSettingsEvent> for AppSettings {}
@@ -60,14 +70,22 @@ impl AppSettings {
             });
             if alive.is_err() { break; }
         }).detach();
-        AppSettings { live, system, tab: Tab::default(), status, focus: cx.focus_handle(), picture: false }
+        AppSettings { live, system, tab: Tab::default(), status, focus: cx.focus_handle(), picture: false, tuner: Tuner::new(cx) }
     }
     /// A tab as `status` shows it, for the guide's picture (guide-shots draws it with no app).
     #[cfg(feature = "shots")]
     pub fn picture(status: AudioStatus, tab: Tab, cx: &mut Context<Self>) -> Self {
-        AppSettings { live: Rc::new(|_| None), system: System::default(), tab, status, focus: cx.focus_handle(), picture: true }
+        AppSettings { live: Rc::new(|_| None), system: System::default(), tab, status, focus: cx.focus_handle(), picture: true, tuner: Tuner::new(cx) }
     }
     pub fn focus_handle(&self) -> &FocusHandle { &self.focus }
+    /// Shows a tab.
+    pub fn show_tab(&mut self, t: Tab, cx: &mut Context<Self>) { self.tab = t; cx.notify(); }
+    /// Theme › Custom: the custom theme in use for this Mac; the first time, the theme in use as a file to tune.
+    pub fn use_custom(&mut self, cx: &mut Context<Self>) {
+        if theme_live::exists() && theme_live::reload().is_ok() { theme::save_theme(theme_live::KEY); } else { self.tuner.write(cx); }
+        cx.refresh_windows();
+        cx.notify();
+    }
 
     fn general(&self, version: Option<String>, cx: &mut Context<Self>) -> gpui::Div {
         let mut body = div().flex().flex_col().gap(theme::sp(3.));
@@ -78,19 +96,6 @@ impl AppSettings {
                     if set(on) { view.update(cx, |m, cx| { if let Some(l) = &mut m.system.login { l.0 = on; } cx.notify(); }).ok(); }
                 }
             })).child(grey("Togeda starts in the background. Its window doesn't open.")));
-        }
-        // Theme (Leo 2026-12-04, "just build a theme thing"): a setting of this Mac, every window redraws in it. Shown
-        // only when there is a choice: Paper is the only theme for now (Leo 2026-12-05, "keep only paper theme for
-        // now"), so the row is there while the lab's Theme tuner has written a live file.
-        let live = crate::kit::theme_live::exists();
-        if theme::THEMES.len() > 1 || live {
-            let mut themes = Select::new("theme", theme::theme_key()).width(160.);
-            for t in theme::THEMES { themes = themes.option(t.key, t.name); }
-            if live { themes = themes.option(crate::kit::theme_live::KEY, "Live file"); }
-            body = body.child(div().flex().items_center().gap(theme::sp(3.)).child("Theme").child(themes.on_change(|key: &SharedString, _, cx| {
-                theme::save_theme(key);
-                cx.refresh_windows();
-            })));
         }
         // Zoom (Leo 2026-12-04, "build ui zoom in settings as well"): the whole editor bigger or smaller, this Mac only.
         let mut zoom = Select::new("ui-zoom", SharedString::from(crate::app::zoom::percent().to_string())).width(90.);
@@ -104,6 +109,34 @@ impl AppSettings {
             row = row.child(Push::new("check-updates", "Check for Updates…").small().on_click(move |_, _, _| check()));
         }
         body.child(row)
+    }
+
+    /// Theme (Leo 2026-12-04, "just build a theme thing"; the tuner here since Leo 2026-12-08, "add this to theme in
+    /// settings"): a setting of this Mac, every window redraws in it. Custom is the tuner's theme: picked, it starts
+    /// from the theme in use, and every move of its values redraws the app.
+    fn theme(&mut self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let custom = theme::theme_key() == theme_live::KEY;
+        let mut themes = Select::new("theme", theme::theme_key()).width(160.);
+        for t in theme::THEMES { themes = themes.option(t.key, t.name); }
+        themes = themes.option(theme_live::KEY, "Custom");
+        let themes = themes.on_change(cx.listener(|me, key: &SharedString, _, cx| {
+            if key.as_ref() == theme_live::KEY { me.use_custom(cx); } else { theme::save_theme(key); cx.refresh_windows(); }
+            cx.notify();
+        }));
+        let row = |label: &str| div().flex().items_center().gap(theme::sp(3.)).child(div().w(px(theme::H_TRACK * 1.25)).flex_none().child(label.to_string()));
+        let mut body = div().id("settings-theme").size_full().flex().flex_col().gap(theme::sp(3.)).overflow_y_scroll()
+            .child(row("Theme").child(themes));
+        if custom {
+            let p = tt::parts(self, cx);
+            body = body
+                .child(row("Start from").child(p.from))
+                .child(row("Mode").child(p.mode))
+                .child(div().flex().flex_col().gap(theme::sp(1.)).child(grey("Hold a value and move up or down, Shift for finer steps.")).child(p.seeds))
+                .child(div().flex().flex_col().gap(theme::sp(1.)).child("Track colors").child(p.palette).children(p.palette_note));
+            let err = theme_live::LAST_ERROR.lock().unwrap().clone().or_else(|| Some(self.tuner.said.clone()).filter(|s| !s.is_empty()));
+            if let Some(e) = err { body = body.child(div().text_color(theme::c(theme::DANGER)).child(e)); }
+        }
+        body.scroll_bar("settings-theme")
     }
 
     fn plugins(&self, live: bool) -> gpui::Div {
@@ -147,8 +180,9 @@ impl Render for AppSettings {
                 .on_click(cx.listener(move |m, _, _, cx| { m.tab = t; cx.notify(); }))
         }));
         let page = match self.tab {
-            Tab::General => self.general(version, cx),
-            Tab::Plugins => self.plugins(has_live),
+            Tab::General => self.general(version, cx).into_any_element(),
+            Tab::Theme => self.theme(cx).into_any_element(),
+            Tab::Plugins => self.plugins(has_live).into_any_element(),
         };
         div()
             .id("app-settings")

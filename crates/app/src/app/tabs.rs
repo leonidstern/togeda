@@ -216,7 +216,7 @@ impl Tabs {
 
     fn infos(&self, cx: &App) -> Vec<TabInfo> {
         self.tabs.iter().enumerate().map(|(i, t)| TabInfo {
-            name: crate::alternatives::tab_name(&t.body.as_ref().and_then(|b| b.doc.as_ref()).map_or_else(|| t.name.clone(), |d| d.read(cx).edit.name.clone()), &self.file_of(i, cx)),
+            name: t.body.as_ref().and_then(|b| b.doc.as_ref()).map_or_else(|| t.name.clone(), |d| d.read(cx).edit.name.clone()),
             asleep: t.body.is_none(),
             playing: t.body.as_ref().is_some_and(|b| b.shell.read(cx).timeline().read(cx).want_playing),
             changed: t.changed,
@@ -616,7 +616,7 @@ impl Tabs {
         let items = self.tab_menu_items(&file, cx);
         let me = cx.weak_entity();
         let close = move |_: &mut Window, cx: &mut App| { me.update(cx, |t, cx| { t.menu = None; cx.notify(); }).ok(); };
-        Some(deferred(anchored().position(at).child(div().occlude().child(crate::kit::menu::Menu::new("tab-menu", items).min_w(200.).on_close(close)))).with_priority(crate::kit::theme::Z_POP).into_any_element())
+        Some(deferred(anchored().position(at).child(div().occlude().child(crate::kit::menu::Menu::new("tab-menu", items).right_click().min_w(200.).on_close(close)))).with_priority(crate::kit::theme::Z_POP).into_any_element())
     }
 }
 

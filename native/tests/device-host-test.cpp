@@ -950,6 +950,36 @@ int main() {
         }
         check(!makeDevice("TDV1\nnode gain -\nin 0 i\nin 1 k0\noutput 0\nshow xy pad 0 1\nsource\n", 48000, 128, e3), "an XY pad over knobs it lacks is refused");
     }
+    {  // ---- the Inside window: Listen Here, Bypass Block and the taps (Leo 2026-12-08) ----
+        std::string e4;
+        auto p = makeDevice("TDV1\nname I\nnode gain -\nin 0 i k0.5 *\nin 1 k0\nnode gain -\nin 0 n0\nin 1 k-6.0206\noutput 1\nsource\n", 48000, 128, e4);
+        check(p != nullptr, "a two-block device loads");
+        if (p) {
+            std::vector<float> l(128), r(128);
+            BlockTime t;
+            const auto run = [&]() { std::fill(l.begin(), l.end(), 1.0f), std::fill(r.begin(), r.end(), 1.0f); p->process(l.data(), r.data(), 128, t); return l[127]; };
+            check(std::fabs(run() - 0.25f) < 1e-4f, "as written: half of half (the second block a gain of −6 dB)");
+            p->setInside(0, -1, -1, -1, false);
+            check(std::fabs(run() - 0.5f) < 1e-6f, "Listen Here on the first block hears it alone");
+            p->setInside(-1, 1, 0, -1, false);
+            check(std::fabs(run() - 0.5f) < 1e-6f, "the last block bypassed passes its input");
+            p->setInside(-1, 0, -1, -1, false);
+            check(std::fabs(run()) < 1e-6f, "a block bypassed with nothing to pass is silent");
+            p->setInside(-1, -1, -1, 1, true);
+            run();
+            float tp[96];
+            const int n = p->taps(tp, 96);
+            check(n >= 1 + 2 + 1 + 2 * 2 + 2 && tp[0] == 2 && std::fabs(tp[1] - 0.5f) < 1e-6f && std::fabs(tp[2] - 0.25f) < 1e-4f, "taps: each block's peak");
+            check(tp[3] == 2 && std::fabs(tp[4] - 0.5f) < 1e-6f && std::fabs(tp[6] + 6.0206f) < 1e-4f && std::fabs(tp[9] - 0.25f) < 1e-4f, "taps: the picked block's inputs and output");
+            check(n == 19 && tp[10] == 2 && tp[11] == 2 && std::fabs(tp[12] - 0.5f) < 1e-6f && std::fabs(tp[13] - 0.5f) < 1e-6f && tp[14] == 0,
+                  "taps: each block's output and inputs now (the first)");
+            check(tp[15] == 2 && std::fabs(tp[16] - 0.25f) < 1e-4f && std::fabs(tp[17] - 0.5f) < 1e-6f && std::fabs(tp[18] + 6.0206f) < 1e-4f,
+                  "taps: each block's output and inputs now (the second)");
+            p->setInside(-1, -1, -1, -1, false);
+            check(p->taps(tp, 96) == 0, "no taps once the window closes");
+            check(std::fabs(run() - 0.25f) < 1e-4f, "and it plays as written again");
+        }
+    }
     {  // ---- an instrument's post stage: blocks that run once on the voices' sum, after them ----
         // One voice: a sine while the key is down (silent once let go), then an echo on the whole instrument.
         const std::string voice = "TDV1\nname P\nversion 1\ntail 4\nkind instrument\nvoices 1\n"

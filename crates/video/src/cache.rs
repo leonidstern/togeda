@@ -62,6 +62,8 @@ impl<T: Send + Sync + 'static> FrameCache<T> {
             cv: Condvar::new(),
         });
         let (sh, inf, ahead_n) = (shared.clone(), info.clone(), ahead as i64);
+        // How far forward the source just decodes on (2 s, as AVFoundation's reader in the shim does).
+        let hop = (info.fps * 2.0).round().max(1.0) as i64;
         let worker = std::thread::Builder::new()
             .name("picture-decode".into())
             .spawn(move || {
@@ -81,7 +83,11 @@ impl<T: Send + Sync + 'static> FrameCache<T> {
                             st = sh.cv.wait(st).unwrap();
                         }
                     };
-                    if last != Some(idx - 1) {
+                    // A hop forward decodes on from where the source is: while playing, a decoder a frame or two
+                    // behind skips ahead this way. Only going back or a long jump starts the source over, since a
+                    // start-over decodes again from the keyframe: done on every hop it kept a 60 fps picture
+                    // falling further behind once the Mac got busy (71 frames late after a heavy track was added).
+                    if !last.is_some_and(|l| idx > l && idx - l <= hop) {
                         let _ = source.seek(inf.time_of(idx));
                     }
                     let res = source.frame_at((idx as f64 + 0.5) / inf.fps);

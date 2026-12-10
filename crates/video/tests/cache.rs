@@ -98,3 +98,29 @@ fn start_timecode_and_drop_frame_label_the_frames() {
     assert_eq!(info.timecode(1800), "01:01:00;02", "minute 1 skips labels 00 and 01 after 01:00:59;29");
     assert_eq!(info.timecode(1799), "01:00:59;29");
 }
+
+#[test]
+fn a_decoder_behind_while_playing_decodes_on_instead_of_starting_over() {
+    // A 60 fps picture whose decoder is slower than the clock (a busy Mac): the wanted frame moves several frames
+    // between decodes. Each hop forward must decode on from where the source is; a seek there makes a real decoder
+    // start over from the keyframe, which made it slower still until the picture was 71 frames behind.
+    let src = FakeSource::new(160, 90, 60.0, 2400).with_delay(Duration::from_millis(5));
+    let probe = src.probe();
+    let cache = FrameCache::new(Box::new(src), 24, 6);
+    let info = cache.info().clone();
+    for step in 0..20 {
+        let idx = 600 + step * 9; // nine frames of the clock between two looks
+        let t = info.time_of(idx) + 0.25 / info.fps;
+        cache.want(t, true);
+        wait_for("the wanted frame", || cache.want(t, true).is_some_and(|s| s.exact));
+    }
+    assert_eq!(probe.lock().unwrap().seeks.len(), 1, "only the first frame starts the source; the hops decode on");
+
+    // Going back and a long jump forward still start the source over at the wanted frame.
+    for idx in [500, 1200] {
+        let t = info.time_of(idx) + 0.25 / info.fps;
+        cache.want(t, false);
+        wait_for("the frame after a jump", || cache.want(t, false).is_some_and(|s| s.exact));
+        assert!(probe.lock().unwrap().seeks.iter().any(|s| info.index_at(*s) == idx), "no seek to frame {idx}");
+    }
+}

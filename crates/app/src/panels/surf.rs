@@ -85,7 +85,7 @@ impl DevicePanel {
         if let (Some(item), Some(track), Some(key)) = (sound, track, self.sel.first().cloned()) { self.sound_when_ready(track, key, item, cx); }
         Ok(())
     }
-    fn sound_when_ready(&mut self, track: String, key: String, item: Item, cx: &mut Context<Self>) {
+    pub(super) fn sound_when_ready(&mut self, track: String, key: String, item: Item, cx: &mut Context<Self>) {
         let wait = std::time::Duration::from_millis(200);
         cx.spawn(async move |this, cx| {
             let say = |this: &gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp, why: String| {
@@ -290,6 +290,7 @@ impl DevicePanel {
                 }
                 let was = keep.was.clone();
                 let (info, params) = change.map(|c| (c.info, c.params)).unwrap_or((serde_json::Value::Null, BTreeMap::new()));
+                live.chains.lock().unwrap().plugin_holds(&track, &key, &params);
                 let (tid, kid, plugin, reference) = (track.clone(), key.clone(), s.plugin.clone(), keep.reference.clone());
                 doc.update(cx, |d, cx| d.write(&keep.step, cx, move |e| {
                     e.set_surfed(&tid, &kid, reference.as_ref(), match &was { Some(w) => project::edit::Was::Set(w), None => project::edit::Was::Keep });
@@ -490,7 +491,7 @@ impl DevicePanel {
         let panel = div().id("surf-panel").occlude().flex().flex_col().gap(theme::sp(1.)).p(theme::sp(1.)).w(px(PANEL_W)).rounded(px(theme::R2))
             // A hard surface: the card's knobs showed through fill-2 (Leo 2026-12-03).
             .bg(theme::c(theme::FLOAT)).border_1().border_color(crate::kit::line::edge_color()).text_size(px(theme::T_XS))
-            .on_mouse_down_out(move |_, _, cx| { let _ = this_a.update(cx, |p, cx| p.surf_close(true, cx)); })
+            .on_mouse_down_out(move |_, _, cx| { let _ = this_a.update(cx, |p, cx| p.surf_close(true, cx)); crate::kit::menu::swallow(cx); })
             .child(self.surf.search.clone())
             .when(sources.len() > 1, |d| d.child({
                 let mut sg = Seg::new("surf-source", SharedString::from(o.src.label())).small().fill();
@@ -507,6 +508,7 @@ impl DevicePanel {
                     .child(format!("‹ {}", o.folder.as_deref().map(folder_words).filter(|f| !f.is_empty()).unwrap_or_else(|| "Presets".into()))))
             })
             .child(list);
+        let panel = crate::targets::mark(panel, "popup:surf", "popup");
         Some(deferred(anchored().position(point(px(o.at.0), px(o.at.1 + 14.0))).child(panel)).into_any_element())
     }
 }

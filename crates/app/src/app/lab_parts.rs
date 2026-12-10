@@ -146,7 +146,7 @@ fn panels() -> Vec<Part> {
     // The Detail View 40 pt taller (`pick`), cut from its top to the info bar.
     const LOOKS: (f32, f32, f32, f32) = (280.0, 486.0, 1160.0, 344.0);
     vec![
-        Part { name: "Browser panel", about: "The left panel: Project Audio, Projects with their alternatives, Tracks, Plug-ins, a search.", cells: vec![
+        Part { name: "Browser panel", about: "The left panel: Project Audio, Projects, Tracks, Plug-ins, a search.", cells: vec![
             cell("Project Audio", BROWSER, &["move:700,820"]),
             cell("Projects", BROWSER, &["click:63,127", "move:700,820"]).setup(projects_setup),
             cell("Tracks", BROWSER, &["click:55,157", "move:700,820"]),
@@ -189,11 +189,10 @@ fn panels() -> Vec<Part> {
             cell("MIDI: Controllers", (1006.0, 664.0, 426.0, 170.0), &[]).live(midi_controllers),
             cell("MIDI: Map", WIN, &[]).live(midi_map),
         ] },
-        Part { name: "Sheets", about: "Export, Set Start Timecode, Send Feedback and Alternatives as they open over the window.", cells: vec![
+        Part { name: "Sheets", about: "Export, Set Start Timecode, Send Feedback as they open over the window.", cells: vec![
             cell("Export", WIN, &["click:700,180", "do:Export", "move:700,820"]),
             cell("Set Start Timecode", (490.0, 66.0, 450.0, 274.0), &["do:SetStartTimecode"]),
             cell("Send Feedback", (480.0, 72.0, 480.0, 444.0), &["do:SendFeedback"]),
-            cell("Alternatives", (508.0, 70.0, 424.0, 200.0), &["do:Alternatives"]).setup(|p| p.edit("anna", |d, _| { let _ = editor_core::alternatives::create(d, "Claude cut"); })),
         ] },
         Part { name: "Kits, agent edits, Conform, quick copies, presets", about: "A kit's pad grid, an agent's edit card in the Chat, the Conform sheet, the quick-copy question before an export, a rack's preset line.", cells: vec![
             cell("Kit: the pad grid", DETAIL, &["click:27,25", "click:55,160", "move:1100,400"]).setup(kit_setup),
@@ -219,7 +218,8 @@ fn slug(s: &str) -> String {
 pub fn lab_parts(dir: &Path, only: Option<&str>) -> Result<Vec<PartPage>> {
     let want = |n: &str| only.is_none_or(|o| { let o = o.to_lowercase(); o == n.to_lowercase() || o == slug(n) });
     let all = parts().into_iter().map(|p| ("Timeline parts", p)).chain(panels().into_iter().map(|p| ("Panels, cards and sheets", p)))
-        .chain(card_parts().into_iter().map(|p| ("Plug-in card", p)));
+        .chain(card_parts().into_iter().map(|p| ("Plug-in card", p)))
+        .chain(agent_parts().into_iter().map(|p| ("Agent chat", p)));
     let picked: Vec<(&'static str, Part)> = all.filter(|(_, p)| want(p.name)).collect();
     if picked.is_empty() { return Ok(vec![]); }
     let w = Work::new("lab")?;
@@ -870,3 +870,153 @@ fn graphic_setup(p: &mut Prep) -> Result<()> {
 }
 /// The chain in another view (the view column's buttons).
 fn view(sh: &mut Shooter, v: editor_core::look::View) -> Result<()> { devices_do(sh, move |p, _, cx| p.set_view(v, cx)) }
+
+// ---------- Agent chat: every place the person and an agent talk, in each state (Leo 2026-12-07) ----------
+
+/// The Chat, the timeline while Claude works, the Ask Agent menus and the plug-in cards' agent parts, one board.
+fn agent_parts() -> Vec<Part> {
+    const SIDE: (f32, f32, f32, f32) = (1160.0, 52.0, 280.0, 481.0);
+    const LOW: (f32, f32, f32, f32) = (0.0, 440.0, 1440.0, 420.0);
+    const WIN: (f32, f32, f32, f32) = (0.0, 0.0, 1440.0, 860.0);
+    let chat = |label: &'static str| cell(label, SIDE, &["move:700,820"]);
+    let card = |label: &'static str| cell(label, LOW, &["move:1100,400"]);
+    vec![
+        Part { name: "Chat", about: "The right panel's Chat: people and Claude in one list, the box with Send and Ask Agent (Answer Claude while Claude's answer is the newest).", cells: vec![
+            chat("Empty").after(|sh, _| open_chat(sh)),
+            chat("Words typed, Ask Agent ready").after(|sh, _| { open_chat(sh)?; sh.type_text("Make the bass sit lower and add a pad under the chorus")?; sh.hover(700.0, 820.0) }),
+            chat("People talking").setup(comments_setup).after(|sh, _| open_chat(sh)),
+            chat("Asked: Claude is working…").setup(ask_setup).after(|sh, ids| { open_chat(sh)?; working(sh, ids) }),
+            chat("Working, saying what it's on").setup(ask_progress_setup).after(|sh, ids| { open_chat(sh)?; working(sh, ids) }),
+            Cell { shot: shot("lab", "Two asks waiting their turn", None, &["move:700,820"]).size(1440.0, 1300.0), ..cell("Two asks waiting their turn", (1160.0, 52.0, 280.0, 870.0), &[]) }.setup(queue_setup).after(|sh, ids| { open_chat(sh)?; queued(sh, ids) }),
+            chat("Muted while Claude works").setup(muted_setup).after(|sh, ids| { open_chat(sh)?; working(sh, ids)?; on_doc(sh, |d, cx| { d.agents_on(cx); d.held_for_test("Claude"); }) }),
+            chat("The agent stopped").setup(ask_setup).after(|sh, ids| { open_chat(sh)?; failed(sh, ids) }),
+            chat("Claude's message: Listen, Before, Revert").setup(agent_chat_setup).after(|sh, _| open_chat(sh)),
+            chat("Reverted").setup(agent_chat_setup).after(|sh, ids| { open_chat(sh)?; reverted(sh, ids) }),
+            chat("Claude asks back: Answer Claude").setup(question_setup).after(|sh, _| open_chat(sh)),
+            Cell { shot: shot("lab", "Long messages", None, &["move:700,820"]).size(1440.0, 1500.0), ..cell("Long messages", (1160.0, 52.0, 280.0, 1070.0), &[]) }.setup(long_setup).after(|sh, _| open_chat(sh)),
+            chat("One run, no ask (a terminal agent)").setup(agent_setup).after(|sh, _| open_chat(sh)),
+            chat("Narrowed to the Bass").setup(agent_chat_setup).after(narrow_bass),
+        ] },
+        Part { name: "Timeline while Claude works", about: "What the arrangement shows of an agent: its mark on the header it works on, the wash where a run just came in, a mix box it just set.", cells: vec![
+            cell("Claude at work on the Bass", WIN, &["motion:work@Bass", "move:700,820"]),
+            cell("A run just came in on the Bass", WIN, &["motion:agent@Bass", "move:700,820"]),
+            cell("Claude just set the Bass's volume", WIN, &["motion:box@vol:Bass", "move:700,820"]),
+            cell("Working, with the Chat open", WIN, &["motion:work@Bass", "move:700,820"]).setup(ask_progress_setup).after(|sh, ids| { open_chat(sh)?; working(sh, ids) }),
+        ] },
+        Part { name: "Ask Agent menus", about: "Ask Agent… ends the right-click menus, on that place: a clip, a track's header.", cells: vec![
+            cell("Clip right-click", WIN, &["right:900,240"]),
+            cell("Track header right-click", WIN, &["right:420,240"]),
+        ] },
+        Part { name: "Plug-in cards with Claude", about: "New Device… and Change with Claude as chat cards in the chain, Ask Agent for a Look, Claude's look to keep or not, the values Claude set.", cells: vec![
+            card("New Device: words typed").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; device_new(sh, ids) }),
+            card("New Device: Claude working").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; device_new(sh, ids)?; devices_do(sh, |p, _, cx| p.blank_working_for_picture(cx)) }),
+            card("Change with Claude").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; device_change(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+            card("Ask Agent for a Look").setup(cs).after(|sh, ids| { ask_prompt(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+            card("Claude's look: Back or Keep").setup(cs).after(|sh, ids| { claude_look(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+            card("Values Claude set: its corner and where a value was").setup(claude_eq).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+        ] },
+    ]
+}
+
+/// Work on the window's Doc (the agent's state no step reaches: there is no Claude Code here).
+fn on_doc(sh: &mut Shooter, f: impl FnOnce(&mut crate::panels::Doc, &mut gpui::Context<crate::panels::Doc>) + 'static) -> Result<()> {
+    sh.with_shell(move |s, _, cx| { if let Some(d) = s.doc() { d.update(cx, |d, cx| { f(d, cx); cx.notify(); }); } })?;
+    sh.settle(150);
+    Ok(())
+}
+/// The side panel on the Chat (shown, never toggled: the panel may already be open from the last shot's prefs).
+fn open_chat(sh: &mut Shooter) -> Result<()> {
+    sh.with_shell(|s, _, cx| s.show_tab("chat", cx))?;
+    sh.settle(150);
+    Ok(())
+}
+/// The newest thread Anna started (the ask).
+fn ask_of(d: &crate::panels::Doc) -> Option<String> {
+    d.own_threads().iter().filter(|t| t.author == "anna").max_by(|a, b| a.at.total_cmp(&b.at)).map(|t| t.id.clone())
+}
+fn working(sh: &mut Shooter, _: &Ids) -> Result<()> {
+    on_doc(sh, |d, _| { if let Some(t) = ask_of(d) { d.agent.working.insert(t, std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))); } })
+}
+fn failed(sh: &mut Shooter, _: &Ids) -> Result<()> {
+    on_doc(sh, |d, _| { if let Some(t) = ask_of(d) { d.agent.failed.insert(t, "Claude Code isn't signed in. Run claude in Terminal once, then ask again.".into()); } })
+}
+fn newest_group(d: &mut crate::panels::Doc) -> Option<crate::panels::agent_state::EditGroup> { d.agent_groups().first().cloned() }
+fn reverted(sh: &mut Shooter, _: &Ids) -> Result<()> {
+    on_doc(sh, |d, cx| { d.agents_on(cx); if let Some(g) = newest_group(d) { let ids: Vec<String> = g.edits.iter().map(|e| e.id.clone()).collect(); d.revert_edits(&ids, cx); } })
+}
+
+/// Anna asks Claude about the bass; nothing back yet.
+fn ask_setup(p: &mut Prep) -> Result<()> {
+    p.edit("anna", |d, ids| {
+        d.ed.add_comment(&json!({"k": "time", "s": bar(8.0), "e": bar(16.0), "track": ids.track("Bass")}), "Make the bass sit lower and add a pad under the chorus.", &[], None);
+    })
+}
+/// Three asks: the first works on the Bass, a second on the Bass and one on the whole project wait (the queue).
+fn queue_setup(p: &mut Prep) -> Result<()> {
+    p.edit("anna", |d, ids| {
+        d.ed.add_comment(&json!({"k": "time", "s": bar(8.0), "e": bar(16.0), "track": ids.track("Bass")}), "Make the bass sit lower in the chorus.", &[], None);
+    })?;
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    p.edit("anna", |d, ids| {
+        d.ed.add_comment(&json!({"k": "time", "s": 0, "e": null, "track": ids.track("Bass"), "piece": {"k": "track"}}), "And give it a bit more groove.", &[], None);
+    })?;
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    p.edit("anna", |d, _| { d.ed.add_comment(&json!({"k": "song"}), "Then bring the whole mix up 1 dB.", &[], None); })
+}
+/// The oldest ask works, the others wait in order.
+fn queued(sh: &mut Shooter, _: &Ids) -> Result<()> {
+    on_doc(sh, |d, _| {
+        let mut ts: Vec<(f64, String, String)> = d.edit.ed.threads().into_iter().map(|t| (t.at, t.id, t.body)).collect();
+        ts.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut it = ts.into_iter();
+        if let Some((_, t, _)) = it.next() { d.agent.working.insert(t, std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))); }
+        for (_, t, body) in it { d.agent.queue.push((t, body)); }
+    })
+}
+/// The ask, and the line Claude says it is on.
+fn ask_progress_setup(p: &mut Prep) -> Result<()> {
+    let mut ask = None;
+    p.edit("anna", |d, ids| {
+        ask = d.ed.add_comment(&json!({"k": "time", "s": bar(8.0), "e": bar(16.0), "track": ids.track("Bass")}), "Make the bass sit lower and add a pad under the chorus.", &[], None);
+    })?;
+    let Some(ask) = ask else { return Ok(()) };
+    p.edit("anna", |d, _| { let _ = d.ed.agent_progress("Claude", &ask, "adding track Pad under the chorus"); })
+}
+/// Claude answers the ask with a question: the box says Answer Claude.
+fn question_setup(p: &mut Prep) -> Result<()> {
+    let mut ask = None;
+    p.edit("anna", |d, _| {
+        ask = d.ed.add_comment(&json!({"k": "song"}), "Add a pad under the chorus.", &[], None);
+    })?;
+    let Some(ask) = ask else { return Ok(()) };
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    p.edit("agent:Claude", |d, _| { d.ed.reply(&ask, "Which pad: warm strings, or a glassy synth like the one in the bridge?", &[]); })
+}
+/// A long ask and a long answer: every word shows, wrapped.
+fn long_setup(p: &mut Prep) -> Result<()> {
+    let mut ask = None;
+    p.edit("anna", |d, ids| {
+        ask = d.ed.add_comment(&json!({"k": "time", "s": bar(8.0), "e": bar(16.0), "track": ids.track("Vocals")}),
+            "The second verse vocal feels buried once the drums come back in at bar 9. Can you bring it forward without making it harsh, keep the breaths in, and check the reverb tail isn't stepping on the snare? Mona's mix notes from Friday say the low mids around 300 Hz are where it gets cloudy.", &[], None);
+    })?;
+    let Some(ask) = ask else { return Ok(()) };
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    p.edit("agent:Claude", |d, _| {
+        d.ed.reply(&ask, "Vocals up 1.5 dB from bar 9 to bar 16, a 2 dB cut at 310 Hz on the Pro-Q 4, and the ValhallaRoom's decay from 2.4 s to 1.6 s so the tail clears before the next snare. The breaths are untouched. If it's still buried under the chorus drums, I can duck the Drums 1 dB under the vocal with a sidechain instead of pushing the vocal further.", &[]);
+    })
+}
+
+/// The ask, and Claude's first run on it (a Pad track) while it is still at work: no answer yet.
+fn muted_setup(p: &mut Prep) -> Result<()> {
+    let mut ask = None;
+    p.edit("anna", |d, ids| {
+        ask = d.ed.add_comment(&json!({"k": "time", "s": bar(8.0), "e": bar(16.0), "track": ids.track("Bass")}), "Make the bass sit lower and add a pad under the chorus.", &[], None);
+    })?;
+    let Some(ask) = ask else { return Ok(()) };
+    p.edit("claude", |d, _| {
+        d.ed.doc.set_record_timestamp(true);
+        let msg = format!("Claude: track Pad (re: comment {ask})");
+        let _s = d.ed.doc.subscribe_pre_commit(Box::new(move |c| { c.modifier.set_message(&msg); true }));
+        d.ed.add_track("Pad", None, None);
+    })
+}

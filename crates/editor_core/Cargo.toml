@@ -33,6 +33,7 @@ sync = { path = "../sync", package = "togeda-sync" }
 async-trait = "0.1"
 roxmltree = "0.21" # DAWproject import (project.xml)
 zip = { version = "2", default-features = false, features = ["deflate"] }
+flate2 = "1" # Live Sets (.als) are gzipped XML
 snapshot = { path = "../snapshot", package = "togeda-snapshot" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 loro.workspace = true

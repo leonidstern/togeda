@@ -62,6 +62,12 @@ impl Bars {
     }
     /// The run a beat is in (the first one before the song's start).
     fn index_at(&self, beat: f64) -> usize { self.runs.iter().rposition(|r| r.beat <= beat).unwrap_or(0) }
+    /// The bar `beat` is in: where it starts, how long it is (quarter notes) and its number (0 is bar 1).
+    pub fn bar_at(&self, beat: f64) -> (f64, f64, i64) {
+        let r = &self.runs[self.index_at(beat)];
+        let k = ((beat - r.beat) / r.len + 1e-9).floor();
+        (r.beat + k * r.len, r.len, r.bar + k as i64)
+    }
     /// Every bar line from `left` to `right`, each with its bar number (0 is bar 1).
     pub fn bar_lines(&self, left: f64, right: f64) -> Vec<(f64, i64)> {
         let mut out = vec![];

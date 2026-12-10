@@ -19,7 +19,9 @@ same number, **S**, volume and pan boxes, and lists the track's plug-ins
 under its name. See [Inserts](05-arrangement.md#inserts).
 
 When you solo a track, the strips it silences dim, so you see at a glance
-what you're hearing. A volume or pan box with automation is drawn in the
+what you're hearing. Solo wins over the track number: a soloed track plays
+even when it's turned off, and so does the group it plays into, so you can
+solo one sound inside a group you've switched off. A volume or pan box with automation is drawn in the
 accent color, its fader too, and when Claude changes a box, it lights in
 Claude's color for a moment.
 
@@ -221,7 +223,7 @@ lanes play.
 ## Sends and returns
 
 **One reverb for the whole band.** **+ Return** after the last column in
-Session View, or **Cmd+Option+R**, adds a return track, up to four (A to D).
+Session View, or **Cmd+Option+R** (Live keys: also **Cmd+Option+T**), adds a return track, up to four (A to D).
 Each track then has a send knob for each return, up to three to a row. The letter under a knob
 switches that send pre-fader (lit) or post-fader. Put a reverb or delay on the return through [the Togeda
 app](03-togeda-app.md). New projects start with no returns. With four, **+ Return** goes away.
@@ -315,24 +317,28 @@ to right. The track's header lists the same plug-ins by name. See
 - Drag plug-ins in from the browser's **Plug-ins** section, or use **+ Add
   Plug-in** at the end. The **+** in each gap between cards adds one right
   there. Drag a card to reorder.
-- **The inserts list** on the left names every plug-in in play order, with
-  Pro Tools' letters, its power button, its delay and its output level. Click
-  a row to select its card and bring it into view; drag a row to reorder.
-  With several rows selected, the power button on one turns them all.
-- **The track strip** beside it shows In and Out, the sends and the volume
-  and pan. Drag a value up or down, or double-click it to type.
-- **Strip** and **Inserts** on the right of the Detail View's bar show or hide
-  those two columns.
+- **Pick from the browser, as in Bitwig.** Every **+**, **+ Add Plug-in** and
+  **Swap…** opens the browser on **Plug-ins**, with the search ready for you to type. The line over the
+  list says where your pick goes, such as **Insert on Bass before Pro-Q 3**, and in
+  Track View the **+** in that gap turns blue. A pick for the end of the chain
+  also lights **+ Add Plug-in**, in Track View and on the track's header, and a
+  plug-in you **Swap…** is tinted blue in both places. Double-click a
+  plug-in or one of its sounds, or press **Return** for the first one in the
+  list. **Cancel**, **Esc** or the same **+** again stops. Your filters,
+  collections and **›** sounds all work while you pick. If the browser was
+  hidden, it hides again once you're done.
 - Click a card to select it, **Shift**-click to add more. **Delete** removes
   them.
 - The power button turns a plug-in off: the whole card greys and says
   **Off**. The swap button replaces it with another plug-in in the same place.
 - **A|B** in a card's head compares two settings: B is a copy you can change,
   and a click goes back to A. A rack has the same **A|B**.
-- The head also opens the card's **Look** and the plug-in's own window. On a
-  narrow card they're in the **···** menu (**Plug-in Window**).
-- While playing, each card shows its CPU in a line at its foot, and the
-  inserts list shows the track's total delay. A card that says **Asleep:
+- The wrench by the arrow at the left of every card's head is **Plug-in
+  Window**, as in Live: it shows the plug-in's own window, lights blue while
+  the window is open, and a second click hides it.
+- The head also opens the card's **Look**. On a narrow card it's in the
+  **···** menu.
+- While playing, each card shows its CPU in a line at its foot. A card that says **Asleep:
   silent** is resting on silence. See [Audio settings](#audio-settings).
 - Click the arrow by a plug-in's name, or double-click its title bar, to
   **fold** it to a narrow strip with its name and preset written up the side,
@@ -462,8 +468,9 @@ plug-in, and you turn its knobs on its card.
 
 To build a device:
 
-1. In the browser's **Plug-ins**, pick **Devices** under **Kind**.
-2. Double-click **New Device…**, or drag it onto a track. A blank **New
+1. In the browser's **Plug-ins**, find **New Device…** at the top of the list (clear the search and click
+   **All** in each filter you picked first).
+2. Double-click it, or drag it onto a track. A blank **New
    Device** card goes at the end of the track's chain.
 3. The card is a chat with Claude. Claude asks what the device should do:
    type it and press **Send** (or Return). Your message and Claude's
@@ -492,9 +499,9 @@ To change a device with Claude:
 - A device that came in with someone's project can go in your own library:
   **Save to My Devices** in its card's **···** menu. A newer version you
   already keep is never replaced by an older one.
-- Devices you keep go in **My Devices** (Music/Togeda/Devices), listed under
-  **Devices** in the browser's **Plug-ins** with the maker you or Claude gave
-  them. Drag one onto a track like any plug-in.
+- Devices you keep go in **My Devices** (Music/Togeda/Devices), listed by name
+  among the browser's **Plug-ins** (or search for the name), with the maker you
+  or Claude gave them. Drag one onto a track like any plug-in.
 - A device can't open files, reach the network or play louder than +12 dBFS,
   so a device someone sends you is safe to try.
 - Ask for a sound and Claude builds an **instrument** device: it goes first
@@ -515,6 +522,38 @@ To change a device with Claude:
   chords from one key, echoes, a strum, an arpeggio, notes that play only
   some of the time. It sits first on a MIDI track; turn it off and the notes
   pass as you played them.
+
+#### Look inside a device
+
+**See how it works.** A device has no window of its own: its card's
+**Show Plug-In Window** (the wrench) opens its **Inside** window instead.
+Its blocks stand left to right in the order they run, joined by cords, and
+each block's inputs are written out as math you can read ("Time × (1 +
+Wobble × 0.02 × lfo)"). A dashed cord is feedback through a delay. The
+knobs turn the device right there; to change its blocks, ask Claude.
+
+![The Inside window of a ducking delay while playing, its delay picked](images/device-inside.png)
+
+- The knobs on the left are the device's own: drag one up or down (Shift
+  for fine steps, Option-click for its default), and the card turns with it.
+  Each drag is one Undo step. The blocks that read the knob light up.
+- While the project plays, cords thicken with the level going through them,
+  and each input shows what its math works out to right now ("1840 ms").
+- LFOs, followers, envelopes, delays, saturate, filters and mixes draw a
+  small picture: the LFO's wave with a dot where it is, the delay's echoes
+  fading by the feedback, saturate's curve, the filter's response at its
+  cutoff, how much of a mix is dry and wet.
+- Click a block to see its inputs and its output as scopes at the window's
+  foot, with **Listen Here** (hear the device as if it ended at that block),
+  **Bypass Block** (it passes its input on, or goes silent when it has
+  none) and **Ask Claude about …**. They're in the block's right-click menu
+  too. Only you hear Listen Here and Bypass Block, only while the window is
+  open, and exports and Commit Track never do. Blocks that only move others,
+  such as an LFO, can't be heard alone.
+- **Ask Claude about …** on a block opens **Change with Claude** beside the
+  device, its box starting with that block's name.
+- The window shows the version that plays: when Claude writes the next one,
+  it draws itself again.
 
 ### Commit Track
 
@@ -646,10 +685,11 @@ Your choice is saved in the project, so everyone sees the same card.
 **Meters that move with the music.** While a plug-in runs in your Togeda app and
 its card is on screen:
 
-- A thin bar between the cards shows the level there: before the first
-  plug-in what goes into it, between two what comes out of one and into the
-  next, and after the last what comes out of the chain. An instrument has no
-  bar before it, since notes go in.
+- A thin bar under the **+** between the cards shows the level there: before
+  the first plug-in what goes into it, between two what comes out of one and
+  into the next, and after the last what comes out of the chain. It stays as
+  an empty well while nothing plays. An instrument has no bar before it, since
+  notes go in.
 - A dot on a compressor's or gate's curve shows where the signal sits now. On
   a gate the dot turns green while the gate is open; the line marks its
   threshold.
@@ -944,8 +984,9 @@ It's in the Audio menu, and in
 - A smaller buffer answers sooner: Play, faders, plug-in knobs and MIDI
   controllers.
 - A larger one leaves more room for plug-ins. Pick it if you hear clicks.
-- Sizes your output can't use aren't offered. Bluetooth headphones often
-  start at 1024.
+- Sizes your output can't use aren't offered.
+- Bluetooth headphones and AirPlay speakers keep the size macOS sets, so
+  the rest of your Mac's sound plays on smoothly. The Audio menu says so.
 - Togeda remembers your size on this computer.
 
 **Play at the rate you work in.** **Engine Rate** sets the rate Togeda,
@@ -956,7 +997,9 @@ bar. It belongs to this computer, as in Ableton Live, not to the project:
 - Your projects don't change. Files at any rate play at the engine's rate.
 - The engine starts again at the new rate, where you were.
 - When the output runs at another rate, the Audio menu says so and macOS
-  converts.
+  converts. Bluetooth headphones and AirPlay speakers always keep their own
+  rate.
+- When you quit, your interface goes back to the rate it ran at before.
 - Exports and Commit Track take the engine's rate; pick the file's rate in
   Export.
 - Your interface, the microphone and outboard gear run at it too. Calibrate

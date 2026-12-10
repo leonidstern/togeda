@@ -41,6 +41,12 @@ pub fn edge_scroll(x: f32, left: f32, right: f32, can_left: bool) -> f32 {
     let over = if x > right - EDGE_SCROLL_PX { x - (right - EDGE_SCROLL_PX) } else if x < left + EDGE_SCROLL_PX && can_left { x - (left + EDGE_SCROLL_PX) } else { 0.0 };
     if over == 0.0 { 0.0 } else { over.signum() * (2.0 + over.abs() * 0.75).min(48.0) }
 }
+/// The same as a speed in px a second, for a scroll stepped by each frame's own time (60, 120 Hz or a frame late, it
+/// moves the same distance in the same time). Past the edge it grows with the distance, up to 2,880 px a second.
+pub fn edge_scroll_speed(x: f32, left: f32, right: f32, can_left: bool) -> f32 { edge_scroll(x, left, right, can_left) * 60.0 }
+/// How far, in px, a scroll at `speed` (px a second) goes in a frame `dt` seconds after the last: a first frame or one
+/// after a stall counts as at most 1/30 s, so a hitch never throws the view.
+pub fn edge_scroll_step(speed: f32, dt: Option<f64>) -> f64 { speed as f64 * dt.unwrap_or(1.0 / 120.0).clamp(0.0, 1.0 / 30.0) }
 /// How near a fade's curve diamond, in px, a press grabs it.
 pub const DIAMOND_GRAB: f32 = crate::hit::REACH;
 /// A fade curve's diamond between `a` and `b` (px): halfway along it, kept 6 px clear of the waveform's top and bottom.
@@ -714,8 +720,7 @@ impl EditDoc {
             let mut made = std::collections::HashMap::new();
             let mut last = e.song().tracks.iter().filter(|t| t.kind == "audio").last().map(|t| t.id.clone());
             for (t, midi) in &from {
-                let n = e.song().tracks.iter().filter(|x| x.midi == *midi && x.kind == "audio").count() + 1;
-                let name = format!("{} {n}", if *midi { "MIDI" } else { "Audio" });
+                let name = project::edit::new_track_name(&e.song(), *midi);
                 let id = if *midi { e.add_midi_track(&name, None, last.as_deref()) } else { e.add_track(&name, None, last.as_deref()) };
                 last = Some(id.clone());
                 made.insert(t.clone(), id);
@@ -1191,6 +1196,16 @@ mod tests {
         assert!(a > 0.0 && b > a && b == 48.0, "{a} {b}");
         assert!(edge_scroll(110.0, 100.0, 1000.0, true) < 0.0);
         assert_eq!(edge_scroll(110.0, 100.0, 1000.0, false), 0.0, "already at the start");
+        assert_eq!(edge_scroll_speed(990.0, 100.0, 1000.0, true), a * 60.0, "a speed in px a second");
+    }
+    #[test]
+    fn an_edge_scroll_moves_the_same_at_60_and_120_hz() {
+        let v = edge_scroll_speed(1040.0, 100.0, 1000.0, true);
+        let at60: f64 = (0..60).map(|_| edge_scroll_step(v, Some(1.0 / 60.0))).sum();
+        let at120: f64 = (0..120).map(|_| edge_scroll_step(v, Some(1.0 / 120.0))).sum();
+        assert!((at60 - at120).abs() < 1e-6 && (at60 - v as f64).abs() < 1e-3, "one second is {v} px either way");
+        assert!((edge_scroll_step(v, Some(2.0)) - v as f64 / 30.0).abs() < 1e-9, "a stall moves no more than a 30 Hz frame");
+        assert!((edge_scroll_step(v, None) - v as f64 / 120.0).abs() < 1e-9, "the first frame counts as one at 120 Hz");
     }
 
     #[test]

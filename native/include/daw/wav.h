@@ -75,7 +75,7 @@ inline void streamHeader(uint8_t* h, bool isFloat, int channels, int rate, int b
 }
 
 // The header with `chunk` (a whole chunk: id, size, body, padded) in before its data chunk; the RIFF size (or an
-// RF64's ds64) grows by it. A header with no data chunk comes back as it was.
+// RF64's ds64) grows by it, and a RIFF it takes past 4 GB becomes RF64. A header with no data chunk comes back as it was.
 inline std::vector<uint8_t> withChunk(const uint8_t* head, int n, const std::vector<uint8_t>& chunk) {
     std::vector<uint8_t> out(head, head + n);
     if (n < 12 || chunk.empty()) return out;
@@ -90,8 +90,24 @@ inline std::vector<uint8_t> withChunk(const uint8_t* head, int n, const std::vec
     out.insert(out.begin() + at, chunk.begin(), chunk.end());
     if (rf64) {
         if (n >= 12 + kDs64 && !std::memcmp(out.data() + 12, "ds64", 4)) le(out.data() + 20, rd(out.data() + 20, 8) + chunk.size(), 8);
+    } else if (const uint64_t riff = rd(out.data() + 4, 4) + chunk.size(); riff <= kRiffLimit) {
+        le(out.data() + 4, riff, 4);
     } else {
-        le(out.data() + 4, rd(out.data() + 4, 4) + chunk.size(), 4);
+        // The chunk took a body just under 4 GB past it: RF64, as wavHeader makes one (a ds64 after WAVE).
+        const int dataAt = at + int(chunk.size());
+        const uint64_t data = rd(out.data() + dataAt + 4, 4);
+        uint64_t align = 0;
+        for (int c = 12; c + 8 <= dataAt;) {
+            const uint64_t size = rd(out.data() + c + 4, 4);
+            if (!std::memcmp(out.data() + c, "fmt ", 4) && size >= 14) align = rd(out.data() + c + 8 + 12, 2);
+            c += 8 + int(size) + int(size & 1);
+        }
+        uint8_t ds[kDs64];
+        ds64(ds, riff + kDs64, data, align ? data / align : 0);
+        std::memcpy(out.data(), "RF64", 4);
+        le(out.data() + 4, kRiffLimit, 4);
+        le(out.data() + dataAt + 4, kRiffLimit, 4);
+        out.insert(out.begin() + 12, ds, ds + kDs64);
     }
     return out;
 }

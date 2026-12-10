@@ -11,12 +11,10 @@ down to single samples.
 ## The overview
 
 **See the whole project at a glance.** The strip above the ruler shows the whole project: a thin line per track with
-its clips, the sections, the loop along the top and comment pins along the
-bottom. With more tracks than the strip has lines, nearby tracks share a
+its clips, and the loop along the top. With more tracks than the strip has lines, nearby tracks share a
 line, so every track still shows.
 
-- The **lit part** is what you see below; the rest is darker. Drag it to
-  scroll; it keeps its size. Drag one of its ends to set the zoom.
+- The **box** is what you see below. Drag it to scroll; it keeps its size. Drag one of its ends to set the zoom.
 - **Click** anywhere outside it to go there. **Double-click** zooms the
   window, as a double-click on the toolbar does.
 - **Cmd+Option+O** (Windows: **Ctrl+Alt+O**) hides or shows it.
@@ -80,8 +78,8 @@ on the ruler, so it always says where you are.
 
 Selected time is light blue, as in Live: a range lights the time it covers
 on each track, whole clips and empty space alike, with the grid showing
-through and a thin blue line at each end. A selected clip turns a step
-lighter.
+through and a thin blue line at each end. A selected clip keeps its color
+and waveform; its track's lane lights up a step, as in Live.
 
 **Click to edit, not to jump.** Only these rows, and a picture track's
 filmstrip, move the playhead. A click on the tracks selects instead. It
@@ -179,7 +177,8 @@ signature changes along.
   dragging to carry them into Session View and drop them on slots. The arrow
   keys move the selected clips by the **Nudge** amount (below).
 - **Select time**: drag anywhere in a clip below its name bar, or on empty
-  space. See [Selecting a range](#selecting-a-range) below.
+  space, the empty area under the last track too (drag up from there to take
+  the tracks above). See [Selecting a range](#selecting-a-range) below.
 - **Trim**: drag a clip's left or right edge. Where two clips meet,
   **Option**-drag the edge to move the edit. One clip gets longer and the
   other shorter, with no gap (a rolling edit). **Option+Shift+[** and
@@ -266,9 +265,12 @@ signature changes along.
   section, the loop or the playhead, within 8 pixels. The tag by the pointer
   names what it snapped to, such as "10.1.1 · playhead". While a clip or
   its edge holds there, a blue line runs down the tracks at that place.
-- **Drag past the edge**: drag a clip, an edge, a range, a fade or an
-  automation point to the edge of the window and the view scrolls along,
-  faster the further out you go. Clips and ranges also scroll up and down.
+- **Drag past the edge**: drag a clip, an edge, a range, a fade, an
+  automation point, the loop brace or one of its ends, or a section to the
+  edge of the timeline and the view scrolls along, as in Live, faster the further past the edge you go.
+  Keep going over the browser or past the window: it keeps scrolling while
+  you hold. Clips and ranges also scroll up and down. In a zoomed-in Clip
+  View the **S** and **E** flags, warp markers and selected time do the same.
 - **Grid**: new projects start on Live's **adaptive** grid, which follows the
   zoom: **Narrowest**, **Narrow**, **Medium**, **Wide** or **Widest** lines
   apart, whatever the zoom. **Option+1** narrows it, **Option+2** widens it,
@@ -276,6 +278,9 @@ signature changes along.
   turns Snap on or off and **Option+5** switches between the adaptive grid
   and the last fixed one. The **Snap** pop-up in the toolbar has every grid,
   adaptive and triplets too. With Live keys these are **Cmd+1** to **Cmd+5**.
+  The lines you see are the grid you snap to, at every zoom: down the
+  tracks, through clips and as small notches on the ruler above the loop, so
+  a loop or an edit always lands on a line you can see.
   As in Live, the right-click menu of a clip, a range or an empty lane ends
   with the grid: **Snap to Grid**, **Adaptive Grid**, **Fixed Grid** (8, 4
   and 2 Bars, 1 Bar, then 1/2 to 1/32), **Narrow Grid**, **Widen Grid** and
@@ -325,11 +330,16 @@ so you always see which clip you're editing.
   it.
 - **Warp**, its mode and **Seg. BPM** always show, so you see at a glance how
   the clip plays.
+- The waveform sits on the same grid as the piano roll: every other bar a
+  shade lighter, bar and beat lines, in every theme.
 - Then pick what to work on: **Gain and Fades**, **Warp** or **Clip FX**.
   Grabbing a fade or the gain line on the waveform picks Gain and Fades;
   grabbing a warp marker picks Warp.
-  - **Gain and Fades**: **Gain** with the −6 to +6 steps, **Fade In**, **Fade
-    Out**, the fade shape and **Loop**. **Loop** makes an audio clip repeat, as
+  - **Gain and Fades**: **Gain** in dB with the −6 to +6 steps, **Fade In**
+    and **Fade Out** in ms, the fade shape and **Loop**. Drag a fade's value up
+    or down and its steps grow with it: a few ms on a short fade, 50 ms on a
+    fade over a second. Hold **Shift** for fine steps, or double-click to type
+    it. **Loop** makes an audio clip repeat, as
     Live's Loop switch: turn it on and drag the clip's right edge past the end
     of its audio, and the clip as it was plays again and again. A small notch
     in the clip's top edge marks each pass. Turn it off and the clip plays
@@ -595,8 +605,8 @@ track. A MIDI track's header says **MIDI**.
 
 ![+ Audio and + MIDI above the track headers, a MIDI track under an audio track](images/add-tracks.png)
 
-- **+ Audio** above the headers (**Cmd+Option+T**) adds an audio track, and
-  **+ MIDI** (**Cmd+Option+Shift+T**) a MIDI track. Both are in the **Track**
+- **+ Audio** above the headers (**Cmd+T**; Pro Tools keys: **Cmd+Option+T**) adds an audio track, and
+  **+ MIDI** (**Cmd+Shift+T**; Pro Tools and Logic keys: **Cmd+Option+Shift+T**) a MIDI track. Both are in the **Track**
   menu too, and in the timeline's right-click menu. The new track's name
   opens for typing. Type a
   name and press **Return**, or just press **Return** to keep "Audio N". A
@@ -614,8 +624,8 @@ track. A MIDI track's header says **MIDI**.
   copy right under the track, named like "Bass copy", as the Finder names a copy (then "Bass copy 2"). The
   copy has the track's clips, takes, Session View clips, plug-ins with their
   settings, racks, sends, Input and Output, automation, volume, pan and
-  color. **Cmd+D** with a track selected and no clips or time selected
-  duplicates the track too, as in Live.
+  color. Click a track's header and press **Cmd+D** to
+  duplicate the track, as in Live (clicking the header lets go of selected clips).
 - **Compact headers, laid out like Live's.** Each header has the name on one line, with the chat
   button at its end. Under it is **Out**, where the track plays, then the plug-ins on one line. On the
   right is Live's grid: the track number, **S** and the red dot (**Record Enable**), with volume and pan
@@ -650,8 +660,10 @@ track. A MIDI track's header says **MIDI**.
   ![An inactive Drums track](images/inactive-track.png)
 - While renaming a track, **Tab** saves the name and opens the next track's,
   **Shift+Tab** the one before.
-- A new track goes right after the selected one. **Cmd+Delete**, or **Delete Track** in
-  the header's right-click menu, deletes the selected tracks, in one undo step.
+- A new track goes right after the selected one. Click a track's header and press **Delete**
+  (or **Cmd+Delete**, or **Delete Track** in the header's right-click menu) to delete the
+  selected tracks, in one undo step. With clips selected, Delete takes the clips first.
+  A project always keeps one track, as in Live, so the last one stays.
 - **Cmd+Option+F** (**Find Track…**) finds a track by name and scrolls to it.
 - **Hide Track** in the header's menu hides it for you only. Other people
   still see it. **N Hidden · Show All** above the headers shows them all
@@ -706,20 +718,23 @@ own line, as in the Pro Tools Edit window.
   **Move Left** and **Right**, **Group Plug-ins** and **Delete**. See
   [Presets](08-mixing.md#presets).
 - **Swap…** puts another plug-in in its place, keeping its place, rack and
-  on/off. It needs the Togeda app, which lists your plug-ins.
+  on/off. The browser shows your plug-ins to pick from, and the insert is
+  outlined in blue until you do. It needs the Togeda app, which lists your plug-ins.
 - Drag an insert up or down to reorder it, or onto another track's header to
   move it there, racks too. Hold **Option** to copy it instead, settings and
   all. A preset dragged from the browser lands where you drop it. Drop a
   plug-in or an insert anywhere on a track's lane and it goes at the end of
   that track's chain; drop it below the last track for a new track with it
   (an instrument gets a MIDI track named after it).
-- **+**, or **+ Add Plug-in** on a track with none, lists your plug-ins to
-  add one at the end. Plug-ins in your [collections](03-togeda-app.md#collections)
-  come first. You can also drag one in from the browser's **Plug-ins**
-  section.
-- Drag a track's bottom edge down to see all its inserts and the **+** under
+- **+**, or **+ Add Plug-in** on a track with none, opens the browser on
+  **Plug-ins** to add one at the end, as in Bitwig: a blue line marks where it goes,
+  and a double-click or **Return** puts it there. See
+  [Plug-ins and racks](08-mixing.md#plug-ins-and-racks). You can also drag
+  one in from the browser's **Plug-ins** section.
+- Drag a track header's bottom edge down to see all its inserts and the **+** under
   them. When they don't fit, the last line says how many more there are and opens Track View.
-  Double-click the bottom edge to go back to the standard height.
+  Double-click the header's bottom edge to go back to the standard height. Tracks size only from
+  their headers: on the timeline the line between tracks is just a line.
 - A rack takes one line, with the number of plug-ins in it.
 
 ## Recording
@@ -890,7 +905,7 @@ clips.
 
 **Play it on the instruments you own.** Add a plug-in instrument to a MIDI
 track, the same way you add an effect: in its Track View, **Add Plug-in**
-lists your instruments first (Audio Units, VST3 and CLAP instruments, through the
+opens the browser's **Plug-ins**; pick an instrument (**Category** › **Synth** narrows the list, or search its name; Audio Units, VST3 and CLAP instruments, through the
 Togeda app's Plug-ins). The instrument goes first on the track and plays its
 notes, live and in every export; effects after it process its sound. A MIDI
 track without an instrument, or with its instrument switched off, plays a
@@ -1255,7 +1270,8 @@ and nothing reloads. While it plays, the edit waits for the next bar line,
 so it lands on the beat. One that moves things (tempo, signature, sections,
 tracks, or where clips sit) waits for the start of the next section. The info
 bar says what's coming and from where, such as **Claude: Bass −6 dB, from
-bar 17**. When the project is stopped, the edit comes in at once.
+bar 17**. When the project is stopped, the edit comes in at once. Once it's in, a short line says what
+changed, such as **Claude: New MIDI clip Chords on Keys at bar 1, 22 bars.**: never the commands behind it.
 
 Your project is safe from a bad file. If the project file in its folder
 can't be read, or is another project's, Togeda leaves it as it is, says so,
@@ -1313,9 +1329,11 @@ Click the **Position** display in the toolbar to type where to go, in bars
 (`17.2.3`) or time (`1:23.5`). Right-click it to show **Bars and Beats** or
 **Minutes and Seconds**.
 
-While the project plays, the view pages along with the playhead. **Follow
-Playback** in the ruler's right-click menu can keep the playhead in the
-middle instead, or turn following off. **Cmd+Shift+F** turns it on and off.
+**The view stays where you put it.** While the project plays, the view
+doesn't move: zoom in on a clip and it stays on screen. To have the view
+page along with the playhead, turn on **View › Follow Playback**
+(**Cmd+Shift+F**). Scroll or zoom while it plays and following pauses, so
+the view is yours again; it picks up the next time you press Play.
 When the playhead is off screen, a **Playhead** tag at the window's edge
 brings it back into view.
 

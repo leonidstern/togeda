@@ -6292,6 +6292,7 @@ dependencies = [
  "async-trait",
  "axum",
  "base64 0.22.1",
+ "flate2",
  "image",
  "libc",
  "loro",
@@ -6335,6 +6336,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "serde_json",
+ "tempfile",
  "togeda-applink",
  "togeda-editor-core",
  "togeda-engine",

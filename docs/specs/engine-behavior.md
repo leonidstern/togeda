@@ -44,7 +44,7 @@ Ableton Live 12 Manual (AL).
 | EB-TM4 | Signature changes land on bar lines; `barAt` gives the bar start and the signature for any quarter. 6/8 counts eighths: a bar is 3 quarters. | PT meter events. |
 | EB-TM5 | Click: one hit per 1/den note, accent on each bar's first beat, sample-accurate (offset = the frame the beat falls on, rounded the same way at any block size). A beat on a block edge is heard exactly once. | PT Click; LP metronome. |
 | EB-TM6 | The click follows the tempo map (steps, ramps, signatures). | All three. |
-| EB-TM7 | Count-off length is N bars of the tempo and signature at the record start. | PT Countoff. |
+| EB-TM7 | Count-off length is N bars of the tempo and signature at the record start. The song's first frame comes one beat after the last count tick, plug-in tracks too: their cue (EB-P2) runs during the count. | PT Countoff. |
 | EB-TM8 | The click never goes into exports, takes or meters (output only). | Leo 2026-12-02. |
 | EB-TM9 | Plug-ins see the tempo, bar and beat of each send block's first frame (`BridgeSendSlot` bpm, beat, bar, sig) from the tempo map. | VST3 ProcessContext / AU host callbacks. |
 | EB-TM10 | What a plug-in reads is that: a CLAP plug-in's transport (song position in seconds and beats, tempo, signature, bar start, bar number, playing, loop) matches the tempo map at each block's first frame through ramps, steps, signature changes, a loop wrap and a locate (`transport-probe-test`, the test CLAP plug-in's `TEST_CLAP_PROBE` file). | Ardour's and pluginval's transport checks. |
@@ -82,6 +82,7 @@ Ableton Live 12 Manual (AL).
 | EB-R2 | Pan is a balance law, unity at center: a centered stereo track is unchanged; full left leaves the left channel at unity and silences the right. | Live/LP stereo balance. |
 | EB-R3 | Solo (Live's rules): a soloed track silences the others and their sends; returns stay audible. A soloed return silences other returns and unsoloed tracks' own outputs; sends into it keep running. | AL "Solo"; PT solo-in-place. |
 | EB-R4 | Mute on a track others play into silences them too; solo keeps every track a soloed one plays into or that plays into it. | Live groups. |
+| EB-R12 | Solo beats mute (Leo 2026-12-08, "play solos even if group/track is off"): a soloed track and every group or track it plays into by its Output are heard even while muted (activator off), and a muted VCA doesn't hold them; their other inputs stay silent. An Inactive track stays silent. The snapshot writes these tracks unmuted (`fill::solo_lifts`). Tests: crates/snapshot/src/fill.rs `solo_tests`. | Live, Pro Tools and Logic keep a muted track silent; Leo's pick. |
 | EB-R5 | A route that would close a loop is dropped (in track order) and that track plays to Main. | No feedback (PT won't allow it either). |
 | EB-R6 | Pre-fader sends ignore the fader and pan; post-fader sends follow both. | PT/LP send modes. |
 | EB-R7 | Automation is straight lines between points, flat before the first and after the last. The engine reads a lane at each block's two ends and ramps between (player.h), so it is exact at block edges; inside a block that holds a lane corner, or on a volume lane (the fader law isn't linear), the result depends on the block grid (open: see Known issues). | AUT spec; all DAWs. |

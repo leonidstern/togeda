@@ -1,6 +1,6 @@
 //! Reads a DAWproject's project.xml into a plan (web arrange/dawproject/read.ts): audio tracks, returns, groups, clips with
 //! fades and warp maps, volume, pan, mute, sends, automation, plug-ins with their settings, Session View scenes, markers,
-//! tempo map and signature changes. What Togeda can't play (MIDI, the other DAW's own devices, VCAs, video) goes in the
+//! tempo map and signature changes, MIDI tracks with their notes and instrument. What Togeda can't play (the other DAW's own devices, VCAs, video) goes in the
 //! report. Times: DAWproject nests timelines in beats or seconds; every timeline carries how its local time maps to
 //! absolute seconds through the file's tempo map, so each clip lands where it was heard.
 use project::util::plural;
@@ -38,41 +38,77 @@ pub fn warp_mode(algorithm: Option<&str>) -> &'static str {
     else { "complex" }
 }
 
-#[derive(Clone, Debug)]
-pub struct PlanFx { pub key: String, pub plugin: String, pub name: String, pub vendor: String, pub format: String, pub bypass: bool, pub state: Option<String>, pub params: BTreeMap<String, f64> }
+#[derive(Clone, Debug, Default)]
+pub struct PlanFx {
+    pub key: String, pub plugin: String, pub name: String, pub vendor: String, pub format: String, pub bypass: bool, pub state: Option<String>, pub params: BTreeMap<String, f64>,
+    /// An instrument (first on a MIDI track; it gets the notes).
+    pub inst: bool,
+}
 /// One lane: `target` is "vol", "pan" or "fx:<slot key>:<param id>"; points are (absolute seconds, value, hold).
 #[derive(Clone, Debug)]
 pub struct PlanAuto { pub target: String, pub name: String, pub points: Vec<(f64, f64, bool)> }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct PlanClip {
     pub file: String, pub name: String, pub start: f64, pub length: f64, pub offset: f64, pub fade_in: f64, pub fade_out: f64,
     /// (seconds from the clip's start, source seconds) for audio that doesn't play at its natural speed.
     pub warp: Option<Vec<(f64, f64)>>, pub mode: &'static str,
     /// The audio's own length in seconds, as the file declares it (for formats read later).
     pub declared: Option<f64>,
+    /// The take lane it sits on (an index into its track's `lanes`), else the track's own clips.
+    pub lane: Option<usize>,
+    /// Clip gain in dB, and a gain line through it: (source seconds, dB).
+    pub gain_db: f64, pub gp: Vec<(f64, f64)>,
+    pub mute: bool,
+    /// Semitones a warped clip plays up or down.
+    pub transpose: f64,
+    /// A looping clip (Live's Loop): one clip that plays its loop again and again. Then `offset` is where it starts in
+    /// the file, fades are in source seconds, and `warp` is unused.
+    pub lp: Option<PlanLoop>,
+}
+/// A clip's loop, in the file's seconds.
+#[derive(Clone, Debug, Default)]
+pub struct PlanLoop {
+    /// Warp markers over everything it plays: (beats from the first, source seconds); empty when it isn't warped.
+    pub marks: Vec<(f64, f64)>,
+    /// The loop's start and length, and the source it plays in all (each pass added up).
+    pub a: f64, pub len: f64, pub played: f64,
+}
+/// A MIDI note: pitch, start and length in beats from the clip's start, velocity, chance (0-1, None: always).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PlanNote { pub p: i64, pub t: f64, pub d: f64, pub v: i64, pub c: Option<f64> }
+/// A MIDI clip: where it starts (absolute seconds) and how many beats it lasts, with its notes as they play.
+#[derive(Clone, Debug, Default)]
+pub struct PlanMidi { pub name: String, pub start: f64, pub beats: f64, pub notes: Vec<PlanNote>, pub lane: Option<usize>, pub mute: bool }
+#[derive(Clone, Debug, Default)]
+pub struct PlanSlot {
+    pub scene: usize, pub clip: PlanClip, pub looped: bool, pub len: f64,
+    /// A MIDI slot clip (then `clip` is unused): its notes and length in beats.
+    pub midi: Option<PlanMidi>,
 }
 #[derive(Clone, Debug)]
-pub struct PlanSlot { pub scene: usize, pub clip: PlanClip, pub looped: bool, pub len: f64 }
-#[derive(Clone, Debug)]
 pub struct PlanSend { pub to: String, pub db: f64, pub pre: bool }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct PlanTrack {
     pub key: String, pub is_return: bool, pub name: String, pub color: Option<String>, pub volume_db: f64, pub pan: f64, pub mute: bool,
     pub fx: Vec<PlanFx>, pub clips: Vec<PlanClip>, pub auto: Vec<PlanAuto>, pub sends: Vec<PlanSend>,
     pub out: Option<String>, pub group: bool, pub parent: Option<String>, pub slots: Vec<PlanSlot>,
+    /// A MIDI track, its MIDI clips, its take lanes' names, and racks: (name, the plug-in keys in it, in order).
+    pub midi: bool, pub midi_clips: Vec<PlanMidi>, pub lanes: Vec<String>, pub racks: Vec<(String, Vec<String>)>,
 }
 #[derive(Clone, Debug, Default)]
 pub struct PlanMain { pub volume_db: f64, pub auto: Vec<PlanAuto>, pub fx: Vec<PlanFx> }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Plan {
     pub app: String, pub bpm: f64, pub sig: (u32, u32),
     /// (beat, bpm, linear) points when the tempo changes, and signature changes (beat, n, d).
     pub tempo: Vec<(f64, f64, bool)>, pub sigs: Vec<(f64, u32, u32)>,
     pub tracks: Vec<PlanTrack>, pub main: PlanMain, pub markers: Vec<(f64, String)>, pub scenes: Vec<String>,
     pub changed: Vec<String>, pub skipped: Vec<String>,
+    /// Grooves for Quantize (meta `grooves`: name, 16 offsets, 16 accents).
+    pub grooves: Vec<serde_json::Value>,
 }
 
-const MAX_RETURNS: usize = 4;
+pub const MAX_RETURNS: usize = 4;
 const MIN_DB: f64 = -200.0;
 const MAX_RAMP_SAMPLES: f64 = 20_000.0;
 const MAX_STATE: usize = 180_000;
@@ -86,7 +122,7 @@ struct TP { beat: f64, bpm: f64, linear: bool, sec: f64 }
 /// Beats and seconds through the file's tempo, constant or with automation (holds or linear ramps).
 pub struct Tempo { p: Vec<TP>, coarse: Cell<bool> }
 impl Tempo {
-    fn new(base: f64, auto: &[(f64, f64, bool)]) -> Tempo {
+    pub fn new(base: f64, auto: &[(f64, f64, bool)]) -> Tempo {
         let mut pts: Vec<(f64, f64, bool)> = auto.iter().copied().filter(|a| a.1 > 0.0 && a.0.is_finite()).collect();
         pts.sort_by(|a, b| a.0.total_cmp(&b.0));
         if pts.is_empty() { pts.push((0.0, base, false)); }
@@ -174,7 +210,7 @@ enum Kind { Vol, Pan, Mute, Send, Fx, Other }
 struct Param<'a> { el: &'a El, channel: &'a El, kind: Kind, device: Option<&'a El> }
 struct RawAuto { param: String, unit: Option<String>, points: Vec<(f64, f64, bool)> }
 #[derive(Default)]
-struct Tally { notes: usize, clip_auto: usize, video: usize, disabled: usize, audio: Vec<PlanClip>, auto: Vec<RawAuto> }
+struct Tally { notes: usize, clip_auto: usize, video: usize, disabled: usize, audio: Vec<PlanClip>, auto: Vec<RawAuto>, midi: Vec<PlanMidi> }
 struct Info<'a> { el: &'a El, channel: Option<&'a El>, role: String, name: String, group: bool, parent: Option<usize> }
 
 const PLUGIN_TAGS: [&str; 4] = ["Vst3Plugin", "AuPlugin", "ClapPlugin", "Vst2Plugin"];
@@ -193,7 +229,7 @@ pub fn norm_path(p: &str) -> String {
 struct Reader<'a> {
     by_id: HashMap<&'a str, &'a El>, tempo: Rc<Tempo>, arr_unit: Unit,
     infos: Vec<Info<'a>>, by_track: HashMap<String, usize>, by_channel: HashMap<String, usize>, params: HashMap<String, Param<'a>>,
-    tallies: HashMap<usize, Tally>, missing: BTreeSet<String>, warped: Vec<(Option<usize>, f64)>, launcher: usize, sink: Vec<PlanClip>,
+    tallies: HashMap<usize, Tally>, missing: BTreeSet<String>, warped: Vec<(Option<usize>, f64)>, launcher: usize, sink: Vec<PlanClip>, sink_midi: Vec<PlanMidi>,
     have: &'a dyn Fn(&str) -> bool,
 }
 
@@ -208,7 +244,7 @@ impl<'a> Reader<'a> {
         match el.name.as_str() {
             "Lanes" | "Timeline" => for c in &el.children { if CONTENT.contains(&c.name.as_str()) { self.walk(c, &ctx); } },
             "Clips" => for c in el.kids("Clip") { self.clip(c, &attrs_of(c), &ctx); },
-            "Notes" => { let n = el.kids("Note").count(); let t = ctx.track.clone(); if let Some(t) = self.tally(t.as_deref()) { t.notes += n; } }
+            "Notes" => self.notes(el, &ctx),
             "Audio" => self.audio(el, &ctx),
             "Warps" => self.warps(el, &ctx),
             "Points" => {
@@ -219,6 +255,35 @@ impl<'a> Reader<'a> {
             "ClipSlot" => if !ctx.sink { self.launcher += 1; },
             _ => {}
         }
+    }
+
+    /// A clip's notes (pick 2 of the Ableton import, Leo 2026-12-09): one MIDI clip for each pass of the clip, notes in
+    /// beats from where that pass starts, cut at its end. Velocity is 0-1 in the file.
+    fn notes(&mut self, el: &'a El, ctx: &Ctx) {
+        let tempo = self.tempo.clone();
+        let count = el.kids("Note").count();
+        let mut list: Vec<(f64, f64, f64, f64)> = vec![];
+        for n in el.kids("Note") {
+            let (Some(t), Some(d), Some(k)) = (n.n("time"), n.n("duration"), n.n("key")) else { continue };
+            let (s, e) = ((ctx.abs)(t, ctx.unit), (ctx.abs)(t + d.max(0.0), ctx.unit));
+            if !(s.is_finite() && s >= ctx.from - 1e-9 && s < ctx.to - 1e-9) { continue; }
+            list.push((s, e.min(ctx.to), k, n.n("vel").unwrap_or(0.8)));
+        }
+        let t = ctx.track.clone();
+        let sink = ctx.sink;
+        if !sink { let Some(tally) = self.tally(t.as_deref()) else { return }; tally.notes += count; }
+        let start = if ctx.from.is_finite() { ctx.from } else { list.iter().map(|x| x.0).fold(0.0f64, f64::min) };
+        let end = if ctx.to.is_finite() { ctx.to } else { list.iter().map(|x| x.1).fold(start, f64::max) };
+        let b0 = tempo.beat(start);
+        let beats = tempo.beat(end) - b0;
+        if !(beats > 0.0) { return; }
+        let notes = list.iter().map(|&(s, e, k, v)| PlanNote { p: k.round().clamp(0.0, 127.0) as i64, t: tempo.beat(s) - b0, d: (tempo.beat(e) - tempo.beat(s)).max(0.0),
+            v: (v * 127.0).round().clamp(1.0, 127.0) as i64, c: None }).collect();
+        let m = PlanMidi { name: ctx.name.clone(), start, beats, notes, lane: None, mute: false };
+        // A launcher clip's notes go to its scene's slot.
+        if sink { self.sink_midi.push(m); return; }
+        let Some(tally) = self.tally(t.as_deref()) else { return };
+        tally.midi.push(m);
     }
 
     fn clip(&mut self, c: &'a El, a: &Attrs, ctx: &Ctx) {
@@ -340,7 +405,7 @@ impl<'a> Reader<'a> {
         let name: String = (if ctx.name.is_empty() { stem } else { ctx.name.clone() }).chars().take(64).collect();
         let len = to - from;
         let clip = PlanClip { file: path, name, start: from, length: len, offset: src0, fade_in: fade(false, from).min(len), fade_out: fade(true, to).min(len), warp,
-            mode: warp_mode(a.a("algorithm")), declared: a.n("duration") };
+            mode: warp_mode(a.a("algorithm")), declared: a.n("duration"), ..Default::default() };
         if ctx.sink { self.sink.push(clip); }
         else { let t = ctx.track.clone(); if let Some(t) = self.tally(t.as_deref()) { t.audio.push(clip); } }
     }
@@ -370,7 +435,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn to_db(v: f64, unit: Option<&str>, el: &El) -> f64 {
+pub(crate) fn to_db(v: f64, unit: Option<&str>, el: &El) -> f64 {
     let (mut x, mut u) = (v, unit.or(el.a("unit")));
     if u == Some("normalized") && el.a("unit").is_some_and(|e| e != "normalized") {
         let (lo, hi) = (el.n("min").unwrap_or(0.0), el.n("max").unwrap_or(1.0));
@@ -402,7 +467,7 @@ fn to_norm(v: f64, unit: Option<&str>, el: &El) -> f64 {
 // ---------- Plug-in settings ----------
 
 /// A VST3 class id as written: 32 upper-case hex digits.
-fn vst3_uid(s: &str) -> Option<String> {
+pub(crate) fn vst3_uid(s: &str) -> Option<String> {
     let hex: String = s.chars().filter(|c| !matches!(c, '{' | '}' | '-') && !c.is_whitespace()).collect::<String>().to_uppercase();
     (hex.len() == 32 && hex.chars().all(|c| c.is_ascii_hexdigit())).then_some(hex)
 }
@@ -430,8 +495,8 @@ fn vst_preset(b: &[u8]) -> Option<(Option<String>, Vec<u8>)> {
     out.extend((ctrl.len() as u32).to_le_bytes()); out.extend(ctrl);
     Some((uid, out))
 }
-fn fourcc(n: u32) -> String { String::from_utf8_lossy(&n.to_be_bytes()).to_string() }
-fn is_code(s: &str) -> bool { s.len() == 4 && s.bytes().all(|c| (0x20..0x7f).contains(&c)) }
+pub(crate) fn fourcc(n: u32) -> String { String::from_utf8_lossy(&n.to_be_bytes()).to_string() }
+pub(crate) fn is_code(s: &str) -> bool { s.len() == 4 && s.bytes().all(|c| (0x20..0x7f).contains(&c)) }
 /// An AU id from three four-character codes or their numbers.
 fn au_id_from(text: &str) -> Option<String> {
     let parts: Vec<&str> = text.split(|c: char| matches!(c, ':' | ',' | ';') || c.is_whitespace()).filter(|s| !s.is_empty()).collect();
@@ -440,7 +505,7 @@ fn au_id_from(text: &str) -> Option<String> {
     codes.iter().all(|c| is_code(c)).then(|| format!("AU:{}", codes.join(":")))
 }
 /// The AU id inside an XML .aupreset (keys type, subtype, manufacturer).
-fn au_preset_id(b: &[u8]) -> Option<String> {
+pub(crate) fn au_preset_id(b: &[u8]) -> Option<String> {
     let text = std::str::from_utf8(b).ok()?;
     if !text.trim_start().starts_with('<') { return None; }
     let doc = roxmltree::Document::parse_with_options(text, roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() }).ok()?;
@@ -501,7 +566,7 @@ pub fn build_plan(project: &El, have: &dyn Fn(&str) -> bool, read: &dyn Fn(&str)
 
     // ----- Structure -----
     let mut rd = Reader { by_id, tempo: tempo.clone(), arr_unit, infos: vec![], by_track: HashMap::new(), by_channel: HashMap::new(), params: HashMap::new(),
-        tallies: HashMap::new(), missing: BTreeSet::new(), warped: vec![], launcher: 0, sink: vec![], have };
+        tallies: HashMap::new(), missing: BTreeSet::new(), warped: vec![], launcher: 0, sink: vec![], sink_midi: vec![], have };
     fn walk_structure<'a>(rd: &mut Reader<'a>, parent: Option<&'a El>, up: Option<usize>) {
         let Some(parent) = parent else { return };
         for el in &parent.children {
@@ -566,16 +631,22 @@ pub fn build_plan(project: &El, have: &dyn Fn(&str) -> bool, read: &dyn Fn(&str)
             a.time = 0.0; a.loop_start = None; a.loop_end = None;
             a.duration = if !looped && orig_stop.is_none() { orig_dur } else { None };
             if looped { a.play_start = ls.unwrap(); a.play_stop = le; }
-            rd.sink.clear();
+            rd.sink.clear(); rd.sink_midi.clear();
             let ctx = Ctx { track: track.clone(), unit, sink: true, ..root.clone() };
             rd.clip(clip_el, &a, &ctx);
             let list = std::mem::take(&mut rd.sink);
+            if let Some(mut m) = std::mem::take(&mut rd.sink_midi).into_iter().next() {
+                m.start = 0.0;
+                seen.insert(info);
+                slots_of.entry(info).or_default().push(PlanSlot { scene, looped, midi: Some(m), ..Default::default() });
+                continue;
+            }
             let Some(mut c) = list.into_iter().find(|x| x.start < 0.001) else { continue };
             c.start = 0.0;
             let secs = |v: Option<f64>, u: Unit| match v { Some(v) if v > 0.0 => Some(if u == Unit::Beats { tempo.sec(v) - tempo.sec(0.0) } else { v }), _ => None };
             let len = if looped { secs(Some(le.unwrap() - ls.unwrap()), cunit.unwrap_or(unit)) } else { secs(orig_dur, unit) }.unwrap_or(c.length);
             seen.insert(info);
-            slots_of.entry(info).or_default().push(PlanSlot { scene, clip: c, looped, len: len.min(3600.0) });
+            slots_of.entry(info).or_default().push(PlanSlot { scene, clip: c, looped, len: len.min(3600.0), midi: None });
         }
     }
     if slots_left > 0 { skipped.push(format!("{} past the first {MAX_SCENES}", plural(slots_left, "scene"))); }
@@ -597,7 +668,7 @@ pub fn build_plan(project: &El, have: &dyn Fn(&str) -> bool, read: &dyn Fn(&str)
     let mut slot_n = 0usize;
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
     let new_key = |n: &mut usize| { *n += 1; format!("dp{stamp:x}{:x}", *n) };
-    let plugins = |info_name: &str, channel: Option<&El>, changed: &mut Vec<String>, skipped: &mut Vec<String>, slot_of: &mut HashMap<*const El, String>, slot_n: &mut usize| -> Vec<PlanFx> {
+    let plugins = |info_name: &str, channel: Option<&El>, midi: bool, changed: &mut Vec<String>, skipped: &mut Vec<String>, slot_of: &mut HashMap<*const El, String>, slot_n: &mut usize| -> Vec<PlanFx> {
         let mut out = vec![];
         let mut left: Vec<String> = vec![];
         for d in channel.map(devices).unwrap_or_default() {
@@ -605,7 +676,8 @@ pub fn build_plan(project: &El, have: &dyn Fn(&str) -> bool, read: &dyn Fn(&str)
             let role = d.a("deviceRole").unwrap_or("audioFX");
             if BUILTIN_TAGS.contains(&d.name.as_str()) { left.push(name); continue; }
             if !PLUGIN_TAGS.contains(&d.name.as_str()) { continue; }
-            if role != "audioFX" { left.push(format!("{name} ({})", if role == "instrument" { "instrument" } else { "MIDI effect" })); continue; }
+            let inst = midi && role == "instrument" && !out.iter().any(|f: &PlanFx| f.inst);
+            if role != "audioFX" && !inst { left.push(format!("{name} ({})", if role == "instrument" { "instrument" } else { "MIDI effect" })); continue; }
             let bytes = d.kid("State").and_then(|s| s.a("path")).and_then(|p| { let p = norm_path(p); if have(&p) { read(&p) } else { None } });
             let (plugin, format, state): (Option<String>, &str, Option<Vec<u8>>) = match d.name.as_str() {
                 "Vst3Plugin" => {
@@ -638,7 +710,7 @@ pub fn build_plan(project: &El, have: &dyn Fn(&str) -> bool, read: &dyn Fn(&str)
                     if let Some(r) = raw { params.insert(id.to_string(), to_norm(r, None, q)); }
                 }
             }
-            out.push(PlanFx { key, plugin, name, vendor: d.a("deviceVendor").unwrap_or("").chars().take(64).collect(), format: format.into(), bypass: device_off(d), state: b64, params });
+            out.push(PlanFx { key, plugin, name, vendor: d.a("deviceVendor").unwrap_or("").chars().take(64).collect(), format: format.into(), bypass: device_off(d), state: b64, params, inst });
         }
         if !left.is_empty() { skipped.push(format!("{info_name}: {} (built-in devices and instruments from the other DAW can't be imported)", left.join(", "))); }
         out
@@ -686,7 +758,7 @@ pub fn build_plan(project: &El, have: &dyn Fn(&str) -> bool, read: &dyn Fn(&str)
         let raw: Vec<RawAuto> = rd.tallies.get(&i).map(|t| t.auto.iter().map(|a| RawAuto { param: a.param.clone(), unit: a.unit.clone(), points: a.points.clone() }).collect()).unwrap_or_default();
         if role == "master" {
             main.volume_db = vol_of(channel);
-            main.fx = plugins("Main", channel, &mut changed, &mut skipped, &mut slot_of, &mut slot_n);
+            main.fx = plugins("Main", channel, false, &mut changed, &mut skipped, &mut slot_of, &mut slot_n);
             main.auto = lanes_for(&rd, "Main", &raw, true, &slot_of, &mut changed, &mut skipped);
             if pan_of(channel) != 0.0 { changed.push("Main pan was left out (Main has no pan).".into()); }
             continue;
@@ -703,19 +775,20 @@ pub fn build_plan(project: &El, have: &dyn Fn(&str) -> bool, read: &dyn Fn(&str)
         let audio_clips = if nested { vec![] } else { t.audio.clone() };
         if nested && !t.audio.is_empty() { skipped.push(format!("{name}: {} on a group track", plural(t.audio.len(), "clip"))); }
         let content = el.a("contentType").unwrap_or("");
-        if !is_return && !is_group && audio_clips.is_empty() && !slots_of.contains_key(&i) && (t.notes > 0 || (!content.is_empty() && !content.contains("audio"))) {
-            let inst: Vec<String> = channel.map(devices).unwrap_or_default().iter().filter(|d| d.a("deviceRole") == Some("instrument")).filter_map(|d| d.a("deviceName").or(d.a("name")).map(str::to_string)).collect();
-            midi.push(format!("{name} ({}{})", plural(t.notes, "note"), if inst.is_empty() { String::new() } else { format!(", {}", inst.join(", ")) }));
-            continue;
-        }
+        // A track of notes is a MIDI track with its clips and its instrument plug-in.
+        // A track whose scene slots are all MIDI clips is a MIDI track too.
+        let audio_slots = slots_of.get(&i).is_some_and(|s| s.iter().any(|x| x.midi.is_none()));
+        let is_midi = !is_return && !is_group && audio_clips.is_empty() && !audio_slots && (slots_of.contains_key(&i) || t.notes > 0 || (!content.is_empty() && !content.contains("audio")));
+        let midi_clips = if is_midi { t.midi.clone() } else { vec![] };
+        if is_midi && t.notes > 0 && midi_clips.is_empty() { midi.push(format!("{name} ({})", plural(t.notes, "note"))); }
         if is_return && returns >= MAX_RETURNS { skipped.push(format!("{name}: return track (up to {MAX_RETURNS} returns)")); continue; }
         let key = new_key(&mut slot_n);
-        let fx = plugins(&name, channel, &mut changed, &mut skipped, &mut slot_of, &mut slot_n);
+        let fx = plugins(&name, channel, is_midi, &mut changed, &mut skipped, &mut slot_of, &mut slot_n);
         let auto = lanes_for(&rd, &name, &raw, false, &slot_of, &mut changed, &mut skipped);
         let t = rd.tallies.get(&i).unwrap_or(&empty_tally);
         let plan = PlanTrack { key: key.clone(), is_return, name: name.clone(), color: el.a("color").or(channel.and_then(|c| c.a("color"))).map(str::to_string),
             volume_db: vol_of(channel).clamp(MIN_DB, 6.0), pan: pan_of(channel), mute: mute_of(channel), fx, clips: if is_return { vec![] } else { audio_clips.clone() }, auto, sends: vec![],
-            out: None, group: nested, parent: None, slots: if is_return || nested { vec![] } else { slots_of.get(&i).cloned().unwrap_or_default() } };
+            out: None, group: nested, parent: None, slots: if is_return || nested { vec![] } else { slots_of.get(&i).cloned().unwrap_or_default() }, midi: is_midi, midi_clips, ..Default::default() };
         if is_return {
             returns += 1;
             if let Some(id) = channel.and_then(|c| c.a("id")) { return_key.insert(id.to_string(), key); }
@@ -765,7 +838,7 @@ pub fn build_plan(project: &El, have: &dyn Fn(&str) -> bool, read: &dyn Fn(&str)
     }
 
     if tracks.iter().any(|t| !t.auto.is_empty()) || !main.auto.is_empty() { changed.push("Automation is kept with the project but doesn't play back yet.".into()); }
-    if !midi.is_empty() { skipped.push(format!("MIDI tracks: {}. Bounce them to audio in the source DAW and import again.", midi.join("; "))); }
+    if !midi.is_empty() { skipped.push(format!("MIDI notes outside a clip's time: {}", midi.join("; "))); }
     if !rd.missing.is_empty() { skipped.push(format!("Audio stored outside the file: {}. Export again with “Include audio”, or import those files separately.", rd.missing.iter().map(|m| m.rsplit(['/', '\\']).next().unwrap_or(m).to_string()).collect::<Vec<_>>().join(", "))); }
     if rd.launcher > 0 { skipped.push(format!("{} outside a scene", plural(rd.launcher, "clip slot"))); }
     let mut warped_by: Vec<(String, Vec<f64>)> = vec![];
@@ -788,7 +861,7 @@ pub fn build_plan(project: &El, have: &dyn Fn(&str) -> bool, read: &dyn Fn(&str)
         if t.clips.len() < before { skipped.push(format!("{}: {} with times out of range", t.name, plural(before - t.clips.len(), "clip"))); }
     }
     let tempo_out: Vec<(f64, f64, bool)> = if tempo.constant() { vec![] } else { tempo.points().into_iter().filter(|p| (10.0..=1000.0).contains(&p.1)).collect() };
-    Plan { app, bpm, sig: (sig.0 as u32, sig.1 as u32), tempo: tempo_out, sigs, tracks, main, markers, scenes: scene_names, changed, skipped }
+    Plan { app, bpm, sig: (sig.0 as u32, sig.1 as u32), tempo: tempo_out, sigs, tracks, main, markers, scenes: scene_names, changed, skipped, grooves: vec![] }
 }
 
 #[cfg(test)]

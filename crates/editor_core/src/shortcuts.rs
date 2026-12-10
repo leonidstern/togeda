@@ -33,7 +33,7 @@ pub const GESTURES: &[(&str, &str)] = &[
     ("Show a clip in Clip View", "Double-click the clip"),
     ("Rename the project", "Double-click its name in the toolbar"),
     ("Next or previous project tab", "Control+Tab / Control+Shift+Tab, or Cmd+1 to Cmd+8 for a tab's place"),
-    ("Close a project tab, or bring one back", "Cmd+W (Cmd+Shift+W closes the window), Cmd+Shift+T reopens; or middle-click a tab"),
+    ("Close a project tab, or bring one back", "Cmd+W (Cmd+Shift+W closes the window), Cmd+Shift+T reopens (Live keys: Cmd+Option+Shift+T); or middle-click a tab"),
     ("Reorder project tabs", "Drag a tab along the row"),
     ("Surf a plug-in's sounds", "Click its sound line's name, then ↑ ↓ play, Return keeps, Esc goes back"),
     ("Change a knob, fader or box", "Drag up or down (Shift or Cmd: fine), or scroll over it"),

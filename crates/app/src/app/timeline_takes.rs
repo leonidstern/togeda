@@ -3,7 +3,7 @@
 //! take under it whole, a click clears it. Copy Selection to Main (Shift+Option+↑, the lane's Copy to Main, its menu)
 //! makes that range of the take play on the track, the whole take when nothing on it is selected; Delete takes the
 //! selected part of the take out, the track keeping what its comp played from there.
-use super::{Timeline, HEADER_W};
+use super::{Timeline, header_w};
 use crate::rows::Slot;
 use gpui::Context;
 use project::PPQ;
@@ -35,11 +35,11 @@ impl Timeline {
     pub(super) fn take_down(&mut self, x: f32, y: f32, clicks: usize, free: bool, cx: &mut Context<Self>) -> bool {
         let Some((track, lane)) = self.lane_at(y) else { return false };
         if let Some(doc) = self.doc.clone() { let t = track.clone(); doc.update(cx, |d, cx| d.select_track(Some(t), cx)); }
-        if x < HEADER_W {
+        if x < header_w() {
             let Some(Slot::Lane(ti, k)) = self.slot_at(y) else { return true };
             let top = self.view.top() + self.data.rows.lane_top(ti, k) - self.view.y_px;
             let inside = |b: (f32, f32, f32, f32)| x >= b.0 && x < b.0 + b.2 && y >= top + b.1 && y < top + b.1 + b.3;
-            if inside(super::TAKE_COPY_BTN) { self.copy_to_main(Some((track, lane)), cx); }
+            if inside(super::take_copy_btn()) { self.copy_to_main(Some((track, lane)), cx); }
             else if inside(super::TAKE_PLAY_BTN) { self.mix.update(cx, |m, cx| m.toggle_audition(&track, &lane, cx)); }
             return true;
         }

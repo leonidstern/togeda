@@ -114,15 +114,19 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             takes_shown: HashSet::new(),
             closed_groups: made_closed.clone(),
             seen_closed: made_closed,
+            sounds_tried: HashSet::new(),
             lane_sel: None,
             lane_drag: None,
             curve_click: None,
             reorder: None,
             track_anchor: None,
+            head_picked: false,
             ins_drag: None,
             ins_over: None,
             take_edit: None,
-            scrolling: false,
+            edge_ticking: false,
+            edge_at: None,
+            edge_ptr: None,
             height_drag: None,
             sel_history: Default::default(),
             rec: None,
@@ -193,8 +197,8 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             edited: Box::new(super::edited_dot),
         });
     }
-    // Opened from another alternative of the project: the same spot (editor_core::alternatives::Spot).
-    let spot = doc.as_ref().and_then(|d| editor_core::alternatives::Spot::take(&d.read(cx).edit.path));
+    // Opened from another window (a clean copy Put Online made): the same spot (editor_core::spot::Spot).
+    let spot = doc.as_ref().and_then(|d| editor_core::spot::Spot::take(&d.read(cx).edit.path));
     if let Some(s) = &spot { timeline.update(cx, |t, cx| t.apply_spot(s, cx)); }
     // Playing or recording keeps the Mac awake; idle Togeda lets it sleep (exports join when the editor has them).
     #[cfg(feature = "native")]
@@ -217,6 +221,5 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
     let shell = cx.new(|cx| Shell::new(timeline, doc, side, mix, cx));
     // Left in Session View last time: it opens there.
     if in_session { shell.update(cx, |s, cx| s.toggle_session(window, cx)); }
-    if let Some(from) = spot.and_then(|s| s.bring_from) { shell.update(cx, |s, cx| s.resume_alt(Some(from), window, cx)); }
     shell
 }

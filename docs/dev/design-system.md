@@ -94,6 +94,19 @@ offscreen shots, Linux). Keep wide colors for signals that should glow; track co
    text"): a track or plug-in name in a header, a name inside a button or a box's words stay on one line and end in "…"
    (`glyph::ellipsize`, `Push::shrink`, GPUI's `truncate()`), as Live, Bitwig and Logic do, so a long name never
    moves chips, buttons or rows; the info bar names it whole.
+   **Truncation rules** (Leo 2026-12-07, a Bank preset on a card knob read "…om The Next Ro…"): words never show cut
+   at a box's edge or run under the next box. One line of words that may not fit says which kind it is
+   (`glyph::Fit` on a div, the `glyph` functions in painters):
+   - a name (track, clip, plug-in, preset, parameter, a choice a knob shows, section, person) keeps its start and
+     ends in "…": `name_line` / `name_lines(2)`, `ellipsize`. Centered words too (GPUI cuts, then centers);
+   - a file or folder keeps its start and its end (take number, extension): `path_line`, `ellipsize_middle`;
+   - a number never loses digits (`value_line`, `fit_value`, `glyph::line`): its box makes room; where it can't,
+     the unit goes first ("−12.5"), then decimals, then thousands ("125k"); a count drops its word ("52");
+   - the app's own words get their room or wrap between words (above);
+   - a box shared along a row (section pills) ends where the next starts; a name with no letter left shows none.
+   The full text is in the info bar. `shots`' `looks` names any cut words (`targets::cut_words`, from the letters
+   drawn: one shown in part at its box's edge or under a later fill on its line; scrolled lists, the window's edge
+   and pop-ups excepted), so `looks.test` and `truncation.test` fail on them.
 8. **Session View is one panel** (Leo 2026-12-04, pins 84, 92, 105-107, 111-125): no page between the browser, the
    tracks, the spare room, the returns and Main. The empty slot grid fills from the last track to the returns, down
    the scene rows only, with hairlines at its two edges in the tracks' divider color; below the scenes it is plain.
@@ -141,9 +154,10 @@ offscreen shots, Linux). Keep wide colors for signals that should glow; track co
       lightness, fill steps, text strengths, accent, selected time, track lightness and chroma, and optionally its own
       track `palette`); tokens.mjs derives every color per theme into theme.rs (`THEMES`, `Col::now`, `track_now`).
       One for now: Paper (light, warm, its own track palette; Leo 2026-12-05, "keep only paper theme for now"). The base
-      tokens (Graphite's colors) stay the web's. The others' seeds are in tokens.json `theme-starts`, read only by the
-      lab's Theme tuner; a removed theme's key reads as Paper. `TOGEDA_THEME` and shots `--theme` pick one; Settings ›
-      General shows Theme only while the tuner's live file exists.
+      tokens (Graphite's colors) stay the web's. The others' seeds are in tokens.json `theme-starts`, the starts of the
+      Theme tuner (Settings › Theme › Custom and the lab); a removed theme's key reads as Paper. `TOGEDA_THEME` and shots
+      `--theme` pick one. The app derives a custom theme itself (kit/theme_derive.rs, tokens.mjs's derivation in Rust,
+      held to THEMES and to tokens.mjs by tests).
       Words on track colors are `LABEL`, on the accent `ON_ACCENT`, never PAGE or WHITE.
     - **Type and panels** (Leo 2026-12-04, "text size a)", "do recs"): the app's text is `T_NANO` 8 (inside a
       piano-roll note, In/Out, the browser), `T_MICRO` 10, `T_XS` 11 and `T_BASE` 13; `T_SM`, `T_TITLE` and `T_DISPLAY` are the web pages'

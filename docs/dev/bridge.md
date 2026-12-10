@@ -204,7 +204,8 @@ their part now. Where to look instead:
   server stay as they are. The save sheet starts in the song's Bounced Files.
   `tests/song-folders-e2e.mjs` (Linux CI; headless takes
   `DAW_BRIDGE_APP_ORIGIN` and `DAW_BRIDGE_SONGS`).
-- Alternatives (Leo 2026-11-30, recs 1, 5, 6): `songOpen` with `altOf` keeps
+- Alternatives (Leo 2026-11-30, recs 1, 5, 6; the GPUI app makes them groups since 2026-12-07, docs/dev/agents.md "Groups
+  and versions", and nothing it runs asks for these messages): `songOpen` with `altOf` keeps
   a project in its Main's `Alternatives/<name>/` (song file, Backups,
   heartbeat and inbox there; `.togeda-alt.json` names it), its sounds in the
   Main's Audio Files; Audio Files, Bounced Files and Picture are the Main's. A
@@ -514,8 +515,19 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   soft: block flag `kSoft` (4), the chain skips plug-in resets, the stream
   keeps the held notes (a loop change keeps the ones still sounding), a
   one-block pre-roll (gear keeps its own), and without a plug-in on Main a
-  jump doesn't hold the output (plug-in tracks play dry until back). New
-  slots fade in and removed ones fade out (`leaving`, `Chain::sweep`).
+  jump doesn't hold the output (plug-in tracks play dry until back). Only
+  the soft epoch's first block (position 0, carrying the jump's note offs)
+  starts it soft: if that block was dropped as late, the chain resets. New
+  slots fade in and removed ones fade out (`leaving`, `Chain::sweep`). A
+  slot switched on again from fully off (bypass, Low Latency, newly added)
+  is reset and run for its latency with the dry signal heard before it
+  fades in (`Slot::waking`), so no audio from before plays; an instrument
+  gets note offs for what it held then, as a reset may keep its voices
+  (Omnisphere), so no note that ended meanwhile plays, and the notes still
+  held play again; a MIDI device switched on or off (or added, removed)
+  mid-note lets the instrument go of the notes it got and plays the held
+  ones through the new path (`Chain::got_`). A sidechain reaches each slot
+  delayed by the latency of the slots before it (`Slot::scDelay`).
   A port the window lists in `midiSurface` (`{ports}`: a controller file
   drives it, editor_core surface/) never plays on the `midiThru` track; the
   window still gets its messages, and lights it back with `midiOut`.

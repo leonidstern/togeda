@@ -22,6 +22,7 @@
 #endif
 
 #include "AudioPriority.h"
+#include "DevicePick.h"
 #include "NativeEngine.h"
 #include "Realtime.h"
 #include "daw/wav.h"
@@ -123,6 +124,9 @@ private:
 // System Settings; the buffer size asked for and the overload count follow
 // it there too. With a device picked in Togeda (setDevice) it is the HAL output unit on that device instead, on the
 // system's output while that one is gone.
+//
+// A Bluetooth or AirPlay output keeps its own rate and buffer size, and a wired device gets back the rate it had when
+// Togeda quits (DevicePick.h `output`, 2026-12-10).
 class MacOut : public NativeOut {
 public:
     explicit MacOut(int rate) : rate_(rate) {}
@@ -300,20 +304,58 @@ private:
         UInt32 size = sizeof dev;
         if (AudioUnitGetProperty(unit_, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &dev, &size) != noErr) dev = 0;
         device_ = dev;
-        // The device at the engine's rate when it can (as Ableton and Pro Tools set the interface); else Core Audio
-        // converts. Asked again when another output is picked.
-        Float64 now = 0;
-        if (dev && get(dev, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, now) && now != Float64(rate_)) {
-            const AudioObjectPropertyAddress ra{kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
-            const Float64 want = rate_;
-            AudioObjectSetPropertyData(dev, &ra, 0, nullptr, sizeof want, &want);
-        }
+        wireless_ = dev && wireless(dev);
+        askRate(dev);
         if (dev) {
             const AudioObjectPropertyAddress over{kAudioDeviceProcessorOverload, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
             AudioObjectAddPropertyListener(dev, &over, &MacOut::overloaded, this);
             AudioObjectAddPropertyListener(dev, &kAlive, &MacOut::aliveChanged, this);
         }
         applyBuffer();
+    }
+    // The device at the engine's rate when it can (as Ableton and Pro Tools set the interface); else Core Audio
+    // converts. Asked once a device: a notice from Core Audio (another Togeda changed the rate, the device moved) never
+    // asks again, so two apps can't take turns setting it. A wireless output is never asked (DevicePick.h `output`).
+    // The rate it had goes back at Quit (`kept`). Under mutex_.
+    void askRate(AudioDeviceID dev) {
+        if (dev == rateDev_) return;
+        rateDev_ = dev;
+        if (!dev || !device_pick::output(wireless(dev)).setRate) return;
+        Float64 now = 0;
+        if (!get(dev, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, now) || now == Float64(rate_)) return;
+        const Float64 want = rate_;
+        if (AudioObjectSetPropertyData(dev, &kRate, 0, nullptr, sizeof want, &want) == noErr) kept(dev, now, want);
+    }
+    static bool wireless(AudioDeviceID dev) {
+        UInt32 t = 0;
+        return get(dev, kAudioDevicePropertyTransportType, kAudioObjectPropertyScopeGlobal, t) &&
+               (t == kAudioDeviceTransportTypeBluetooth || t == kAudioDeviceTransportTypeBluetoothLE || t == kAudioDeviceTransportTypeAirPlay);
+    }
+    // The rates Togeda changed in this process (each device's first rate before it and the last it set), given back
+    // when the process ends: the app quits through exit() (NSApp's terminate) with its output still open. Kept on the
+    // heap and never freed, so they outlive every static at exit.
+    struct Changed {
+        AudioDeviceID dev;
+        Float64 was, set;
+    };
+    static void kept(AudioDeviceID dev, Float64 was, Float64 set) {
+        static std::mutex* m = new std::mutex;
+        static std::vector<Changed>* all = [] {
+            std::atexit([] {
+                std::lock_guard<std::mutex> l(*m);
+                for (const Changed& c : *all) {
+                    Float64 now = 0;
+                    if (!get(c.dev, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, now)) continue;
+                    const Float64 back = device_pick::rateToGiveBack(c.was, c.set, now);
+                    if (back > 0) AudioObjectSetPropertyData(c.dev, &kRate, 0, nullptr, sizeof back, &back);
+                }
+            });
+            return new std::vector<Changed>;
+        }();
+        std::lock_guard<std::mutex> l(*m);
+        for (Changed& c : *all)
+            if (c.dev == dev) return void(c.set = set);  // its rate before Togeda stays the first one seen
+        all->push_back({dev, was, set});
     }
     void unwatch() {
         if (!device_) return;
@@ -328,6 +370,7 @@ private:
     // after sleep a device may not come back on its own. The engine just waits while nothing pulls it; here the
     // output says what happened (setEvents) and gets itself going again: on the new default output, or the same one
     // after wake, restarted when no cycle came for a while.
+    static constexpr AudioObjectPropertyAddress kRate{kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
     static constexpr AudioObjectPropertyAddress kAlive{kAudioDevicePropertyDeviceIsAlive, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
     static constexpr AudioObjectPropertyAddress kDefaultOut{kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
     static constexpr AudioObjectPropertyAddress kDevices{kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
@@ -458,8 +501,15 @@ private:
             }
             // The picked device came back or went away: the HAL unit moves (the default unit moves by itself).
             const bool move = hal_ && there && want != playing;
-            if (there && (move || ((lost_.load() || quiet > 2.0) && quiet > 0.2))) {
-                if (restart() && lost_.exchange(false)) tell(Event::Back);  // else Lost stands and the next look tries again
+            // A try that came to nothing waits longer each time (DevicePick.h `retryAfter`): every try reconfigures the
+            // device for every app on it.
+            if (last > lastTry_) fails_ = 0;  // a cycle came since the last try: it worked
+            const double since = double(now - std::min(now, lastTry_)) / hostRate();
+            if (there && (move || ((lost_.load() || quiet > 2.0) && quiet > 0.2)) && (move || since >= device_pick::retryAfter(fails_))) {
+                ++fails_;  // until a cycle comes again
+                const bool back = restart();
+                lastTry_ = mach_absolute_time();  // after restart(), whose own mark of lastCycle_ isn't a cycle
+                if (back && lost_.exchange(false)) tell(Event::Back);  // else Lost stands and a later look tries again
             }
             if (listChanged_.exchange(false)) {
                 std::lock_guard<std::recursive_mutex> g(mutex_);
@@ -539,7 +589,7 @@ private:
             i.min = int(std::ceil(range.mMinimum));
             i.max = int(range.mMaximum);
         }
-        if (ask && want_ > 0) {
+        if (ask && want_ > 0 && device_pick::output(wireless_).setBuffer) {
             UInt32 frames = UInt32(i.max >= i.min && i.max > 0 ? std::clamp(want_, i.min, i.max) : want_);
             AudioUnitSetProperty(unit_, kAudioDevicePropertyBufferFrameSize, kAudioUnitScope_Global, 0, &frames, sizeof frames);
         }
@@ -567,6 +617,7 @@ private:
         if (i.rate > 0) i.deviceMs = 1000.0 * double(latency + safety + stream) / i.rate;
         if (device_) i.uid = text(device_, kAudioDevicePropertyDeviceUID);
         if (device_) i.channels = std::max(2, channelsOf(device_));
+        i.wireless = wireless_;
         i.picked = pin_;
         i.devices = outputs();
         info_ = i;
@@ -677,6 +728,10 @@ private:
     Events events_;
     std::atomic<bool> lost_{false}, asleep_{false}, keeping_{false};
     std::atomic<uint64_t> lastCycle_{0};
+    uint64_t lastTry_ = 0;  // the keeper's: its last restart, and how many in a row brought no sound
+    int fails_ = 0;
+    AudioDeviceID rateDev_ = 0;  // under mutex_: the device askRate asked last
+    bool wireless_ = false;  // under mutex_: device_ is Bluetooth or AirPlay
     std::mutex keepMutex_;
     std::condition_variable keepCv_;
     bool poked_ = false;

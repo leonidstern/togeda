@@ -72,6 +72,36 @@ pub fn sound_dirs(folder: &Path) -> Vec<PathBuf> {
     v
 }
 
+/// Sounds the song plays that the engine wasn't given (`have`) and that weren't looked for yet (`tried`): files an
+/// agent's edit brought into Audio Files after the window opened (Leo 2026-12-08, "audio from freesounds not loading":
+/// its clips stayed "Loading audio…", because the window only read Audio Files when it connected). Sorted, each once.
+pub fn new_sounds(song: &Song, have: impl Fn(&str) -> bool, tried: &std::collections::HashSet<String>) -> Vec<String> {
+    let mut out: Vec<String> = song.clips.iter().filter_map(|c| c.blob.clone())
+        .chain(song.session.clips.iter().filter_map(|c| c.blob.clone()))
+        .chain(crate::offers::files_of(song))
+        .filter(|h| h.len() == 64 && !have(h) && !tried.contains(h)).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Where `hashes` are in the project's Audio Files (`sound_dirs`): the newest files are read first and the search
+/// stops once every one is found, so a big folder isn't hashed whole for an agent's one new file.
+pub fn find_sounds(folder: &Path, hashes: &[String]) -> Vec<(String, PathBuf)> {
+    let mut files: Vec<(std::time::SystemTime, PathBuf)> = sound_dirs(folder).iter().filter_map(|d| std::fs::read_dir(d).ok()).flatten()
+        .filter_map(|e| e.ok().map(|e| e.path())).filter(|p| is_sound(p))
+        .map(|p| (std::fs::metadata(&p).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), p)).collect();
+    files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let mut left: std::collections::HashSet<&str> = hashes.iter().map(String::as_str).collect();
+    let mut out = vec![];
+    for (_, p) in files {
+        if left.is_empty() { break; }
+        let Ok((h, _)) = project::audio::sha256_file(&p) else { continue };
+        if left.remove(h.as_str()) { out.push((h, p)); }
+    }
+    out
+}
+
 pub fn open(p: &Path) -> Result<Opened> {
     let path = find_togeda(p)?;
     let song = project::open_song(&path)?;
@@ -233,6 +263,8 @@ pub struct Live {
     levels: Mutex<HashMap<(String, Option<i32>), Arc<Vec<f32>>>>,
     /// What the MIDI controllers played lately and the take being recorded (midi.rs).
     pub midi: Arc<Mutex<crate::midi::MidiIn>>,
+    /// Open Inside windows' taps of devices (inside_taps.rs), from the engine's levels.
+    pub insides: Arc<Mutex<crate::inside_taps::Store>>,
 }
 
 /// Whether silent plug-ins sleep (the Audio panel; on unless turned off, `daw-plugin-sleep` in the web).
@@ -394,6 +426,8 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
     let pp2 = plug_params.clone();
     let windows = Arc::new(Mutex::new(crate::window_settings::Windows::default()));
     let w2 = windows.clone();
+    let insides = Arc::new(Mutex::new(crate::inside_taps::Store::default()));
+    let in2 = insides.clone();
     tokio::spawn(async move {
         while let Ok(msg) = rx.recv().await {
             a2.lock().unwrap().take(&msg);
@@ -408,6 +442,7 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
                 _ => {}
             }
             match msg {
+                ServerMsg::Levels { track, slots } => in2.lock().unwrap().take(&track, &slots),
                 ServerMsg::NativeState { peaks, loud, .. } => {
                     *m2.lock().unwrap() = peaks;
                     if let Some(l) = loud { let mut g = lo2.lock().unwrap(); for (i, v) in l.iter().take(4).enumerate() { g[i] = v.unwrap_or(f64::NEG_INFINITY); } }
@@ -442,6 +477,8 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
                 ServerMsg::Chain { track, slots, .. } => {
                     let mut c = c2.lock().unwrap();
                     let changed = c.on_status(&track, slots);
+                    // Values that waited for a plug-in to load (an Undo while it loaded, a reload's copy) go now.
+                    for m in c.take_ready() { let _ = cl2.send(&m); }
                     if !c.safe {
                         if c.all_loaded() { crate::safe::loaded(&pid); }
                         else if let Some((t, p)) = c.loading() { crate::safe::mark_loading(&pid, Some(t), Some(p)); }
@@ -515,6 +552,7 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
         found: Mutex::new(HashMap::new()),
         levels: Mutex::new(HashMap::new()),
         midi,
+        insides,
     })
 }
 
@@ -524,6 +562,16 @@ impl Live {
     pub fn toggle_editor(&self, track: &str, key: &str) {
         let close = self.windows.lock().unwrap().is_open(track, key);
         let _ = self.client.send(&applink::msg::ClientMsg::Editor { track: track.into(), key: key.into(), close });
+    }
+    /// A device's Inside window asks the engine to hear one block, bypass one, tap the picked one (`open`), or puts the
+    /// slot back as written (`open` false: the window closed; its taps go).
+    pub fn set_inside(&self, track: &str, key: &str, ask: &crate::inside_taps::Ask, open: bool) {
+        if !open { self.insides.lock().unwrap().forget(track, key); }
+        let _ = self.client.send(&ask.msg(track, key, open));
+    }
+    /// The slot's taps while its Inside window is open (a copy: the window draws from it).
+    pub fn inside_taps(&self, track: &str, key: &str) -> Option<crate::inside_taps::Taps> {
+        self.insides.lock().unwrap().get(track, key).cloned()
     }
     /// Run `f` on the connection's runtime (the editor's executor is not tokio; applink's futures need it).
     pub async fn on_runtime<T: Send + 'static>(&self, f: impl std::future::Future<Output = T> + Send + 'static) -> Result<T> {
@@ -759,6 +807,12 @@ impl Live {
         let mut g = self.states.lock().unwrap();
         Arc::make_mut(&mut g).entry(hash).or_insert(bytes);
     }
+    /// The project's plug-in settings kept by hash that this session doesn't have yet (an agent's `fx … patch` brought
+    /// in, a device's, a pasted rack's): kept, so the next plan sends them to the plug-ins. Without them a new slot's
+    /// chain went with no settings and an Omnisphere an agent set up played its default patch (Leo 2026-12-07).
+    pub fn take_states(&self, from: &BTreeMap<String, Vec<u8>>) -> bool {
+        crate::chains::add_missing_states(&mut self.states.lock().unwrap(), from)
+    }
     /// Asks every open plug-in window and every changed slot for its settings once more and waits (at most `wait`) for
     /// the answers, so `Windows::drain` has them before the project lets go of the engine. Blocks the caller: the
     /// answers come on the connection's runtime. False when some didn't answer in time.
@@ -813,6 +867,7 @@ impl Live {
             if let applink::msg::ClientMsg::SetState { track, key, .. } | applink::msg::ClientMsg::Reload { track, key } = &m {
                 self.windows.lock().unwrap().forget(track, key);
             }
+            if let applink::msg::ClientMsg::Set { track, key, id: Some(id), v, .. } = &m { self.plug_params.lock().unwrap().set_id(track, key, id, *v); }
             self.client.send(&m)?;
         }
         Ok(())
@@ -1297,5 +1352,38 @@ mod sound_dir_tests {
         assert_eq!(super::sound_dirs(&main), vec![main.join("Audio Files")]);
         std::fs::create_dir_all(alt.join("Audio Files")).unwrap();
         assert_eq!(super::sound_dirs(&alt), vec![alt.join("Audio Files"), main.join("Audio Files")]);
+    }
+}
+
+#[cfg(test)]
+mod new_sound_tests {
+    use loro::LoroDoc;
+    use project::edit::{Editor, Env, NewClip};
+    /// A clip an agent placed after the window opened names a file the engine wasn't given: it is found in Audio Files
+    /// by its hash, once, and a file nothing plays is left alone.
+    #[test]
+    fn an_agents_new_file_is_found_in_audio_files() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("Audio Files");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (old, new, unused) = (b"RIFF old".to_vec(), b"RIFF new click".to_vec(), b"RIFF nothing plays it".to_vec());
+        for (n, b) in [("Old.wav", &old), ("UI Click.wav", &new), ("Spare.wav", &unused)] { std::fs::write(dir.join(n), b).unwrap(); }
+        let (h_old, h_new) = (project::audio::sha256_hex(&old), project::audio::sha256_hex(&new));
+        let doc = LoroDoc::new();
+        doc.get_map("meta").insert("bpm", 120).unwrap();
+        doc.get_map("meta").insert("rate", 48000).unwrap();
+        doc.commit();
+        let mut ed = Editor::new(doc, None, "agent:claude", Env::fixed(0.0));
+        let t = ed.add_track("UI Sounds", None, None);
+        ed.add_clip(NewClip::audio(&t, 0.0, &h_old, 48000.0, "Old"), true);
+        ed.add_clip(NewClip::audio(&t, 3840.0, &h_new, 48000.0, "UI Click"), true);
+        let song = ed.song();
+        let have: std::collections::HashSet<String> = [h_old.clone()].into();
+        let mut tried = std::collections::HashSet::new();
+        let want = super::new_sounds(&song, |h| have.contains(h), &tried);
+        assert_eq!(want, vec![h_new.clone()], "only the file the engine wasn't given");
+        assert_eq!(super::find_sounds(d.path(), &want), vec![(h_new.clone(), dir.join("UI Click.wav"))]);
+        tried.extend(want);
+        assert!(super::new_sounds(&song, |h| have.contains(h), &tried).is_empty(), "looked for once, not after every edit");
     }
 }

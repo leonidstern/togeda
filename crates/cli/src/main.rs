@@ -122,7 +122,9 @@ pub fn hint_of(code: &str) -> &'static str { EXIT_CODES.iter().find(|c| c.0 == c
 // ---------- help ----------
 
 const PLUGINS_LINE: &str = "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add";
-const NEW_LINE: &str = "togeda new <folder> [--name <name>] [--from <project> [--sections]] [--force]   a new project folder (Audio 1, 120 BPM), or a template's tracks, plug-ins and mix with no audio; refuses a name like an existing project's (a variant is an alternative: togeda alt)";
+/// What `alt` and `--alt` answer since alternatives became groups.
+const GONE_ALT: &str = "usage: alternatives are groups in the project now: togeda info <project> lists them (Inactive ones too), togeda mix <project> <group> --active on makes one heard, and its tracks are edited by name";
+const NEW_LINE: &str = "togeda new <folder> [--name <name>] [--from <project> [--sections] | --from <set.als>] [--force]   a new project folder (Audio 1, 120 BPM), a template's tracks, plug-ins and mix with no audio, or an Ableton Live Set opened as a project (tracks, clips, MIDI, plug-ins, Session View; a line on what was left out); refuses a name like an existing project's (a variant is a group in the project)";
 
 /// Commands outside the op tables (each has its own dispatch in `run`).
 const GLOBAL_LINES: &[&str] = &[
@@ -143,7 +145,6 @@ const GLOBAL_LINES: &[&str] = &[
 ];
 pub fn help_lines() -> Vec<String> {
     let mut l = vec![NEW_LINE.to_string()];
-    l.push(ops_alt::ALT_LINE.into());
     l.push(ops_alt::FOLD_LINE.into());
     l.push(PLUGINS_LINE.into());
     l.push(ops_look::LOOK_LINE.into());
@@ -158,7 +159,7 @@ pub fn help_lines() -> Vec<String> {
     l.push("togeda color <project> <track> <0-11>   a track's color by index (Rust CLI only)".into());
     l.extend([
         String::new(),
-        "<project> is a project folder or its .togeda, or its link (togeda://project/<id>/<name>, from Copy Link for Agent); --alt \"<name>\" works in its alternative; edits save at once. --agent <name> names the edits; --dry-run says what a".into(),
+        "<project> is a project folder or its .togeda, or its link (togeda://project/<id>/<name>, from Copy Link for Agent); edits save at once. --agent <name> names the edits; --dry-run says what a".into(),
         "write would change and saves nothing; --json answers {ok, command, result, changes} (errors: {ok: false, error, code, hint}, exiting".into(),
         format!("{CODES}; the hint says what to do next); togeda schema <command> gives its --json result's JSON Schema, togeda schema commands every command and flag;"),
         "--icon <svg|png> (or TOGEDA_AGENT_ICON) shows your own picture for --agent in the person's toolbar.".into(),
@@ -185,11 +186,20 @@ fn what_of(cmd: &str, args: &[String]) -> String {
 
 fn new_project(a: &Args, agent: &str, as_json: bool, wrap: &dyn Fn(J, Option<&Vec<Change>>) -> String) -> Result<String> {
     use togeda_project::edit::{Editor, Env};
-    if a.pos.is_empty() { bail!("usage: togeda new <folder> [--name <name>] [--from <project> [--sections]]"); }
+    if a.pos.is_empty() { bail!("usage: togeda new <folder> [--name <name>] [--from <project> [--sections] | --from <set.als>]"); }
     let dir = resolve(&a.pos[0]);
     let name = a.str("name").unwrap_or_else(|| basename(&dir));
     if dir.is_dir() && std::fs::read_dir(&dir)?.filter_map(|e| e.ok()).any(|e| e.file_name().to_string_lossy().ends_with(".togeda")) { bail!("{} already has a project", dir.display()); }
     ops_alt::new_checks(&dir, a)?;
+    // --from <set.als>: an Ableton Live Set opened as this project (the app's File › Open does the same).
+    if let Some(Some(f)) = a.flags.get("from").filter(|f| f.as_deref().is_some_and(|f| f.to_lowercase().ends_with(".als"))) {
+        if dir.exists() { bail!("{} already exists: a Live Set opens into a new folder", dir.display()); }
+        if frames::DRY.load(Ordering::Relaxed) { return Ok(format!("would open {f} as the project \"{name}\" in {}", dir.display())); }
+        let parent = dir.parent().map(std::path::Path::to_path_buf).unwrap_or_else(|| ".".into());
+        let r = editor_core::als::import_as(&resolve(f), &parent, Some(&name))?;
+        if as_json { return Ok(wrap(obj(vec![("file", s(r.file.display().to_string())), ("name", s(&r.name)), ("tracks", n(r.tracks as f64)), ("clips", n(r.clips as f64)), ("plugins", n(r.plugins as f64)), ("changed", arr(r.changed.iter().map(s).collect())), ("skipped", arr(r.skipped.iter().map(s).collect()))]), None)); }
+        return Ok(format!("{} ({})", r.line(), r.file.display()));
+    }
     // --from is read before anything is made: a project that isn't there leaves no folder behind.
     let from_src = match a.flags.get("from") { Some(from) => Some(open(&from.clone().unwrap_or_else(|| "true".into()))?), None => None };
     if frames::DRY.load(Ordering::Relaxed) { return Ok(format!("would make the project \"{name}\" in {}", dir.display())); }
@@ -236,8 +246,8 @@ impl Drop for Hold { fn drop(&mut self) { if SERVING.load(Ordering::Relaxed) { u
 
 pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
     // (a serve runs many commands in one process: nothing of the last one's options stays)
-    ops_alt::reset_alt();
-    ops_alt::take_alt(&mut argv)?;
+    // Alternatives became groups in the project (Leo 2026-12-07): an agent still asking for one learns where it went.
+    if argv.first().is_some_and(|c| c == "alt") || argv.iter().any(|x| x == "--alt") { bail!("{GONE_ALT}"); }
     let linked = ops_alt::take_links(&mut argv)?;
     // A run asked from a comment keeps to the asked project (guard.rs, agent guardrails recs 3-5).
     if let Some(g) = guard::guard_of() { guard::check_run(&g, &argv, &guard::read_roots(), &linked)?; }
@@ -275,7 +285,6 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
     if cmd == "library" { return library::library(&rest, as_json, &agent); }
     if cmd == "device" { if let Some(r) = ops_device::global(&rest) { return r; } }
     if cmd == "look" { return ops_look::global(&rest).unwrap_or_else(|| Err(anyhow::anyhow!("usage: {}", ops_look::LOOK_LINE))); }
-    if cmd == "alt" { return ops_alt::alt(&rest, as_json, &wrap); }
     if cmd == "fold" { return ops_alt::fold_cmd(&rest, as_json, &wrap); }
     if cmd == "find-audio" { return ops_alt::find_audio_cmd(&rest, as_json, &wrap); }
     if cmd == "clean" { return ops_alt::clean_cmd(&rest, as_json, &wrap); }
@@ -495,7 +504,7 @@ mod tests {
         assert_eq!(error_code("usage: togeda info <project>").0, "usage");
         assert_eq!(error_code("no track \"x\"; tracks: 1 a").0, "not_found");
         assert_eq!(error_code("nothing changed (the same value)").0, "failed");
-        assert_eq!(error_code("--alt: the alternative's name").0, "usage"); assert_eq!(error_code("--sig 3=7/9: <bar>=<n>/<d>, like 25=7/8").0, "failed");
+        assert_eq!(error_code("--sig 3=7/9: <bar>=<n>/<d>, like 25=7/8").0, "failed");
     }
     #[test]
     fn json_writer() {

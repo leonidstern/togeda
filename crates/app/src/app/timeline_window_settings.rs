@@ -100,6 +100,7 @@ impl Timeline {
                 ws::plan(slot, &t.name, d.edit.plugin_states(), &laned, &steps, &r)
             };
             let Some(c) = change else { continue };
+            live.chains.lock().unwrap().plugin_holds(&r.track, &r.key, &c.params);
             let hash = c.state.as_ref().map(|(h, _)| h.clone());
             if let Some((h, b)) = c.state.clone() {
                 live.keep_state(h.clone(), b.clone());

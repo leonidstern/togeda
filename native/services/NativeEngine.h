@@ -212,14 +212,21 @@ public:
     struct Preview {
         std::vector<float> l, r;  // at the engine's rate
         int64_t delay = 0;
+        int64_t from = 0;  // the first frame it plays (a click on the preview bar's line, Live's preview)
         uint64_t gen = 0;
     };
+    // The preview's loudest sample in each of `n` even slices, 0..255 (the preview bar's waveform). Any thread.
+    static std::vector<int> previewPeaks(const Preview& p, int n);
+    static constexpr int kPreviewPeaks = 400;
     // A file decoded for a preview: stereo at `rate`, at most kPreviewSeconds long. Any thread.
     static std::shared_ptr<Preview> decodePreview(const fs::path& file, int rate, std::string& error);
     static constexpr int64_t kPreviewSeconds = 10LL * 60;
     static constexpr float kPreviewGain = 0.7f;
     // Main thread: plays `p` (null stops the preview).
     void preview(std::shared_ptr<Preview> p);
+    // Main thread: the preview playing jumps to `fraction` (0..1) of its length (a click or drag on the preview bar's
+    // line). Nothing when none plays.
+    void previewSeek(double fraction);
     // Frames of the preview heard so far (before its start: negative).
     int64_t previewAt() const { return previewAtOut_.load(std::memory_order_relaxed); }
 
@@ -239,7 +246,9 @@ private:
     std::vector<std::shared_ptr<Preview>> previewKeep_;  // main thread
     uint64_t previewGen_ = 0;                            // main thread
     const Preview* previewCur_ = nullptr;                // audio thread
-    int64_t previewAt_ = 0;                              // audio thread
+    int64_t previewAt_ = 0;                              // audio thread: the next frame it plays
+    int64_t previewWait_ = 0;                            // audio thread: frames left before it starts
+    std::atomic<int64_t> previewSeek_{-1};               // a jump the main thread asked for (-1: none)
     std::atomic<std::atomic<uint64_t>*> clickOut_{nullptr};
     std::vector<std::shared_ptr<std::atomic<uint64_t>>> clickKeep_;
     int clickAt_ = kClickFrames;  // audio thread: the beep's next frame (kClickFrames: none)
@@ -341,6 +350,7 @@ private:
     // latency has passed, what is heard is still its start (silence before it), not frames before it.
     std::atomic<int64_t> heardFrom_{0};
     std::atomic<double> heardFromMs_{-1e300};
+    static constexpr double kHeardCueing = 1e300;  // heardFromMs_ while the Play's first block hasn't played
     std::atomic<int> outLatency_{0};
     std::atomic<int> sigNum_{4}, sigDen_{4};
     // Native epochs on a chain are offset, so they never equal one the page's
@@ -499,6 +509,7 @@ private:
     std::atomic<int> countingNow_{0};
     daw::ClickVoice clickVoice_;
     bool counting_ = false;
+    bool countCue_ = false;  // the count's first block: the plug-in streams start cueing the song's start (restart)
     int64_t countFrom_ = 0, countDone_ = 0, countTotal_ = 0, countPad_ = 0;
     double countBeat_ = 0;
     int countBeats_ = 0, countPerBar_ = 4;
@@ -511,6 +522,14 @@ private:
     // A block of 128 rendered ahead when the output asks for frames that aren't a multiple of it.
     float leftL_[daw::Player::kMaxBlock] = {}, leftR_[daw::Player::kMaxBlock] = {};
     int leftN_ = 0, leftAt_ = 0;
+    // Where the leftover block's frames are on the timeline (heardAt): frame i is leftStart_ + i before leftWrap_,
+    // leftLoopStart_ + (i - leftWrap_) % leftLoopLen_ from it on (the loop went back inside the block, maybe more
+    // than once); a block that didn't move (cueing, counting: it played nothing) is all at leftStart_.
+    int64_t leftStart_ = 0, leftLoopStart_ = 0, leftLoopLen_ = 1;
+    int leftWrap_ = daw::Player::kMaxBlock;
+    bool leftStill_ = false;
+    // A Play's first block hasn't played yet (its plug-ins cue): heardAt holds at its place until it has.
+    bool heardStartPending_ = false;
     // Cue Out: the player's cue bus for a block, the cue pair render made for this cycle (takeCue hands it out) and
     // its leftover of the last block, as leftL_ for Main.
     static constexpr int kCueMax = 8192;

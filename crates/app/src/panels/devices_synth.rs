@@ -1,6 +1,7 @@
 //! The displays of instrument and MIDI cards (Leo 2026-12-04, picks 14 to 19 on the card variants): a big synth's tab
 //! brings its own (the keyboard on Macros, the filter curve on Filter, the envelope on Amp, the wave on Osc), drawn
 //! from the knobs on that tab, curves in the track's color on the page as every picture is.
+use crate::kit::glyph::Fit as _;
 use super::looks::CardLook;
 use super::*;
 use editor_core::look as lk;
@@ -123,7 +124,7 @@ impl DevicePanel {
                     let (key, lit) = (s.key.clone(), j == lane);
                     tabs = tabs.child(crate::info::tip(div().id(SharedString::from(format!("fx-lane-{}-{j}", s.key))), format!("Show each step's {}", nm.to_lowercase()))
                         .role(gpui::Role::Tab).aria_label(*nm).aria_selected(lit)
-                        .flex_1().min_w_0().h_full().flex().items_center().justify_center().rounded(px(theme::R1)).whitespace_nowrap().overflow_hidden()
+                        .flex_1().min_w_0().h_full().flex().items_center().justify_center().rounded(px(theme::R1)).name_line()
                         .when(lit, |d| d.bg(theme::c(theme::FILL_4))).text_size(px(theme::T_MICRO)).text_color(theme::c(if lit { theme::WHITE } else { theme::FG_2 }))
                         .child(*nm)
                         .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |p, _: &gpui::MouseDownEvent, _, cx| { cx.stop_propagation(); p.seq_lane.insert(key.clone(), j); cx.notify(); })));
@@ -170,7 +171,7 @@ impl DevicePanel {
                 for o in lk::ARP_ORDERS {
                     let lit = *o == order;
                     let word = match *o { "updown" => "Up/Down".to_string(), w => format!("{}{}", w[..1].to_uppercase(), &w[1..]) };
-                    seg = seg.child(div().flex_1().min_w_0().h_full().flex().items_center().justify_center().rounded(px(theme::R1)).whitespace_nowrap().overflow_hidden()
+                    seg = seg.child(div().flex_1().min_w_0().h_full().flex().items_center().justify_center().rounded(px(theme::R1)).name_line()
                         .when(lit, |d| d.bg(theme::c(theme::FILL_4))).text_size(px(theme::T_MICRO)).text_color(theme::c(if lit { theme::WHITE } else { theme::FG_2 })).child(word));
                 }
                 let names = if held.is_empty() { "No notes held".to_string() } else { held.iter().map(|p| editor_core::roll::layout::note_name(*p)).collect::<Vec<_>>().join(" ") };
@@ -198,7 +199,7 @@ impl DevicePanel {
                 let lines: Vec<gpui::AnyElement> = if targets.is_empty() {
                     vec![div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child("→ Map, then click a knob").into_any_element()]
                 } else {
-                    targets.into_iter().map(|w| div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).whitespace_nowrap().overflow_hidden().child(w).into_any_element()).collect()
+                    targets.into_iter().map(|w| div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).name_line().child(w).into_any_element()).collect()
                 };
                 let wave = gpui::canvas(|_, _, _| (), move |b, _, window, _| {
                     window.paint_quad(gpui::fill(b, theme::c(theme::PAGE)));

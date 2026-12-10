@@ -473,6 +473,51 @@ int main() {
     }
 
     check(rt::allocs == 0, "EB-R9 the audio path (process) allocates nothing");
+    {  // EB-R8: a send at zero in the snapshot dragged up live reaches a return's plug-ins (renderInput) as it
+       // reaches a return without plug-ins (the mix).
+        Mix m;
+        m.track(0.5f);
+        const int a = m.ret(0);
+        m.s.seq = 7;
+        m.s.prepare();
+        daw::LiveControls lv;
+        lv.set(0, 2, 1.0f, 7);  // track 0's send to return A, dragged from 0 to 1
+        daw::RouteBuffers rb;
+        std::vector<daw::TrackSmooth> smIn(daw::kMaxTracks), smMix(daw::kMaxTracks);
+        float l[128], r[128], peaks[2];
+        float in = 0, mixed = 0;
+        for (int b = 0; b < 20; ++b) {
+            RT(daw::Player::renderInput(m.s, a, b * 128, l, r, 128, rb, nullptr, smIn.data(), &lv));
+            in = std::max(in, l[127]);
+            RT(daw::Player::renderMix(m.s, b * 128, l, r, 128, rb, nullptr, peaks, smMix.data(), &lv));
+            mixed = std::max(mixed, peaks[a]);
+        }
+        check(near(mixed, 0.5f, 1e-4f) && near(in, 0.5f, 1e-4f),
+              "EB-R8 a send dragged up live from zero is heard in its return's plug-in input, as in the mix");
+    }
+    {  // Live drags without smoothing (renderInput's lv with no sm): the send's live level is used as it is.
+        Mix m;
+        m.track(0.5f);
+        const int a = m.ret(0);
+        m.s.seq = 9;
+        m.s.prepare();
+        daw::LiveControls lv;
+        lv.set(0, 2, 0.5f, 9);  // send to A dragged from 0 to 0.5
+        daw::RouteBuffers rb;
+        float l[128], r[128];
+        RT(daw::Player::renderInput(m.s, a, 0, l, r, 128, rb, nullptr, nullptr, &lv));
+        check(near(l[0], 0.25f) && near(l[127], 0.25f), "EB-R8 renderInput takes a live send level without smoothing");
+    }
+    {  // Live controls nobody dragged, over a snapshot of seq 0: the track plays at the snapshot's level, not silent.
+        Mix m;
+        m.track(0.5f);
+        m.s.prepare();
+        daw::LiveControls lv;
+        daw::RouteBuffers rb;
+        float l[128], r[128], peaks[2];
+        RT(daw::Player::renderMix(m.s, 0, l, r, 128, rb, nullptr, peaks, nullptr, &lv));
+        check(near(l[64], 0.5f, 1e-4f), "EB-R8 live controls nobody dragged leave a seq-0 snapshot's levels as they are");
+    }
     if (failures || knownBugs) std::fprintf(stderr, "%d failed, %d known bugs\n", failures, knownBugs);
     else std::puts("routing_test: all passed");
     return failures ? 1 : 0;

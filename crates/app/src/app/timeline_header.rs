@@ -2,7 +2,7 @@
 //! Rename Track, Timebase and Record Enable): a double-click on the name types a new one in place, the chips under
 //! it say Inactive and Time, the round button arms the track, and the header's right-click menu has the
 //! shared switches. Where the web acts on the selected tracks when the clicked one is among them, so do these.
-use super::{Timeline, HEADER_W};
+use super::{Timeline, header_w};
 use crate::header::{self, Head, Hit};
 use crate::mixer;
 use crate::kit::field::{FieldEvent, TextField};
@@ -28,18 +28,18 @@ pub fn head_spots(id: &str, name: &str, head: &Head, vol: f64, pan: f64, top: f3
     let main = id == mixer::MAIN_ID;
     let mut v = vec![];
     if main {
-        v.push((Spot::new("header-name-main", "Main", Kind::Button, (header::BODY_X, top + header::NAME_DY.0, header::BODY_R - header::BODY_X, header::NAME_DY.1)), Act::Select(id.into())));
+        v.push((Spot::new("header-name-main", "Main", Kind::Button, (header::BODY_X, top + header::NAME_DY.0, header::body_r() - header::BODY_X, header::NAME_DY.1)), Act::Select(id.into())));
     } else {
-        v.push((Spot::new(format!("header-name-{id}"), name, Kind::Button, (header::BODY_X, top + header::NAME_DY.0, header::BODY_R - header::BODY_X - if head.can_arm { 28.0 } else { 0.0 }, header::NAME_DY.1)), Act::Select(id.into())));
-        v.push((Spot::new(format!("header-mute-{id}"), format!("Mute {name}"), Kind::Toggle(head.mute), r(header::MUTE)), Act::Mute(id.into())));
-        v.push((Spot::new(format!("header-solo-{id}"), format!("Solo {name}"), Kind::Toggle(head.solo), r(header::SOLO)), Act::Solo(id.into())));
-        if head.can_arm { v.push((Spot::new(format!("header-arm-{id}"), format!("Record Enable {name}"), Kind::Toggle(head.armed), r(header::ARM)), Act::Arm(id.into()))); }
+        v.push((Spot::new(format!("header-name-{id}"), name, Kind::Button, (header::BODY_X, top + header::NAME_DY.0, header::body_r() - header::BODY_X - if head.can_arm { 28.0 } else { 0.0 }, header::NAME_DY.1)), Act::Select(id.into())));
+        v.push((Spot::new(format!("header-mute-{id}"), format!("Mute {name}"), Kind::Toggle(head.mute), r(header::mute())), Act::Mute(id.into())));
+        v.push((Spot::new(format!("header-solo-{id}"), format!("Solo {name}"), Kind::Toggle(head.solo), r(header::solo())), Act::Solo(id.into())));
+        if head.can_arm { v.push((Spot::new(format!("header-arm-{id}"), format!("Record Enable {name}"), Kind::Toggle(head.armed), r(header::arm())), Act::Arm(id.into()))); }
     }
     if h >= header::BOXES_MIN_H {
         let who = if main { "Main".to_string() } else { name.to_string() };
         let slider = |text: String, now: f64, min: f64, max: f64| Kind::Slider { text, now, min, max };
-        v.push((Spot::new(format!("header-volume-{id}"), format!("{who} volume"), slider(access::vol_words(vol), vol, mixer::values::VOL_MIN, mixer::values::VOL_MAX), r(header::VOL)), Act::Box { id: id.into(), pan: false }));
-        if !main && !head.vca { v.push((Spot::new(format!("header-pan-{id}"), format!("{who} pan"), slider(access::pan_words(pan), pan, -1.0, 1.0), r(header::PAN)), Act::Box { id: id.into(), pan: true })); }
+        v.push((Spot::new(format!("header-volume-{id}"), format!("{who} volume"), slider(access::vol_words(vol), vol, mixer::values::VOL_MIN, mixer::values::VOL_MAX), r(header::vol())), Act::Box { id: id.into(), pan: false }));
+        if !main && !head.vca { v.push((Spot::new(format!("header-pan-{id}"), format!("{who} pan"), slider(access::pan_words(pan), pan, -1.0, 1.0), r(header::pan())), Act::Box { id: id.into(), pan: true })); }
     }
     v
 }
@@ -65,6 +65,18 @@ impl Timeline {
         self.doc.as_ref().and_then(|d| d.read(cx).song.tracks.iter().find(|t| t.id == id).map(|t| t.name.clone())).unwrap_or_else(|| "The track".into())
     }
     /// What the header of track `id` shows besides its name.
+    /// The tracks whose header and lane are lit: the picked tracks and, as in Live, every track holding a selected clip
+    /// (a selected clip keeps its own colors, so Select All or Shift-clicks across tracks show on their lanes).
+    pub(in crate::app) fn lit_tracks(&self, cx: &App) -> Vec<String> {
+        let mut lit = self.doc.as_ref().map_or(Vec::new(), |d| d.read(cx).selected_tracks());
+        for t in &self.data.project.tracks {
+            if !lit.contains(&t.id) && self.holds_selected_clip(t) { lit.push(t.id.clone()); }
+        }
+        lit
+    }
+
+    pub(in crate::app) fn holds_selected_clip(&self, t: &project::Track) -> bool { t.clips.iter().any(|c| self.sel.contains(&c.id)) }
+
     pub(in crate::app) fn head_of(&self, id: &str, cx: &App) -> Head {
         let Some(doc) = &self.doc else { return Head::default() };
         let song = &doc.read(cx).song;
@@ -146,7 +158,7 @@ impl Timeline {
             let me = cx.entity().downgrade();
             let held_doc = self.doc.as_ref().map(|d| d.downgrade());
             let el = match act {
-                Act::Select(id) => access::on_click(el, move |_, cx| { me.update(cx, |t, cx| if let Some(d) = t.doc.clone() { d.update(cx, |d, cx| d.select_track(Some(id.clone()), cx)) }).ok(); }),
+                Act::Select(id) => access::on_click(el, move |_, cx| { me.update(cx, |t, cx| if let Some(d) = t.doc.clone() { t.head_picked = true; d.update(cx, |d, cx| d.select_track(Some(id.clone()), cx)) }).ok(); }),
                 Act::Mute(id) => access::on_click(el, move |_, cx| { me.update(cx, |t, cx| { t.mute_track(&id, false, cx); cx.notify(); }).ok(); }),
                 Act::Solo(id) => access::on_click(el, move |_, cx| { me.update(cx, |t, cx| { t.solo_track(&id, false, false, cx); cx.notify(); }).ok(); }),
                 Act::Arm(id) => access::on_click(el, move |_, cx| { me.update(cx, |t, cx| { t.arm_track(&id, cx); cx.notify(); }).ok(); }),
@@ -329,7 +341,7 @@ impl Timeline {
                 let ax = self.view.lanes_x();
                 ((ax + ((c.start_beats - self.view.x_beats) * self.view.ppb) as f32 + 1.0).max(ax) + 1.0, 1.0, *w)
             }
-            None => (n.x, header::NAME_DY.0, (header::ARM.0 - 2.0 - n.x).max(HEADER_W * 0.4)),
+            None => (n.x, header::NAME_DY.0, (header::arm().0 - 2.0 - n.x).max(header_w() * 0.4)),
         };
         Some(gpui::deferred(gpui::anchored().position(gpui::point(px(ox + x), px(oy + top + dy))).child(
             gpui::div().occlude().w(px(w)).child(n.field.clone()),
@@ -420,7 +432,7 @@ impl Timeline {
         let now = if pan { mixer::values::fmt_pan(m.pan(&song, id)) } else { mixer::values::fmt_vol(m.volume(&song, id)) };
         // In the box's own rect, its words centered as the box shows them (inputs audit 11a, Leo 2026-12-05: it grew
         // 4 pt each side and taller, and 0.0 jumped to the left).
-        let r = if pan { header::PAN } else { header::VOL };
+        let r = if pan { header::pan() } else { header::vol() };
         let f = cx.new(|cx| { let mut f = TextField::new(if pan { "Pan" } else { "Volume" }, cx); f.inline(crate::kit::theme::T_XS, r.3); f.center = true; f.digits = true; f.set_text(now, cx); f.select_whole(cx); f });
         let key = id.to_string();
         self._subs.push(cx.subscribe(&f, move |this: &mut Self, _, ev: &FieldEvent, cx| {
@@ -500,7 +512,7 @@ impl Timeline {
         };
         if top < self.view.top() || top > self.area.get().3 { return None; }
         let (ox, oy, _, _) = self.area.get();
-        let r = if b.pan { header::PAN } else { header::VOL };
+        let r = if b.pan { header::pan() } else { header::vol() };
         Some(gpui::deferred(gpui::anchored().position(gpui::point(px(ox + r.0), px(oy + top + r.1))).child(
             gpui::div().occlude().w(px(r.2)).child(b.field.clone()),
         )).with_priority(crate::kit::theme::Z_POP).into_any_element())
