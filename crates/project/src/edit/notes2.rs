@@ -39,7 +39,8 @@ impl Editor {
         let mut clip = clip.to_string();
         let song = self.song();
         if let Some(c) = song.clips.iter().find(|c| c.id == clip).filter(|c| c.alias.is_some()) {
-            if agent && c.nl { return NotesDone { ids: None, locked: c.notes.as_ref().map_or(0, |n| n.len()).max(1) }; }
+            // ALIAS-6: every member keeps its notes, so one locked for agents holds the whole group.
+            if agent && song.clips.iter().any(|x| x.alias == c.alias && x.nl) { return NotesDone { ids: None, locked: c.notes.as_ref().map_or(0, |n| n.len()).max(1) }; }
             clip = self.alias_lead(&clip);
         }
         let Some(c) = song.clips.iter().find(|c| c.id == clip).cloned() else { return NotesDone { ids: None, locked: 0 } };

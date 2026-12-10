@@ -19,7 +19,7 @@ NIGHTLY_ONLY="native perf" tooling/nightly/run.sh /tmp/n   # some steps
 
 | Step | What | Time |
 |---|---|---|
-| `rust` | `cargo test` of every default crate but the app (`togeda-macshell` on a Mac) | 5 min |
+| `rust` | `cargo test` of every default crate but the app (`togeda-macshell` on a Mac), then `togeda-play` (the player heard through `TOGEDA_OUT_WAV`) | 5 min |
 | `gpui` | the GPUI editor's own tests, `-p gpui-timeline --lib --tests` (Mac only) | 3 min |
 | `torture` | `midi_torture` with 6,000 rounds in release (`TORTURE_ROUNDS`), then `undo_everything` with 10 rounds on the day's seed (`UNDO_ROUNDS`, `UNDO_SEED`), then `kill_recover` with 150 kills (`KILL_ROUNDS`, `KILL_SEED`), then the property tests `undo_interleaved`, `load_fuzz` and `midi_in_fuzz` with 1,000 runs each (`PROPTEST_CASES`) | 5 min |
 | `native` | the whole `native/` tree in Release, then `ctest`: labels `engine`, `bridge` and `nightly` | 10-20 min build, 2 min tests |
