@@ -57,7 +57,9 @@ impl DevicePanel {
             .map(|d| if marked { d.bg(theme::c(theme::ACCENT)) } else { d.hover(|s| s.bg(theme::c(theme::FILL_3))) })
             .child(crate::kit::icon::glyph(crate::kit::icon::Icon::Plus, theme::ICON).text_color(theme::c(if marked { theme::ON_ACCENT } else { theme::FG_2 })))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |p, _, w, cx| { cx.stop_propagation(); p.open_picker(Pick::Insert(index, r.clone()), w, cx) }));
+            .on_click(cx.listener(move |p, _, w, cx| { cx.stop_propagation(); 
+                // A marked gap stops the pick, whichever pick marked it (Add's end is this gap too).
+                if marked { p.cancel_pick(cx); } else { p.open_picker(Pick::Insert(index, r.clone()), w, cx) } }));
         gap_col(Some(crate::info::tip(plus, said).into_any_element()), meter, rack.is_none().then_some(theme::FILL_2_TWICE_SOLID))
     }
 

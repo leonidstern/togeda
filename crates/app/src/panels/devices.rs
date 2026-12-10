@@ -741,6 +741,14 @@ impl DevicePanel {
         if self.pick.take().is_some() { cx.notify(); }
     }
     pub fn picking(&self) -> bool { self.pick.is_some() }
+    /// Whether the waiting pick goes to the end of the chain.
+    fn picks_end(&self, cx: &gpui::App) -> bool {
+        match &self.pick {
+            Some(Pick::Add) => true,
+            Some(Pick::Insert(i, _)) => self.track(cx).is_some_and(|t| t.fx.get(*i).is_none()),
+            _ => false,
+        }
+    }
     /// Where the waiting pick goes, in words and as a mark on the track header.
     pub fn placing(&self, cx: &gpui::App) -> Option<Placing> {
         let pick = self.pick.as_ref()?;
@@ -791,7 +799,10 @@ impl DevicePanel {
     fn doc_event(&mut self, ev: &super::DocEvent, cx: &mut Context<Self>) {
         match ev {
             super::DocEvent::PickPlugin { swap, .. } => {
-                self.sel_track = self.doc.read(cx).selected_track.clone();
+                let track = self.doc.read(cx).selected_track.clone();
+                // The header's "+" while a pick already waits for that chain's end (Add, or Track View's last gap): it stops.
+                if swap.is_none() && track == self.sel_track && self.picks_end(cx) { return self.cancel_pick(cx); }
+                self.sel_track = track;
                 self.sel = swap.iter().cloned().collect();
                 self.start_pick(match swap { Some(k) => Pick::Swap(k.clone()), None => Pick::Add }, cx);
             }
@@ -1499,8 +1510,6 @@ impl Render for DevicePanel {
             .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
             .hover(|s| s.text_color(theme::c(theme::FG)))
             .on_click(cx.listener(|p, _, w, cx| p.open_picker(Pick::Add, w, cx)))
-            // A pick waiting for the end of an empty chain: its edge in the accent, as a drop there shows.
-            .when(adding && t.fx.is_empty(), |d| d.border_color(theme::c(theme::ACCENT)))
             // While a pick waits for the chain's end the words stay lit, so what was pressed and the marked gap agree.
             .child(div().flex().items_center().h(px(theme::H_CTL)).px(theme::sp(1.)).rounded(px(theme::R1))
                 .when(adding, |d| d.bg(theme::c(theme::ACCENT_WASH)).text_color(theme::c(theme::FG)))

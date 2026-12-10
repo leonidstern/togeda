@@ -1520,9 +1520,12 @@ impl Timeline {
         ov.ins_pick_end = match &place {
             Some(crate::panels::devices::Placing { track, at: crate::panels::devices::PlaceMark::Before(i), .. })
                 // `i` counts the header's insert lines (a rack is one), as DevicePanel::placing does.
-                if self.doc.as_ref().is_some_and(|d| d.read(cx).song.tracks.iter().find(|t| &t.id == track).is_none_or(|t| {
-                    *i >= editor_core::inserts::lines(t).iter().filter(|l| l.kind == editor_core::inserts::Kind::Insert).count()
-                })) => Some(track.clone()),
+                // The chain is a track's, a return's or Main's (placing names Main by MAIN_ID).
+                if self.doc.as_ref().is_some_and(|d| {
+                    let song = &d.read(cx).song;
+                    let chain = if track == crate::mixer::MAIN_ID { song.main.as_ref() } else { song.tracks.iter().chain(&song.returns).find(|t| &t.id == track) };
+                    chain.is_none_or(|t| *i >= editor_core::inserts::lines(t).iter().filter(|l| l.kind == editor_core::inserts::Kind::Insert).count())
+                }) => Some(track.clone()),
             _ => None,
         };
         ov.ins_swap = match place {

@@ -83,10 +83,15 @@ pub(super) fn io_box(window: &mut Window, cx: &mut App, r: (f32, f32, f32, f32),
     chevron(window, r.0 + r.2 - 8.0, r.1 + r.3 / 2.0, true, hex(theme::FG_2));
 }
 
+/// The narrowest a short header's first plug-in box is drawn while a lit end "+" takes room beside it.
+const FIRST_MIN: f32 = 40.0;
+
 /// A short track's plug-ins on one line from `x` to `right` (Live's track shows its devices only when opened): each
 /// insert as a small fill-1 box with its on/off square and name, "+N" when the rest don't fit (they are in Track View),
 /// "+ Add Plug-in" when there are none. Returns the lines shown and each one's (x, width), from the header's left.
-pub(super) fn across(window: &mut Window, inserts: &[Line], x: f32, right: f32, vca: bool) -> (Vec<Line>, Vec<(f32, f32)>) {
+/// `end`: a pick waits for the chain's end, so a lit "+" box follows the plug-ins (its room kept before they fit), a
+/// line like the empty chain's "+ Add Plug-in" whose press stops the pick.
+pub(super) fn across(window: &mut Window, inserts: &[Line], x: f32, right: f32, vca: bool, end: bool) -> (Vec<Line>, Vec<(f32, f32)>) {
     let (mut lines, mut xs) = (vec![], vec![]);
     if inserts.is_empty() {
         if vca { return (lines, xs); }
@@ -96,6 +101,10 @@ pub(super) fn across(window: &mut Window, inserts: &[Line], x: f32, right: f32, 
         return (lines, xs);
     }
     fn more_w(window: &mut Window, n: usize) -> f32 { text_width(window, &format!("+{n}"), T_MICRO) + 8.0 }
+    let full = right;
+    // The "+" keeps its room only where the first plug-in's box and a "+N" still fit beside it; else it goes without.
+    let end = end && right - x - inserts::H - 3.0 >= FIRST_MIN + 3.0 + more_w(window, inserts.len());
+    let right = if end { right - inserts::H - 3.0 } else { right };
     let mut cx0 = x;
     for (k, l) in inserts.iter().enumerate() {
         let mut w = inserts::insert_w(text_width(window, &l.name, T_XS), 0.0, right - x);
@@ -106,13 +115,19 @@ pub(super) fn across(window: &mut Window, inserts: &[Line], x: f32, right: f32, 
         if cx0 + need > right && k > 0 {
             let n = inserts.len() - k;
             let name = format!("+{n}");
-            xs.push((cx0, more_w(window, n)));
+            let mw = more_w(window, n);
+            xs.push((cx0, mw));
             lines.push(Line { unit: String::new(), name, off: false, rack: false, plus: false, tag: None, warn: false, kind: Kind::More, rows: 1 });
+            cx0 += mw + 3.0;
             break;
         }
         xs.push((cx0, w));
         lines.push(l.clone());
         cx0 += w + 3.0;
+    }
+    if end && cx0 + inserts::H <= full {
+        xs.push((cx0, inserts::H));
+        lines.push(Line { unit: inserts::PLUS.into(), name: "+".into(), off: false, rack: false, plus: true, tag: None, warn: false, kind: Kind::Plus, rows: 1 });
     }
     (lines, xs)
 }
@@ -332,7 +347,7 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
         paint_lines(window, cx, &lines, ox, y, y0, indent, head.off, i.drop, i.swap, i.pick_end);
         (lines, vec![])
     } else if y0 + inserts::H <= h - hd::TOP {
-        let (lines, xs) = across(window, i.inserts, hd::BODY_X + indent, hd::body_r(), head.vca);
+        let (lines, xs) = across(window, i.inserts, hd::BODY_X + indent, hd::body_r(), head.vca, i.pick_end);
         paint_across(window, cx, &lines, &xs, ox, y, y0, head.off, i.drop, i.swap, i.pick_end);
         (lines, xs)
     } else { (vec![], vec![]) };
