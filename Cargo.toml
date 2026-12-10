@@ -14,11 +14,10 @@ exclude = ["services", "crates/fixtures", "fuzz"] # fixtures: made by crates/pro
 [workspace.dependencies]
 # Loro's version is the file format: one pin for every crate that opens a project.
 loro = "=1.19.1"
-# GPUI from Zed's repository at one commit (Zed main, 2026-12-02; crates.io's gpui 0.2.2 has no gpui_platform, and
-# github.com/zed-industries/gpui is only a README so far: move there once it has the code).
-# Only Apache-2.0 crates of that repository may be added: its ui, theme, settings, editor, rope and text are GPL.
-gpui = { git = "https://github.com/zed-industries/zed", rev = "a95b361b224c3066dedbe6a08a55de2807076af7" }
-gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "a95b361b224c3066dedbe6a08a55de2807076af7" }
+# GPUI from crates.io, released from github.com/zed-industries/gpui (its own repository since 0.3.0, 2026-12-09).
+# Never Zed's ui, theme, settings, editor, rope or text crates: those are GPL.
+gpui = "=0.3.0"
+gpui_platform = "=0.3.0"
 
 [profile.dev]
 split-debuginfo = "unpacked"
@@ -57,9 +56,7 @@ opt-level = 3
 [profile.cli.package.togeda-project]
 opt-level = 3
 
-# Same pins Zed's workspace applies (patches don't travel with a git dependency).
+# GPUI's optional patches (its README, "Optional Dependency Patches"; Cargo ignores a dependency's [patch]).
 [patch.crates-io]
-async-task = { git = "https://github.com/smol-rs/async-task", rev = "41fd3359c75e221bd8b187a8ee361aa309c1714c" }
 calloop = { git = "https://github.com/zed-industries/calloop", rev = "3759371fee14c40066d64777e2a36b6ffcc22590" }
 khronos-egl = { git = "https://github.com/zed-industries/khronos-egl", rev = "42214b36347b108fd9630ca6254b96dde59e04fe" }
-async-process = { git = "https://github.com/zed-industries/async-process.git", rev = "0b6d6713570af61806e1e5cb40e0f757cb93fd9d" }

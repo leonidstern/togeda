@@ -134,7 +134,7 @@ pub fn run() -> anyhow::Result<()> {
             window_bounds = b; // where it was on this screen setup
         }
         let title = data.project.name.clone(); // the Window menu's and Mission Control's name
-        cx.open_window(
+        let opening = cx.open_window(
             // Color-managed in Display P3, as every Togeda window (kit/theme.rs p3_window).
             kit::theme::p3_window(WindowOptions {
                 window_bounds: Some(window_bounds),
@@ -215,8 +215,9 @@ pub fn run() -> anyhow::Result<()> {
                 let (tab_data, tab_shared) = (data.clone(), shared.clone());
                 cx.new(|cx| tabs::Tabs::new(shell, tab_file, tab_shared, tab_data, tab_link && !no_app, app_data.clone(), around, window, cx))
             },
-        )
-        .unwrap();
+        );
+        // GPUI opens windows on the next turn of the loop (0.3.0): no project window means no app, as before.
+        cx.foreground_executor().spawn(async move { opening.await.expect("open the project window") }).detach();
         cx.activate(true);
     });
     editor_core::crash::clean_quit(); // where the run loop returns (not on a Mac, whose quit ends the process)

@@ -4,7 +4,7 @@
 //! the zoom and its size the real one divided by it. GPUI then lays out in fewer (or more) points and rasterizes text
 //! and paths at the larger scale, so nothing is a stretched bitmap. Pointer positions come in divided by the zoom.
 //! Plug-in windows and the menu bar are the Mac's own, untouched. The delegation below is every Platform and
-//! PlatformWindow method of GPUI (zed a95b361) passed through.
+//! PlatformWindow method of GPUI (0.3.0) passed through.
 #![allow(clippy::too_many_arguments)]
 use std::cell::{Cell, RefCell};
 use std::ffi::OsString;

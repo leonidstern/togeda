@@ -389,7 +389,7 @@ follow, add one line here in the same PR.
   its own Platform wrapping the Mac's; each window says scale ×z and size ÷z, input positions come in ÷z, so the editor
   lays out in fewer points and rasterizes sharp. The window buttons (toolbar room CHROME_W/z) are mapped back to real
   points. Shots: `Shooter::open_zoomed`, scripts `zoom: 150`, checks `w@`/`h@`/`dy@`
-  (screen points), `overlaps`, `fits@` (scenarios/ui-zoom*.test). Zoom.rs's pass-through must follow a GPUI rev bump.
+  (screen points), `overlaps`, `fits@` (scenarios/ui-zoom*.test). Zoom.rs's pass-through must follow a GPUI version bump.
 - Values never change on the scroll wheel (Leo 2026-12-04, "Values never change on the scroll wheel"): the wheel only
   scrolls, over headers' volume and pan, strips, knobs and fields too (scenarios/wheel-values.test).
 - Values are typed on double-click only (Leo 2026-12-04, "typing into a value starts only on double-click"): a single
@@ -2181,8 +2181,8 @@ auto-numbered split names, and pencil waveform repair.
   `crates/macshell` are named with -p or come with the app's `native` feature. The editor's logic that draws nothing is `crates/editor_core`
   (no GPUI, tests run on Linux; `crates/app` re-exports its modules under their old paths) and `crates/app/src/main.rs` only
   starts `gpui_timeline::app::run()` (the app's code is `crates/app/src/app/`). `services/` keeps its own workspace.
-  GPUI comes from Zed's repository at one commit in `[workspace.dependencies]`; only its Apache-2.0 crates may be
-  added (never Zed's GPL `ui`, `theme`, `settings`, `editor`, `rope`, `text`; `deny.toml` bans them by name and allows
+  GPUI is crates.io's `gpui` and `gpui_platform`, pinned exactly in `[workspace.dependencies]` (from github.com/zed-industries/gpui
+  since 0.3.0, 2026-12-10; windows open in a task since then); only Apache-2.0 crates may be added (never Zed's GPL `ui`, `theme`, `settings`, `editor`, `rope`, `text`; `deny.toml` bans them by name and allows
   permissive licenses only, `cargo xtask licenses`). The TypeScript model's answers are frozen as files in `crates/fixtures`, so
   `cargo test` needs no Node (Leo 2026-12-01, "do recs" 9 and 11 of the native map); `cargo xtask` lists the chores.
   docs/dev/native.md.

@@ -49,9 +49,11 @@ fn main() -> anyhow::Result<()> {
         // Tab reaches every control here, as with the Mac's Keyboard Navigation on.
         kit::focus::set_full_keyboard(cx, true);
         let bounds = Bounds::centered(None, size(px(wh.0), px(wh.1)), cx); // ds-ok: window size
-        cx.open_window(kit::theme::p3_window(WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() }), move |_, cx| {
+        let opening = cx.open_window(kit::theme::p3_window(WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() }), move |_, cx| {
             cx.new(|cx| { let mut l = Lab::new(cx); if let Some(p) = &page { l.open(p, cx); } l })
-        }).unwrap();
+        });
+        // GPUI opens windows on the next turn of the loop (0.3.0).
+        cx.foreground_executor().spawn(async move { opening.await.expect("open the lab window") }).detach();
         cx.activate(true);
     });
     Ok(())

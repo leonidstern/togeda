@@ -560,7 +560,8 @@ impl DevicePanel {
             ..Default::default()
         };
         let back = k.clone();
-        let opened = cx.open_window(theme::p3_window(opts), move |window, cx| {
+        // GPUI opens windows on the next turn of the loop (0.3.0): the handle comes back in a task.
+        let opening = cx.open_window(theme::p3_window(opts), move |window, cx| {
             let me2 = me.clone();
             let view = cx.new(|cx| InsideView::new(me, doc, live, t2, k2, cx));
             let v2 = view.downgrade();
@@ -571,7 +572,11 @@ impl DevicePanel {
             });
             view
         });
-        if let Ok(h) = opened { self.inside_windows.insert(k, h); }
+        cx.spawn(async move |this, cx| {
+            let opened = opening.await;
+            let _ = this.update(cx, |p, cx| { if let Ok(h) = opened { p.inside_windows.insert(k, h); } cx.notify() });
+        })
+        .detach();
         cx.notify();
     }
 }

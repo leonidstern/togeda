@@ -95,13 +95,22 @@ impl Timeline {
             window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::centered(None, size, cx))),
             ..Default::default()
         };
-        let opened = cx.open_window(crate::kit::theme::p3_window(opts), |window, cx| {
+        // GPUI opens windows on the next turn of the loop (0.3.0): the rest waits for the outcome.
+        let opening = cx.open_window(crate::kit::theme::p3_window(opts), move |window, cx| {
             window.on_window_should_close(cx, move |_, cx| {
                 let _ = me.update(cx, |t, cx| { t.picture_top = None; cx.notify() });
                 true
             });
             cx.new(|_| PictureTop { pv })
         });
+        cx.spawn(async move |this, cx| {
+            let opened = opening.await;
+            let _ = this.update(cx, |this, cx| this.picture_top_opened(opened, title, cx));
+        })
+        .detach();
+    }
+    #[cfg_attr(not(feature = "native"), allow(unused_variables))] // title: the Mac's keep-on-top finds it by name
+    fn picture_top_opened(&mut self, opened: anyhow::Result<gpui::WindowHandle<PictureTop>>, title: String, cx: &mut Context<Self>) {
         match opened {
             Ok(h) => {
                 self.picture_top = Some(h.into());

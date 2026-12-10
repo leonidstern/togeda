@@ -596,17 +596,22 @@ impl Shell {
             is_resizable: false,
             ..Default::default()
         };
-        let opened = cx.open_window(crate::kit::theme::p3_window(opts), move |window, cx| {
+        // GPUI opens windows on the next turn of the loop (0.3.0): the outcome comes back in a task.
+        let opening = cx.open_window(crate::kit::theme::p3_window(opts), move |window, cx| {
             let v = cx.new(|cx| AppSettings::new(live, system, cx));
             window.focus(&v.read(cx).focus_handle().clone(), cx);
             let me = window.window_handle();
             cx.subscribe(&v, move |_, _: &AppSettingsEvent, cx| { let _ = me.update(cx, |_, w, _| w.remove_window()); }).detach();
             v
         });
-        match opened {
-            Ok(h) => cx.set_global(SettingsWindow(Some(h.into()))),
-            Err(e) => self.timeline.update(cx, |t, _| t.status(format!("Couldn't open Togeda Settings: {e}"))),
-        }
+        cx.spawn(async move |this, cx| {
+            let opened = opening.await;
+            let _ = this.update(cx, |this, cx| match opened {
+                Ok(h) => cx.set_global(SettingsWindow(Some(h.into()))),
+                Err(e) => this.timeline.update(cx, |t, _| t.status(format!("Couldn't open Togeda Settings: {e}"))),
+            });
+        })
+        .detach();
     }
     /// File › Set Start Timecode… (and a click on the picture header's Starts line).
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
