@@ -83,6 +83,9 @@ pub(super) fn io_box(window: &mut Window, cx: &mut App, r: (f32, f32, f32, f32),
     chevron(window, r.0 + r.2 - 8.0, r.1 + r.3 / 2.0, true, hex(theme::FG_2));
 }
 
+/// The narrowest a short header's first plug-in box is drawn while a lit end "+" takes room beside it.
+const FIRST_MIN: f32 = 40.0;
+
 /// A short track's plug-ins on one line from `x` to `right` (Live's track shows its devices only when opened): each
 /// insert as a small fill-1 box with its on/off square and name, "+N" when the rest don't fit (they are in Track View),
 /// "+ Add Plug-in" when there are none. Returns the lines shown and each one's (x, width), from the header's left.
@@ -99,6 +102,8 @@ pub(super) fn across(window: &mut Window, inserts: &[Line], x: f32, right: f32, 
     }
     fn more_w(window: &mut Window, n: usize) -> f32 { text_width(window, &format!("+{n}"), T_MICRO) + 8.0 }
     let full = right;
+    // The "+" keeps its room only where the first plug-in's box and a "+N" still fit beside it; else it goes without.
+    let end = end && right - x - inserts::H - 3.0 >= FIRST_MIN + 3.0 + more_w(window, inserts.len());
     let right = if end { right - inserts::H - 3.0 } else { right };
     let mut cx0 = x;
     for (k, l) in inserts.iter().enumerate() {
