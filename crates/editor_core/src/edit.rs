@@ -662,6 +662,11 @@ impl EditDoc {
         tl
     }
     fn tick_of(beats: f64) -> f64 { (beats * PPQ).round() }
+    /// A move left stops the whole group where its first clip meets the project's start, so it keeps its spacing.
+    fn held_at_start(song: &Song, picked: &HashSet<&str>, dt: f64) -> f64 {
+        let first = song.clips.iter().filter(|c| picked.contains(c.id.as_str())).fold(f64::INFINITY, |a, c| a.min(c.span.s));
+        if first.is_finite() { dt.max(-first) } else { dt }
+    }
 
     /// Moves (or with `copy` copies) the clips by `dbeats` and `dtracks` through the timeline's track list. Returns the ids
     /// now holding them (the copies' new ids when copying).
@@ -673,13 +678,14 @@ impl EditDoc {
         // Lock Clip: a locked clip stays; an Option-copy of it still works (clipverbs::movable).
         let free = if copy { sel.to_vec() } else { crate::clipverbs::movable(&song, sel).0 };
         let picked: HashSet<&str> = free.iter().map(String::as_str).collect();
+        let dt = Self::held_at_start(&song, &picked, dt);
         let rows: std::collections::HashMap<&str, usize> = tl.tracks.iter().enumerate().map(|(i, t)| (t.id.as_str(), i)).collect();
         for c in &song.clips {
             if !picked.contains(c.id.as_str()) { continue; }
             let Some(&ti) = rows.get(c.span.t.as_str()) else { continue };
             let to = ti as isize + dtracks;
             if to < 0 || to as usize >= tl.tracks.len() { continue; }
-            moves.push(Move { id: c.id.clone(), span: Span { t: tl.tracks[to as usize].id.clone(), s: (c.span.s + dt).max(0.0), ..c.span.clone() }, lane: None });
+            moves.push(Move { id: c.id.clone(), span: Span { t: tl.tracks[to as usize].id.clone(), s: c.span.s + dt, ..c.span.clone() }, lane: None });
         }
         if moves.is_empty() || (dt == 0.0 && dtracks == 0 && !copy) { return sel.to_vec(); }
         // Automation Follows Edit: the volume and pan lines of the clips that are really placed move with them (a move onto
@@ -705,6 +711,7 @@ impl EditDoc {
         let dt = Self::tick_of(dbeats);
         let free = if copy { sel.to_vec() } else { crate::clipverbs::movable(&song, sel).0 };
         let picked: HashSet<&str> = free.iter().map(String::as_str).collect();
+        let dt = Self::held_at_start(&song, &picked, dt);
         // The source tracks in timeline order, each with its kind.
         let from: Vec<(String, bool)> = tl.tracks.iter().filter(|t| t.clips.iter().any(|c| picked.contains(c.id.as_str())))
             .map(|t| (t.id.clone(), t.midi)).collect();
@@ -720,7 +727,7 @@ impl EditDoc {
             }
             let moves: Vec<Move> = e.song().clips.iter().filter(|c| picked.contains(c.id.as_str())).filter_map(|c| {
                 let to = made.get(&c.span.t)?;
-                Some(Move { id: c.id.clone(), span: Span { t: to.clone(), s: (c.span.s + dt).max(0.0), ..c.span.clone() }, lane: None })
+                Some(Move { id: c.id.clone(), span: Span { t: to.clone(), s: c.span.s + dt, ..c.span.clone() }, lane: None })
             }).collect();
             let moves = e.accepted_moves(moves, copy);
             e.place_clips(moves, copy)

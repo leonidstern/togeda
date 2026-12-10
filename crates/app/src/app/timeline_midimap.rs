@@ -370,7 +370,7 @@ impl Timeline {
             }
             "play" => if !self.want_playing { self.toggle_play(); },
             "stop" => if self.midi_rec.is_some() || self.rec.is_some() { self.play_stop(cx); } else if self.want_playing { self.toggle_play(); },
-            "loop" => { let l = self.looped.toggle(self.position(), super::BEATS_PER_BAR); self.set_loop(l, true, cx); }
+            "loop" => { let l = self.looped.toggle(self.position(), self.bar_beats()); self.set_loop(l, true, cx); }
             "stopall" => { self.mix.update(cx, |m, cx| m.stop_all(&song, cx)); }
             "scene" => { self.mix.update(cx, |m, cx| m.launch_scene(&song, a, cx)); }
             "clip" => { self.mix.update(cx, |m, cx| m.launch(&song, a, b, cx)); }

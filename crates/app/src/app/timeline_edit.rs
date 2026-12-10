@@ -152,13 +152,16 @@ impl Timeline {
         }
         if range.is_none() { self.sel.clear(); self.share_sel(cx); }
     }
-    /// Where Paste goes: a range's start on its first track, else the insert line, else the playhead on the
-    /// selected track (the page's Cmd+V rule).
+    /// Where Paste goes (CLAUDE.md's Cmd+V rule): a range's start on its first track; else the insert line's time,
+    /// else the playhead's, on the track under the mouse, else the insert line's track, else the selected one.
     /// None when the selected time's track is gone (deleted since): nothing is pasted, never onto another row.
     fn paste_at(&self, cx: &gpui::App) -> Option<(f64, usize)> {
         let rows = self.rows();
         if let Some(r) = self.range(cx) {
             return r.tracks.first().and_then(|t| rows.iter().position(|x| x == t)).map(|row| (r.s, row));
+        }
+        if let Some(row) = self.track_under_pointer().and_then(|t| rows.iter().position(|x| *x == t)) {
+            return Some((self.default_tick(cx), row));
         }
         if let Some(i) = self.insert(cx) {
             if let Some(r) = rows.iter().position(|t| *t == i.track) { return Some((i.tick, r)); }

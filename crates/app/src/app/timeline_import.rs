@@ -32,7 +32,7 @@ impl Timeline {
         if x >= self.view.lanes_x() { self.snap_beat(self.beat_at(x), false) * PPQ } else { self.default_tick(cx) }
     }
     /// The insert line's time, else the playhead's.
-    fn default_tick(&self, cx: &App) -> f64 {
+    pub(super) fn default_tick(&self, cx: &App) -> f64 {
         self.insert(cx).map(|i| i.tick).unwrap_or_else(|| (self.position() * PPQ).round())
     }
 

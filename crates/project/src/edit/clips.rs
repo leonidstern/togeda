@@ -124,6 +124,20 @@ impl Editor {
         }
     }
 
+    /// A clip cut in two (`left` keeps its first `head` source frames, `right` starts `tail` frames in): a drawn
+    /// fade-in stays on the left piece and a drawn fade-out on the right one, neither fades at the cut, so it sounds
+    /// as before (EDT-CLIP-5). Returns the right piece's fades.
+    pub(crate) fn cut_fades(&mut self, left: &str, right: &str, src: &Clip, head: f64, tail: f64) -> Option<Value> {
+        let Some(Value::Array(a)) = &src.fades else { return None };
+        let n = |i: usize| a.get(i).and_then(Value::as_f64).unwrap_or(0.0);
+        let shape = |i: usize| a.get(i).filter(|v| !v.is_null()).cloned().unwrap_or_else(|| "lin".into()); // a shape is never null
+        let l = serde_json::json!([n(0).min(head), 0.0, shape(2), "lin"]);
+        let r = serde_json::json!([0.0, n(1).min(src.span.n - tail), "lin", shape(3)]);
+        if let Some(m) = self.clip(left) { m.insert("fades", lv(&l)).unwrap(); }
+        if let Some(m) = self.clip(right) { m.insert("fades", lv(&r)).unwrap(); }
+        Some(r)
+    }
+
     /// An empty MIDI clip on a MIDI track (or one with notes `[p, t, d, v]`).
     pub fn add_midi_clip(&mut self, track: &str, tick: f64, ticks: f64, name: Option<&str>, notes: &[(i64, f64, f64, i64)], lane: Option<&str>, commit: bool) -> Option<String> {
         let song = self.song();
@@ -436,7 +450,8 @@ impl Editor {
                 span(self, work, Span { n: head, ..c.span.clone() });
                 let tail = self.add_clip(NewClip { track: c.span.t.clone(), tick: s1, blob: c.blob.clone(), frames: c.span.n - tail_off, name: c.name.clone(), offset: c.span.o + tail_off, lane: c.lane.clone(), ch: c.ch }, false);
                 self.copy_sound(&tail, &c, false);
-                let piece = Clip { id: tail.clone(), span: Span { t: c.span.t.clone(), s: s1, o: c.span.o + tail_off, n: c.span.n - tail_off }, fades: None, lg: None, ..Clip::clone(&c) };
+                let fades = self.cut_fades(&c.id, &tail, &c, head, tail_off);
+                let piece = Clip { id: tail.clone(), span: Span { t: c.span.t.clone(), s: s1, o: c.span.o + tail_off, n: c.span.n - tail_off }, fades, xf: None, xs: None, lg: None, ..Clip::clone(&c) };
                 work.set(piece);
                 let idx = work.idx(&tail).unwrap();
                 work.lane(track, lane).push(idx);
@@ -563,6 +578,7 @@ impl Editor {
             self.clip(&c.id).unwrap().insert("span", self.stored(&c.id, &Span { n: head, ..c.span.clone() })).unwrap();
             let right = self.add_clip(NewClip { track: c.span.t.clone(), tick: at, blob: c.blob.clone(), frames: c.span.n - head, name: c.name.clone(), offset: c.span.o + head, lane: c.lane.clone(), ch: c.ch }, false);
             self.copy_sound(&right, c, false);
+            self.cut_fades(&c.id, &right, c, head, head);
             out.push(right);
         }
         if !out.is_empty() { self.commit(); }
@@ -577,7 +593,7 @@ impl Editor {
         if sel.is_empty() { return vec![]; }
         let start = sel.iter().fold(f64::INFINITY, |a, c| a.min(c.span.s));
         let end = sel.iter().fold(f64::NEG_INFINITY, |a, c| a.max(c.span.s + length_ticks(&song, c)));
-        let shift = ((end - start) / PPQ - 1e-6).ceil() * PPQ;
+        let shift = end - start; // end to end, also for a length that isn't whole beats (EDT-CLIP-6)
         self.place_clips(sel.iter().map(|c| Move { id: c.id.clone(), span: Span { s: c.span.s + shift, ..c.span.clone() }, lane: None }).collect(), true)
     }
     /// A copy of a clip at `span` with its sound, over whatever is there (no trims).

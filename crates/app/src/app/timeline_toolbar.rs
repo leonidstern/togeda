@@ -100,12 +100,14 @@ impl Tb {
 impl Timeline {
     // ---------- Snap, grid and Nudge ----------
 
+    /// A bar in beats where the playhead is, by the project's signatures (3 in 3/4): the Bar grid, Nudge and L's loop.
+    pub(super) fn bar_beats(&self) -> f64 { self.data.bars.len_at(self.position()) }
     /// The grid edits snap to, in beats: the chosen one, or a tick while Snap is off.
-    pub(super) fn grid_step(&self) -> f64 { self.tb.grid.snap_step(self.view.ppb, BEATS_PER_BAR) }
+    pub(super) fn grid_step(&self) -> f64 { self.tb.grid.snap_step(self.view.ppb, self.bar_beats()) }
     /// The chosen grid in beats, or the zoom's own while Snap is off (for what needs real lines: Separate Clip on Grid, Nudge by Grid).
-    pub(super) fn grid_or_auto(&self) -> f64 { self.tb.grid.drag_step(!self.tb.grid.on, self.view.ppb, BEATS_PER_BAR).unwrap_or_else(|| edit::grid_step(self.view.ppb)) }
+    pub(super) fn grid_or_auto(&self) -> f64 { self.tb.grid.drag_step(!self.tb.grid.on, self.view.ppb, self.bar_beats()).unwrap_or_else(|| edit::grid_step(self.view.ppb)) }
     /// What a drag snaps with: `cmd` held skips the grid with Snap on and brings it back with Snap off (Live).
-    pub(super) fn drag_step(&self, cmd: bool) -> Option<f64> { self.tb.grid.drag_step(cmd, self.view.ppb, BEATS_PER_BAR) }
+    pub(super) fn drag_step(&self, cmd: bool) -> Option<f64> { self.tb.grid.drag_step(cmd, self.view.ppb, self.bar_beats()) }
     /// One Nudge in beats.
     pub(super) fn nudge_beats(&self) -> f64 { self.tb.nudge.beats(self.grid_or_auto(), self.data.project.bpm) }
     pub(super) fn set_grid(&mut self, g: Grid, cx: &mut Context<Self>) {
@@ -329,7 +331,7 @@ impl Timeline {
             Field::Bpm => { let b = crate::tempo_track::parse_bpm(s)?; self.write("Tempo", cx, |e| e.set_tempo(b, 0.0)); }
             Field::Sig => { let (n, d) = crate::tempo_track::parse_sig(s)?; self.write("Time Signature", cx, |e| e.set_sig(n, d)); }
             Field::LoopStart => match timefmt::parse_pos(&m, s) {
-                Some(t) => { if let Some(l) = self.looped.edge(true, t / PPQ, BEATS_PER_BAR) { self.set_loop(l, true, cx); } }
+                Some(t) => { if let Some(l) = self.looped.edge(true, t / PPQ, self.bar_beats()) { self.set_loop(l, true, cx); } }
                 None => return Err("Type the loop's start as bars.beats.sixteenths".into()),
             },
             Field::LoopLen => {

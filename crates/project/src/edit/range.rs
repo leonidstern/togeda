@@ -99,7 +99,8 @@ impl Editor {
             let head = ticks_to_src(&song, c, s - c0, c.span.o);
             if let Some(m) = self.clip(&c.id) { m.insert("span", self.stored(&c.id, &Span { n: head, ..c.span.clone() })).unwrap(); }
             let right = self.add_clip(NewClip { track: c.span.t.clone(), tick: s + len, blob: c.blob.clone(), frames: c.span.n - head, name: c.name.clone(), offset: c.span.o + head, lane: c.lane.clone(), ch: c.ch }, false);
-            self.copy_sound(&right, &Clip { fades: None, ..Clip::clone(&c) }, true);
+            self.copy_sound(&right, c, false);
+            self.cut_fades(&c.id, &right, c, head, head);
         }
         for (id, _, tick, _, _) in self.auto_points() { if tick >= s { self.shift_by(&id, len); } }
         for m in &song.markers { if m.tick >= s { self.shift_by(&m.id, len); } }
@@ -192,11 +193,14 @@ impl Editor {
             if tick < s { continue; }
             if tick < e { let _ = self.doc.get_map("autoPts").delete(&id); } else { self.shift_by(&id, -len); }
         }
-        let mut at_cut = song.markers.iter().any(|m| m.tick == s);
+        // Sections inside go; the last of them (whose music now follows the cut) moves to the cut, unless one starts
+        // at either end already: never two at one place.
+        let edge = song.markers.iter().any(|m| m.tick == s || m.tick == e);
+        let last_in = song.markers.iter().filter(|m| m.tick > s && m.tick < e).max_by(|a, b| a.tick.total_cmp(&b.tick)).map(|m| m.id.clone());
         for m in &song.markers {
             if m.tick >= e { self.shift_by(&m.id, -len); }
             else if m.tick > s {
-                if at_cut { let _ = self.doc.get_map("markers").delete(&m.id); } else { self.move_marker(&m.id, s, &m.name); at_cut = true; }
+                if !edge && last_in.as_deref() == Some(m.id.as_str()) { self.move_marker(&m.id, s, &m.name); } else { let _ = self.doc.get_map("markers").delete(&m.id); }
             }
         }
         let f = |t: f64| if t >= e { t - len } else if t > s { s } else { t };
@@ -240,7 +244,8 @@ impl Editor {
             let head = ticks_to_src(&song, c, s - c0, c.span.o);
             if let Some(m) = self.clip(&c.id) { m.insert("span", self.stored(&c.id, &Span { n: head, ..c.span.clone() })).unwrap(); }
             let right = self.add_clip(NewClip { track: c.span.t.clone(), tick: s + len, blob: c.blob.clone(), frames: c.span.n - head, name: c.name.clone(), offset: c.span.o + head, lane: c.lane.clone(), ch: c.ch }, false);
-            self.copy_sound(&right, &Clip { fades: None, ..Clip::clone(&c) }, true);
+            self.copy_sound(&right, c, false);
+            self.cut_fades(&c.id, &right, c, head, head);
         }
         self.shift_comments(&|t| if t >= s { t + len } else { t }, Some(&tracks));
         self.shift_comps(&|t| if t >= s { t + len } else { t }, Some(&tracks));
