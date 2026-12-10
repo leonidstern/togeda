@@ -1301,8 +1301,8 @@ follow, add one line here in the same PR.
 - Plug-ins are picked in the browser, as in Bitwig (Leo 2026-12-07, "chose or add plugins can be like in bitwig, from
   browser panel not dropdown", "do recs" 1-3): every "+", Add Plug-in and Swap… (headers, Track View's gaps, Session
   View's instrument box) shows the browser's Plug-ins with the list's head line saying where the pick goes and Cancel (in the head line's place,
-  nothing moves: Leo 2026-12-10); a 1 px accent
-  marks the spot in Track View and on the header (Swap… outlines the insert); double-click or Return places it, Esc,
+  nothing moves: Leo 2026-12-10); no blue line marks it (Leo 2026-12-10, "dont do blue line pls"): Track View's "+"
+  there is a picked box, the pressed "+ Add Plug-in" words are lit, Swap… washes the insert it replaces; double-click or Return places it, Esc,
   Cancel or the same "+" stops; a browser shown only for it hides again. No pop-up picker. With nothing waiting, a
   double-click still adds at the end of the selected track.
 - Plug-ins: Togeda Bridge only *runs* plug-ins (AU via Apple APIs, VST3 on

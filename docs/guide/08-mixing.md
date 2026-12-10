@@ -320,8 +320,8 @@ to right. The track's header lists the same plug-ins by name. See
 - **Pick from the browser, as in Bitwig.** Every **+**, **+ Add Plug-in** and
   **Swap…** opens the browser on **Plug-ins**, with the search ready for you to type. The line over the
   list says where your pick goes, such as **Insert on Bass before Pro-Q 3**, and in
-  Track View a blue line with a blue **+** marks the spot (the **+ Add Plug-in** you
-  pressed stays lit), as it does on the track's header. Double-click a
+  Track View the **+** there turns blue (the **+ Add Plug-in** you pressed stays
+  lit, and a plug-in you **Swap…** is tinted blue), on the track's header too. Double-click a
   plug-in or one of its sounds, or press **Return** for the first one in the
   list. **Cancel**, **Esc** or the same **+** again stops. Your filters,
   collections and **›** sounds all work while you pick. If the browser was

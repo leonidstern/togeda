@@ -19,10 +19,9 @@ pub const GAP_W: f32 = theme::H_CTL_SM;
 
 /// A gap between cards (Bitwig's chain, Leo 2026-12-07 "maybe plugins like this?"): the cards' grey, the "+" in the
 /// middle of its height and the meter standing on its foot, under the "+". `marked`: a plug-in picked in the browser
-/// goes here, shown as a drop is (1 px of the accent down the gap's middle, the "+" on it a picked box).
-fn gap_col(head: Option<gpui::AnyElement>, meter: Option<gpui::AnyElement>, bg: Option<theme::Col>, marked: bool) -> gpui::AnyElement {
+/// goes here, shown by its "+" alone as a picked box (no line down the gap: Leo 2026-12-10, "dont do blue line pls").
+fn gap_col(head: Option<gpui::AnyElement>, meter: Option<gpui::AnyElement>, bg: Option<theme::Col>) -> gpui::AnyElement {
     div().relative().flex().flex_col().flex_none().items_center().w(px(GAP_W)).h_full().map(|d| match bg { Some(c) => d.bg(theme::c(c)), None => d })
-        .when(marked, |d| d.child(div().absolute().top_0().bottom_0().left(px((GAP_W - theme::LINE_W) / 2.0)).w(px(theme::LINE_W)).bg(theme::c(theme::ACCENT))))
         .child(div().flex().flex_1().min_h_0().items_center().justify_center().w_full().children(head))
         // The meter's room is kept with no meter too, so every "+" sits at one height.
         .child(div().flex().flex_none().h(gpui::relative(METER_H)).children(meter))
@@ -59,11 +58,11 @@ impl DevicePanel {
             .child(crate::kit::icon::glyph(crate::kit::icon::Icon::Plus, theme::ICON).text_color(theme::c(if marked { theme::ON_ACCENT } else { theme::FG_2 })))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |p, _, w, cx| { cx.stop_propagation(); p.open_picker(Pick::Insert(index, r.clone()), w, cx) }));
-        gap_col(Some(crate::info::tip(plus, said).into_any_element()), meter, rack.is_none().then_some(theme::FILL_2_TWICE_SOLID), marked)
+        gap_col(Some(crate::info::tip(plus, said).into_any_element()), meter, rack.is_none().then_some(theme::FILL_2_TWICE_SOLID))
     }
 
     /// A gap with no "+" (Review, a Change with Claude chat): the same column, the meter in it.
-    pub(super) fn plain_gap(meter: Option<gpui::AnyElement>) -> gpui::AnyElement { gap_col(None, meter, Some(theme::FILL_2_TWICE_SOLID), false) }
+    pub(super) fn plain_gap(meter: Option<gpui::AnyElement>) -> gpui::AnyElement { gap_col(None, meter, Some(theme::FILL_2_TWICE_SOLID)) }
 
     /// Scripts: what Track View shows (Shell::glance).
     pub fn glance(&self, cx: &gpui::App) -> Vec<(&'static str, String)> {

@@ -1200,10 +1200,10 @@ impl DevicePanel {
                 cx.notify();
             }))
             .child(el)
-            // Swap… waiting for the browser: the plug-in a pick replaces is outlined, as the header's insert is (a slim
-            // card has no Swap button to light).
+            // Swap… waiting for the browser: the plug-in a pick replaces is washed in the accent, as the header's insert
+            // is (no outline: Leo 2026-12-10, "dont do blue line pls").
             .when(self.pick.as_ref().is_some_and(|p| matches!(p, Pick::Swap(u) if u == unit)), |d| {
-                d.child(div().absolute().inset_0().border_1().border_color(theme::c(theme::ACCENT)))
+                d.child(div().absolute().inset_0().bg(theme::c(theme::ACCENT_WASH)))
             })
             .into_any_element()
     }

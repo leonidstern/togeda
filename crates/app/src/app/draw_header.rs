@@ -140,7 +140,7 @@ fn insert_row(window: &mut Window, cx: &mut App, r: (f32, f32, f32, f32), l: &Li
 }
 
 /// Paints the one-line plug-ins of `across` at the row whose top is `y0` (from the header's top at `y`).
-/// `swap`: the insert a plug-in picked in the browser will replace (Swap…), framed in the accent.
+/// `swap`: the insert a plug-in picked in the browser will replace (Swap…), washed in the accent (no outline).
 fn paint_across(window: &mut Window, cx: &mut App, lines: &[Line], xs: &[(f32, f32)], ox: f32, y: f32, y0: f32, track_off: bool, drop: Option<usize>, swap: Option<&str>, lit: bool) {
     for (l, (x, w)) in lines.iter().zip(xs) {
         let r = (ox + x, y + y0, *w, inserts::H);
@@ -148,7 +148,7 @@ fn paint_across(window: &mut Window, cx: &mut App, lines: &[Line], xs: &[(f32, f
         match l.kind {
             Kind::Insert => {
                 insert_row(window, cx, r, l, l.off || track_off);
-                if swap == Some(l.unit.as_str()) { framed(window, r, hex(theme::ACCENT)); }
+                if swap == Some(l.unit.as_str()) { boxed(window, r, hex(theme::ACCENT_WASH)); }
             }
             Kind::More => text(window, cx, &l.name, r.0 + 4.0, r.1 + (r.3 - T_MICRO - 4.0) / 2.0, T_MICRO, hex(theme::FG_2)),
             Kind::Plus => plus_words(window, cx, &l.name, r, ty, lit),
@@ -175,7 +175,7 @@ pub(super) fn paint_lines(window: &mut Window, cx: &mut App, lines: &[Line], ox:
                 let tag_w = l.tag.as_ref().map_or(0.0, |t| text_width(window, t, T_MICRO));
                 let w = inserts::insert_w(text_width(window, &l.name, T_XS), tag_w, r.2);
                 insert_row(window, cx, (r.0, r.1, w, inserts::H), l, l.off || track_off);
-                if swap == Some(l.unit.as_str()) { framed(window, (r.0, r.1, w, inserts::H), hex(theme::ACCENT)); }
+                if swap == Some(l.unit.as_str()) { boxed(window, (r.0, r.1, w, inserts::H), hex(theme::ACCENT_WASH)); }
             }
             Kind::More => text(window, cx, &l.name, r.0 + 4.0, r.1 + (r.3 - T_MICRO - 4.0) / 2.0, T_MICRO, hex(theme::FG_2)),
             Kind::Plus => plus_words(window, cx, &l.name, r, ty, lit),
