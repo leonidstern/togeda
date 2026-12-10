@@ -34,6 +34,20 @@ impl Editor {
         song.clips.iter().filter(|x| x.id != clip && x.alias.as_ref() == Some(&a)).map(|x| x.id.clone()).collect()
     }
 
+    /// Copies the note keys `written` and the removal of `removed` from `from` to every clip in `peers` (its Clip
+    /// Aliases), so the group plays the same notes whichever clip later leads it.
+    pub(crate) fn mirror_notes(&self, from: &str, peers: &[String], written: &[String], removed: &[String]) {
+        if peers.is_empty() { return; }
+        let Some(m) = self.clip(from) else { return };
+        let put: Vec<(String, LoroValue)> = written.iter().filter_map(|id| { let k = format!("n:{id}"); match m.get(&k) { Some(ValueOrContainer::Value(v)) => Some((k, v)), _ => None } }).collect();
+        let gone: Vec<String> = removed.iter().map(|id| format!("n:{id}")).filter(|k| m.get(k).is_none()).collect();
+        for p in peers {
+            let Some(pm) = self.clip(p) else { continue };
+            for k in &gone { if pm.get(k).is_some() { pm.delete(k).unwrap(); } }
+            for (k, v) in &put { pm.insert(k, v.clone()).unwrap(); }
+        }
+    }
+
     /// model.ts editNotes(clip, {put, remove}, commit, agent ? "agent" : "person").
     pub fn edit_notes_full(&mut self, clip: &str, put: &[NoteEdit], remove: &[String], commit: bool, agent: bool) -> NotesDone {
         let mut clip = clip.to_string();
@@ -72,15 +86,7 @@ impl Editor {
             m.insert(&format!("n:{id}"), clips::note_value(&note)).unwrap();
             ids.push(id);
         }
-        if !peers.is_empty() {
-            let written: Vec<(String, LoroValue)> = ids.iter().filter_map(|id| { let k = format!("n:{id}"); match m.get(&k) { Some(ValueOrContainer::Value(v)) => Some((k, v)), _ => None } }).collect();
-            let removed: Vec<String> = remove.iter().map(|id| format!("n:{id}")).filter(|k| m.get(k).is_none()).collect();
-            for p in &peers {
-                let Some(pm) = self.clip(p) else { continue };
-                for k in &removed { if pm.get(k).is_some() { pm.delete(k).unwrap(); } }
-                for (k, v) in &written { pm.insert(k, v.clone()).unwrap(); }
-            }
-        }
+        self.mirror_notes(&clip, &peers, &ids, remove);
         self.touch();
         if commit { self.commit(); }
         NotesDone { ids: Some(ids), locked }

@@ -50,6 +50,8 @@ impl Editor {
             m.insert(&format!("n:{}", n.id), clips::note_value(&n)).unwrap();
             ids.push(n.id.clone());
         }
+        let peers = self.aliases_of(&lead);
+        self.mirror_notes(&lead, &peers, &ids, remove);
         if commit { self.commit(); }
         Some(ids)
     }
