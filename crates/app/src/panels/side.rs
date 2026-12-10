@@ -230,6 +230,9 @@ pub fn comment_items(doc: &Entity<Doc>, label: &str, anchor: Value, place: Strin
 const CHAT_LIMIT: usize = 80;
 /// The most lines the Chat's box grows to before its words scroll inside (#825).
 pub const BOX_LINES: usize = 6;
+/// The arrow's column in the box's bottom-right corner: the arrow and the gap before it. The words wrap clear of it and
+/// the box's scroll bar runs down it above the arrow (Leo 2026-12-10, "825 why scrol on left?").
+const ARROW_COL: f32 = theme::H_CTL + 4.0;
 /// How long one frame may spend reading where Claude's edits landed (the Chat's places): the rest waits a frame.
 const PLACES_BUDGET: std::time::Duration = std::time::Duration::from_millis(6);
 
@@ -280,7 +283,7 @@ impl SidePanel {
     pub fn new(doc: Entity<Doc>, kind: Kind, cx: &mut Context<Self>) -> Self {
         // The box's words show wrapped under it (`composer`), so the field's own placeholder stays empty.
         // It grows with its words up to 6 lines, then scrolls inside (#825, Leo 2026-12-10).
-        let field = cx.new(|cx| { let mut f = TextField::new("", cx).multi(BOX_LINES); f.bare = true; f });
+        let field = cx.new(|cx| { let mut f = TextField::new("", cx).multi(BOX_LINES); f.bare = true; f.corner = Some((ARROW_COL, theme::H_CTL)); f });
         let subs = vec![
             cx.observe(&doc, |_, _, cx| cx.notify()),
             cx.subscribe(&doc, |this: &mut Self, _, ev: &DocEvent, cx| {
@@ -792,7 +795,7 @@ impl SidePanel {
             // labit's box (Leo 2026-12-08, "send button rework it too pls make it similar to labit behaviour"): one
             // line, the words and the arrow side by side, the arrow on the words' last line; grey while empty, dark
             // (FG, not the accent: blue means on or selected) once there are words.
-            .child(crate::targets::mark(div().id("chat-field"), "Chat box", "control").relative().flex().flex_row().items_end().gap(theme::sp(1.)).py(theme::sp(1.)).pl(theme::sp(1.)).pr(theme::sp(1.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_3)).border_1()
+            .child(crate::targets::mark(div().id("chat-field"), "Chat box", "control").relative().flex().flex_row().items_end().py(theme::sp(1.)).pl(theme::sp(1.)).pr(theme::sp(1.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_3)).border_1()
                 .border_color(if focused { theme::c(theme::ACCENT) } else { crate::kit::line::clear() })
                 .cursor_text()
                 .on_click(move |_, window, cx| { let h = field.read(cx).focus_handle(cx); window.focus(&h, cx); })
@@ -802,7 +805,8 @@ impl SidePanel {
                     // second line (Leo 2026-12-03, "same here"). Set as the typed words are (size, line, inset), so
                     // nothing jumps on the first key (inputs audit 16a, Leo 2026-12-05: the hint was 13 px over 11 px).
                     .when(empty, |d| d.child(crate::kit::field::hint(div().min_w_0().truncate().child(words)))))
-                .child(if let Some(t) = stop {
+                // The arrow in the field's bottom-right corner, over the column the field keeps for it.
+                .child(div().absolute().right(theme::sp(1.)).bottom(theme::sp(1.)).child(if let Some(t) = stop {
                         let doc = self.doc.clone();
                         crate::info::tip(div().id("stop-ask").debug_selector(|| "stop-ask".into()), "Stop: Claude stops working on your last ask; what it changed so far stays, with Revert")
                             .role(gpui::Role::Button).aria_label("Stop")
@@ -830,7 +834,7 @@ impl SidePanel {
                                 match what { 2 => this.answer_review(cx), 1 => this.send(true, cx), _ => this.send(false, cx) }
                             }))
                             .into_any_element()
-                    }))
+                    })))
             .into_any_element()
     }
 }
@@ -1246,6 +1250,18 @@ mod tests {
         let (_doc, view, cx, _dir) = asking(cx);
         assert_eq!(view.read_with(cx, |v, cx| (v.field.read(cx).is_multi(), v.field.read(cx).lines)), (true, BOX_LINES));
         assert_eq!(BOX_LINES, 6);
+    }
+
+    /// #825 (Leo 2026-12-10, "825 why scrol on left?"): the box's lines, and so its scroll bar at their right edge, run
+    /// down the arrow's column at the box's right, not beside the arrow in the middle of the box.
+    #[gpui::test]
+    fn the_box_scroll_bar_runs_down_the_right_edge_above_the_arrow(cx: &mut gpui::TestAppContext) {
+        let (_doc, view, cx, _dir) = asking(cx);
+        ask(&view, "make the pad wider", cx);
+        let (lines, arrow) = (cx.debug_bounds("field-lines").expect("the box's lines"), cx.debug_bounds("stop-ask").expect("the arrow"));
+        let mid = arrow.left() + arrow.size.width / 2.;
+        assert!(lines.right() > mid, "the lines' right edge (the bar) is in the arrow's column: {lines:?} {arrow:?}");
+        assert!(lines.right() <= arrow.right(), "and never past the box's right");
     }
 
     /// #827: while Claude works on (or waits with) your newest ask the box's arrow is Stop; Stop takes it out, and once

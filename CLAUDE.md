@@ -1713,7 +1713,7 @@ follow, add one line here in the same PR.
   tool for one worker per track; parts are written whole in one command. The browser's words are 11.
 - Chat input (Leo 2026-12-10, "do them" on issues #825-#827): the Chat's box grows with its words from 1 to 6 lines
   (`TextField::multi`, every other field stays one line), then scrolls inside with the kit scroll bar on the right as on
-  a Mac; Return sends, Shift+Return breaks the line. Every kit TextField's right-click is our own menu (`kit::menu`):
+  a Mac, down the arrow's column above the arrow (Leo 2026-12-10, "825 why scrol on left?": not beside the arrow); Return sends, Shift+Return breaks the line. Every kit TextField's right-click is our own menu (`kit::menu`):
   Cut, Copy, Paste, Delete, Select All, greyed with no selection or no clipboard text. While Claude works on your
   newest ask the box's arrow is Stop (`stop_agent`; typing brings the arrow back); what it changed stays, with Revert.
   Only your last ask is editable: Edit in its right-click menu puts its words in the box, and sending replaces it (the

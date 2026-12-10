@@ -33,7 +33,10 @@ pub fn thumb(view: f32, max: f32, scrolled: f32) -> Option<(f32, f32)> {
 
 pub trait ScrollBar: Sized {
     /// This list's scroll bar, its scroll state kept under `key` (the list's id is a fine key).
-    fn scroll_bar(self, key: impl Into<SharedString>) -> Self;
+    fn scroll_bar(self, key: impl Into<SharedString>) -> Self { self.scroll_bar_clear(key, 0.0) }
+    /// The scroll bar with its foot `bottom` pt short of the list's bottom, clear of a control in the corner under it
+    /// (the Chat box's arrow, #825).
+    fn scroll_bar_clear(self, key: impl Into<SharedString>, bottom: f32) -> Self;
 }
 
 /// How wide the thumb takes a press: `hit` 16 pt, inside the list at its right edge, though it is drawn 4 px (Leo
@@ -51,7 +54,7 @@ thread_local! {
 }
 
 impl ScrollBar for Stateful<Div> {
-    fn scroll_bar(self, key: impl Into<SharedString>) -> Self {
+    fn scroll_bar_clear(self, key: impl Into<SharedString>, bottom: f32) -> Self {
         let key = key.into();
         let h = handle(&key);
         let paint_h = h.clone();
@@ -61,13 +64,13 @@ impl ScrollBar for Stateful<Div> {
                     let h = h.clone();
                     move |_, window, _| {
                         let b = h.bounds();
-                        let (view, max, scrolled) = (f32::from(b.size.height), f32::from(h.max_offset().y), -f32::from(h.offset().y));
+                        let (view, max, scrolled) = ((f32::from(b.size.height) - bottom).max(0.0), f32::from(h.max_offset().y), -f32::from(h.offset().y));
                         thumb(view, max, scrolled).map(|(at, th)| window.insert_hitbox(zone(b, at, th), gpui::HitboxBehavior::BlockMouse))
                     }
                 },
                 move |_, hitbox, window, _| {
                     let b = paint_h.bounds();
-                    let (view, max, scrolled) = (f32::from(b.size.height), f32::from(paint_h.max_offset().y), -f32::from(paint_h.offset().y));
+                    let (view, max, scrolled) = ((f32::from(b.size.height) - bottom).max(0.0), f32::from(paint_h.max_offset().y), -f32::from(paint_h.offset().y));
                     let Some((at, th)) = thumb(view, max, scrolled) else { return };
                     let r: Bounds<Pixels> = Bounds::new(point(b.right() - px(BAR_W), b.top() + px(at)), size(px(BAR_W), px(th)));
                     window.paint_quad(fill(r, theme::c(theme::FG_3)));

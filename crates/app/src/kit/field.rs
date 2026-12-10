@@ -178,6 +178,9 @@ pub struct TextField {
     /// The caret and text length the last frame kept in view: a new one scrolls the lines to it, a wheel scroll alone
     /// doesn't snap back.
     caret_seen: Option<(usize, usize)>,
+    /// A control the owner puts in the field's bottom-right corner (the Chat's arrow, #825), its width and height: the
+    /// words wrap clear of its column and the scroll bar runs down the right edge above it.
+    pub corner: Option<(f32, f32)>,
     /// Its right-click menu (#826): Cut, Copy, Paste, Delete, Select All, open where the press was (window px).
     menu: Option<Point<Pixels>>,
 }
@@ -1194,6 +1197,7 @@ impl TextField {
             lines: 1,
             wrapped: None,
             caret_seen: None,
+            corner: None,
             menu: None,
         }
     }
@@ -1521,10 +1525,18 @@ impl Render for TextField {
                 // Up to `lines` lines, then they scroll inside; the kit's bar on the right (as on a Mac) over the room
                 // kept clear for it, so the words never reflow when it shows.
                 use super::ScrollBar;
-                d.child(div().id("field-lines").flex_1().min_w_0().max_h(px(LINE * self.lines as f32)).overflow_y_scroll()
-                    .pr(px(super::scroll::BAR_W + 2.))
+                // With a control in the corner the words keep clear of its column and the bar runs down that column
+                // above it (Leo 2026-12-10, "825 why scrol on left?": it was beside the arrow, mid-box).
+                let (room, clear) = match self.corner {
+                    // From the lines' right edge: the field's inset and edge, then the corner's column; its top from
+                    // the lines' foot, with a 2 pt gap.
+                    Some((w, h)) => ((w - PAD_X - 1.).max(super::scroll::BAR_W + 2.), (h + 2. - 1. - (theme::H_CTL - 2. - LINE) / 2.).max(0.)),
+                    None => (super::scroll::BAR_W + 2., 0.),
+                };
+                d.child(div().id("field-lines").debug_selector(|| "field-lines".into()).flex_1().min_w_0().max_h(px(LINE * self.lines as f32)).overflow_y_scroll()
+                    .pr(px(room))
                     .child(TextElement { input: cx.entity() })
-                    .scroll_bar(lines_key(cx.entity_id())))
+                    .scroll_bar_clear(lines_key(cx.entity_id()), clear))
             } else { d.child(TextElement { input: cx.entity() }) })
             .children(self.menu_view(cx))
             // Hover and pressed: a veil over the well (the words show through it).
