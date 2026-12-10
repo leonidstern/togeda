@@ -1518,7 +1518,10 @@ impl Timeline {
         ov.ins_drop = self.ins_over.as_ref().map(|o| (o.key.clone(), o.place));
         ov.ins_pick_end = match &place {
             Some(crate::panels::devices::Placing { track, at: crate::panels::devices::PlaceMark::Before(i), .. })
-                if self.doc.as_ref().is_some_and(|d| d.read(cx).song.tracks.iter().find(|t| &t.id == track).is_none_or(|t| *i >= t.fx.len())) => Some(track.clone()),
+                // `i` counts the header's insert lines (a rack is one), as DevicePanel::placing does.
+                if self.doc.as_ref().is_some_and(|d| d.read(cx).song.tracks.iter().find(|t| &t.id == track).is_none_or(|t| {
+                    *i >= editor_core::inserts::lines(t).iter().filter(|l| l.kind == editor_core::inserts::Kind::Insert).count()
+                })) => Some(track.clone()),
             _ => None,
         };
         ov.ins_swap = match place {

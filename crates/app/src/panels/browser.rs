@@ -1332,7 +1332,7 @@ impl Render for BrowserPanel {
                     let pick = [Src::Lib, Src::Own, Src::Mine].into_iter().find(|x| x.label() == v.as_ref());
                     if let Some(x) = pick { me.update(cx, |b, cx| b.set_source(x, cx)).ok(); }
                 }))
-                .when(self.placing.is_some(), |d| d.child(Self::placing_cancel(cx)))
+                .when_some(self.placing.clone(), |d, w| d.child(crate::info::tip(div().id("placing-sounds"), w.clone()).aria_label(w).child(Self::placing_cancel(cx))))
         });
         // The head line: what the list shows (a collection's name, a field while it's renamed) and its buttons.
         let head = if placing.is_some() { None } else { inside.is_none().then(|| {
@@ -1353,7 +1353,7 @@ impl Render for BrowserPanel {
                 })
                 .when(!searching && self.coll.is_none() && matches!(self.section, Section::Library | Section::Projects), |d| d.child(self.head_buttons(cx)))
         }) };
-        // Inside a plug-in's sounds the crumb is the head line: the pick's Cancel goes at its end, the place in the info bar.
+        // Inside a plug-in's sounds the crumb is the head line: the pick's Cancel goes at its end, the place in its info text.
         let placing = if inside.is_some() { None } else { placing };
         let filters = plugin_list.then(|| self.filter_column(window, cx)).flatten();
         // No device kept yet: one sentence over New Device… (rec 1 of the device onboarding page).
