@@ -29,9 +29,10 @@ pub fn clips_in(song: &Song, r: &TimeRange) -> Vec<String> {
         .map(|c| c.id.clone()).collect()
 }
 
-/// What Copy keeps: clips (pieces of them for a range) by where they sit from the copy's start and first row.
+/// What Copy keeps: clips (pieces of them for a range) by where they sit from the copy's start and first row; `row0`
+/// is that first row, where Paste Time puts them back.
 #[derive(Clone, Debug, Default)]
-pub struct Clipboard { pub items: Vec<(Clip, f64, usize)>, pub len: f64 }
+pub struct Clipboard { pub items: Vec<(Clip, f64, usize)>, pub len: f64, pub row0: usize }
 
 impl Clipboard {
     pub fn is_empty(&self) -> bool { self.items.is_empty() }
@@ -44,7 +45,7 @@ impl Clipboard {
             let at = c.span.s - r.s;
             Some((c, at, row - first))
         }).collect();
-        Clipboard { items, len: r.e - r.s }
+        Clipboard { items, len: r.e - r.s, row0: first }
     }
 
     /// Whole clips.
@@ -58,7 +59,7 @@ impl Clipboard {
             let row = rows.iter().position(|x| *x == c.span.t)?;
             Some((c.clone(), c.span.s - s, row - first))
         }).collect();
-        Clipboard { items, len: e - s }
+        Clipboard { items, len: e - s, row0: first }
     }
 
     /// Paste and Fill (Pro Tools' Paste to Fill Selection): the copy again and again from the range's start, each
@@ -124,6 +125,26 @@ pub fn duplicate_range(ed: &mut Editor, rows: &[String], r: &TimeRange) -> Optio
     let made = cb.paste(ed, rows, r.e, row);
     Some((TimeRange { s: r.e, e: r.e + (r.e - r.s), tracks: r.tracks.clone() }, made))
 }
+
+/// Live's time commands (Cut Time, Paste Time, Duplicate Time, Delete Time; Pro Tools' Delete Time and Insert
+/// Silence): they act on the whole song between s and e, every track, so later music moves (project::edit::range).
+/// Cut Time: every track's pieces in [s, e) to the clipboard, then the time out of the song.
+pub fn cut_time(ed: &mut Editor, rows: &[String], s: f64, e: f64) -> Clipboard {
+    let cb = Clipboard::of_range(ed, rows, &TimeRange { s, e, tracks: rows.to_vec() });
+    ed.delete_time(s, e);
+    cb
+}
+
+/// Paste Time: the copy's length of new time at `tick` (later music moves), then the copy in it on the rows it came
+/// from. Returns the new clips.
+pub fn paste_time(ed: &mut Editor, rows: &[String], cb: &Clipboard, tick: f64) -> Vec<String> {
+    if cb.len <= 0.0 { return vec![]; }
+    ed.insert_time(tick, cb.len);
+    cb.paste(ed, rows, tick, cb.row0)
+}
+
+/// Duplicate Time: [s, e) again right after itself on every track (clips, automation, sections); later music moves.
+pub fn duplicate_time(ed: &mut Editor, s: f64, e: f64) { ed.duplicate_time(s, e); }
 
 #[cfg(test)]
 mod tests {

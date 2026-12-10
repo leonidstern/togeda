@@ -330,3 +330,94 @@ fn sel_9_a_new_selection_after_stepping_back_ends_the_forward_walk() {
     assert_eq!(h.left(false), 0);
     assert_eq!(h.step(true, |_| true).unwrap().clips, vec!["b".to_string()], "back from z goes to the one before it");
 }
+
+// Issue #840: Live's time commands on the loop brace's range (bars 2 to 3), every track.
+mod loop_time {
+    use super::*;
+    use editor_core::ranges::{cut_time, duplicate_time, paste_time};
+
+    /// Two tracks: A's clip across the loop (bar 1 to 3.5), B's clip after it (bar 4); a section and a volume point
+    /// inside the loop, a section after it.
+    fn song() -> (Editor, String, String, String, String) {
+        let mut ed = fresh();
+        let a = ed.add_track("A", None, None);
+        let b = ed.add_track("B", None, None);
+        clip(&mut ed, &a, 0.0, 2.5 * BAR, "across");
+        clip(&mut ed, &b, 3.0 * BAR, BAR, "after");
+        let inside = ed.add_marker(1.5 * BAR, "Chorus");
+        let after = ed.add_marker(3.0 * BAR, "Outro");
+        assert!(ed.edit_auto(&a, "vol", &[], &[AutoPut { id: None, tick: 1.5 * BAR, v: -6.0, sub: None }]));
+        (ed, a, b, inside, after)
+    }
+    fn marker_ticks(ed: &Editor, name: &str) -> Vec<f64> {
+        let mut v: Vec<f64> = ed.song().markers.iter().filter(|m| m.name == name).map(|m| m.tick).collect();
+        v.sort_by(f64::total_cmp);
+        v
+    }
+    fn auto_ticks(ed: &Editor, node: &str) -> Vec<f64> {
+        ed.song().auto_lanes.iter().filter(|l| l.node == node).flat_map(|l| l.pts.iter().map(|p| p.tick)).collect()
+    }
+
+    #[test]
+    fn duplicate_time_puts_the_loops_bars_again_after_it_on_every_track_and_moves_the_rest() {
+        let (mut ed, a, b, _, _) = song();
+        ed.tx("Duplicate Time", |e| duplicate_time(e, BAR, 2.0 * BAR));
+        let total: f64 = spans(&ed, &a).iter().map(|s| s.1 - s.0).sum();
+        assert!((total - 3.5 * BAR).abs() < 3.0, "A plays a bar longer: {:?}", spans(&ed, &a));
+        assert!(spans(&ed, &a).iter().any(|s| near(*s, (2.0 * BAR, 3.0 * BAR))), "the copy sits right after the loop: {:?}", spans(&ed, &a));
+        assert!(near(spans(&ed, &b)[0], (4.0 * BAR, 5.0 * BAR)), "B's later clip moves a bar: {:?}", spans(&ed, &b));
+        assert_eq!(marker_ticks(&ed, "Chorus"), vec![1.5 * BAR, 2.5 * BAR], "the section inside comes along");
+        assert_eq!(marker_ticks(&ed, "Outro"), vec![4.0 * BAR]);
+        assert_eq!(auto_ticks(&ed, &a), vec![1.5 * BAR, 2.5 * BAR], "automation inside comes along");
+    }
+
+    #[test]
+    fn duplicate_time_is_one_undo_step() {
+        let (mut ed, a, b, _, _) = song();
+        let (sa, sb) = (spans(&ed, &a), spans(&ed, &b));
+        ed.tx("Duplicate Time", |e| duplicate_time(e, BAR, 2.0 * BAR));
+        ed.undo().unwrap();
+        assert_eq!((spans(&ed, &a), spans(&ed, &b)), (sa, sb));
+        assert_eq!(marker_ticks(&ed, "Chorus"), vec![1.5 * BAR]);
+        assert_eq!(auto_ticks(&ed, &a), vec![1.5 * BAR]);
+    }
+
+    #[test]
+    fn cut_time_takes_the_loops_bars_out_and_paste_time_puts_them_back_on_their_tracks() {
+        let (mut ed, a, b, _, _) = song();
+        let rs = vec![a.clone(), b.clone()];
+        let before = spans(&ed, &a);
+        let cb = ed.tx("Cut Time", |e| cut_time(e, &rs, BAR, 2.0 * BAR));
+        assert_eq!((cb.items.len(), cb.len, cb.row0), (1, BAR, 0), "A's piece of the loop is on the clipboard");
+        assert!(near(spans(&ed, &b)[0], (2.0 * BAR, 3.0 * BAR)), "later music moves up: {:?}", spans(&ed, &b));
+        assert_eq!(marker_ticks(&ed, "Chorus"), vec![BAR], "the section inside goes to the cut");
+        let made = ed.tx("Paste Time", |e| paste_time(e, &rs, &cb, BAR));
+        assert_eq!(made.len(), 1);
+        assert!(near(spans(&ed, &b)[0], (3.0 * BAR, 4.0 * BAR)), "B is back where it was: {:?}", spans(&ed, &b));
+        let total: f64 = spans(&ed, &a).iter().map(|s| s.1 - s.0).sum();
+        let was: f64 = before.iter().map(|s| s.1 - s.0).sum();
+        assert!((total - was).abs() < 3.0 && spans(&ed, &a).iter().any(|s| near(*s, (BAR, 2.0 * BAR))), "{:?}", spans(&ed, &a));
+    }
+
+    #[test]
+    fn copy_then_paste_time_at_the_loops_start_doubles_it_and_moves_the_rest() {
+        let (mut ed, a, b, _, _) = song();
+        let rs = vec![a.clone(), b.clone()];
+        let cb = Clipboard::of_range(&ed, &rs, &TimeRange { s: BAR, e: 2.0 * BAR, tracks: rs.clone() });
+        ed.tx("Paste Time", |e| paste_time(e, &rs, &cb, BAR));
+        assert!(near(spans(&ed, &b)[0], (4.0 * BAR, 5.0 * BAR)), "{:?}", spans(&ed, &b));
+        assert_eq!(marker_ticks(&ed, "Outro"), vec![4.0 * BAR]);
+        ed.undo().unwrap();
+        assert!(near(spans(&ed, &b)[0], (3.0 * BAR, 4.0 * BAR)), "one undo step");
+    }
+
+    #[test]
+    fn delete_time_and_insert_silence_over_the_loop_move_every_track() {
+        let (mut ed, a, b, _, _) = song();
+        ed.tx("Delete Time", |e| e.delete_time(BAR, 2.0 * BAR));
+        assert!(near(spans(&ed, &b)[0], (2.0 * BAR, 3.0 * BAR)));
+        ed.tx("Insert Silence", |e| e.insert_time(BAR, BAR));
+        assert!(near(spans(&ed, &b)[0], (3.0 * BAR, 4.0 * BAR)));
+        assert_eq!(auto_ticks(&ed, &a), Vec::<f64>::new(), "the point inside the deleted time went with it");
+    }
+}
