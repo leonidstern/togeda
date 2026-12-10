@@ -904,8 +904,12 @@ impl RollView {
                 } else { self.draft.clear(); }
             }
             Drag::Size { y0, h0 } => {
-                let n = self.prefs.lanes.len().max(1) as f32;
-                self.prefs.lane_h = (h0 + (y0 - y) / n).round().clamp(LANE_MIN, 2000.0);
+                // Clamped to what fits now, and a stop at the top or the foot moves the drag's anchor there, so
+                // dragging back moves the lanes at once (no dead stretch to drag through first).
+                let n = self.prefs.lanes.len().max(1);
+                let want = (h0 + (y0 - y) / n as f32).round();
+                self.prefs.lane_h = clamp_lane(want, g.h, g.row, n);
+                if self.prefs.lane_h != want { self.drag = Some(Drag::Size { y0: y, h0: self.prefs.lane_h }); }
                 self.info = format!("Lanes {} px", self.prefs.lane_h);
                 crate::info::drag(cx, &self.info);
             }
@@ -1378,11 +1382,12 @@ impl RollView {
             div().id(SharedString::from(id)).role(gpui::Role::Button).aria_label(SharedString::from(label.clone()))
                 .when(on, |d| d.aria_toggled(gpui::Toggled::True))
                 .flex().flex_none().items_center().gap(theme::sp(1.)).h(px(theme::H_CTL_XS)).px(theme::sp(1.5)).rounded(px(theme::R1))
-                .bg(theme::c(if on { theme::ACCENT } else { theme::FILL_3 })).text_color(theme::c(if on { theme::ON_ACCENT } else { theme::FG_2 }))
+                // The lane showing is lit grey, as the History and browser toggles (blue is for a pick).
+                .bg(theme::c(if on { theme::FILL_4 } else { theme::FILL_3 })).text_color(theme::c(if on { theme::FG } else { theme::FG_2 }))
                 .text_size(px(theme::T_XS)).hover(|s| s.opacity(theme::O_HOVER))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(label)
-                .when(dot, |b| b.child(div().size(theme::sp(1.)).flex_none().rounded(theme::round(4.)).bg(theme::c(if on { theme::ON_ACCENT } else { theme::FG_2 }))))
+                .when(dot, |b| b.child(div().size(theme::sp(1.)).flex_none().rounded(theme::round(4.)).bg(theme::c(if on { theme::FG } else { theme::FG_2 }))))
         };
         let extra = cur.iter().find(|l| !BAR_LANES.contains(&l.id().as_str())).cloned();
         // The readout: the selected notes' value in the first lane shown, "Mixed" when they differ; a drag's value wins.

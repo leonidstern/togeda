@@ -1068,7 +1068,7 @@ In the piano roll, **Z** zooms to the selected notes (or all of them) and
 **Show the lanes you need.** The bar on the roll's foot names the lanes:
 **Velocity**, **Chance**, **Pitch Bend**, **Mod Wheel** and **More** for the
 other controllers. A dot marks a lane that has data in this clip. Click a
-name to show that lane; one lane shows at a time, and the selected notes'
+name to show that lane (it lights grey); one lane shows at a time, and the selected notes'
 value reads at the bar's right end. Drag the line between the notes and the
 lane up or down to make the lane taller or shorter (double-click it for the
 standard height). In a short Detail View the lane closes to its bar.
