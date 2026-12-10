@@ -1632,9 +1632,9 @@ impl Render for Shell {
                         // It takes the mouse (occlude): a scroll, click or hover over it never reaches the tracks under it.
                         .when(self.side_open.is_some(), |d| d.child(div().absolute().top_0().right_0().bottom_0().w(px(side_w)).occlude().bg(theme::c(theme::PAGE))
                             .border_l_1().border_color(crate::kit::line::edge_color()).shadow(theme::shadow_pop())
-                            // Its edge lit while held, as a drop mark: 1 pt of the accent over the edge line.
-                            .when(side_held, |d| d.child(div().absolute().top_0().bottom_0().left(px(-theme::LINE_W)).w(px(theme::LINE_W)).bg(theme::c(theme::ACCENT))))
-                            .child(super::trace_hooks::region("#side", 0.0, 0.0)).child(crate::targets::cover()).child(side.clone().cached(kept())).child(crate::targets::cover_end()))), cx))
+                            .child(super::trace_hooks::region("#side", 0.0, 0.0)).child(crate::targets::cover()).child(side.clone().cached(kept())).child(crate::targets::cover_end())
+                            // Its edge lit while held, as a drop mark: 1 pt of the accent on the edge, over the panel's own view.
+                            .when(side_held, |d| d.child(div().absolute().top_0().bottom_0().left_0().w(px(theme::LINE_W)).bg(theme::c(theme::ACCENT)))))), cx))
             )
             // The browser's edge over both sides of the line between it and the tracks.
             .relative().children(browser_edge).children(header_edge).children(side_edge)
