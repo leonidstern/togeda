@@ -1,0 +1,8 @@
+# project: hostile
+# The Chat opens on its messages: while the agents' edits were read in the background it showed the empty Chat's
+# words ("Ask Claude to change this project…") for a frame first (bug hunt 2026-12-10, monkey flicker). The roll's
+# Start under a picture keeps every timecode digit too ("01:00:" was cut).
+open: Demo Song
+size: 1440x900
+right:@clip:Drums
+flicker:pick:Add Comment to Clip…

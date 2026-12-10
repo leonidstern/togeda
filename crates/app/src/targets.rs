@@ -41,6 +41,11 @@ pub fn scroll_area() -> gpui::AnyElement {
         SCROLLS.with(|s| s.borrow_mut().push((m.origin.x.into(), m.origin.y.into(), m.size.width.into(), m.size.height.into())));
     }, |_, _, _, _| {}).absolute().top_0().left_0().size_0().into_any_element()
 }
+/// A box that scrolls across, noted from a canvas that paints it (the timeline's lanes: a clip's name scrolled past
+/// their left edge is scrolled away, not cut; monkey 2026-12-10). Only while recording.
+pub fn scroll_box(b: (f32, f32, f32, f32)) {
+    if recording() { SCROLLS.with(|s| s.borrow_mut().push(b)); }
+}
 /// The scrolling lists' boxes drawn since the last `clear`.
 pub fn scroll_areas() -> Vec<(f32, f32, f32, f32)> { SCROLLS.with(|s| s.borrow().clone()) }
 

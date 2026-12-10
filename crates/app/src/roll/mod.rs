@@ -217,6 +217,10 @@ const LABEL_W: f32 = crate::kit::theme::P_LABEL;
 /// A slot in the row (pick 2): 3 cells of 28, the value's box at its right edge.
 const SLOT_W: f32 = crate::kit::theme::P_FIELD;
 const SLOT_BOX: f32 = 42.0; // hugs "4.0.0" in 11 pt with its insets (Leo 2026-12-04, "smaller pills")
+/// Start while it reads the picture's timecode ("01:00:41:12"): a number keeps its digits, so its box takes the eleven
+/// characters (as the audio Clip View's, panels/clip.rs TC_W) and its slot grows by the difference (bug hunt
+/// 2026-12-10: the roll's Start read "01:00:" under a picture).
+const TC_BOX: f32 = 74.0; // ds-ok: eleven tabular characters at the field's size and its padding
 
 pub struct RollView {
     doc: Entity<Doc>,
@@ -1145,6 +1149,7 @@ impl RollView {
         let lp = c.ml;
         // With a picture, Start reads and takes timecode (pick 16).
         let tc = editor_core::comment_export::tick_tc(&song, c.span.s);
+        let has_tc = tc.is_some();
         // Its drag then moves the timecode part under the press, at the picture's rate (as ClipPanel::refresh; #737).
         let tc_fps = tc.is_some().then(|| editor_core::picture_edit::picture_rate(&song.picture).fps.round() as u32);
         let start = tc.unwrap_or_else(|| t.start.clone());
@@ -1162,9 +1167,10 @@ impl RollView {
             }
             self.cshown = Some((c.id.clone(), texts));
         }
-        let field = |f: CF| div().w(px(SLOT_BOX)).flex_none().child(self.cfields.iter().find(|x| x.0 == f).unwrap().1.clone());
+        let box_w = |f: CF| if f == CF::Start && has_tc { TC_BOX } else { SLOT_BOX };
+        let field = |f: CF| div().w(px(box_w(f))).flex_none().child(self.cfields.iter().find(|x| x.0 == f).unwrap().1.clone());
         let label = |s: &'static str| div().flex_1().name_line().text_color(theme::c(theme::FG_3)).child(s);
-        let slot = |s: &'static str, f: CF| div().w(px(SLOT_W)).flex_none().flex().items_center().gap(theme::sp(1.)).child(label(s)).child(field(f));
+        let slot = |s: &'static str, f: CF| div().w(px(SLOT_W + box_w(f) - SLOT_BOX)).flex_none().flex().items_center().gap(theme::sp(1.)).child(label(s)).child(field(f));
         let sep = || div().flex_none().w(px(theme::LINE_W)).h(px(theme::H_CTL_XS)).bg(theme::c(theme::FILL_3));
         let me = cx.entity().downgrade();
         let act = |f: fn(&mut RollView, &mut Context<RollView>)| { let me = me.clone(); move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| { let _ = me.update(cx, |t, cx| { f(t, cx); cx.notify(); }); } };

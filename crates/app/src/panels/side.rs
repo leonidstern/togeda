@@ -492,6 +492,7 @@ impl SidePanel {
         let groups = d.agent_groups_kept();
         let status = self.agent_status(cx);
         if msgs.is_empty() && groups.is_empty() && status.is_empty() {
+            if d.agent_reading() { return div().into_any_element(); }
             return hint(match &d.narrow { Some((_, n)) => format!("Nothing on {n} yet. Write one below: it goes on {n}."), None if d.can_ask_agent() => "Ask Claude to change this project: the mix, a part, a sound. What it changes comes in here, to Listen to or Revert.".into(), None => "No comments yet. Write one below.".into() }).into_any_element();
         }
         let doc = self.doc.clone();

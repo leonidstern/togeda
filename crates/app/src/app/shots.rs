@@ -221,9 +221,17 @@ impl Shooter {
         for _ in 0..4 { std::thread::sleep(Duration::from_millis(8)); self.park(); }
         let frames = self.watch.take().unwrap_or_default();
         let shot = res?;
-        let bad = flickered(&frames, self.pointer);
-        if bad.is_empty() { return Ok(shot); }
         let all = self.targets()?;
+        // The control pressed shows its press and its rest again (a pop-up button wider than the tiles round the
+        // pointer read as flickering at its far end; monkey 2026-12-10, "Medium"): its own box isn't watched.
+        let (px_, py_) = self.pointer;
+        let pressed = all.iter().filter(|t| matches!(t.kind, "control" | "button" | "switch") && px_ >= t.x && px_ <= t.x + t.w && py_ >= t.y && py_ <= t.y + t.h)
+            .min_by(|p, q| (p.w * p.h).total_cmp(&(q.w * q.h))).map(|t| (t.x, t.y, t.w, t.h));
+        let bad: Vec<_> = flickered(&frames, self.pointer).into_iter().filter(|&(tx, ty, _, _)| pressed.is_none_or(|(x, y, w, h)| {
+            let (x0, y0) = (tx as f32 * TILE, ty as f32 * TILE);
+            !(x0 < x + w && x0 + TILE > x && y0 < y + h && y0 + TILE > y)
+        })).collect();
+        if bad.is_empty() { return Ok(shot); }
         let mut names: Vec<String> = vec![];
         for &(tx, ty, a, b) in &bad {
             let (x, y) = (tx as f32 * TILE, ty as f32 * TILE);

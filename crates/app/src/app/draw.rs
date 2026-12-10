@@ -165,7 +165,8 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     let dpr_px = dpr as f64;
     window.paint_quad(fill(bounds, hex(theme::PAGE)));
 
-    // Arrangement area: lanes, grid, clips.
+    // Arrangement area: lanes, grid, clips. It scrolls across, the returns, Main and the time foot under it too.
+    crate::targets::scroll_box((ax, oy, aw, h));
     let arr = rect(ax, ay, aw, ah_tr);
     window.with_content_mask(Some(ContentMask { bounds: arr }), |window| {
         // Lanes
