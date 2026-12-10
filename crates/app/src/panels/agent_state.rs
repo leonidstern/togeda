@@ -5,7 +5,7 @@
 use super::state::{Doc, DocEvent};
 use editor_core::agent_ask::{self, Ask, Done, Sessions};
 use editor_core::agent_hold::{self, Busy, Cand, Held};
-use editor_core::agent_places::{edit_adds, edit_places, edit_settings, EditPlace};
+use editor_core::agent_places::{edit_adds, edit_places, edit_sounds, edit_settings, EditPlace};
 use editor_core::agent_say::group_runs;
 use gpui::{AppContext as _, Context};
 use project::edit::agent_edits::{traced, AgentEdit, Traced};
@@ -29,6 +29,8 @@ pub struct AgentState {
     seen: BTreeSet<String>,
     places: BTreeMap<String, Vec<EditPlace>>,
     adds: BTreeMap<String, (Vec<String>, Vec<String>)>,
+    /// What of each edit can be heard (cached as its places: a diff is fixed; whether its tracks play is read now).
+    heard: BTreeMap<String, project::edit::agent_edits::Sounds>,
     /// Plays muted or bypassed for this person while an agent builds it.
     pub held: Held,
     /// What of each run still shows, per message (its runs' ids), read while the runs stay the same.
@@ -207,6 +209,18 @@ impl Doc {
         self.agent.places.insert(e.id.clone(), p.clone());
         p
     }
+    /// Whether an edit can be heard now (what it did is cached; whether its tracks play is read from the song).
+    pub fn edit_heard(&mut self, e: &AgentEdit) -> bool {
+        if !self.agent.heard.contains_key(&e.id) { let h = edit_sounds(&self.edit.ed, e); self.agent.heard.insert(e.id.clone(), h); }
+        self.agent.heard[&e.id].heard(&project::edit::agent_edits::playing_tracks(&self.song))
+    }
+    /// Whether a Chat message has anything to hear: one of its runs that still shows (all of them once reverted)
+    /// changed a sound, not only names, colors or the order of tracks (`playing`: `playing_tracks` of the song now). A
+    /// run not read yet (`fill_places` reads the newest messages first) counts as heard, so an older message never
+    /// loses Listen it should have.
+    pub fn group_heard(&self, g: &EditGroup, playing: &std::collections::HashSet<String>) -> bool {
+        g.edits.iter().zip(&g.left).any(|(e, l)| (*l || g.reverted) && self.agent.heard.get(&e.id).is_none_or(|h| h.heard(playing)))
+    }
     /// The cached bars of an edit (empty before `fill_places`).
     pub fn agent_places_cached(&self, id: &str) -> Vec<EditPlace> { self.agent.places.get(id).cloned().unwrap_or_default() }
     /// Reads the bars of the edits the Chat shows, not read yet: the newest `limit` messages' first (what's on screen
@@ -223,9 +237,10 @@ impl Doc {
         let t0 = std::time::Instant::now();
         for g in groups.iter().rev().take(limit) {
             for e in &g.edits {
-                if self.agent.places.contains_key(&e.id) { continue; }
+                if self.agent.places.contains_key(&e.id) && self.agent.heard.contains_key(&e.id) { continue; }
                 if t0.elapsed() >= budget { return true; }
                 self.edit_places(e);
+                self.edit_heard(e);
             }
         }
         false
@@ -349,6 +364,10 @@ impl Doc {
     pub fn listen_edits(&mut self, ids: &[String], cx: &mut Context<Self>) {
         let edits: Vec<AgentEdit> = self.edit.agent_edits().into_iter().filter(|e| ids.contains(&e.id)).collect();
         let places: Vec<EditPlace> = edits.iter().flat_map(|e| self.edit_places(e)).collect();
+        // Main, a return or the tempo has no bars of its own: the whole song plays.
+        let places = if places.is_empty() && edits.iter().any(|e| self.edit_heard(e)) {
+            self.song.clips.iter().map(|c| EditPlace { track: c.span.t.clone(), s: c.span.s, e: c.end_tick, whole: true }).collect()
+        } else { places };
         let Some(s) = places.iter().map(|p| p.s).reduce(f64::min) else { self.last_step = Some("Nothing of it to listen to".into()); cx.notify(); return };
         let e = places.iter().map(|p| p.e).fold(s, f64::max);
         cx.emit(DocEvent::Listen { s, e });

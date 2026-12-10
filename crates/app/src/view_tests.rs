@@ -845,6 +845,40 @@ fn a_messages_revert_puts_back_what_the_ask_found(cx: &mut TestAppContext) {
 }
 
 
+/// Listen and Before / After only on a message with something to hear (Leo 2026-12-10, "if its names or so just keep
+/// revert"): a rename alone has Revert only; the fader the same ask moves next brings them.
+#[gpui::test]
+fn a_rename_alone_has_nothing_to_listen_to(cx: &mut TestAppContext) {
+    use project::edit::TrackFields;
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::fixture::make_project(dir.path(), "Names").unwrap().togeda;
+    let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+    let mut agent = crate::edit::EditDoc::open(&file, "agent").unwrap();
+    let t = agent.song().tracks[0].id.clone();
+    let name = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let n2 = name.clone();
+    let _s = agent.ed.doc.subscribe_pre_commit(Box::new(move |p| { p.modifier.set_message(&n2.lock().unwrap()); true }));
+    *name.lock().unwrap() = "Claude: track Bass --name Low".into();
+    agent.ed.set_track(&t, TrackFields { name: Some("Low".into()), color: Some(4), ..Default::default() });
+    agent.save().unwrap();
+    let heard = |doc: &gpui::Entity<crate::panels::Doc>, cx: &mut TestAppContext| doc.update(cx, |d, cx| {
+        d.bring_in(cx).unwrap();
+        d.fill_places(20, std::time::Duration::from_secs(5), cx);
+        let g = d.agent_groups();
+        assert_eq!(g.len(), 1);
+        d.group_heard(&g[0], &project::edit::agent_edits::playing_tracks(&d.song))
+    });
+    heard(&doc, cx);
+    cx.run_until_parked();
+    assert!(!heard(&doc, cx), "a rename and a color: Revert only");
+    *name.lock().unwrap() = "Claude: mix Low --volume -3".into();
+    agent.ed.set_track(&t, TrackFields { volume_db: Some(-3.0), ..Default::default() });
+    agent.save().unwrap();
+    heard(&doc, cx);
+    cx.run_until_parked();
+    assert!(heard(&doc, cx), "a fader on a track with clips: Listen and Before / After");
+}
+
 /// Values are typed on double-click only (Leo 2026-12-04): a Session View strip's volume box opens no field on a
 /// single click, types on a double-click (what is typed lands), and only an Option-click resets it to 0 dB.
 #[gpui::test]

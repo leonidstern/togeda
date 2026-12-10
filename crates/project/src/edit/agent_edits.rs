@@ -380,6 +380,98 @@ pub fn edit_settings(doc: &LoroDoc, e: &AgentEdit) -> Vec<(String, &'static str)
     out
 }
 
+/// Keys whose change makes no sound: names, colors, notes about a clip, what's folded, locked or shown about it.
+const SILENT_KEYS: [&str; 10] = ["name", "color", "folded", "about", "lock", "info", "progress", "editedAt", "alias", "id"];
+/// Parts of the project that make no sound when they change: comments, markers, notes, files, the picture, scene
+/// names and their order (Session clips are in `clips`).
+const SILENT_ROOTS: [&str; 9] = ["comments", "markers", "notes", "files", "agentDecisions", "pictureCode", "sigs", "sceneData", "scenes"];
+
+/// What of an edit can be heard, read from its commits once (it never changes): `always` for notes, clips, tempo,
+/// Main or a return; `tracks` for a track's own settings, heard while that track plays something (`playing_tracks`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sounds { pub always: bool, pub tracks: Vec<String> }
+
+impl Sounds {
+    pub fn heard(&self, playing: &std::collections::HashSet<String>) -> bool { self.always || self.tracks.iter().any(|t| playing.contains(t)) }
+}
+
+/// Tracks that play something now: those with clips (Session View's too), the groups they sit in, and the VCAs that
+/// move them.
+pub fn playing_tracks(song: &Song) -> std::collections::HashSet<String> {
+    let mut playing: std::collections::HashSet<String> = song.clips.iter().map(|c| c.span.t.clone()).chain(song.session.clips.iter().map(|c| c.track.clone())).collect();
+    let by_id: HashMap<&str, &Track> = song.tracks.iter().map(|t| (t.id.as_str(), t)).collect();
+    // Up through the groups they sit in and the tracks their Output goes to.
+    let mut todo: Vec<String> = playing.iter().cloned().collect();
+    while let Some(t) = todo.pop() {
+        let Some(x) = by_id.get(t.as_str()) else { continue };
+        for next in [x.parent.clone(), x.out.clone()].into_iter().flatten() { if playing.insert(next.clone()) { todo.push(next); } }
+    }
+    let vcas: Vec<String> = song.tracks.iter().filter(|t| playing.contains(&t.id)).filter_map(|t| t.vca_of.clone()).collect();
+    playing.extend(vcas);
+    playing
+}
+
+/// Whether an edit changed something you can hear (Leo 2026-12-10, "make sure its on messages that actually can be
+/// listened", "if its names or so just keep revert"): notes, clips, a playing track's sound or mix, tempo. Renames,
+/// colors, a track added with nothing on it yet, tracks put in another order, markers, scenes' names and comments are
+/// not: the Chat shows only Revert for those, no Listen or Before / After.
+pub fn edit_heard(doc: &LoroDoc, song: &Song, e: &AgentEdit) -> bool { edit_sounds(doc, song, e).heard(&playing_tracks(song)) }
+
+/// `edit_heard`'s part that never changes (`song` only tells tracks from Main and returns).
+pub fn edit_sounds(doc: &LoroDoc, song: &Song, e: &AgentEdit) -> Sounds {
+    use loro::{Index, LoroValue, ValueOrContainer};
+    let tree = doc.get_tree("structure");
+    let node_id = |n: &loro::TreeID| match tree.get_meta(*n).ok().and_then(|m| m.get("id")) { Some(ValueOrContainer::Value(LoroValue::String(s))) => s.to_string(), _ => n.to_string() };
+    let always = Sounds { always: true, tracks: vec![] };
+    let mut out = Sounds::default();
+    // A track's own change: heard while it plays; Main and returns play everything.
+    let mut on = |t: String, out: &mut Sounds| {
+        let bus = song.main.as_ref().is_some_and(|m| m.id == t) || song.returns.iter().any(|r| r.id == t);
+        if bus { out.always = true; } else if !out.tracks.contains(&t) { out.tracks.push(t); }
+    };
+    let mut diffs = vec![];
+    for p in &e.pieces {
+        let to = Frontiers::from(ID::new(p.peer, p.counter + p.len - 1));
+        let Ok(diff) = doc.diff(&p.deps, &to) else { return always };
+        diffs.push(diff);
+    }
+    // A track the edit made sets its fader and pan as it's made: only what goes on it is heard.
+    let made: std::collections::HashSet<loro::TreeID> = diffs.iter().flat_map(|d| d.iter()).filter_map(|(_, d)| if let Diff::Tree(t) = d { Some(t) } else { None })
+        .flat_map(|t| t.diff.iter().filter(|it| matches!(it.action, loro::TreeExternalDiff::Create { .. })).map(|it| it.target)).collect();
+    for diff in &diffs {
+        for (cid, d) in diff.iter() {
+            let path = doc.get_path_to_container(cid).unwrap_or_default();
+            let root = match path.first() { Some((_, Index::Key(r))) => r.to_string(), _ => String::new() };
+            if SILENT_ROOTS.contains(&root.as_str()) { continue; }
+            match d {
+                Diff::Tree(t) => for it in t.diff.iter() {
+                    match &it.action {
+                        // A new track makes no sound until something is on it (its clips are their own change).
+                        loro::TreeExternalDiff::Create { .. } => {}
+                        // Into or out of a group changes where it plays; a new place in the list doesn't.
+                        loro::TreeExternalDiff::Move { parent, old_parent, .. } => if parent != old_parent { on(node_id(&it.target), &mut out) },
+                        loro::TreeExternalDiff::Delete { .. } => return always,
+                    }
+                },
+                Diff::Map(m) => {
+                    let loud = m.updated.keys().any(|k| !SILENT_KEYS.contains(&k.as_ref()));
+                    match root.as_str() {
+                        "meta" => if m.updated.contains_key("bpm") { return always },
+                        "structure" => match path.get(1) {
+                            Some((_, Index::Node(n))) => if loud && !made.contains(n) { on(node_id(n), &mut out) },
+                            _ => if loud { return always },
+                        },
+                        _ => if loud { return always },
+                    }
+                }
+                // Lists and text in a part that sounds (a clip's own lists): count them.
+                _ => return always,
+            }
+        }
+    }
+    out
+}
+
 pub fn edit_places(doc: &LoroDoc, song: &Song, e: &AgentEdit, by_notes: bool) -> Vec<EditPlace> {
     use loro::{ContainerID, Index, LoroValue, ValueOrContainer};
     let number = |v: &LoroValue| match v { LoroValue::I64(x) => Some(*x as f64), LoroValue::Double(x) => Some(*x), _ => None };

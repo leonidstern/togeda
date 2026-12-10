@@ -511,7 +511,11 @@ Shift+Return starts a new line. After sending, it is one line again.
 
 What it changes for one ask is one message under your ask, in plain words
 ("Added the Pad track, set Bass to −3 dB"), with **Listen**, **Before** and
-**After**, **Revert**, and a link to each pin it left on the tracks. While it
+**After**, **Revert**, and a link to each pin it left on the tracks. Listen and
+Before/After show only when it changed something you can hear: a message that
+only renamed or recolored things, added an empty track or reordered tracks has
+**Revert** alone. Listen on a change to Main, a return or the tempo plays the
+whole song. While it
 works, Claude's message under your ask says what it's on ("Working: bouncing
 the verse…") with **Stop**, and becomes its answer when it's done.
 

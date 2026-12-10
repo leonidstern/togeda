@@ -1703,6 +1703,10 @@ follow, add one line here in the same PR.
   into "Reverted" in place; runs that cancel out don't show and a message with nothing left is hidden
   (`agent_edits::what_is_left`); the working line is one muted line under the ask that becomes the message; Show Steps
   is in the message's ··· and right-click menu. Not taken: folding older changes (4), changes only in History (6).
+  Listen and Before/After only on a message with something to hear (Leo 2026-12-10, "make sure its on messages that
+  actually can be listened", "if its names or so just keep revert"): renames, colors, a new track with nothing on it,
+  track order, markers and comments keep Revert alone (`agent_edits::edit_heard`); Main, a return or the tempo: Listen
+  plays the whole song.
 - Agent chat board (Leo 2026-12-08, pins on the labit board "Agent chat"): the Chat's box is labit's, one line with the
   words and an arrow inside it (grey while empty, FG once there are words; not the accent), "/" picks where it's pinned
   (no pin button), no help text; Claude's working, waiting and stopped are its own message with Stop; messages take
