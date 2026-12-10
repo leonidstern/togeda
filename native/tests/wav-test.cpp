@@ -153,6 +153,23 @@ int main() {
                "in an RF64 the chunk grows the ds64's RIFF size, the 32-bit one stays all ones");
         decodeBig(w, frames, "an RF64 export with an acid chunk");
     }
+    {
+        // A body just under 4 GB: wavHeader writes plain RIFF, and the chunk takes it past 4 GB. It turns RF64 then (its
+        // 32-bit RIFF size wrapped to a few hundred bytes before).
+        const uint64_t under = (wav::kRiffLimit - 36 - 100) / 6;  // frames: the RIFF body 100 bytes under the limit
+        const int hn = daw::wavHeader(h, 2, 96000, daw::SampleFormat::Int24, int64_t(under));
+        expect(!std::memcmp(h, "RIFF", 4), "a body just under 4 GB is plain RIFF");
+        std::vector<uint8_t> bext(8 + 602, 0);
+        std::memcpy(bext.data(), "bext", 4);
+        wav::le(bext.data() + 4, 602, 4);
+        auto w = wav::withChunk(h, hn, bext);
+        const uint64_t body = uint64_t(w.size()) - 8 + under * 6;
+        expect(!std::memcmp(w.data(), "RF64", 4) && !std::memcmp(w.data() + 12, "ds64", 4) && wav::rd(w.data() + 20, 8) == body &&
+                   wav::rd(w.data() + 28, 8) == under * 6 && wav::rd(w.data() + 36, 8) == under && find(w, "bext") > 0,
+               "a chunk that takes a RIFF past 4 GB makes it RF64, the ds64 saying the whole body (" + std::to_string(wav::rd(w.data() + 20, 8)) +
+                   " of " + std::to_string(body) + ")");
+        decodeBig(w, under, "a RIFF turned RF64 by its bext");
+    }
     std::printf("%s\n", bad ? "FAILED" : "all passed");
     return bad ? 1 : 0;
 }

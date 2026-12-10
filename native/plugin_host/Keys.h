@@ -2,7 +2,7 @@
 // page's own words (web/src/arrange/keys.ts: "Space", "Mod+Shift+L", "Ctl+Alt+.", "Num0"), so the app can look
 // it up in the page's key map, in the app and in the plug-in helpers. Letters and digits by where the key is
 // (a US layout's places), as the page matches them. Modifiers always in the order Mod, Ctl, Alt, Shift
-// (web/src/arrange/appKeys.ts writes the map the same way).
+// (web/src/arrange/appKeys.ts (deleted with the web editor) writes the map the same way).
 #pragma once
 #import <AppKit/AppKit.h>
 

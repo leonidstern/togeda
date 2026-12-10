@@ -9,12 +9,13 @@ use crate::util::*;
 use crate::view::*;
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
-use togeda_project::edit::{auto::{auto_clamp, AutoPut}, notes::NotePut, ClipFields, SEND_OFF_DB};
+use togeda_project::edit::{auto::AutoPut, notes::NotePut, ClipFields, SEND_OFF_DB};
 use togeda_project::tempo::PPQ;
 
 fn t(x: impl Into<String>) -> Result<Out> { Ok(Out::Text(x.into())) }
 /// `by(a, o)`: --by, --agent, else the run's agent.
-fn by(a: &Args, o: &Open) -> String { a.str("by").or_else(|| a.str("agent")).unwrap_or_else(|| o.agent.clone()) }
+/// Who a change is by: `--by`, else `--agent`, else the run's agent.
+pub(crate) fn by(a: &Args, o: &Open) -> String { a.str("by").or_else(|| a.str("agent")).unwrap_or_else(|| o.agent.clone()) }
 fn letter(i: usize) -> char { (b'A' + i as u8) as char }
 fn names_of(o: &Open, ids: &[String]) -> Vec<String> { let s = song(o); ids.iter().map(|i| track_by_id(&s, i).map_or("undefined".to_string(), |t| t.name.clone())).collect() }
 fn track_list(o: &Open, list: &str) -> Result<Vec<String>> { list.split(',').map(|x| find_track(&song(o), x.trim()).map(|t| t.id.clone())).collect() }
@@ -491,7 +492,12 @@ pub(crate) fn put_notes(o: &mut Open, id: &str, add: &[Value], remove: &[String]
     let put: Vec<NotePut> = add.iter().enumerate().map(|(i, n)| to_note(n, i, o_ticks)).collect::<Result<_>>()?;
     let extent = put.iter().fold(None, |a: Option<(f64, f64)>, n| Some(a.map_or((n.t, n.t + n.d), |(s, e)| (s.max(n.t), e.max(n.t + n.d)))));
     let rm: Vec<String> = if clear { have.iter().map(|n| n.id.clone()).collect() } else { remove.to_vec() };
-    let (cname, tname, nl) = (c.name.clone(), tr.map(|t| t.name.clone()), c.nl);
+    // An alias group is held by any member locked for agents (ALIAS-6): name that one.
+    let held = if c.nl { Some(c) } else { c.alias.as_ref().and_then(|a| sg.clips.iter().find(|x| x.alias.as_ref() == Some(a) && x.nl)) };
+    let (cname, tname, nl) = match held {
+        Some(h) => (h.name.clone(), find_track(&sg, &h.span.t).ok().map(|t| t.name.clone()), true),
+        None => (c.name.clone(), tr.map(|t| t.name.clone()), false),
+    };
     drop(sg);
     let put: Vec<togeda_project::edit::notes2::NoteEdit> = put.into_iter().map(|n| togeda_project::edit::notes2::NoteEdit { id: None, p: n.p, t: n.t, d: n.d, v: n.v, lk: None, c: Some(n.c), r: Some(n.r), off: None, op: Some(n.op) }).collect();
     let done = o.ed.edit_notes_full(id, &put, &rm, false, true);
@@ -766,7 +772,6 @@ fn auto(o: &mut Open, a: &Args) -> Result<Out> {
         }
     }
     drop(sg);
-    let _ = auto_clamp;
     if !o.ed.edit_auto(&node, &target, &remove, &put) { bail!("too many points on that lane"); }
     if !holds.is_empty() {
         let lp: Vec<togeda_project::types::AutoPt> = song(o).auto_lanes.iter().find(|l| l.node == node && l.target == target).map_or(vec![], |l| l.pts.clone());

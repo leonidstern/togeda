@@ -139,19 +139,7 @@ pub fn within(v: f64, lo: f64, hi: f64, what: &str, unit: &str) -> anyhow::Resul
 }
 fn fmt_range(x: f64) -> String { if x == x.trunc() { format!("{}", x as i64) } else { format!("{x}") } }
 
-/// The name a new track gets: itself when free, else the next free number ("Kick" gives "Kick 2", then "Kick 3").
-/// Names count as taken whatever their case, so one name finds one track.
-pub fn free_track_name(s: &togeda_project::Song, name: &str) -> String {
-    let taken = |n: &str| s.tracks.iter().chain(s.returns.iter()).any(|t| t.name.to_lowercase() == n.to_lowercase());
-    if !taken(name) { return name.to_string(); }
-    let (base, start) = match name.rsplit_once(' ').and_then(|(b, n)| n.parse::<u32>().ok().filter(|k| *k >= 2 && !b.is_empty()).map(|k| (b, k + 1))) { Some(x) => x, None => (name, 2) };
-    (start..).map(|k| format!("{base} {k}")).find(|n| !taken(n)).unwrap()
-}
-/// A new return's name: "Return A" to "Return D", the first letter no return has.
-pub fn free_return_name(s: &togeda_project::Song) -> String {
-    let name = ["A", "B", "C", "D"].iter().map(|l| format!("Return {l}")).find(|n| !s.returns.iter().any(|r| r.name.to_lowercase() == n.to_lowercase())).unwrap_or_else(|| "Return".into());
-    free_track_name(s, &name)
-}
+pub use togeda_project::edit::{free_return_name, free_track_name};
 
 /// Text a `togeda serve` request carried as the command's standard input (None: read the real one).
 pub static STDIN_GIVEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
@@ -166,8 +154,8 @@ pub fn read_stdin() -> std::io::Result<String> {
 /// Set while `togeda serve` runs commands: an opened project is freed after its command (a one-shot run leaves it to the OS).
 pub static SERVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// SHA-1 as lowercase hex (the names of serve's notes and its settings key; not for anything secret).
-pub fn sha1_hex(data: &[u8]) -> String {
+/// SHA-1 (the WebSocket handshake's accept value, serve's note names; not for anything secret).
+pub fn sha1(data: &[u8]) -> [u8; 20] {
     let mut h: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
     let mut msg = data.to_vec();
     msg.push(0x80);
@@ -179,14 +167,18 @@ pub fn sha1_hex(data: &[u8]) -> String {
         for i in 16..80 { w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1); }
         let [mut a, mut b, mut c, mut d, mut e] = h;
         for (i, wi) in w.iter().enumerate() {
-            let (f, k) = match i { 0..=19 => ((b & c) | (!b & d), 0x5A827999), 20..=39 => (b ^ c ^ d, 0x6ED9EBA1), 40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1BBCDC), _ => (b ^ c ^ d, 0xCA62C1D6u32) };
-            let t = a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(*wi);
-            e = d; d = c; c = b.rotate_left(30); b = a; a = t;
+            let (f, k) = match i { 0..=19 => ((b & c) | (!b & d), 0x5A827999u32), 20..=39 => (b ^ c ^ d, 0x6ED9EBA1), 40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1BBCDC), _ => (b ^ c ^ d, 0xCA62C1D6) };
+            let tmp = a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(*wi);
+            e = d; d = c; c = b.rotate_left(30); b = a; a = tmp;
         }
         for (x, y) in h.iter_mut().zip([a, b, c, d, e]) { *x = x.wrapping_add(y); }
     }
-    h.iter().map(|x| format!("{x:08x}")).collect()
+    let mut out = [0u8; 20];
+    for (i, x) in h.iter().enumerate() { out[4 * i..4 * i + 4].copy_from_slice(&x.to_be_bytes()); }
+    out
 }
+/// SHA-1 as lowercase hex (the names of serve's notes and its settings key; not for anything secret).
+pub fn sha1_hex(data: &[u8]) -> String { sha1(data).iter().map(|x| format!("{x:02x}")).collect() }
 
 #[cfg(test)]
 mod tests {

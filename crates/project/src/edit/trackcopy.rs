@@ -1,10 +1,12 @@
 //! Tracks from another project (model.ts `copyTracksFrom`): Import Tracks, Bring Back Tracks and Save as New Project
 //! all copy tracks out of a second song into this one, each as a new track with its clips (take lanes too, or only the
 //! pieces inside a range), plug-ins with their settings, racks, sends, automation, volume, pan, mute and color.
-//! Where a track plays: Output to a copied track follows the copy; a send goes to the return with the same id here
-//! (a version of this project), else the one with the same name, else a new return copied from the source while there
-//! is room (MAX_RETURNS); a group comes along with `groups`. Anything else plays to Main.
-//! Not here (the web does them): Session View slots and clips, comments, and drum kits' sample files.
+//! Where a track plays: Output to a copied track follows the copy, to a track this project has (a duplicate, a
+//! version) stays; a send goes to the return with the same id here (a version of this project), else the one with the
+//! same name, else a new return copied from the source while there is room (MAX_RETURNS); a group comes along with
+//! `groups`. Anything else plays to Main. Input works the same way. Plug-in lanes and devices' modulation follow the
+//! copied slots. Duplicate Track copies the Session View slots too (the scenes are this project's).
+//! Not here: other Session View slots and clips (`copy_scenes_from`), comments, and drum kits' sample files.
 use super::*;
 use crate::tempo::TempoMap;
 use std::collections::HashMap;
@@ -89,6 +91,8 @@ impl Editor {
                         ("rack", LoroValue::String(r)) => LoroValue::from(self.fresh_id(fresh, r).as_str()),
                         _ => val,
                     };
+                    // A device's modulation moves the copied slot's knob.
+                    let fk = super::fx::mod_key_with(&fk, |sl| Some(self.fresh_id(fresh, sl))).unwrap_or(fk);
                     nm.insert(&fk, val).unwrap();
                 }
             } else if let Some(rid) = k.strip_prefix("rack:") {
@@ -127,9 +131,27 @@ impl Editor {
                     to.insert(&format!("cmp:{id}"), lobj(vec![("s", lnum(at(s))), ("e", lnum(at(e))), ("lane", LoroValue::from(lane.as_str())), ("at", a)])).unwrap();
                 }
             } else if let ValueOrContainer::Value(val) = v {
+                // A plug-in lane (`auto:fx:<slot>:<param>`) follows the copied slot.
+                let k = k.strip_prefix("auto:").and_then(|t| super::fx::fx_target_with(t, |sl| Some(self.fresh_id(fresh, sl)))).map_or(k, |t| format!("auto:{t}"));
                 to.insert(&k, val).unwrap();
             }
         }
+    }
+
+    /// Duplicate Track: each of `ids` copied right after itself ("Bass copy"), with its clips, plug-ins and routing.
+    /// Reads from a fork of the doc as it is now, so the copies never read each other; the fork is given the song
+    /// already read instead of reading the whole project again (Leo 2026-12-04, "do recs" on the 120 fps page, 3:
+    /// that read was most of Duplicate Track's time in a big project). Returns the copies' ids.
+    pub fn duplicate_tracks(&mut self, ids: &[String]) -> Vec<String> {
+        let now = self.song();
+        let scratch = Editor::new(self.doc.fork(), None, "duplicate", Env::real());
+        *scratch.cache.borrow_mut() = Some(now);
+        let mut out = vec![];
+        for t in ids {
+            let c = self.copy_tracks_from(&scratch, &CopyOpts { ids: vec![t.clone()], after: Some(t.clone()), suffix: DUPLICATE.into(), ..Default::default() });
+            out.extend(c.tracks);
+        }
+        out
     }
 
     /// Copies tracks of `src` into this project (see the module's words). Writes without committing a step of its own
@@ -223,13 +245,14 @@ impl Editor {
                 Some(o) => match copied.get(o) {
                     Some(c) => Some(c.clone()),
                     None if there.returns.iter().any(|r| r.id == o) => self.return_for(src, &there, &here, o, &mut return_for, &mut room, &mut last_return, &mut fresh, &at),
+                    None if here.tracks.iter().any(|x| x.id == o && !x.vca) => Some(o.to_string()),
                     None => None,
                 },
             };
             if let Some(out) = out { d.insert("out", out.as_str()).unwrap(); }
             let input = match t.input.as_deref() {
                 Some(i) if copied.contains_key(i) => Some(copied[i].clone()),
-                Some(i) if i == "mic" || i.starts_with("hw:") => Some(i.to_string()),
+                Some(i) if i == "mic" || i.starts_with("hw:") || here.tracks.iter().chain(&here.returns).any(|x| x.id == i && !x.vca) => Some(i.to_string()),
                 _ => None,
             };
             if let Some(i) = input { d.insert("in", i.as_str()).unwrap(); }
@@ -276,7 +299,7 @@ impl Editor {
         // Automation.
         for (t, node) in &made {
             let to = node.to_string();
-            self.copy_points(&there, &t.id, &to, &t.timebase, range, &at);
+            self.copy_points(&there, &t.id, &to, &t.timebase, range, &mut fresh, &at);
         }
 
         // The files list: the audio comes with its names.
@@ -291,6 +314,13 @@ impl Editor {
             files.insert(&f.hash, lobj(p)).unwrap();
         }
         self.commit();
+        // Duplicate Track: the copy's Session View slots in the same scenes (Live); after the commit, as they read the copy.
+        if o.suffix == DUPLICATE {
+            for c in there.session.clips.iter().filter(|c| here.session.scenes.iter().any(|s| s.id == c.scene)) {
+                if let Some(nt) = copied.get(&c.track) { self.copy_slot(c, nt, &c.scene); }
+            }
+            self.commit();
+        }
         let tracks = made.iter().map(|(t, n)| (t, n)).filter(|(t, _)| holds_clips(Some(t))).map(|(_, n)| n.to_string()).collect();
         Copied { tracks, lost_sends, track_map: copied, clip_map }
     }
@@ -304,7 +334,7 @@ impl Editor {
         self.set_tempo(sg.bpm, 0.0);
         if (sg.sig.0, sg.sig.1) != (4, 4) { self.set_sig(sg.sig.0 as u32, sg.sig.1 as u32); }
         let mine: Vec<String> = self.song().tracks.iter().map(|t| t.id.clone()).collect();
-        for id in mine { self.delete_track(&id); }
+        for id in mine { self.drop_track(&id); } // the source's tracks come next
         self.commit();
         // Every return in the source's order, also those no track sends to.
         let here = self.song();
@@ -346,14 +376,16 @@ impl Editor {
             if let Some(l) = *last { let _ = self.tree().mov_after(node, l); }
             *last = Some(node);
             to = Some(node.to_string());
-            self.copy_points(there, rid, &node.to_string(), "bars", None, at);
+            self.copy_points(there, rid, &node.to_string(), "bars", None, fresh, at);
         }
         memo.insert(rid.to_string(), to.clone());
         to
     }
 
     /// A source node's automation points on `to`: inside `range` with the lane's value at both ends so it plays the same.
-    fn copy_points(&mut self, there: &Song, from: &str, to: &str, tb: &str, range: Option<(f64, f64)>, at: &dyn Fn(f64, &str) -> f64) {
+    /// A plug-in lane's slot is its copy's (`fresh`).
+    #[allow(clippy::too_many_arguments)]
+    fn copy_points(&mut self, there: &Song, from: &str, to: &str, tb: &str, range: Option<(f64, f64)>, fresh: &mut HashMap<String, String>, at: &dyn Fn(f64, &str) -> f64) {
         let pts_map = self.doc.get_map("autoPts");
         for l in there.auto_lanes.iter().filter(|l| l.node == from && !l.pts.is_empty()) {
             let mut pts: Vec<(f64, f64, f64)> = l.pts.iter().map(|p| (p.tick, p.v, p.sub as f64)).collect();
@@ -361,7 +393,8 @@ impl Editor {
                 let inside: Vec<_> = pts.iter().copied().filter(|p| p.0 > s && p.0 < e).collect();
                 pts = std::iter::once((s, super::template::auto_value_at(&l.pts, &l.target, s), 0.0)).chain(inside).chain(std::iter::once((e, super::template::auto_value_at(&l.pts, &l.target, e), 0.0))).collect();
             }
-            let r = format!("{to}/{}", l.target);
+            let target = super::fx::fx_target_with(&l.target, |sl| Some(self.fresh_id(fresh, sl))).unwrap_or_else(|| l.target.clone());
+            let r = format!("{to}/{target}");
             for (tick, v, sub) in pts {
                 let id = self.new_id();
                 pts_map.insert(&id, llist(vec![LoroValue::from(r.as_str()), lnum(at(tick, tb)), lnum(v), lnum(sub)])).unwrap();
@@ -417,8 +450,9 @@ impl Editor {
         let pts_map = self.doc.get_map("autoPts");
         let mut lanes = 0;
         for l in there.auto_lanes.iter().filter(|l| l.node == sm.id && !l.pts.is_empty()) {
-            let target = match l.target.strip_prefix("fx:").and_then(|r| r.split_once(':')) {
-                Some((slot, p)) => match fresh.get(slot) { Some(n) => format!("fx:{n}:{p}"), None => continue },
+            let target = match super::fx::fx_target_with(&l.target, |slot| fresh.get(slot).cloned()) {
+                Some(t) => t,
+                None if l.target.starts_with("fx:") => continue,
                 None => l.target.clone(),
             };
             lanes += 1;

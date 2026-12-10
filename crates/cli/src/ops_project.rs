@@ -185,7 +185,8 @@ pub fn global(cmd: &str, rest: &[String]) -> Option<Result<String>> {
 const SCHEMAS: [(&str, &str); 3] = [("plan", include_str!("data/schema_plan.json")), ("error", include_str!("data/schema_error.json")), ("video", include_str!("data/schema_video.json"))];
 /// JSON Schema of a command's `--json` answer (the files are `togeda schema <name>` of the Node CLI).
 fn schema(rest: &[String]) -> Result<String> {
-    let known = SCHEMAS.iter().map(|k| k.0).collect::<Vec<_>>().join("|");
+    if rest.first().is_some_and(|w| w == "commands") { return crate::schema_cmd::schema_commands(&rest[1..]); }
+    let known = std::iter::once("commands").chain(SCHEMAS.iter().map(|k| k.0)).collect::<Vec<_>>().join("|");
     match rest.first().and_then(|w| SCHEMAS.iter().find(|k| k.0 == w)) {
         Some(k) => Ok(k.1.trim_end_matches('\n').to_string()),
         None => Err(CliError(if !rest.is_empty() { "not_found" } else { "usage" }, format!("usage: togeda schema {known}{}", rest.first().map_or(String::new(), |w| format!(" (no schema for \"{w}\" yet)")))).into()),

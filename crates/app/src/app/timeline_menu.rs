@@ -2,7 +2,7 @@
 //! `trackMenu`): on a clip, inside selected time, on an empty lane, on the ruler and on a track's header. Each lists
 //! what can be done there now, in Pro Tools' order, and ends with Add Comment… and Ask Agent… on that place.
 //! Comments go to the Chat's box (`Doc::compose`); an ask is sent to the agent with the comment (`Doc::ask_agent`).
-use super::{Timeline, HEADER_W, RULER_H};
+use super::{Timeline, header_w, RULER_H};
 use gpui::{AnyElement, App, Context, Pixels, Point, WeakEntity, Window, anchored, deferred, div, prelude::*};
 use crate::commands::key_label;
 use crate::edit;
@@ -36,12 +36,29 @@ pub enum Ctx {
     Picture { cut: bool },
     /// The picture window's own menu (timeline_picture_win.rs).
     PictureWindow,
+    /// The picture's rate line: the frame rates (timeline_picture_row.rs).
+    Rates,
+    /// The toolbar's More: what folded out of a narrow toolbar (Import…, Export…).
+    More,
+    /// A track header's Output or Input chooser (its drop-down under the name).
+    Io { track: String, input: bool },
+    /// A track header's take chooser: its takes (the one that plays ticked), then Show Takes.
+    Takes { track: String },
 }
 
-pub struct CtxMenu { pub at: Point<Pixels>, pub what: Ctx }
+/// `drop`: a header's drop-down (Output, Input, Takes), drawn as the kit's own menu with the keyboard, at least `min_w`.
+pub struct CtxMenu { pub at: Point<Pixels>, pub what: Ctx, pub drop: Option<f32> }
 
 /// What Add Section Here names a new section, in turn (main.tsx SECTION_NAMES).
 pub(super) const SECTION_NAMES: [&str; 5] = ["Intro", "Verse", "Chorus", "Bridge", "Outro"];
+
+/// A new section's name: the first of SECTION_NAMES no section has yet, else "Section N" with the first free N
+/// (EDT-SECT-4: it never clashes; the Demo Song's sixth section was named "Intro" again).
+pub(super) fn new_section_name<'a>(taken: impl IntoIterator<Item = &'a str>) -> String {
+    let taken: std::collections::HashSet<&str> = taken.into_iter().collect();
+    if let Some(n) = SECTION_NAMES.iter().find(|n| !taken.contains(**n)) { return n.to_string(); }
+    (1..).map(|i| format!("Section {i}")).find(|n| !taken.contains(n.as_str())).unwrap_or_default()
+}
 
 /// A menu item's action on the timeline; the menu closes after it.
 fn act(me: &WeakEntity<Timeline>, f: impl Fn(&mut Timeline, &mut Context<Timeline>) + 'static) -> impl Fn(&mut Window, &mut App) + 'static {
@@ -63,6 +80,31 @@ fn separate_menu(me: &WeakEntity<Timeline>) -> MenuItem {
         MenuItem::new("At Transients", act(me, |t, cx| t.separate(At::Transients, cx))),
         MenuItem::new("On Grid", act(me, |t, cx| t.separate(At::Grid, cx))),
     ])
+}
+/// The grid's section at the foot of the timeline's right-click menus, as Live's (Leo 2026-12-03, "we need grid
+/// settings"): Snap to Grid, the adaptive levels and the fixed grids (submenus: the Mac's menus have no columns),
+/// Narrow and Widen Grid, Triplet Grid.
+fn grid_menu(me: &WeakEntity<Timeline>, g: editor_core::grid::Grid) -> Vec<MenuItem> {
+    use editor_core::grid::{Div, BARS, DIVS};
+    let pick = |id: String| act(me, move |t, cx| { if let Some(n) = t.tb.grid.with_id(&id) { t.set_grid(editor_core::grid::Grid { on: true, ..n }, cx); } });
+    let adaptive = (-2..=2i8).rev().map(|l| {
+        let id = if l == 0 { "auto".to_string() } else { format!("auto{l}") };
+        let name = ["Narrowest", "Narrow", "Medium", "Wide", "Widest"][(l + 2) as usize];
+        MenuItem::new(name, pick(id)).checked(g.div == Div::Auto(l))
+    }).collect();
+    let mut fixed: Vec<MenuItem> = BARS.iter().map(|n| MenuItem::new(format!("{n} Bars"), pick(format!("bar{n}"))).checked(g.div == Div::Bars(*n))).collect();
+    fixed.push(MenuItem::new("1 Bar", pick("bar".into())).checked(g.div == Div::Bar));
+    fixed.extend(DIVS.iter().map(|n| MenuItem::new(format!("1/{n}"), pick(n.to_string())).checked(g.div == Div::N(*n))));
+    vec![
+        MenuItem::Divider,
+        keyed(MenuItem::new("Snap to Grid", act(me, |t, cx| t.snap_toggle(cx))).checked(g.on), "Snap On or Off"),
+        MenuItem::sub("Adaptive Grid", adaptive),
+        MenuItem::sub("Fixed Grid", fixed),
+        MenuItem::Divider,
+        keyed(MenuItem::new("Narrow Grid", act(me, |t, cx| t.grid_narrower(cx))), "Narrow Grid"),
+        keyed(MenuItem::new("Widen Grid", act(me, |t, cx| t.grid_wider(cx))), "Widen Grid"),
+        keyed(MenuItem::new("Triplet Grid", act(me, |t, cx| t.grid_triplet(cx))).checked(g.triplet), "Triplet Grid On or Off"),
+    ]
 }
 /// Slice to MIDI Track ▸ (the clip and range menus; a Mac's, as AUSampler is).
 fn kit_menu(me: &WeakEntity<Timeline>) -> Vec<MenuItem> {
@@ -119,31 +161,33 @@ impl Timeline {
         self.context_down(x, y, gpui::point(gpui::px(ox + x), gpui::px(oy + y)), window, cx);
     }
     pub(crate) fn context_down(&mut self, x: f32, y: f32, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.in_main(y) && x >= HEADER_W { return false; } // Main's lane has no menu yet
+        // Song Tempo drawn over Main's row has its menu; the rest of the returns' and Main's lanes have none yet.
+        let on_tempo = self.in_tempo(x, y, cx);
+        if !on_tempo && self.in_pin(y) && x >= header_w() { return false; }
         let lanes_x = self.view.lanes_x();
         let beat = |t: &Timeline| edit::snap((t.view.x_beats + (x - lanes_x) as f64 / t.view.ppb).max(0.0), t.grid_step());
         // A take lane's menu is its track's (Show Takes, Copy to Main).
-        let track = (y >= self.view.top()).then(|| self.data.rows.track_at(y - self.view.top() + self.view.y_px)).flatten().and_then(|r| self.data.project.tracks.get(r)).map(|t| t.id.clone());
+        let track = if let Some(k) = self.ret_at(y) { Some(self.data.project.returns[k].id.clone()) } else { (y >= self.view.top()).then(|| self.data.rows.track_at(y - self.view.top() + self.view.y_px)).flatten().and_then(|r| self.data.project.tracks.get(r)).map(|t| t.id.clone()) };
         let take = (x >= lanes_x).then(|| self.lane_at(y)).flatten();
-        if !self.in_tempo(y) { self.tempo_sel = None; }
+        if !on_tempo { self.tempo_sel = None; }
         if self.in_picture(y) { self.picture_context(at, window, cx); return true; }
         let what = if let Some((track, unit)) = self.insert_for_menu(x, y, cx) {
             if let Some(doc) = self.doc.clone() { let t = track.clone(); doc.update(cx, |d, cx| d.select_track(Some(t), cx)); }
             Ctx::Insert { track, unit }
+        } else if on_tempo {
+            // A right press on a change picks it, so Delete then removes it.
+            self.tempo_sel = (x >= lanes_x).then(|| self.tempo_map(cx).and_then(|m| self.tempo_point_at(&m, x, y, cx))).flatten().map(|p| p.id);
+            Ctx::Tempo { tick: (self.view.x_beats + (x - lanes_x) as f64 / self.view.ppb).max(0.0) * PPQ, x, y }
         } else if self.in_main(y) {
             Ctx::Main
         } else if let Some((track, lane)) = take {
             if let Some(doc) = self.doc.clone() { let t = track.clone(); doc.update(cx, |d, cx| d.select_track(Some(t), cx)); }
             Ctx::Take { track, lane, tick: (self.view.x_beats + (x - lanes_x) as f64 / self.view.ppb).max(0.0) * PPQ }
-        } else if self.in_tempo(y) {
-            // A right press on a change picks it, so Delete then removes it.
-            self.tempo_sel = (x >= lanes_x).then(|| self.tempo_map(cx).and_then(|m| self.tempo_point_at(&m, x, y))).flatten().map(|p| p.id);
-            Ctx::Tempo { tick: (self.view.x_beats + (x - lanes_x) as f64 / self.view.ppb).max(0.0) * PPQ, x, y }
         } else if self.in_notes(y) {
             Ctx::Notes { tick: (self.view.x_beats + (x.max(lanes_x) - lanes_x) as f64 / self.view.ppb).max(0.0) * PPQ }
         } else if y < RULER_H && x >= lanes_x {
             Ctx::Ruler { tick: beat(self) * PPQ }
-        } else if x < HEADER_W && y >= self.view.top() {
+        } else if x < header_w() && y >= self.view.top() {
             let Some(t) = track else { return false };
             if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| d.select_track(Some(t.clone()), cx)); }
             Ctx::Header { track: t }
@@ -169,15 +213,16 @@ impl Timeline {
         } else {
             return false;
         };
-        if crate::kit::menu::native(cx) {
-            // The Mac's own menu (kit::menu::pop); the items act as from ours.
-            let items = self.menu_items(&what, cx);
-            crate::kit::menu::pop(items, at, window, cx, |_, _| {});
-        } else {
-            self.ctx_menu = Some(CtxMenu { at, what });
-        }
+        self.ctx_menu = Some(CtxMenu { at, what, drop: None });
         cx.notify();
         true
+    }
+
+    /// Opens a header drop-down's menu (`what`) at `at` (window points), at least `min_w` wide: the kit's own menu in
+    /// every build, taking the keyboard (Leo 2026-12-04, option 1 on drop-downs; was the Mac's NSMenu).
+    pub(super) fn open_ctx(&mut self, what: Ctx, at: Point<Pixels>, min_w: f32, _window: &mut Window, cx: &mut Context<Self>) {
+        self.ctx_menu = Some(CtxMenu { at, what, drop: Some(min_w) });
+        cx.notify();
     }
 
     /// The open menu as an element for the timeline to add (None when closed).
@@ -186,7 +231,11 @@ impl Timeline {
         let items = self.menu_items(&m.what, cx);
         let me = cx.entity().downgrade();
         let close = move |_: &mut Window, cx: &mut App| { me.update(cx, |t, cx| { t.ctx_menu = None; cx.notify(); }).ok(); };
-        Some(deferred(anchored().position(m.at).child(div().occlude().child(Menu::new("timeline-menu", items).min_w(200.).on_close(close)))).with_priority(1).into_any_element())
+        let menu = match m.drop {
+            Some(w) => Menu::new("timeline-drop", items).min_w(w).text_size(crate::kit::theme::T_XS),
+            None => Menu::new("timeline-menu", items).right_click().min_w(200.),
+        };
+        Some(deferred(anchored().position(m.at).snap_to_window_with_margin(gpui::px(8.)).child(div().occlude().child(menu.on_close(close)))).with_priority(crate::kit::theme::Z_POP).into_any_element())
     }
 
     /// The open menu's rows, as the menu draws them or the Mac's shows them (shots' `pick:` and `state`).
@@ -207,7 +256,7 @@ impl Timeline {
         let song = doc.read(cx).song.clone();
         let comment = |label: &str, anchor: serde_json::Value, place: String| -> Vec<MenuItem> {
             let ask = |a: bool| { let (doc, anchor, place) = (doc.clone(), anchor.clone(), place.clone()); move |_: &mut Window, cx: &mut App| doc.update(cx, |d, cx| d.compose(Draft { anchor: anchor.clone(), place: place.clone(), ask: a }, cx)) };
-            vec![MenuItem::new(label.to_string(), ask(false)), MenuItem::new("Ask Agent…", ask(true))]
+            vec![MenuItem::new(label.to_string(), ask(false)), MenuItem::new("Ask Agent…", ask(true)).command_key("Ask Agent")]
         };
         let at = |t: f64| song.tempo.as_ref().map_or_else(|| format!("{:.0}", t / PPQ), |m| timefmt::pos(m, t));
         let bars = |s: f64, e: Option<f64>| match e {
@@ -218,10 +267,13 @@ impl Timeline {
         let finder = cx.read_from_clipboard().is_some_and(|c| c.entries().iter().any(|e| matches!(e, gpui::ClipboardEntry::ExternalPaths(_))));
         let has_clip = !self.clipboard.is_empty() || finder;
         let here = |tick: f64| -> Vec<MenuItem> {
-            let n = song.markers.len();
             vec![
                 MenuItem::new("Move Playhead Here", act(&me, move |t, _| t.relocate(tick / PPQ))),
-                MenuItem::new("Add Section Here", act(&me, move |t, cx| { t.write("Add Section", cx, |e| e.add_marker(tick, SECTION_NAMES[n % SECTION_NAMES.len()])); })),
+                MenuItem::new("Add Section Here", act(&me, move |t, cx| { t.write("Add Section", cx, |e| {
+                    // Named from the sections there are when it is added, not when the menu opened (CodeRabbit on #738).
+                    let name = new_section_name(e.song().markers.iter().map(|m| m.name.as_str()));
+                    e.add_marker(tick, &name)
+                }); })),
             ]
         };
         match what {
@@ -283,6 +335,7 @@ impl Timeline {
                 items.push(MenuItem::Divider);
                 let len = c.end_tick - c.span.s;
                 items.extend(comment("Add Comment to Clip…", json!({ "k": "clip", "clip": c.id, "dt": 0, "dl": len }), format!("On {}", c.name)));
+                items.extend(grid_menu(&me, self.tb.grid));
                 items
             }
             Ctx::Range { tick } => {
@@ -313,6 +366,7 @@ impl Timeline {
                     process_item(&me),
                     measure(&me),
                 ]);
+                items.extend(grid_menu(&me, self.tb.grid));
                 items
             }
             Ctx::Lane { tick, track, auto } => {
@@ -346,6 +400,7 @@ impl Timeline {
                     MenuItem::Divider,
                     measure(&me),
                 ]);
+                items.extend(grid_menu(&me, self.tb.grid));
                 items
             }
             Ctx::Ruler { tick } => {
@@ -354,13 +409,23 @@ impl Timeline {
                 items.extend(self.section_items(*tick, cx));
                 items.push(MenuItem::Divider);
                 items.push(self.tempo_add_item(*tick, cx));
+                items.push(self.sig_add_item(*tick, cx));
                 items
             }
             Ctx::Tempo { tick, x, y } => self.tempo_items(*tick, *x, *y, cx),
             Ctx::Notes { tick } => self.section_items(*tick, cx).into_iter().skip_while(|i| matches!(i, MenuItem::Divider)).collect(),
             Ctx::Picture { cut } => if *cut { self.cut_items(cx) } else { self.picture_menu(cx) },
+            Ctx::Rates => self.rate_items(cx),
+            Ctx::More => vec![
+                MenuItem::new("Import…", |w, cx| w.dispatch_action(Box::new(crate::commands::ImportAudio), cx)),
+                MenuItem::new("Export…", |w, cx| w.dispatch_action(Box::new(crate::commands::Export), cx)),
+            ],
             Ctx::PictureWindow => self.picture_window_menu(cx),
             Ctx::Insert { track, unit } => self.insert_menu(track, unit, cx),
+            Ctx::Io { track, input } => {
+                let pairs = self.mix.read(cx).interface_pairs;
+                crate::mixer::io_menu(&song, track, *input, pairs, &doc)
+            }
             Ctx::Main => {
                 // Main's volume lane: Off and Read are shared, Touch and Latch are mine (Pro Tools' modes).
                 let Some(node) = song.main.as_ref().map(|m| m.id.clone()) else { return vec![] };
@@ -377,6 +442,27 @@ impl Timeline {
                         if on != crate::lanes::ops::reads(&doc.read(cx).song, &node, "vol") { crate::lanes::ops::commit_read(&doc, &node, "vol", on, cx); }
                     })).checked(checked));
                 }
+                items
+            }
+            Ctx::Takes { track } => {
+                let Some(t) = song.tracks.iter().find(|t| &t.id == track) else { return vec![] };
+                let playing = crate::header::playing_takes(&song, t);
+                let one = (playing.len() == 1).then(|| playing[0].clone());
+                let mut items = vec![];
+                // Parts of several takes play: the comp, ticked, until a take is picked.
+                if playing.len() > 1 { items.push(MenuItem::new("Comp", |_: &mut Window, _: &mut App| {}).checked(true).disabled(true)); }
+                for l in &t.lanes {
+                    let (id, lane) = (track.clone(), l.id.clone());
+                    items.push(MenuItem::new(l.name.clone(), act(&me, move |tl, cx| tl.use_take(&id, &lane, cx))).checked(one.as_deref() == Some(l.id.as_str())));
+                }
+                items.push(MenuItem::Divider);
+                // What a lane selection's Copy to Main offers, when one is on this track.
+                if self.lane_sel.as_ref().is_some_and(|r| &r.track == track) {
+                    items.push(keyed(MenuItem::new("Copy Selection to Main", act(&me, |t, cx| t.copy_to_main(None, cx))), "Copy Selection to Main"));
+                }
+                let id = track.clone();
+                let word = if self.takes_shown.contains(track) { "Hide Takes" } else { "Show Takes" };
+                items.push(keyed(MenuItem::new(word, act(&me, move |tl, cx| tl.toggle_takes(&id, cx))), "Show or Hide Takes"));
                 items
             }
             Ctx::Take { track, lane, tick } => {
@@ -442,6 +528,17 @@ impl Timeline {
                         window.dispatch_action(Box::new(crate::commands::SaveAsNewProject), cx);
                     }));
                 }
+                // Duplicate and Delete (the web's track menu, the guide's "right-click a header"): the selected tracks
+                // when this is one of them, named with their count (Leo 2026-12-03, "why there is no delete track").
+                let n = self.picked(&t.id, cx).len();
+                let (d1, d2) = (t.id.clone(), t.id.clone());
+                items.push(MenuItem::Divider);
+                if !t.group && !t.vca {
+                    let word = if n > 1 { format!("Duplicate {n} Tracks") } else { "Duplicate Track".into() };
+                    items.push(keyed(MenuItem::new(word, act(&me, move |tl, cx| tl.duplicate_tracks(&d1, cx))), "Duplicate Track"));
+                }
+                let word = if n > 1 { format!("Delete {n} Tracks") } else if t.group { "Delete Group and Its Tracks".into() } else { "Delete Track".into() };
+                items.push(keyed(MenuItem::new(word, act(&me, move |tl, cx| tl.delete_tracks(&d2, cx))), "Delete Track"));
                 items.push(MenuItem::Divider);
                 // The Chat narrowed to this track, over the comment items (rec 4).
                 let (me3, tid) = (me.clone(), t.id.clone());
@@ -469,8 +566,7 @@ impl Timeline {
     /// New Audio Track / New MIDI Track: after the selected track (else at the end), named as the page names them.
     pub(super) fn new_track(&mut self, midi: bool, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
-        let (after, n) = { let d = doc.read(cx); (d.selected_track.clone(), d.song.tracks.iter().filter(|t| t.midi == midi && t.kind == "audio").count() + 1) };
-        let name = format!("{} {n}", if midi { "MIDI" } else { "Audio" });
+        let (after, name) = { let d = doc.read(cx); (d.selected_track.clone(), project::edit::new_track_name(&d.song, midi)) };
         let id = self.write(if midi { "New MIDI Track" } else { "New Track" }, cx, |e| {
             if midi { e.add_midi_track(&name, None, after.as_deref()) } else { e.add_track(&name, None, after.as_deref()) }
         });
@@ -481,7 +577,7 @@ impl Timeline {
         if self.doc.as_ref().is_some_and(|d| d.read(cx).song.returns.len() >= project::edit::MAX_RETURNS) {
             return self.status(format!("A project has at most {} return tracks.", project::edit::MAX_RETURNS));
         }
-        self.write("New Return Track", cx, |e| e.add_return("Return"));
+        self.write("New Return Track", cx, |e| e.add_return(&project::edit::free_return_name(&e.song())));
     }
     fn select_track_clips(&mut self, id: &str, cx: &mut Context<Self>) {
         let ids: Vec<String> = self.data.project.tracks.iter().filter(|t| t.id == id).flat_map(|t| t.clips.iter().map(|c| c.id.clone())).collect();
@@ -489,5 +585,20 @@ impl Timeline {
         self.share_sel(cx);
         self.play_from = None;
         self.set_marks(None, None, cx);
+    }
+}
+
+#[cfg(test)]
+mod section_name_tests {
+    use super::new_section_name;
+
+    // EDT-SECT-4
+    #[test]
+    fn a_new_section_name_never_clashes() {
+        assert_eq!(new_section_name([]), "Intro");
+        assert_eq!(new_section_name(["Intro", "Verse"]), "Chorus");
+        assert_eq!(new_section_name(["Intro", "Verse", "Chorus", "Verse 2", "Outro"]), "Bridge");
+        assert_eq!(new_section_name(["Intro", "Verse", "Chorus", "Bridge", "Outro"]), "Section 1");
+        assert_eq!(new_section_name(["Intro", "Verse", "Chorus", "Bridge", "Outro", "Section 1"]), "Section 2");
     }
 }

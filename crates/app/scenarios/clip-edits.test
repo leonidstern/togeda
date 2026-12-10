@@ -1,6 +1,6 @@
 # LP-05, MX-01 and DE-03: clip gain, mute, nudge, a fade to the insert line, and Split at the playhead.
 open: Demo Song
-click:900,219
+click:@clip:Bass
 expect:selected_clip_names=Bass
 do:ClipGainUp
 do:ClipGainUp
@@ -18,11 +18,11 @@ do:NudgeRight
 expect:selected_clip_starts=18.00  # one step of the adaptive grid (2 beats here)
 do:NudgeLeft
 expect:selected_clip_starts=16.00
-click:780,250  # Bass's body at bar 6: the insert line
+click:@lane:Bass|6  # Bass's body at bar 6: the insert line
 expect:insert=20.00 on Bass
 do:FadeIn
 expect:last_step=Fade In
-click:900,219
+click:@clip:Bass
 expect:selected_clip_fades=1
 do:GoToStart
 do:ForwardOneBar

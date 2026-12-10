@@ -1,0 +1,39 @@
+# Track View after Leo's pins of 2026-12-05 (the Track View page: 1, 2, 4b, 6, 7, 8, 14, 15, Bitwig views) and of
+# 2026-12-07 (no empty space, the plug-in window button, one panel, no inserts list): slim cards with no feet while
+# nothing plays, the cards alone (no inserts list, no strip), the "+" between cards, the views from the bar.
+# project: hostile
+open: Demo Song
+size: 1600x900
+show:Vocals
+click:@track:Vocals
+expect:detail=track
+expect:fx_feet=0
+expect:fx_order=FabFilter Pro-Q 4, CLA-2A Compressor / Limiter Stereo, Soundtoys EchoBoy Jr., ValhallaVintageVerb, UAD Pultec EQP-1A Program Equalizer, Decapitator, Pro-DS, Ozone 11 Imager, Neutron 4 Transient Shaper, H-Delay Hybrid Delay Stereo, Little AlterBoy, SPL Transient Designer Plus
+# No inserts list and no strip (Leo 2026-12-07, "also remove inserts", "and in/out panel"): the chain starts at the edge.
+targets:Plug-in Window FabFilter
+# Bitwig's side strip (Leo 2026-12-07, "maybe plugins like this?"): every card's strip has Live's Show/Hide Plug-in
+# Window under its switch and fold arrow; the cards run from the Detail bar to the info bar; a gap between cards is the
+# "+" column, the "+" in its middle and the meter on its foot.
+expect:dy@Track..Plug-in Window FabFilter Pro-Q 4=71.0
+expect:dy@Plug-in Window FabFilter Pro-Q 4..Audio: output=226.5
+expect:w@Insert Plug-in before CLA-2A Compressor / Limiter Stereo=16.0
+# The "+" before a card shows the browser's plug-ins for that place, as Bitwig's browser does (Leo 2026-12-07): its
+# strip says where a pick goes; Esc in its search stops waiting.
+# The place and Cancel take the list's head line, so nothing in the browser moves when a pick starts (Leo 2026-12-10,
+# "add this cancel somehow without pushing").
+click:@Plug-ins
+keep:@New Device…
+click:@Insert Plug-in before CLA-2A Compressor / Limiter Stereo
+same:@New Device…
+expect:fx_pick=insert 1
+expect:browser=yes
+expect:placing=Insert on Vocals before CLA-2A Compressor / Limiter Stereo
+key:escape
+expect:fx_pick=
+expect:placing=
+# Views from the bar, no view column down the chain.
+click:@Mix
+expect:fx_view=mix
+click:@Graphic
+expect:fx_view=regular
+expect:sane=yes

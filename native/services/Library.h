@@ -2,7 +2,7 @@
 // (Leo 2026-11-30, "surf options for fx/vst presets right away", "need without map dependencies"): the patches are
 // read straight from the person's own library files (STEAM/<product>/Settings Library/Patches/**.db), no sound map,
 // and one goes into the plug-in that plays. Read only; nothing leaves the computer. The same reading as the CLI's
-// web/scripts/headless/libraries.ts (spectrasonicsPatchIndex, spectrasonicsPatchAt, withPatch in togeda.ts).
+// web/scripts/headless/libraries.ts (deleted with the web editor) (spectrasonicsPatchIndex, spectrasonicsPatchAt, withPatch in togeda.ts).
 #pragma once
 #include <cstdint>
 #include <functional>

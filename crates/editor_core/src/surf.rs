@@ -30,8 +30,9 @@ impl Src {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
     Lib { name: String, folder: String },
-    /// The plug-in's own preset number `at` in the app's list.
-    Own { name: String, folder: String, at: usize },
+    /// The plug-in's own preset number `at` in the app's list; `builtin` when it is one inside the plug-in (an AU
+    /// factory preset, a VST3 program), not a file: the browser names it before the app's list is there.
+    Own { name: String, folder: String, at: usize, builtin: bool },
     Mine { name: String, id: String },
     Claude { name: String, id: String, why: String },
     /// The settings from before surfing, with the preset's name they had.
@@ -167,7 +168,7 @@ pub fn mine_items(store: &Store, slot: &FxSlot) -> Vec<Item> {
 /// is a placeholder, not presets.
 pub fn own_items(list: &[(String, String)]) -> Vec<Item> {
     if list.len() > 1 && list.iter().all(|(n, _)| *n == list[0].0) { return vec![]; }
-    list.iter().enumerate().map(|(at, (name, folder))| Item::Own { name: name.clone(), folder: folder.clone(), at }).collect()
+    list.iter().enumerate().map(|(at, (name, folder))| Item::Own { name: name.clone(), folder: folder.clone(), at, builtin: false }).collect()
 }
 pub fn lib_items(list: &[(String, String)]) -> Vec<Item> {
     list.iter().map(|(folder, name)| Item::Lib { name: name.clone(), folder: folder.clone() }).collect()
@@ -316,7 +317,7 @@ mod tests {
         assert!(own_items(&same).is_empty());
         assert_eq!(own_items(&[("Default".into(), String::new())]).len(), 1, "one preset is a list");
         let two = own_items(&[("A".into(), "Pads".into()), ("B".into(), "Pads".into())]);
-        assert_eq!(two[1], Item::Own { name: "B".into(), folder: "Pads".into(), at: 1 });
+        assert_eq!(two[1], Item::Own { name: "B".into(), folder: "Pads".into(), at: 1, builtin: false });
     }
 
     #[test]

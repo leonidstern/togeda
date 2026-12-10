@@ -1,0 +1,9 @@
+# The playhead is drawn over everything in the timeline: the bar numbers, the tempo track's band, the tracks and Main
+# (Leo 2026-12-03, "timeline white thing should be over everything").
+open: synthetic:4x8
+size: 1440x900
+click:459,67
+do:ShowTimeSignatures
+expect:pixel@459,83=ffffff
+expect:pixel@459,300=ffffff
+expect:pixel@459,560=ffffff

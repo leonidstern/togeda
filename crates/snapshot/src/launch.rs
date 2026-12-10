@@ -1,4 +1,4 @@
-//! Launched Session clips (engine.ts `local.launch`, web/src/arrange/launcher.ts): each launched clip's loop passes
+//! Launched Session clips (engine.ts `local.launch`, crates/editor_core/src/session_view/launcher.rs): each launched clip's loop passes
 //! are pieces on its track's timeline, and the frames the Session takes over on a track are cut out of its
 //! arrangement clips (with declicks on the new edges). Launches are one person's, so they come in with the input
 //! (`SnapshotInput::launch`, `cuts`), never from the project.

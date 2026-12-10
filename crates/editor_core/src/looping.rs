@@ -1,12 +1,19 @@
 //! Loop Playback (web main.tsx `toggleLoop`, `setLoopEdge`, `loopSelection`, the play strip's loop drag; canvas.ts
-//! `loopLabel`): this person's loop, in beats, never shared. The ruler is three strips as on the web: sections
-//! (0 to `MARKERS_H`), bar numbers (to `BARS_END`) and the play strip with the loop brace (to the ruler's foot).
+//! `loopLabel`): this person's loop, in beats, never shared. The ruler is two rows (Leo 2026-12-03, "make top ruler
+//! same size as time ruler"): sections (0 to `MARKERS_H`), then one row as tall as the time ruler (to `BARS_END`, the
+//! ruler's foot) with the bar numbers, the loop brace over them, the punch range and dropouts.
 
 /// Where the ruler's strips end, from its top (canvas.ts MARKERS_H, BARS_END).
 pub const MARKERS_H: f32 = 18.0;
-pub const BARS_END: f32 = MARKERS_H + 20.0;
-/// How near (px) a press must be to a brace end to drag that end (main.tsx `loopEdge`).
-pub const EDGE_GRAB: f32 = 7.0;
+pub const BARS_END: f32 = MARKERS_H + 18.0;
+/// The bar row's foot: a drag there draws a new loop (elsewhere in the row it zooms and scrolls).
+pub const LOOP_BAND: f32 = 6.0;
+/// How near (px) a press must be to a brace end to drag that end (main.tsx `loopEdge`; `hit::REACH` since the hit size
+/// rule, Leo 2026-12-04).
+pub const EDGE_GRAB: f32 = crate::hit::REACH;
+/// The brace's middle above the bar row's foot (it is drawn 4 px tall, a px above the foot): over the brace the strip
+/// takes presses a reach above it (`in_strip`).
+pub const BRACE_MID: f32 = 3.0;
 /// A press outside the loop draws a new one only after it is held this long (ms) or moved (main.tsx `loopHold`):
 /// a quick click plays from there.
 pub const HOLD_MS: u128 = 300;
@@ -93,11 +100,19 @@ pub enum Grab {
 /// A press at `x` (px, `x_of` places a beat) over `beat` (`snapped` on the grid) in the play strip.
 pub fn grab(l: Loop, x: f32, beat: f64, snapped: f64, x_of: impl Fn(f64) -> f32) -> Grab {
     if l.has() {
-        if (x - x_of(l.s)).abs() <= EDGE_GRAB { return Grab::End { other: l.e }; }
-        if (x - x_of(l.e)).abs() <= EDGE_GRAB { return Grab::End { other: l.s }; }
+        // The nearer end, when either is in reach.
+        if let Some(other) = crate::hit::nearest([(l.e, x - x_of(l.s)), (l.s, x - x_of(l.e))]) { return Grab::End { other }; }
         if beat > l.s && beat < l.e { return Grab::Move { at: beat - l.s }; }
     }
     Grab::New { from: snapped }
+}
+
+/// Is a press `up` px above the bar row's foot, at `x`, in the loop's strip? Its foot (`LOOP_BAND`) everywhere, and over
+/// the brace (`brace`: its ends in px, None without a loop) a reach above the brace's middle, so the 4 px brace and its
+/// ends take presses over at least `hit::HIT` (Leo 2026-12-04, hit size).
+pub fn in_strip(up: f32, x: f32, brace: Option<(f32, f32)>) -> bool {
+    if up <= 0.0 { return false; }
+    up <= LOOP_BAND || brace.is_some_and(|(a, b)| x >= a - EDGE_GRAB && x <= b + EDGE_GRAB && up <= BRACE_MID + crate::hit::REACH)
 }
 
 /// The loop while dragging: `beat` is where the pointer is now and `snapped` that on the grid. None while a new

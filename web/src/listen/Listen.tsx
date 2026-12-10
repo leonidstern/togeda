@@ -46,7 +46,7 @@ export function ListenBar() {
     <header id="toolbar" className="listen h-toolbar flex-none flex items-center gap-2 px-3 bg-fill-2 border-b border-edge shadow-[inset_0_-1px_0_rgba(255,255,255,0.04)]">
       <Push id="listen-projects" data-info="Projects: yours and the ones shared with you, to listen to here"
         onPress={(e) => { const r = (e.target as HTMLElement).getBoundingClientRect(); void projectsMenu(project()).then((items) => act.openMenu(r.left, r.bottom + 2, items)); }}>Projects</Push>
-      <span id="project-name" className="font-medium line-clamp-2 [overflow-wrap:anywhere] min-w-0">{projectName()}</span>
+      <span id="project-name" className="line-clamp-2 [overflow-wrap:anywhere] min-w-0">{projectName()}</span>
       {/* The editor's transport writes these each frame (main.tsx): kept, out of sight. */}
       <span id="position" hidden /><span id="play" hidden />
       <span className="flex-1" />
@@ -95,7 +95,7 @@ export function ListenStage() {
     <div id="listen" className="absolute inset-0 z-20 bg-page overflow-auto max-[699px]:static">
       <div className="max-w-[1100px] mx-auto px-5 py-5 max-[699px]:px-3 max-[699px]:py-3 flex flex-col gap-4">
         <div className="flex flex-col gap-1 min-w-0">
-          <h1 className="m-0 text-display font-medium leading-tight [overflow-wrap:anywhere] max-[699px]:hidden">{projectName()}</h1>
+          <h1 className="m-0 text-display leading-tight [overflow-wrap:anywhere] max-[699px]:hidden">{projectName()}</h1>
           {mix ? (
             <span id="listen-mix" className="text-sm text-fg-2">
               {mix.n !== null

@@ -1,0 +1,43 @@
+# A press outside any pop-up only closes it, as in Live and on the Mac (Leo 2026-12-07, a mixer strip's Output
+# drop-down): a click on the button that opened it closes it and doesn't open it again, and a click anywhere else
+# closes it without acting there. Right-click menus, the toolbar's drop-downs, the mixer's Output and the Audio menu.
+open: Demo Song
+size: 1440x900
+# A right-click menu: a click on Mute only closes it.
+right:@lane:Bass|2
+expect:popups=popup:timeline-menu
+click:@Mute Bass
+expect:popups=none
+expect:muted_tracks=
+# A right-click elsewhere only closes it too.
+right:@lane:Bass|2
+right:@lane:Keys|9
+expect:popups=none
+# The toolbar's Snap drop-down: its own button closes it; a click on a clip closes it and selects nothing.
+click:@Snap: Medium
+expect:popups=popup:select-menu
+click:@Snap: Medium
+expect:popups=none
+click:@Snap: Medium
+click:@clip:Drums|body
+expect:popups=none
+expect:selected_clips=0
+# The Audio menu: its button in the info bar closes it.
+click:@Audio:
+expect:audio_menu~
+expect:popups~popup:audio-menu
+click:@Audio:
+expect:audio_menu=no
+expect:popups=none
+# Session View's mixer: a strip's Output drop-down.
+key:tab
+click:@Bass output: Main
+expect:popups=popup:session-output
+click:@Bass output: Main
+expect:popups=none
+click:@Bass output: Main
+click:@Mute Bass
+expect:popups=none
+expect:muted_tracks=
+click:@Mute Bass
+expect:muted_tracks=Bass

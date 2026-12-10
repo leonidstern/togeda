@@ -1,6 +1,6 @@
 // What the Togeda window used to keep in its web view's storage, kept by the
 // app instead (Leo 2026-12-01, "removing webview"): the projects on this Mac
-// (web/src/localProjects.ts), the sign-in session, and each person's settings
+// (web/src/localProjects.ts (deleted with the web editor)), the sign-in session, and each person's settings
 // (lane heights, key set, panels...). The app owns them, so the web window
 // and the native editor (editor/, GPUI) read and write the same things, and
 // nothing is lost when the web view goes.

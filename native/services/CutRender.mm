@@ -1,4 +1,4 @@
-// A cut list drawn by the Mac (CutRender.h). What goes where follows web/src/arrange/cutList.ts and the window's
+// A cut list drawn by the Mac (CutRender.h). What goes where follows crates/cli/src/cut_list.rs and the window's
 // player (cutPlayer.ts): shots fill or fit the frame, scaled by their zoom from start to end, a crossfade is a
 // linear opacity ramp of the later shot over the one before, the later shot on top; layers are drawn over the
 // shots in order. A layer with effects, a mask or a matte is drawn alone first (its picture's alpha multiplied by

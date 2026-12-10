@@ -265,7 +265,7 @@ pub async fn list(
 pub struct NewProject {
     #[serde(default)]
     name: String,
-    /// A song the Togeda window made with no network (web/src/localProjects.ts):
+    /// A song the Togeda window made with no network (web/src/localProjects.ts (deleted with the web editor)):
     /// its own id, and `genesis: "client"` (the window made the song; its doc
     /// comes through docs.rs).
     #[serde(default)]
@@ -794,7 +794,7 @@ pub struct NewVersion {
     /// "named" (Save version, PUX-141) or "restore" (after a restore, CD-72).
     #[serde(default)]
     kind: String,
-    /// A version saved with no network (web/src/outbox.ts): its own id (a retry
+    /// A version saved with no network (crates/sync/src/outbox.rs): its own id (a retry
     /// makes no second one), when it was saved (ms), and the song as it was
     /// then (the page's Loro version vector, hex). Only together.
     #[serde(default)]

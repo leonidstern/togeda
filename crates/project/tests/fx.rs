@@ -87,6 +87,18 @@ fn bypass_fold_and_param() {
 }
 
 #[test]
+fn a_rack_s_own_plus_puts_a_slot_in_at_its_end() {
+    let mut ed = open(1);
+    // The Limiter after the rack (EQ, Comp), put in by the rack's last "+": it joins, in its place.
+    ed.place_fx(KICK, "9@lim", 2, false);
+    ed.set_fx_rack(KICK, "9@lim", Some("68ITZswU-DBlgqaw"), true);
+    assert_eq!(keys(&ed, KICK), ["9@eq", "9@comp", "9@lim"]);
+    assert!(track(&ed, KICK).fx.iter().all(|s| s.rack.as_deref() == Some("68ITZswU-DBlgqaw")));
+    ed.set_fx_rack(KICK, "9@lim", None, true);
+    assert!(track(&ed, KICK).fx[2].rack.is_none());
+}
+
+#[test]
 fn place_moves_a_slot_into_and_out_of_a_rack() {
     let mut ed = open(1);
     // The Limiter between EQ and Comp joins their rack.
@@ -101,7 +113,7 @@ fn place_moves_a_slot_into_and_out_of_a_rack() {
     // A rack moves whole.
     ed.place_unit(KICK, "rack:68ITZswU-DBlgqaw", 1);
     assert_eq!(keys(&ed, KICK), ["9@lim", "9@eq", "9@comp"]);
-    ed.move_rack(KICK, "68ITZswU-DBlgqaw", -1);
+    ed.move_unit(KICK, "rack:68ITZswU-DBlgqaw", -1);
     assert_eq!(keys(&ed, KICK), ["9@eq", "9@comp", "9@lim"]);
     ed.place_fx(VOX, "51lim", 0, true);
     assert_eq!(keys(&ed, VOX), ["51lim", "51eq", "51comp"]);
@@ -361,7 +373,7 @@ fn a_rack_copies_with_its_plug_ins_and_a_new_id() {
     assert_eq!(track(&ed, VOX).fx.len(), 7);
 }
 
-// ---------- merges (web/scripts/fx-merge-test.mjs) ----------
+// ---------- merges (web/scripts/fx-merge-test.mjs (deleted with the web editor)) ----------
 
 fn sync(a: &mut Editor, b: &mut Editor) {
     a.import(&b.export_snapshot()).unwrap();

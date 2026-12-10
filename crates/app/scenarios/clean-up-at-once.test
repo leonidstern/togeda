@@ -1,0 +1,6 @@
+# Clean Up Project's sheet shows at once, "Checking…" while the folder is looked through off the window's thread (monkey 2026-12-04)
+# Pick 3 of the monkey's real-project round (Leo 2026-12-05, "do recs"): 730 ms before anything showed on o11 Spot,
+# reading every version of the project for the audio Undo could still bring back.
+# project: hostile
+open: Demo Song
+under:100:do:CleanUpProject

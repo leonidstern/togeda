@@ -1,0 +1,14 @@
+# Separate Clip and Slice to MIDI Track on Grid over hour-long clips refuse past 1,000 pieces and change nothing (monkey 2026-12-04).
+# project: hostile
+open: Demo Song
+size: 1440x900
+keep:song_sig
+keep:undo_steps
+do:SelectAll
+do:SeparateOnGrid
+expect:status~pieces; the limit is 1,000. Select less or widen the grid.
+same:song_sig
+same:undo_steps
+do:SliceOnGrid
+same:song_sig
+same:undo_steps

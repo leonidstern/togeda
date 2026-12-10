@@ -11,7 +11,9 @@ Each column is a track and each row a **scene**. Under each column is that
 track's mixer: this is Togeda's mixer (see [Mixing](08-mixing.md)). With
 more tracks than fit, scroll sideways. The **Scenes** column stays on the
 right, as wide as a track's: each scene is a color bar with its play button
-and name, like a clip, and Main's strip sits under it.
+and name, like a clip, and Main's strip sits under it. Main's **solo/cue**
+switch turns each track's **S** into a headphone, to cue tracks in your
+headphones while the speakers keep the mix (see [Cue](08-mixing.md#cue)).
 
 ![Session View](images/session-view.png)
 
@@ -22,12 +24,17 @@ and name, like a clip, and Main's strip sits under it.
 - Drop audio from the browser, or a clip from the arrangement, on a slot.
   A MIDI track's slots hold MIDI clips; audio goes on audio tracks. Each clip
   is a thin bar in its track's color with its name, so many scenes fit.
+- Double-click an empty slot on a MIDI track to make an empty one-bar MIDI
+  clip there, as in Live. **Insert MIDI Clip** (Cmd+Shift+M) does the same in
+  the selected slot, and so does the slot's right-click menu.
 - **Make Scenes from Sections** builds one scene per section of the
   arrangement, so you can jam over the parts of your song.
 - **Add Scene** adds an empty row. Double-click a scene or clip name to rename
   it.
 - Click a clip to see it in **Clip View** at the bottom. This also brings the
-  Detail View back if you hid it.
+  Detail View back if you hid it. A MIDI clip opens in the piano roll: draw
+  and edit its notes, set its **Length** and **Loop**, and launch its scene to
+  hear them.
 - Each track is one column from its name, over a thin line in its color, down
   to its fader. Empty slots fill
   the grid down to the mixer. Drop audio or a clip on the empty slots below
@@ -49,6 +56,13 @@ and name, like a clip, and Main's strip sits under it.
 - Click a clip's triangle to start it. It starts on the next bar. Change
   this with the **Launch** pop-up at the top. A scene's triangle, in the **Main**
   column, starts its whole row.
+- A playing clip fills its slot from the left as it plays, so you see how far
+  into its loop it is. A clip waiting to start blinks, and a thin line in the
+  playing clip shows the moment it takes over. A scene's triangle lights while
+  all its clips play.
+- Under each playing track, the **Stop** row shows a small pie of the loop
+  played so far, or the bars left ("−3") when the clip doesn't loop. Click it
+  to select the clip that's playing.
 - **Stop All Clips** stops them. Each track's **Stop** button sits just above
   its mixer strip. The small square in an empty slot also stops that track.
 - A track playing a Session clip stops playing its arrangement clips. **Back
@@ -87,7 +101,7 @@ against the song and keep the one you like.
 you, so each person can jam on their own. Changes to the clips and scenes themselves are
 shared like everything else.
 
-A **DAWproject** import adds the other DAW's clip launcher scenes and their
+A **DAWproject** or Live Set import adds the other DAW's clip launcher scenes and their
 clips after yours.
 
 **Tab** or **Cmd+=** goes back to the arrangement.

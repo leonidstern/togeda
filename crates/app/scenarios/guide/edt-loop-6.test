@@ -1,0 +1,6 @@
+# The loop is this person's: setting it leaves no Undo step and nothing to save in the shared project.
+# covers: EDT-LOOP-6
+open: Demo Song
+key:l
+expect:loop=on 0.00-16.00
+expect:undo_steps=0

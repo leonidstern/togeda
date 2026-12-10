@@ -1,8 +1,9 @@
 //! The window: a Mac title bar on our own bar, and the shell (the panels around the timeline).
+use crate::kit::theme::UiType;
 use project::util::free_path; // `name` in `dir`, or "name 2.ext"... when it's taken (nothing in Bounced Files is replaced)
 use super::*;
 
-mod alternatives;
+mod ask;
 mod glance;
 mod bringin;
 mod export_aaf;
@@ -13,20 +14,53 @@ mod projects;
 mod trackcopy;
 mod templates;
 mod clean;
+mod qwerty;
 
 /// The Mac's window buttons in the toolbar: their left edge, and the toolbar's left padding that keeps them clear
 /// (three 14 px buttons 20 px apart, then the toolbar's own gap), as the web window's `html.in-app`.
 pub(super) const CHROME_X: f32 = 18.0; // ds-ok: AppKit window buttons
 pub(super) const CHROME_W: f32 = 86.0; // ds-ok: AppKit window buttons
 
-/// A Mac title bar's behavior on a bar of ours: its empty space moves the window, and a double-click does what System
-/// Settings says (zoom or minimize). A press moves it only once the pointer moves, so buttons on it still click.
-pub(super) fn title_bar(d: gpui::Stateful<gpui::Div>, pressed: &Rc<Cell<bool>>) -> gpui::Stateful<gpui::Div> {
-    let (down, up, moved) = (pressed.clone(), pressed.clone(), pressed.clone());
-    d.on_mouse_down(MouseButton::Left, move |_, _, _| down.set(true))
-        .on_mouse_up(MouseButton::Left, move |_, _, _| up.set(false))
-        .on_mouse_move(move |_, window, _| if moved.replace(false) { window.start_window_move() })
-        .on_click(|ev, window, _| if ev.click_count() == 2 { window.titlebar_double_click() })
+/// A press on a bar of ours that is the Mac's title bar (`title_bar`): held for a window move until the pointer moves or
+/// lets go, and whether it fell on the bar's empty space (no control on the bar took it).
+#[derive(Default)]
+pub(super) struct TitleBarPress {
+    held: Cell<bool>,
+    empty: Cell<bool>,
+}
+
+thread_local! {
+    /// Title-bar double-clicks this run (zoom or minimize as System Settings says): what scripts check as `window_zooms`.
+    static TITLE_DOUBLE_CLICKS: Cell<usize> = const { Cell::new(0) };
+}
+/// How many title-bar double-clicks zoomed (or minimized) the window this run.
+pub(super) fn title_double_clicks() -> usize { TITLE_DOUBLE_CLICKS.with(|n| n.get()) }
+/// A double-click on a title bar of ours: does what System Settings says for title bars (zoom or minimize).
+pub(super) fn title_double_click(window: &mut gpui::Window) {
+    TITLE_DOUBLE_CLICKS.with(|n| n.set(n.get() + 1));
+    window.titlebar_double_click();
+}
+
+/// A Mac title bar's behavior on a bar of ours: its empty space moves the window, and a double-click there does what
+/// System Settings says (zoom or minimize). A press moves it only once the pointer moves, so buttons on it still click.
+/// A press a control took for itself (`prevent_default`: a value's drag or its double-click to type, a kit control,
+/// `title_bar_control`) never moves or zooms the window (Leo 2026-12-07: double-clicking the tempo zoomed it).
+pub(super) fn title_bar(d: gpui::Stateful<gpui::Div>, press: &Rc<TitleBarPress>) -> gpui::Stateful<gpui::Div> {
+    let (down, up, moved, click) = (press.clone(), press.clone(), press.clone(), press.clone());
+    d.on_mouse_down(MouseButton::Left, move |_, window, _| {
+        let empty = !window.default_prevented();
+        down.empty.set(empty);
+        if empty { down.held.set(true) }
+    })
+        .on_mouse_up(MouseButton::Left, move |_, _, _| up.held.set(false))
+        .on_mouse_move(move |_, window, _| if moved.held.replace(false) { window.start_window_move() })
+        .on_click(move |ev, window, _| if ev.click_count() == 2 && click.empty.get() { title_double_click(window) })
+}
+/// A control on a title bar (the toolbar's transport, displays, loop and icon pills): its presses, double-clicks
+/// included, are its own and never move or zoom the window. Registered on the control's box, so it runs after the
+/// controls inside it and keeps their pressed look.
+pub(super) fn title_bar_control(d: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
+    d.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
 }
 /// A panel drawn once and kept: GPUI reuses its last drawing until the panel (or something it read) is notified, so
 /// a frame of playback redraws the timeline alone, not the browser list, the Chat and the device chain with it.
@@ -41,15 +75,22 @@ impl gpui::Global for SettingsWindow {}
 
 /// The window: the timeline alone for a made-up project, else the panels around it.
 pub(super) struct Shell {
+    /// The window was in front at the last frame (going behind ends any drag: its let-go may never come).
+    was_active: bool,
     timeline: Entity<Timeline>,
     panels: Option<(Entity<BrowserPanel>, Entity<DevicePanel>, Entity<SidePanel>)>,
-    /// The plug-in picker a header's "+" or Swap… opens, over everything.
-    plugin_pop: Option<Entity<crate::panels::devices::PluginPop>>,
+    /// The browser was shown only for a "+" or Swap… waiting for a plug-in: it hides again when that ends.
+    browser_for_pick: bool,
+    /// Puts the keyboard back on the timeline (or Session View) when what had it goes away: a closed panel's field kept
+    /// the window's focus, and Edit › Undo, Cmd+Z and every key did nothing until a click (monkey 2026-12-04).
+    focus_back: Option<gpui::Subscription>,
     /// The Session View (made the first time Tab shows it) and whether it shows in the timeline's place.
     doc: Option<Entity<Doc>>,
     mix: Entity<Mix>,
     session: Option<Entity<SessionView>>,
     in_session: bool,
+    /// The Detail View showed the picture's Track View on the last frame (`detail_picture` for scripts).
+    picture_shown: bool,
     /// The piano roll: it takes the device chain's place while a MIDI clip is selected.
     roll: Option<Entity<RollView>>,
     /// Clip View: it takes the device chain's place while an audio clip is selected.
@@ -67,7 +108,7 @@ pub(super) struct Shell {
     /// The Audio menu while it is open (Audio in the info bar).
     audio: Option<Entity<crate::panels::audio::AudioMenu>>,
     /// A sheet over the window: Export, an export running or done, Set Start Timecode.
-    sheet: Option<gpui::AnyView>,
+    pub(super) sheet: Option<gpui::AnyView>,
     /// The export the app is rendering: set to stop it.
     export_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// For the Editor's picture as it was when its export started: the .mov pairs the mix with that one, whatever
@@ -81,10 +122,17 @@ pub(super) struct Shell {
     /// When the project began opening, and whether the loader over the window is done.
     pub(super) opened: std::time::Instant,
     loader_done: bool,
+    /// The headers are being redrawn while plug-ins still load behind the project (rec 4, `poll_loads`).
+    load_poll: bool,
+    /// Session View drawn once, unseen, while the window is idle after opening (0 not yet, 1 waiting, 2 this frame,
+    /// 3 done), so the first Tab finds its text laid out and its glyphs made (the first one took 60-108 ms on a Mac).
+    warm: u8,
     /// The loader shows only past 150 ms and then stays 400 ms at least, so a quick open never flashes it.
     loader_wait: crate::kit::wait::Wait,
     /// The window, once it has drawn (a Timeline job asks for a sheet through it).
     win: Option<gpui::AnyWindowHandle>,
+    /// Its project tab is behind another in the same window: the Computer MIDI Keyboard leaves the keys to the front tab.
+    pub(super) behind: bool,
     /// The layer a sheet sits on takes the keyboard when the sheet opens, so Esc closes it (web Sheet).
     sheet_focus: gpui::FocusHandle,
     sheet_new: bool,
@@ -99,6 +147,11 @@ pub(super) struct Shell {
     /// Comments ("chat") or History ("versions"), as the old app's toolbar toggles. Both kept per person.
     browser_open: bool,
     side_open: Option<&'static str>,
+    /// The browser's width (its right edge drags it, Live's splitter) and the held edge, the browser's or the headers'.
+    browser_w: f32,
+    split_grab: Option<(Split, super::splitter::Grab)>,
+    /// The splitter edge under the pointer (the glance's cursor: the timeline under it keeps its own).
+    split_hover: Option<Split>,
 }
 
 impl Shell {
@@ -117,20 +170,23 @@ impl Shell {
             cx.subscribe(&browser, move |_, _, ev: &crate::panels::browser::BrowserEvent, cx| {
                 use crate::panels::browser::BrowserEvent as B;
                 match ev {
-                    B::AddPlugin(id) => {
+                    // New Device…: a blank device card on the selected track.
+                    B::AddPlugin(id) if id == editor_core::devices::NEW => {
+                        if let Err(e) = dv.update(cx, |d, cx| { d.cancel_pick(cx); d.new_device(cx) }) { *tl2.read(cx).shared.status.lock().unwrap() = e; }
+                    }
+                    // A plug-in, or one with a sound from inside its row (the sound goes in once the plug-in plays):
+                    // where a waiting "+" or Swap… says, else at the end of the selected track's chain.
+                    B::AddPlugin(_) | B::AddPluginSound { .. } => {
+                        let (id, sound) = match ev { B::AddPluginSound { id, sound } => (id, Some(sound.clone())), B::AddPlugin(id) => (id, None), _ => return };
                         let p = lib.read(cx).plugins.iter().find(|p| &p.id == id).cloned();
                         if let Some(p) = p {
                             // A My Devices file gone or broken since the list was read says why on the status line.
-                            if let Err(e) = dv.update(cx, |d, cx| d.add(&p, cx)) { *tl2.read(cx).shared.status.lock().unwrap() = e; }
+                            if let Err(e) = dv.update(cx, |d, cx| d.place(&p, sound, cx)) { *tl2.read(cx).shared.status.lock().unwrap() = e; }
                         }
                     }
-                    // A plug-in with a sound from inside its row: the sound goes in once the plug-in plays.
-                    B::AddPluginSound { id, sound } => {
-                        let p = lib.read(cx).plugins.iter().find(|p| &p.id == id).cloned();
-                        if let Some(p) = p { dv.update(cx, |d, cx| { let _ = d.add_with_sound(&p, None, Some(sound.clone()), cx); }); }
-                    }
-                    // A saved rack or plug-in preset: at the end of the selected track's chain.
-                    B::AddPreset(id) => dv.update(cx, |d, cx| d.load_preset(id, None, cx)),
+                    // A saved rack or plug-in preset: in a Swap…'s place, else at the end of the selected track's chain.
+                    B::AddPreset(id) => dv.update(cx, |d, cx| d.place_preset(id, cx)),
+                    B::CancelPick => dv.update(cx, |d, cx| d.cancel_pick(cx)),
                     // A section dragged in the Sections list: its time moves (or is copied) there.
                     B::MoveSection { key, onto, after, copy } => tl2.update(cx, |t, cx| t.drop_section(key, onto, *after, *copy, cx)),
                     // A My Library file: fetched, then on the selected track at the playhead, else a new track.
@@ -148,9 +204,22 @@ impl Shell {
                     }
                 }
             }).detach();
+            // A "+" or Swap… waits for a plug-in: the browser shows (only for this, if it was hidden) with its plug-ins.
+            cx.subscribe(&devices, |s: &mut Shell, _, _: &crate::panels::devices::PickInBrowser, cx| {
+                if !s.browser_open { s.browser_for_pick = true; s.browser_open = true; s.timeline.update(cx, |t, cx| { t.browser_open = true; cx.notify(); }); }
+                s.sync_placing(cx);
+                cx.notify();
+            }).detach();
+            // The pick's place, kept in step: the browser's strip, the header's mark; when it ends, a browser shown
+            // only for it hides again.
+            cx.observe(&devices, |s: &mut Shell, _, cx| s.sync_placing(cx)).detach();
             (browser, devices, side)
         });
-        let roll = doc.clone().map(|doc| { let mix = mix.clone(); cx.new(|cx| RollView::new(doc, cx).with_saved_prefs().with_mix(mix)) });
+        let roll = doc.clone().map(|doc| {
+            let (mix, tl) = (mix.clone(), timeline.clone());
+            let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live());
+            cx.new(|cx| RollView::new(doc, cx).with_saved_prefs().with_mix(mix).with_live(live))
+        });
         let clip_view = doc.clone().map(|doc| { let mix = mix.clone(); cx.new(|cx| crate::panels::clip::ClipPanel::new(doc, mix, cx)) });
         if let Some(v) = &clip_view { let peaks = timeline.read(cx).data.peaks.clone(); v.update(cx, |v, cx| v.set_peaks(peaks, cx)); }
         if let Some(v) = &clip_view { let tl = timeline.clone(); let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live()); v.update(cx, |v, cx| v.set_live(live, cx)); }
@@ -189,6 +258,10 @@ impl Shell {
                 crate::panels::detail::BarEvent::Reverse => this.timeline.update(cx, |t, cx| { t.reverse_clips(cx); cx.notify() }),
             }).detach();
             cx.observe(d, |_, _, cx| cx.notify()).detach();
+            // The roll and the Clip View draw the bar's ends in their one row (pick 1).
+            if let Some(r) = &roll { let d = d.clone(); r.update(cx, |r, cx| r.set_bar(d, cx)); }
+            if let Some(v) = &clip_view { let d = d.clone(); v.update(cx, |v, cx| v.set_bar(d, cx)); }
+            if let Some(p) = &panels { let dev = p.1.clone(); d.update(cx, |b, cx| b.set_devices(&dev, cx)); }
         }
         // Bring Back Tracks… asks for the window's sheet.
         if let Some(d) = &doc {
@@ -214,7 +287,11 @@ impl Shell {
         // place and taking the keyboard, also when the side panel was closed or on History (the old app's commentOn).
         if let Some(d) = &doc {
             cx.subscribe(d, |s: &mut Shell, _, ev: &crate::panels::DocEvent, cx| {
-                if matches!(ev, crate::panels::DocEvent::Compose | crate::panels::DocEvent::ShowChat) { s.show_side("chat", cx); }
+                match ev {
+                    crate::panels::DocEvent::ShowChat { again: true } if s.chat_showing(cx) => s.set_side(None, cx),
+                    crate::panels::DocEvent::Compose | crate::panels::DocEvent::ShowChat { .. } => s.show_side("chat", cx),
+                    _ => {}
+                }
             }).detach();
         }
         timeline.update(cx, |t, _| t.in_shell = true);
@@ -255,21 +332,38 @@ impl Shell {
         if let Some((browser, _, _)) = &panels { Self::feed_plugins(timeline.clone(), browser.read(cx).library(), cx); }
         let toolbar = { let tl = timeline.clone(); cx.new(|cx| super::toolbar_view::ToolbarView::new(tl, cx)) };
         let browser_open = crate::prefs::get_bool("browser").unwrap_or(true);
+        super::splitter::load_header();
         let side_open = crate::prefs::get("side").and_then(|v| match v.as_str() { Some("chat") => Some("chat"), Some("versions") => Some("versions"), _ => None });
         timeline.update(cx, |t, _| { t.browser_open = browser_open; t.side_open = side_open; });
         // The side panel opens on the tab it was closed on.
         if let (Some(tab), Some((_, _, side))) = (side_open, &panels) { side.update(cx, |s, cx| s.show(tab, cx)); }
-        let plugin_pop = panels.as_ref().map(|p| { let d = p.1.clone(); cx.new(|cx| crate::panels::devices::PluginPop::new(d, cx)) });
-        let shell = Shell { plugin_pop, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, loader_wait: Default::default(), missing_closed: false, missing_list: false, conform_ask, win: None, detail_grab: None, detail_drawn: 0.0, sheet_focus: cx.focus_handle(), sheet_new: false };
+        let shell = Shell { was_active: false, browser_for_pick: false, focus_back: None, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, picture_shown: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, load_poll: false, warm: 0, loader_wait: Default::default(), missing_closed: false, missing_list: false, conform_ask, win: None, behind: false, detail_grab: None, detail_drawn: 0.0, sheet_focus: cx.focus_handle(), sheet_new: false, browser_w: super::splitter::kept_browser(), split_grab: None, split_hover: None };
+        Self::watch_qwerty(cx);
         shell.claim_sign_in(cx);
         shell
     }
     /// The project's document, its timeline and whether an export is running (the tabs ask).
     pub(in crate::app) fn doc(&self) -> Option<Entity<Doc>> { self.doc.clone() }
     pub(in crate::app) fn timeline(&self) -> Entity<Timeline> { self.timeline.clone() }
+    /// Session View in front (the timeline is behind it, its parts not on screen).
+    pub(in crate::app) fn showing_session(&self) -> bool { self.in_session }
+    /// The side panel's tab when open ("chat" or "versions").
+    #[cfg(test)]
+    pub(in crate::app) fn side_open(&self) -> Option<&'static str> { self.side_open }
+    /// The Chat's box has the keyboard.
+    #[cfg(test)]
+    pub(in crate::app) fn chat_box_focused(&self, window: &Window, cx: &App) -> bool { self.panels.as_ref().is_some_and(|p| p.2.read(cx).box_focused(window, cx)) }
+    /// The side panel on a tab, as View › Show Notes does.
+    #[cfg(any(test, feature = "shots"))]
+    pub(in crate::app) fn show_tab(&mut self, tab: &str, cx: &mut Context<Self>) { self.show_side(tab, cx) }
     #[cfg(feature = "shots")]
     pub(in crate::app) fn devices(&self) -> Option<Entity<DevicePanel>> { self.panels.as_ref().map(|p| p.1.clone()) }
     pub(in crate::app) fn browser(&self) -> Option<Entity<BrowserPanel>> { self.panels.as_ref().map(|p| p.0.clone()) }
+    /// The panels drawn as cached views (browser, devices, the Chat side), notified so the next frame draws them
+    /// again when notified: `shots` reads what every control drew (crate::targets).
+    pub(in crate::app) fn cached_views(&self) -> Vec<gpui::EntityId> {
+        self.panels.as_ref().map(|(b, d, s)| vec![b.entity_id(), d.entity_id(), s.entity_id()]).unwrap_or_default()
+    }
     pub(in crate::app) fn exporting(&self) -> bool { self.export_cancel.is_some() }
     pub(in crate::app) fn note(&self, cx: &App, line: impl Into<String>) { self.say(cx, line) }
     /// The sign-in page's togeda-bridge://auth link, when the system hands it to this program, goes on to the
@@ -287,7 +381,9 @@ impl Shell {
     }
     /// The Detail View's top edge (Live's splitter): a drag up or down sizes it, a double-click fills the room and back.
     fn detail_edge(&self, h: f32, window_h: f32, cx: &Context<Self>) -> impl IntoElement + use<> {
-        div().id("detail-edge").absolute().top(-theme::sp(1.5)).left_0().w_full().h(theme::sp(3.)).cursor(gpui::CursorStyle::ResizeUpDown)
+        // The edge is a 1 px line; it takes presses over `hit` 16 pt centered on it (Leo 2026-12-04, hit size).
+        crate::info::tip(crate::targets::mark(div().id("detail-edge"), "Detail View edge", "edge").absolute().top(px(-theme::P_HIT / 2.0)).left_0().w_full().h(px(theme::P_HIT)).cursor(gpui::CursorStyle::ResizeUpDown),
+            "Detail View's edge: drag up or down to size it · double-click: fill the room and back".to_string())
             .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
                 cx.stop_propagation();
                 if ev.click_count >= 2 {
@@ -377,6 +473,7 @@ impl Shell {
             }
             crate::panels::audio::AudioEvent::Monitor => this.timeline.update(cx, |t, cx| t.sync_monitor(cx)),
             crate::panels::audio::AudioEvent::Click => this.timeline.update(cx, |t, cx| t.click_changed(cx)),
+            crate::panels::audio::AudioEvent::Cue => this.timeline.update(cx, |t, cx| t.cue_changed(cx)),
             crate::panels::audio::AudioEvent::Jump(frame) => this.timeline.update(cx, |t, cx| t.jump_to_frame(*frame, cx)),
             crate::panels::audio::AudioEvent::Safe(on) => { this.timeline.update(cx, |t, cx| t.set_safe(*on, cx)); cx.notify(); }
             crate::panels::audio::AudioEvent::SafeNext => { this.timeline.update(cx, |t, cx| t.safe_load(None, cx)); cx.notify(); }
@@ -408,15 +505,17 @@ impl Shell {
     fn floating(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let at = || div().absolute().right(theme::sp(2.)).bottom(theme::sp(7.)).occlude();
         if let Some(menu) = self.audio.clone() {
+            // The layer occludes: a press on it only closes the menu (kit::menu::swallow), so the Audio button under
+            // it doesn't open it again and nothing else under it acts (Leo 2026-12-07). Any button closes it.
             return Some(div().absolute().inset_0()
-                .child(div().id("audio-away").absolute().inset_0()
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.toggle_audio(window, cx))))
+                .child(crate::targets::mark(div().id("audio-away").absolute().inset_0().occlude()
+                    .on_any_mouse_down(cx.listener(|this, _, window, cx| this.toggle_audio(window, cx))), "popup:audio-menu", "popup"))
                 .child(at().child(menu)));
         }
         let menu = self.timeline.update(cx, |t, cx| t.midi_menu(cx))?;
         Some(div().absolute().inset_0()
-            .child(div().id("midi-away").absolute().inset_0()
-                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.timeline.update(cx, |t, cx| t.midi_menu_close(cx)))))
+            .child(crate::targets::mark(div().id("midi-away").absolute().inset_0().occlude()
+                .on_any_mouse_down(cx.listener(|this, _, _, cx| this.timeline.update(cx, |t, cx| t.midi_menu_close(cx)))), "popup:midi-menu", "popup"))
             .child(at().child(menu)))
     }
     /// While a version is previewed it is shown read-only: a layer over the timeline takes the mouse (the wheel still
@@ -460,7 +559,9 @@ impl Shell {
                 // Return with no field or button taking it: the sheet's Main (blue) button, as the Mac's default button.
                 else if ev.keystroke.key == "enter" && !m.modified() && crate::kit::focus::press_default(window, cx) { cx.stop_propagation(); }
             }))
+            .child(crate::targets::cover_all())
             .child(v)
+            .child(crate::targets::cover_end())
     }
     fn close_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(v) = &self.sheet { editor_core::trace::log("sheet", format!("{} closed", super::trace_hooks::sheet_name(v))); }
@@ -544,6 +645,10 @@ impl Shell {
             if let ShareEvent::Moved(placed, online) = ev {
                 if this.share_behind.as_ref().is_some_and(|b| b.entity_id() == v.entity_id()) { this.share_behind = None; }
                 this.moved_to_copy(placed, online, cx);
+            }
+            match ev {
+                ShareEvent::Review => this.open_review(window, cx),
+                _ => {}
             }
         }).detach();
         window.focus(&v.read(cx).focus_handle().clone(), cx);
@@ -714,7 +819,7 @@ impl Shell {
         self.set_sheet(status.clone().into(), cx);
         cx.notify();
         let Some(live) = live else {
-            return status.update(cx, |s, cx| s.set(Status::Failed("Exports are made in the Togeda app, which isn't connected.".into()), cx));
+            return status.update(cx, |s, cx| s.set(Status::Failed(crate::panels::audio::needs_engine(if measure { "Measure Loudness" } else { "Export" })), cx));
         };
         // An AAF is written here from the project's own clips (the app only decodes and warps the audio).
         if o.kind == crate::panels::export::Kind::Aaf && !measure { return self.run_aaf(o, status, live, cx); }
@@ -793,7 +898,7 @@ impl Shell {
                 let dr = doc.read(cx);
                 let (song, project) = (dr.song.clone(), dr.name().to_string());
                 // Tracks whose plug-ins were printed (the same list render_in_app prints: outboard gear left out).
-                let printed: std::collections::HashSet<String> = if o.printed { editor_core::hardware::split_gear(&song, editor_core::chains::print_tracks(&song)).1.into_iter().collect() } else { Default::default() };
+                let printed: std::collections::HashSet<String> = if o.printed { editor_core::hardware::split_gear(&song, editor_core::export::export_print_tracks(&song)).1.into_iter().collect() } else { Default::default() };
                 let (job, d) = (job.clone(), d.clone());
                 let st = status.downgrade();
                 cx.spawn(async move |_, cx| {
@@ -928,22 +1033,46 @@ impl Shell {
         }).detach();
     }
     /// Tab: the Session View in the timeline's place, and back.
-    pub(in crate::app) fn toggle_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(doc) = self.doc.clone() else { return };
+    /// The Session View, made the first time it's wanted (the first Tab, or drawn unseen while idle).
+    fn ensure_session(&mut self, cx: &mut Context<Self>) -> Entity<SessionView> {
+        if let Some(v) = &self.session { return v.clone(); }
+        let doc = self.doc.clone().expect("a project is open");
         let mix = self.mix.clone();
         let peaks = self.timeline.read(cx).data.peaks.clone();
-        if self.session.is_none() {
-            let v = cx.new(|cx| { let mut v = SessionView::new(doc.clone(), mix, cx); v.set_peaks(peaks); v });
-            let tl = self.timeline.clone();
-            cx.subscribe(&v, move |_, _, ev: &crate::session_view::SessionEvent, cx| match ev {
-                crate::session_view::SessionEvent::Files { paths, track, scene } =>
-                    tl.update(cx, |t, cx| t.drop_files(paths.clone(), track.clone(), scene.clone(), cx)),
-                // Its status words show in the window's status line, as the timeline's do.
-                crate::session_view::SessionEvent::Said(m) => tl.update(cx, |t, cx| { t.status(m.clone()); cx.notify(); }),
-            }).detach();
-            self.session = Some(v);
-        }
-        let view = self.session.clone().unwrap();
+        let v = cx.new(|cx| { let mut v = SessionView::new(doc.clone(), mix, cx); v.set_peaks(peaks); { let tl = self.timeline.clone(); v.set_live(Rc::new(move |cx: &App| tl.read(cx).live())); } v });
+        let tl = self.timeline.clone();
+        cx.subscribe(&v, move |this, _, ev: &crate::session_view::SessionEvent, cx| match ev {
+            crate::session_view::SessionEvent::Files { paths, track, scene } =>
+                tl.update(cx, |t, cx| t.drop_files(paths.clone(), track.clone(), scene.clone(), cx)),
+            // Its status words show in the window's status line, as the timeline's do.
+            crate::session_view::SessionEvent::Said(m) => tl.update(cx, |t, cx| { t.status(m.clone()); cx.notify(); }),
+            // A new MIDI clip in a slot: the Detail View shows (its pick turns it to Clip View by itself).
+            crate::session_view::SessionEvent::ShowClip => {
+                if let Some(d) = &this.detail { d.update(cx, |d, cx| if d.hidden() { d.toggle_hidden(cx) }); }
+                cx.notify();
+            }
+        }).detach();
+        self.session = Some(v);
+        self.session.clone().unwrap()
+    }
+    /// Once the window is idle after opening: Session View drawn one frame, unseen, under the timeline (not while
+    /// playing; tried again later then).
+    fn warm_later(&mut self, cx: &mut Context<Self>) {
+        self.warm = 1;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(1200)).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.in_session || this.session.is_some() || this.doc.is_none() { this.warm = 3; return; }
+                if this.timeline.read(cx).live().is_some() { this.warm = 0; return; } // playing: later
+                this.ensure_session(cx);
+                this.warm = 2;
+                cx.notify();
+            });
+        }).detach();
+    }
+    pub(in crate::app) fn toggle_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let view = self.ensure_session(cx);
         // Live: Tab while dragging clips carries them into the other view, let go there.
         let carry = if self.in_session { view.update(cx, |v, cx| v.take_clip_drag(cx)).map(crate::panels::state::Carry::Session) }
             else { self.timeline.update(cx, |t, cx| t.take_clip_drag(cx)).map(crate::panels::state::Carry::Arrangement) };
@@ -967,6 +1096,28 @@ impl Shell {
 
 impl Shell {
     /// What the loader shows now, and whether the wait is over: `app` is the connection (None: still connecting).
+/// Plug-ins still loading after the project showed (rec 4): the headers say "Loading…" until they answer.
+fn plugins_loading(&self, cx: &App) -> bool {
+    let (Some(doc), Some(l)) = (self.doc.as_ref(), self.timeline.read(cx).live()) else { return false };
+    self.opened.elapsed().as_millis() < editor_core::loader::WAIT_MS as u128
+        && editor_core::loader::loading(&editor_core::loader::progress(&doc.read(cx).song, &l.chains.lock().unwrap()))
+}
+/// While plug-ins load behind the shown project, the timeline draws again four times a second, so each header's
+/// "Loading…" goes as its track comes up (the app's answers redraw nothing by themselves).
+fn poll_loads(&mut self, cx: &mut Context<Self>) {
+    if self.load_poll || !self.plugins_loading(cx) { return; }
+    self.load_poll = true;
+    cx.spawn(async move |this, cx| loop {
+        cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
+        let more = this.update(cx, |s, cx| {
+            s.timeline.update(cx, |_, cx| cx.notify());
+            let more = s.plugins_loading(cx);
+            if !more { s.load_poll = false; }
+            more
+        });
+        if !matches!(more, Ok(true)) { return; }
+    }).detach();
+}
 fn loader_state(&self, cx: &App) -> Option<(Option<editor_core::loader::Progress>, bool)> {
     let doc = self.doc.as_ref()?;
     let ms = self.opened.elapsed().as_millis() as u64;
@@ -999,7 +1150,7 @@ impl Shell {
                     let (id, doc) = (id.clone(), self.doc.clone());
                     let by = if m.by.is_empty() { String::new() } else { format!(" · added by {}", m.by.join(", ")) };
                     rows = rows.child(div().id(("missing", n)).flex().flex_wrap().gap(theme::sp(1.)).px(theme::sp(1.)).rounded(px(theme::R1))
-                        .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+                        .hover(|s| s.bg(theme::c(theme::HOVER))).active(|s| s.bg(theme::c(theme::PRESSED)))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.timeline.update(cx, |t, cx| { t.show_track(&id); cx.notify(); });
                             if let Some(d) = &doc { let id = id.clone(); d.update(cx, |d, cx| { d.select_track(Some(id), cx); cx.emit(crate::panels::DocEvent::TrackView); }); }
@@ -1011,7 +1162,7 @@ impl Shell {
             }
         }
         Some(div().id("missing-bar").role(gpui::Role::Status).flex_none().flex().flex_col().gap(theme::sp(1.5)).px(theme::sp(3.)).py(theme::sp(1.5))
-            .bg(theme::c(theme::FILL_2)).border_b_1().border_color(theme::c(theme::EDGE)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG))
+            .bg(theme::c(theme::FILL_2)).border_b_1().border_color(crate::kit::line::edge_color()).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG))
             .child(div().flex().flex_wrap().items_center().gap(theme::sp(2.5))
                 .child(div().flex_1().min_w_0().child(editor_core::missing::bar_words(&list)))
                 .child(crate::kit::Push::new("missing-list", if self.missing_list { "Hide List" } else { "Show List" }).small()
@@ -1021,29 +1172,163 @@ impl Shell {
             .child(rows)
             .into_any_element())
     }
+    /// The side panel is open on the Chat.
+    pub(in crate::app) fn chat_showing(&self, cx: &App) -> bool {
+        self.side_open == Some("chat") && self.panels.as_ref().is_some_and(|(_, _, s)| s.read(cx).chat_open())
+    }
     /// View › Show Comments, Notes, Version History, Undo History: the side panel on that tab.
     fn show_side(&mut self, tab: &str, cx: &mut Context<Self>) {
-        if let Some((_, _, side)) = self.panels.clone() { side.update(cx, |s, cx| s.show(tab, cx)); }
+        if let Some((_, _, side)) = self.panels.clone() { side.update(cx, |s, cx| { s.show(tab, cx); if tab == "chat" { s.focus_box(cx); } }); }
         self.set_side(Some(if matches!(tab, "versions" | "undo") { "versions" } else { "chat" }), cx);
     }
     /// The side panel open on Comments or History, or closed; the toolbar's buttons light to match.
-    fn set_side(&mut self, open: Option<&'static str>, cx: &mut Context<Self>) {
+    pub(in crate::app) fn set_side(&mut self, open: Option<&'static str>, cx: &mut Context<Self>) {
         self.side_open = open;
         crate::prefs::set("side", open.map_or(serde_json::Value::Null, |t| t.into()));
         self.timeline.update(cx, |t, cx| { t.side_open = open; cx.notify(); });
         cx.notify();
     }
+    /// Puts where a waiting "+" or Swap… goes into the browser's strip and the track headers; once it stops waiting, a
+    /// browser shown only for it hides again.
+    fn sync_placing(&mut self, cx: &mut Context<Self>) {
+        let Some((browser, devices, _)) = self.panels.clone() else { return };
+        // The chain notifies often (its app ticks): nothing to do while no pick waits or ends.
+        if !devices.read(cx).picking() && browser.read(cx).placing().is_none() { return; }
+        let place = devices.read(cx).placing(cx);
+        let words = place.as_ref().map(|p| p.words.clone());
+        if browser.read(cx).placing().map(str::to_string) == words { return; }
+        browser.update(cx, |b, cx| b.set_placing(words, cx));
+        let Some(doc) = self.doc.clone() else { return };
+        let ended = place.is_none();
+        doc.update(cx, |d, _| d.plugin_place = place);
+        if ended && std::mem::take(&mut self.browser_for_pick) { self.browser_open = false; }
+        let open = self.browser_open;
+        self.timeline.update(cx, |t, cx| { t.browser_open = open; cx.notify(); });
+        cx.notify();
+    }
     /// The toolbar's sidebar toggle.
     fn set_browser(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.browser_for_pick = false;
         self.browser_open = on;
         crate::prefs::set("browser", on.into());
         self.timeline.update(cx, |t, cx| { t.browser_open = on; cx.notify(); });
         cx.notify();
     }
+    /// A splitter's edge (Live's): the browser's right edge, or the track headers' right edge at `x` in the row under
+    /// the toolbar. A drag sizes it; a double-click puts back the width it starts at.
+    fn split_edge(&self, which: Split, x: f32, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let (id, name, words, w, left) = match which {
+            Split::Browser => ("browser-edge", "Browser edge", "Browser's edge: drag left or right to size it · double-click: back to its first width", self.browser_w, x - theme::P_HIT / 2.0),
+            // Over the header's right margin (only the meter there), so a clip's edge at the lanes' left stays a trim.
+            Split::Header => ("header-edge", "Track headers edge", "Track headers' edge: drag left or right to size them · double-click: back to their first width", crate::header::w(), x - theme::P_HIT * 0.75),
+        };
+        super::splitter::edge(id, name, words, left)
+            .on_hover(cx.listener(move |this, over: &bool, window, cx| {
+                crate::info::hover(words)(over, window, cx);
+                let now = if *over { Some(which) } else { this.split_hover.filter(|&h| h != which) };
+                if now != this.split_hover { this.split_hover = now; cx.notify(); }
+            }))
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                if ev.click_count >= 2 {
+                    this.split_grab = None;
+                    this.set_split_w(which, which.first(), true, cx);
+                } else {
+                    this.split_grab = Some((which, super::splitter::Grab { x0: f32::from(ev.position.x), w0: w }));
+                    cx.notify();
+                }
+            }))
+    }
+    /// While a splitter's edge is held: the layer that follows the pointer anywhere in the window.
+    fn split_drag_layer(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        self.split_grab?;
+        Some(super::splitter::layer("split-drag")
+            // A new press while a drag is still held means its release was missed: that drag ends, keeping nothing.
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| this.split_let_go(None, cx))))
+    }
+    /// The held edge follows every move and release in the window, ahead of what is under the pointer (the capture
+    /// phase), from the press on: the moves before the layer above is first drawn included, over the timeline too.
+    fn split_follow(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let me = cx.entity().downgrade();
+        gpui::canvas(|_, _, _| (), move |_, _, window, _| {
+            let m = me.clone();
+            window.on_mouse_event(move |ev: &gpui::MouseMoveEvent, phase, _, cx| {
+                if phase != gpui::DispatchPhase::Capture { return; }
+                let _ = m.update(cx, |this, cx| if this.split_grab.is_some() { cx.stop_propagation(); this.split_moved(ev, cx); });
+            });
+            let m = me.clone();
+            window.on_mouse_event(move |ev: &gpui::MouseUpEvent, phase, _, cx| {
+                if phase != gpui::DispatchPhase::Capture || ev.button != gpui::MouseButton::Left { return; }
+                let _ = m.update(cx, |this, cx| if this.split_grab.is_some() { cx.stop_propagation(); this.split_let_go(Some(f32::from(ev.position.x)), cx); });
+            });
+        }).absolute().size_0()
+    }
+    /// A move while an edge is held; with the button already up (a release the window never saw) the drag ends and
+    /// keeps nothing.
+    fn split_moved(&mut self, ev: &gpui::MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some((which, g)) = self.split_grab else { return };
+        if ev.pressed_button != Some(gpui::MouseButton::Left) { return self.split_let_go(None, cx); }
+        let w = g.width(f32::from(ev.position.x), |w| which.clamp(w));
+        if w != which.now(self) { self.set_split_w(which, w, false, cx); }
+    }
+    /// Letting go of an edge at x keeps the width; with no x (a missed release, a new press) or a press that never
+    /// moved, the kept width comes back.
+    fn split_let_go(&mut self, x: Option<f32>, cx: &mut Context<Self>) {
+        let Some((which, g)) = self.split_grab.take() else { return };
+        match x.filter(|&x| g.moved(x)) {
+            Some(x) => self.set_split_w(which, g.width(x, |w| which.clamp(w)), true, cx),
+            None => self.set_split_w(which, which.kept(), false, cx),
+        }
+    }
+    /// Sizes the browser or the header column; `keep` saves it in this Mac's prefs.
+    pub(in crate::app) fn set_split_w(&mut self, which: Split, w: f32, keep: bool, cx: &mut Context<Self>) {
+        let w = which.clamp(w);
+        match which {
+            Split::Browser => self.browser_w = w,
+            Split::Header => {
+                crate::header::set_w(w);
+                self.timeline.update(cx, |_, cx| cx.notify());
+            }
+        }
+        if keep { crate::prefs::set(which.key(), (w as f64).into()); }
+        cx.notify();
+    }
+}
+
+/// The two splitters across the row under the toolbar: the browser's right edge and the track headers' right edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum Split { Browser, Header }
+
+impl Split {
+    fn clamp(self, w: f32) -> f32 { match self { Split::Browser => super::splitter::clamp_browser(w), Split::Header => crate::header::clamp_w(w) } }
+    fn first(self) -> f32 { match self { Split::Browser => theme::W_BROWSER, Split::Header => crate::header::DEFAULT_W } }
+    fn key(self) -> &'static str { match self { Split::Browser => super::splitter::BROWSER_KEY, Split::Header => super::splitter::HEADER_KEY } }
+    fn now(self, s: &Shell) -> f32 { match self { Split::Browser => s.browser_w, Split::Header => crate::header::w() } }
+    fn kept(self) -> f32 {
+        match self {
+            Split::Browser => super::splitter::kept_browser(),
+            Split::Header => crate::prefs::get_f64(super::splitter::HEADER_KEY).map_or(crate::header::DEFAULT_W, |w| crate::header::clamp_w(w as f32)),
+        }
+    }
+}
+
+/// The window closing mid-drag: a value drag's hidden pointer comes back (CodeRabbit on #737).
+impl Drop for Shell {
+    fn drop(&mut self) {
+        // Only the drags of this window's own views (another window's drag keeps its pointer hidden).
+        crate::kit::value::release_pointer_of(self.timeline.entity_id().as_u64());
+        if let Some(r) = &self.roll { crate::kit::value::release_pointer_of(r.entity_id().as_u64()); }
+    }
 }
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.focus_back.is_none() {
+            self.focus_back = Some(cx.on_focus_lost(window, |this, window, cx| {
+                let f = match (&this.session, this.in_session) { (Some(v), true) => v.read(cx).focus_handle().clone(), _ => this.timeline.read(cx).focus.clone() };
+                window.focus(&f, cx);
+            }));
+        }
         // The feedback trace: this project is in front, and its parts are named where they are drawn.
         super::trace_hooks::front(cx.entity().downgrade(), self.timeline.read(cx).want_playing);
         // A comparison that finishes while an export's status (its progress, Cancel or result) is up waits until it closes.
@@ -1056,7 +1341,20 @@ impl Render for Shell {
         // Tab and Return go back to the window once no sheet is up; a sheet's Main button says again what Return does.
         crate::kit::focus::clear_default(window);
         // A knob's held arrow whose key-up went to another app still ends its Undo step.
-        if !window.is_window_active() { if let Some(d) = &self.doc { d.update(cx, |d, _| d.let_go()); } }
+        // (Not a Warp press still finding its clips' tempos: that step closes when the last is done.)
+        let active = window.is_window_active();
+        if self.was_active && !active {
+            // The window went behind mid-drag (CodeRabbit on #737): its mouse-up goes to another app, so every drag
+            // ends now, as on Esc: its Undo step closed, the pointer back, its press cleared.
+            cx.defer_in(window, |_, window, cx| { crate::drags::cancel(window, cx); });
+        }
+        self.was_active = active;
+        if !active {
+            // (Nor a toolbar value held by the pointer: its drag's step closes when it lets go.)
+            if let Some(d) = &self.doc && self.timeline.read(cx).warp_batch.get() == 0 && !self.timeline.read(cx).value_held() && !crate::kit::value::pointer_hidden() { d.update(cx, |d, cx| d.let_go(cx)); }
+            // So do the Computer MIDI Keyboard's held notes.
+            self.qwerty_let_go(cx);
+        }
         crate::kit::focus::keep_focus_near(window, cx);
         if self.sheet.is_none() { crate::kit::focus::set_trap(window, None); }
         // The loader waits for the project's plug-ins (60 s at most), then the whole editor shows.
@@ -1075,8 +1373,9 @@ impl Render for Shell {
                 None => None,
             }
         };
+        if self.loader_done { self.poll_loads(cx); }
         let Some((browser, devices, side)) = self.panels.clone() else {
-            return super::trace_hooks::capture(super::trace_hooks::gate(div(), self.timeline.downgrade()).size_full().font_family(theme::font_family()).relative().flex().flex_col()
+            return super::trace_hooks::hooks(self.timeline.downgrade(), div().size_full().ui_type().relative().flex().flex_col()
                 .key_context("Editor"))
                 .on_action(cx.listener(|this, _: &commands::ShowAudio, window, cx| this.toggle_audio(window, cx)))
                 .on_action(cx.listener(|this, _: &commands::SaveVersion, window, cx| {
@@ -1095,6 +1394,9 @@ impl Render for Shell {
                 .child(div().absolute().bottom_0().left_0().w_full().h(theme::sp(6.)).child(super::trace_hooks::region("#info", 0.0, 0.0)))
                 .child(super::trace_hooks::senses());
         };
+        if loading.is_none() && self.warm == 0 && self.doc.is_some() { self.warm_later(cx); }
+        // Drawn unseen this one frame, under the timeline (which covers it and takes the mouse).
+        let warm = (self.warm == 2 && !self.in_session).then(|| { self.warm = 3; self.session.clone() }).flatten();
         // The timeline isn't drawn while the Session View shows: feed the mix its transport and meters from here.
         let main: gpui::AnyView = match (&self.session, self.in_session) {
             (Some(v), true) => {
@@ -1108,8 +1410,9 @@ impl Render for Shell {
         };
         // The detail area under the tracks: its bar, then the piano roll for a MIDI clip, Clip View for an audio clip, or
         // the selected track's device chain, as the bar's Clip | Track switch says.
-        let clip = self.doc.as_ref().and_then(|d| roll::first_midi_clip(&d.read(cx).song, d.read(cx).selected_clips.ids()));
-        let audio = if clip.is_some() { None } else { self.doc.as_ref().and_then(|d| crate::panels::clip::first_audio_clip(&d.read(cx).song, d.read(cx).selected_clips.ids())) };
+        // In Session View the selected slot's MIDI clip (Live); the timeline's selection in Arrangement.
+        let clip = self.doc.as_ref().and_then(|d| if self.in_session { roll::slot_midi_clip(&d.read(cx).song, d.read(cx).slot_clip.as_ref()) } else { roll::first_midi_clip(&d.read(cx).song, d.read(cx).selected_clips.ids()) });
+        let audio = if clip.is_some() || self.in_session { None } else { self.doc.as_ref().and_then(|d| crate::panels::clip::first_audio_clip(&d.read(cx).song, d.read(cx).selected_clips.ids())) };
         let open = clip.clone().or(audio.clone());
         if let Some(b) = &self.detail { b.update(cx, |b, cx| b.set_context(open.clone(), cx)); }
         let which = self.detail.as_ref().map_or(editor_core::detail::View::Track, |b| b.read(cx).view());
@@ -1117,16 +1420,34 @@ impl Render for Shell {
         // Session View draws no timeline, which is what feeds the docked picture its frames: it shows only in Arrangement.
         let docked_pic = (!self.in_session).then(|| self.timeline.read(cx).docked_picture(cx)).flatten().map(|pv| { let a = { let i = pv.read(cx).model().info(); i.width.max(1) as f32 / i.height.max(1) as f32 }; (pv, a) });
         let roll = self.roll.clone().filter(|r| { r.update(cx, |r, cx| r.set_clip(clip.clone(), cx)); clip.is_some() && show_clip });
+        let picture_view = (!self.in_session && self.doc.as_ref().is_some_and(|d| d.read(cx).picture_picked))
+            .then(|| { let tl = self.timeline.clone(); tl.read(cx).picture_track_view(tl.clone(), window, cx) }).flatten();
         let points_open = self.point_view.as_ref().is_some_and(|p| p.read(cx).active(cx));
         let audio = if points_open { None } else { audio };
         let clip_view = self.clip_view.clone().filter(|v| { v.update(cx, |v, cx| v.set_clip(audio.clone(), cx)); audio.is_some() && show_clip });
+        let picture_shown = !show_clip && picture_view.is_some() && roll.is_none() && clip_view.is_none();
+        self.picture_shown = picture_shown;
+        // The roll and the Clip View carry the bar in their row (pick 1); the bar draws itself only over Track View,
+        // an empty Clip View and the automation point panel.
+        let merged = (roll.is_some() || clip_view.is_some()) && !(points_open && show_clip);
+        // The thread (pick 11): the timeline turns the open clip's name bar inside out while its row shows.
+        {
+            let now = if merged && !self.detail.as_ref().is_some_and(|b| b.read(cx).hidden()) { open.clone() } else { None };
+            let changed = { let d = &self.timeline.read(cx).data; let mut o = d.open.lock().unwrap(); if *o != now { *o = now; true } else { false } };
+            if changed { self.timeline.update(cx, |_, cx| cx.notify()); }
+        }
+        if let Some(b) = &self.detail { b.update(cx, |b, cx| b.set_merged(merged, cx)); }
         let detail_hidden = self.detail.as_ref().is_some_and(|b| b.read(cx).hidden());
         let window_h = f32::from(window.viewport_size().height);
         let detail_h = editor_core::detail::clamp_height(self.detail.as_ref().map_or(editor_core::detail::HEIGHT, |b| b.update(cx, |b, cx| b.height(cx))), window_h);
         self.detail_drawn = if detail_hidden { 0.0 } else { detail_h };
         let (edge, drag_layer) = (self.detail_edge(detail_h, window_h, cx), self.detail_drag_layer(cx));
-        super::trace_hooks::capture(super::trace_hooks::gate(div(), self.timeline.downgrade())
-            .size_full().font_family(theme::font_family())
+        let browser_x = (self.browser_open || map_on).then_some(self.browser_w);
+        let browser_edge = browser_x.map(|x| self.split_edge(Split::Browser, x, cx));
+        let header_edge = (!self.in_session).then(|| self.split_edge(Split::Header, browser_x.unwrap_or(0.0) + crate::header::w(), cx));
+        let (split_layer, split_follow) = (self.split_drag_layer(cx), self.split_follow(cx));
+        super::trace_hooks::hooks(self.timeline.downgrade(), div()
+            .size_full().ui_type()
             // The window's commands; the timeline answers Play, Undo and Redo itself while it has the keyboard.
             .key_context("Editor"))
             .on_action(cx.listener(|this, _: &commands::ToggleSessionView, window, cx| this.toggle_session(window, cx)))
@@ -1134,6 +1455,9 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::NewReturnTrack, _, cx| this.timeline.update(cx, |t, cx| { t.new_return(cx); cx.notify() })))
             .on_action(cx.listener(|this, _: &commands::Panic, _, cx| this.timeline.update(cx, |t, cx| { t.panic(cx); cx.notify() })))
             .on_action(cx.listener(|this, _: &commands::ClickToggle, _, cx| this.timeline.update(cx, |t, cx| t.toggle_click(cx))))
+            .on_action(cx.listener(|this, _: &commands::ComputerMidiKeyboard, _, cx| this.timeline.update(cx, |t, cx| t.toggle_qwerty(cx))))
+            // The Computer MIDI Keyboard's keys let go wherever the keyboard is (their presses: `watch_qwerty`).
+            .capture_key_up(cx.listener(|this, ev: &gpui::KeyUpEvent, _, cx| this.qwerty_up(&ev.keystroke.key, cx)))
             .on_action(cx.listener(|this, _: &commands::CountoffToggle, _, cx| this.timeline.update(cx, |t, cx| t.toggle_countoff(cx))))
             .on_action(cx.listener(|this, _: &commands::LowLatencyMonitoring, _, cx| this.timeline.update(cx, |t, cx| t.toggle_low_latency(cx))))
             .on_action(cx.listener(|this, _: &commands::MonoCheck, _, cx| this.mix.update(cx, |m, cx| m.toggle_mono(cx))))
@@ -1154,6 +1478,11 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::SendForReview, window, cx| this.open_review(window, cx)))
             // The Comments panel's buttons and C (Pick a Spot): the timeline owns the pins and the place.
             .on_action(cx.listener(|this, _: &commands::AddComment, _, cx| this.timeline.update(cx, |t, cx| t.new_comment(editor_core::chat::Where::PickSpot, cx))))
+            // Ask Agent: the Chat narrowed to the selected track (its box asks about it), else the whole Chat's box.
+            .on_action(cx.listener(|this, _: &commands::AskAgent, _, cx| {
+                let track = this.doc.as_ref().and_then(|d| d.read(cx).selected_tracks().into_iter().next());
+                match track { Some(id) => this.timeline.update(cx, |t, cx| t.chat_for(&id, cx)), None => this.show_side("chat", cx) }
+            }))
             .on_action(cx.listener(|this, _: &commands::NextComment, _, cx| this.timeline.update(cx, |t, cx| t.step_comment(true, cx))))
             .on_action(cx.listener(|this, _: &commands::PreviousComment, _, cx| this.timeline.update(cx, |t, cx| t.step_comment(false, cx))))
             .on_action(cx.listener(|this, _: &commands::ExportCommentsCsv, _, cx| this.timeline.update(cx, |t, cx| t.export_comments(false, cx))))
@@ -1190,20 +1519,15 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::FindMissingAudio, window, cx| this.find_missing_audio(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SaveAsTemplate, window, cx| this.save_as_template(window, cx)))
             .on_action(cx.listener(|this, _: &commands::CleanUpProject, window, cx| this.clean_up_project(window, cx)))
-            .on_action(cx.listener(|this, _: &commands::Alternatives, window, cx| this.open_alternatives(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ShowInFinder, _, cx| this.show_in_finder(cx)))
             .on_action(cx.listener(|this, _: &commands::LockToThisMac, _, cx| this.lock_to_this_mac(true, cx)))
             .on_action(cx.listener(|this, _: &commands::UnlockFromThisMac, _, cx| this.lock_to_this_mac(false, cx)))
             .on_action(cx.listener(|this, _: &commands::CopyLinkForAgent, _, cx| this.copy_link_for_agent(cx)))
-            .on_action(cx.listener(|this, _: &commands::NewAlternative, window, cx| this.new_alternative(window, cx)))
-            .on_action(cx.listener(|this, _: &commands::UseAsMain, window, cx| this.use_as_main(window, cx)))
-            .on_action(cx.listener(|this, _: &commands::BringTracksToMain, _, cx| this.bring_to_main(cx)))
-            .on_action(cx.listener(|this, _: &commands::RenameAlternative, window, cx| this.rename_alternative(window, cx)))
-            .on_action(cx.listener(|this, _: &commands::DeleteAlternative, window, cx| this.delete_alternative(window, cx)))
             .on_action(cx.listener(|this, _: &commands::AppSettings, window, cx| this.open_app_settings(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SendFeedback, window, cx| this.open_feedback(window, cx)))
             .on_action(cx.listener(|this, _: &commands::KeyboardShortcuts, window, cx| this.open_shortcuts(window, cx)))
-            .on_action(cx.listener(|this, _: &commands::ShowComments, _, cx| this.show_side("chat", cx)))
+            // The info bar's Chat button and View › Show Comments toggle it: a second press closes the Chat it opened.
+            .on_action(cx.listener(|this, _: &commands::ShowComments, _, cx| if this.chat_showing(cx) { this.set_side(None, cx) } else { this.show_side("chat", cx) }))
             .on_action(cx.listener(|this, _: &commands::ShowNotes, _, cx| this.show_side("notes", cx)))
             .on_action(cx.listener(|this, _: &commands::ShowVersionHistory, _, cx| this.show_side("versions", cx)))
             .on_action(cx.listener(|this, _: &commands::ShowUndoHistory, _, cx| this.show_side("undo", cx)))
@@ -1214,6 +1538,7 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|this, _: &commands::MeasureLoudness, window, cx| this.measure_loudness(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ShowDetailView, _, cx| this.toggle_detail(cx)))
+            .on_action(cx.listener(|this, _: &commands::ShowBrowser, _, cx| { let on = !this.browser_open; this.set_browser(on, cx); }))
             // The Detail View's held edge, until the layer over the window is drawn.
             .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, window, cx| this.detail_moved(ev, window, cx)))
             .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, ev: &gpui::MouseUpEvent, window, cx| this.detail_follow(ev.position.y, true, window, cx)))
@@ -1225,12 +1550,16 @@ impl Render for Shell {
             .bg(theme::c(theme::PAGE))
             // The toolbar spans the window, as the old app's; under it the browser, the timeline and the side panel.
             .child(self.toolbar.clone())
-            .child(div().flex_1().min_h_0().flex()
+            // The Detail View spans the window under the browser and the tracks (Leo 2026-12-04, "full width").
+            .child(div().flex_1().min_h_0().flex().flex_col().child(div().flex_1().min_h_0().flex()
             // MIDI Map Mode shows the Mapping Browser in the browser's place (Live's), open or not.
             .when(self.browser_open || map_on, |d| d.child(
-                div().w(px(theme::W_BROWSER)).flex_none().h_full().border_r_1().border_color(theme::c(theme::EDGE))
+                div().w(px(self.browser_w)).flex_none().h_full().relative()
                     .child(super::trace_hooks::region("#browser", 0.0, 0.0))
-                    .child(if map_on { self.timeline.update(cx, |t, cx| t.mapping_browser(cx)) } else { browser.cached(kept()).into_any_element() }),
+                    .child(if map_on { self.timeline.update(cx, |t, cx| t.mapping_browser(cx)) } else { browser.cached(kept()).into_any_element() })
+                    // A debossed line inside its right edge parts it from the Arrangement or Session View (Leo 2026-12-04,
+                    // board pin 133 "maybe debossed line between browser and arrangement/session", strip-pack "do groove").
+                    .child(crate::kit::line::groove(crate::kit::line::Side::Right)),
             ))
             .child(
                 div()
@@ -1251,35 +1580,47 @@ impl Render for Shell {
                     .child(self.preview_guard(div().flex_1().min_h_0().relative()
                         // At least the ruler and one track, and room for a clip beside the headers.
                         .child(super::trace_hooks::region(if self.in_session { "#session" } else { "#timeline" }, theme::W_HEADER + 120.0, theme::H_RULER + 40.0))
+                        .children(warm.map(|v| div().absolute().inset_0().opacity(0.0).child(v))) // ds-ok: warmed up out of sight
                         .child(main)
                         // The Chat and History float over the timeline's right edge (Leo 2026-12-02, "Float over the
                         // timeline"): the tracks keep their width, so opening the Chat never looks like a zoom.
-                        .when(self.side_open.is_some(), |d| d.child(div().absolute().top_0().right_0().bottom_0().w(px(theme::W_SIDE)).bg(theme::c(theme::PAGE))
-                            .border_l_1().border_color(theme::c(theme::EDGE)).shadow(theme::shadow_pop())
-                            .child(super::trace_hooks::region("#side", 0.0, 0.0)).child(side.clone().cached(kept())))), cx))
-                    .when(!detail_hidden, |d| d.child(
-                        div().flex_none().h(px(detail_h)).relative().flex().flex_col()
-                            .child(super::trace_hooks::region("#detail", 0.0, 0.0))
-                            .children(self.detail.clone())
-                            .child(div().flex_1().min_h_0().flex().child(div().flex_1().min_w_0().h_full().child(match (roll, clip_view) {
-                                _ if points_open && show_clip => div().size_full().children(self.point_view.clone()).into_any_element(),
-                                (Some(r), _) => r.into_any_element(),
-                                (None, Some(v)) => v.into_any_element(),
-                                (None, None) if show_clip => div().size_full().bg(theme::c(theme::PAGE)).flex().items_center().justify_center()
-                                    .text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("Select a clip to see its details.").into_any_element(),
-                                (None, None) => devices.cached(kept()).into_any_element(),
-                            }))
-                            // Dock in Detail View (Picture.tsx PictureDock): the picture right of the clip or track, at its shape.
-                            .children(docked_pic.map(|(pv, a)| div().flex_none().h_full().aspect_ratio(a).max_w(gpui::relative(0.45)).border_l_1()
-                                .border_color(theme::c(theme::EDGE)).bg(theme::c(theme::EDGE)).child(pv))))
-                            .child(edge),
-                    )),
+                        // It takes the mouse (occlude): a scroll, click or hover over it never reaches the tracks under it.
+                        .when(self.side_open.is_some(), |d| d.child(div().absolute().top_0().right_0().bottom_0().w(px(theme::W_SIDE)).occlude().bg(theme::c(theme::PAGE))
+                            .border_l_1().border_color(crate::kit::line::edge_color()).shadow(theme::shadow_pop())
+                            .child(super::trace_hooks::region("#side", 0.0, 0.0)).child(crate::targets::cover()).child(side.clone().cached(kept())).child(crate::targets::cover_end()))), cx))
             )
+            // The browser's edge over both sides of the line between it and the tracks.
+            .relative().children(browser_edge).children(header_edge)
+            )
+            .when(!detail_hidden, |d| d.child(
+                div().flex_none().h(px(detail_h)).relative().flex().flex_col().bg(theme::c(theme::PAGE)).shadow(theme::shadow_up())
+                    .child(super::trace_hooks::region("#detail", 0.0, 0.0))
+                    // The timeline's tracks are clipped only as they paint, so their targets run on under Detail View
+                    // (monkey 2026-12-04: the Main track's volume read as overlapping Warp): it covers them.
+                    .child(crate::targets::cover_all())
+                    .children(self.detail.clone())
+                    .child(div().flex_1().min_h_0().flex().child(div().flex_1().min_w_0().h_full().child(match (roll, clip_view) {
+                        // The picture track picked (D2): its Track View (B), the picture docked in its first card.
+                        (None, None) if !show_clip && picture_view.is_some() => picture_view.unwrap(),
+                        _ if points_open && show_clip => div().size_full().children(self.point_view.clone()).into_any_element(),
+                        (Some(r), _) => r.into_any_element(),
+                        (None, Some(v)) => v.into_any_element(),
+                        (None, None) if show_clip => div().size_full().bg(theme::c(theme::PAGE)).flex().items_center().justify_center()
+                            .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("Select a clip to see its details.").into_any_element(),
+                        (None, None) => devices.cached(kept()).into_any_element(),
+                    }))
+                    // Dock in Detail View (Picture.tsx PictureDock): the picture right of the clip or track, at its shape.
+                    .children(docked_pic.filter(|_| !picture_shown).map(|(pv, a)| div().flex_none().h_full().aspect_ratio(a).max_w(gpui::relative(0.45)).border_l_1()
+                        .border_color(crate::kit::line::edge_color()).bg(theme::c(theme::EDGE)).child(pv))))
+                    .child(edge)
+                    .child(crate::targets::cover_end()),
+            )),
             )
             .child(self.info.clone())
             .children(floating)
             .children(drag_layer)
-            .children(self.plugin_pop.clone().filter(|_| self.sheet.is_none())) // a sheet (Export…) sits over it
+            .children(split_layer)
+            .child(split_follow)
             .children(self.sheet.clone().map(|v| self.sheet_layer(v, window, cx)))
             .children(loading)
             // The toolbar and the info bar, named where they are (a tab row may sit above the window's top).
@@ -1301,19 +1642,31 @@ impl Shell {
         let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1000.0);
         let (f1, f2, me) = (file.clone(), file, cx.entity().downgrade());
         Some(div().id("recover-bar").role(gpui::Role::Status).flex().flex_none().items_center().gap(theme::sp(2.)).min_h(px(theme::H_BAR)).px(theme::sp(3.)).py(theme::sp(1.))
-            .bg(theme::c(theme::FILL_2)).border_b_1().border_color(theme::c(theme::EDGE))
+            .bg(theme::c(theme::FILL_2)).border_b_1().border_color(crate::kit::line::edge_color())
             .text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG))
             .child(div().flex_1().min_w_0().child(editor_core::crash::RECOVER_TEXT))
             .child(Push::new("recover-no", "Open Last Saved").small().on_click(move |_, _, cx| { editor_core::crash::answered(&f1, false, now()); cx.refresh_windows(); }))
             .child(Push::new("recover-yes", "Recover").small().tone(Tone::Main).on_click(move |_, _, cx| {
+                // The copy can be gone by now (deleted or moved in the Finder): say so plainly, nothing changes.
+                if !copy.exists() {
+                    editor_core::crash::failed(&f2);
+                    let _ = me.update(cx, |s, cx| s.say(cx, editor_core::crash::RECOVER_GONE.to_string()));
+                    cx.refresh_windows();
+                    return;
+                }
                 let r = doc.update(cx, |d, cx| {
                     let r = editor_core::bringin::bring_in(&mut d.edit, &copy);
+                    // The window's hidden copy holds them before the crash copy goes (a crash now loses nothing).
+                    let kept = r.is_ok() && d.edit.keep_unsaved().is_ok();
                     if r.is_ok() { d.last_step = Some("Recover".into()); d.changed(cx); }
-                    r
+                    r.map(|_| kept)
                 });
                 let line = match r {
-                    Ok(_) => { editor_core::crash::answered(&f2, true, now()); "Recovered the edits from after the last save. The project as it was is a version.".to_string() }
-                    Err(e) => format!("Couldn't recover the edits: {e}"),
+                    Ok(kept) => {
+                        if kept { editor_core::crash::answered(&f2, true, now()); } else { editor_core::crash::failed(&f2); }
+                        "Recovered the edits from after the last save. The project as it was is a version.".to_string()
+                    }
+                    Err(e) => { eprintln!("recover {copy:?}: {e}"); editor_core::crash::failed(&f2); editor_core::crash::RECOVER_FAILED.to_string() }
                 };
                 let _ = me.update(cx, |s, cx| s.say(cx, line));
                 cx.refresh_windows();
@@ -1337,7 +1690,7 @@ impl Shell {
         };
         let (l1, tl, tl2) = (live.clone(), self.timeline.clone(), self.timeline.clone());
         Some(div().id("safe-bar").flex().flex_none().items_center().gap(theme::sp(2.)).min_h(px(theme::H_BAR)).px(theme::sp(3.)).py(theme::sp(1.))
-            .bg(theme::c(theme::FILL_2)).border_b_1().border_color(theme::c(theme::EDGE))
+            .bg(theme::c(theme::FILL_2)).border_b_1().border_color(crate::kit::line::edge_color())
             .text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG))
             .child(div().flex_1().min_w_0().child(words))
             .child(Push::new("safe-keep", "Keep Off").small().on_click(move |_, _, cx| { l1.keep_safe(); cx.refresh_windows(); }))
@@ -1362,8 +1715,8 @@ impl gpui::Global for UpdateReady {}
 fn update_bar(cx: &App) -> Option<gpui::AnyElement> {
     cx.try_global::<UpdateReady>()?;
     Some(div().id("update-bar").role(gpui::Role::Status).flex().flex_none().items_center().gap(theme::sp(2.5)).min_h(px(theme::H_BAR)).px(theme::sp(3.)).py(theme::sp(1.))
-        .bg(theme::c(theme::FILL_2)).border_b_1().border_color(theme::c(theme::EDGE))
-        .text_size(px(theme::T_SM)).text_color(theme::c(theme::FG))
+        .bg(theme::c(theme::FILL_2)).border_b_1().border_color(crate::kit::line::edge_color())
+        .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG))
         .child(div().flex_1().min_w_0().child("New version is ready"))
         .child(crate::kit::Push::new("update-restart", "Restart").small().tone(crate::kit::Tone::Main)
             .on_click(|_, _, _cx| {
@@ -1373,6 +1726,21 @@ fn update_bar(cx: &App) -> Option<gpui::AnyElement> {
         .into_any_element())
 }
 
+
+impl Shell {
+    /// A value being typed in place (values type on double-click only, `kit::types_on`): the toolbar display's name
+    /// ("bpm"), "box" for a track header's volume or pan, the info bar's "start", "end" or "length", else "no". The
+    /// glance's `typing`, and what the click tests read.
+    pub(super) fn typing_glance(&self, cx: &App) -> String {
+        let tl = self.timeline.read(cx);
+        match (&tl.tb.edit, &tl.box_typing, self.info.read(cx).typing()) {
+            (Some((f, _)), _, _) => format!("{f:?}").to_lowercase(),
+            (None, Some(_), _) => "box".into(),
+            (None, None, Some(w)) => w.into(),
+            _ => "no".into(),
+        }
+    }
+}
 
 #[cfg(feature = "shots")]
 impl Shell {
@@ -1404,35 +1772,87 @@ impl Shell {
             ("map_mode", yes(tl.midi_map_on())),
             ("map_picked", tl.midi_map_picked().unwrap_or("").to_string()),
             ("mappings", tl.midi_map_count().to_string()),
-            ("plugin_picker", yes(self.panels.as_ref().is_some_and(|p| p.1.read(cx).pop_open()) && self.sheet.is_none())), // a sheet hides it
+            ("plugin_picker", yes(self.panels.as_ref().is_some_and(|p| p.1.read(cx).picking()))), // a "+" or Swap… waits in the browser
             ("detail", self.detail_glance(cx).to_string()),
             ("detail_h", format!("{:.0}", self.detail_drawn)),
             ("side", tl.side_open.unwrap_or("").to_string()),
+            ("launcher", yes(tl.launcher_on)),
             ("browser", yes(tl.browser_open)),
+            // Where a waiting "+" or Swap… puts the plug-in picked in the browser (its strip's words).
+            ("placing", self.panels.as_ref().and_then(|p| p.0.read(cx).placing().map(str::to_string)).unwrap_or_default()),
+            ("browser_w", format!("{:.0}", self.browser_w)),
+            ("header_w", format!("{:.0}", crate::header::w())),
+            ("picture_window", yes(tl.picture_window_shown(cx))),
             ("playing", yes(tl.want_playing)),
             ("playhead", format!("{:.2}", tl.view.playhead)),
             ("insert_pulses", if tl.insert_pulses(cx) { "yes" } else { "no" }.to_string()),
+            ("snap_line", tl.snap_line_beat(cx).map_or("none".into(), |b| format!("{b:.2}"))), // motion rec 30, beats
             ("plays_from", format!("{:.2}", tl.play_from.unwrap_or(tl.stopped_at))), // where Play starts while stopped
             ("zoom", format!("{:.1}", tl.view.ppb)),
-            ("cursor", format!("{:?}", tl.cursor)),
+            // The grid by its id and Snap ("auto on", "8t off"), the Nudge amount, and the loop ("on 16.00-32.00",
+            // beats; "" with none): what a guide script checks after Option+1..5, the arrows, Cmd+↑ (option 3).
+            ("grid", format!("{} {}", tl.tb.grid.id(), if tl.tb.grid.on { "on" } else { "off" })),
+            ("nudge", tl.tb.nudge.id()),
+            ("loop", if tl.looped.has() { format!("{} {:.2}-{:.2}", if tl.looped.on { "on" } else { "off" }, tl.looped.s, tl.looped.e) } else { String::new() }),
+            ("loop_end", if tl.looped.has() { format!("{:.2}", tl.looped.e) } else { String::new() }), // beats, for `expect:loop_end>…`
+            // The timeline's scroll: beats from the left edge and pixels from the top.
+            ("scroll_x", format!("{:.2}", tl.view.x_beats)),
+            ("scroll_y", format!("{:.0}", tl.view.y_px)),
+            // Follow Playback: off (the default), on, or paused by a scroll or zoom while playing.
+            ("follow", (if !tl.tb.follow { "off" } else if tl.tb.follow_paused { "paused" } else { "on" }).to_string()),
+            // Redraw work that should happen once, not on every redraw (ui-speed.test).
+            ("fx_plans", tl.fx_copies.borrow().1.to_string()),
+            ("overview_pictures", tl.ov_pic.borrow().made.to_string()),
+            ("wave_builds", super::draw_keep::made().to_string()),
+            ("wave_reads", super::draw_keep::reads().to_string()),
+            ("session_built", yes(self.session.is_some())),
+            // The filmstrip: shown tiles still waiting for their own picture, and pictures made in all.
+            ("film_missing", tl.film_glance().0.to_string()),
+            ("film_made", tl.film_glance().1.to_string()),
+            // Over a splitter's edge, or holding one, the pointer is the edge's (its own hitbox over the timeline's).
+            ("cursor", if self.split_grab.is_some() || self.split_hover.is_some() { "ResizeLeftRight".to_string() } else { format!("{:?}", tl.cursor) }),
             ("info", cx.try_global::<crate::info::Info>().map_or(String::new(), |i| i.text().to_string())),
             // The status line a step left (shown as the message at the bottom), so a menu item that only explains is seen.
             ("status", tl.shared.status.lock().unwrap().clone()),
             // Explicit save: "edited" while the project has edits since its last Save (the info bar's Edited), else "saved".
             ("saved", tl.doc.as_ref().map_or("", |d| if d.read(cx).unsaved() { "edited" } else { "saved" }).to_string()),
+            // An arrow held on a knob or fader keeps one Undo step open until its key comes up: "yes" past a step means
+            // every later edit joins it and Undo can't reach them (the monkey checks it after each action).
+            // A name or note field open in place (a track's name, a section's name or Togeda Note): a press elsewhere keeps
+            // its typing as an Undo step of its own.
+            ("naming", yes(tl.naming.is_some() || tl.head_naming.is_some())),
+            ("undo_steps", tl.doc.as_ref().map_or(0, |d| d.read(cx).edit.ed.undo.steps().0.len()).to_string()),
+            ("undo_held", tl.doc.as_ref().map_or("no", |d| if d.read(cx).edit.ed.undo.holding() { "yes" } else { "no" }).to_string()),
             // A floating tool open over the timeline: Render with Plug-in, Quantize Audio, Strip Silence.
-            ("panel", if tl.process_shown() { "render with plug-in" } else if tl.quant.is_some() { "quantize audio" } else if tl.strip.is_some() { "strip silence" } else { "" }.to_string()),
+            ("panel", if tl.process_shown() { "render with plug-in" } else if tl.quant.is_some() { "quantize audio" } else if tl.strip.is_some() { "strip silence" } else if tl.ask.is_some() { "ask" } else if tl.fades.is_some() { "fades" } else { "" }.to_string()),
+            ("typing", self.typing_glance(cx)),
+            // Title-bar double-clicks that zoomed the window (a double-click on a toolbar value must only type it).
+            ("window_zooms", title_double_clicks().to_string()),
+            // The toolbar's values ("1.1.1 120.00 4/4 | 1.1.1 4.0.0") and the one picked for the arrows ("Bpm Whole").
+            ("toolbar", tl.toolbar_glance(cx).0),
+            ("value_picked", tl.toolbar_glance(cx).1),
+            ("pointer_hidden", yes(crate::kit::value::pointer_hidden())),
         ];
         if let Some(doc) = &self.doc {
             let d = doc.read(cx);
             let s = &d.song;
             let track = |id: &str| project::edit::find_track(s, id).map_or(id.to_string(), |t| t.name.clone());
-            let clip = |id: &str| s.clips.iter().find(|c| c.id == id).map_or(id.to_string(), |c| c.name.clone());
+            let names: std::collections::HashMap<&str, &str> = s.clips.iter().map(|c| (c.id.as_str(), c.name.as_str())).collect();
+            let clip = |id: &str| names.get(id).map_or(id.to_string(), |n| n.to_string());
             g.push(("tracks", s.tracks.len().to_string()));
             g.push(("clips", s.clips.len().to_string()));
             g.push(("selected_track", d.selected_track.as_deref().map_or(String::new(), track)));
             g.push(("armed_track", tl.mix.read(cx).armed.as_deref().map_or(String::new(), track)));
+            // The picture track picked (its header clicked, D2), the Detail View showing its Track View, the burn-in's words.
+            g.push(("picture_picked", yes(d.picture_picked)));
+            g.push(("detail_picture", yes(self.picture_shown)));
+            g.push(("picture_frame", tl.picture.as_ref().map_or(String::new(), |p| p.read(cx).frame_words())));
+            g.push(("burn_in", tl.picture.as_ref().map_or(String::new(), |p| p.read(cx).burn_in_now())));
             g.push(("selected_tracks", d.selected_tracks().iter().map(|i| track(i)).collect::<Vec<_>>().join(", ")));
+            // Tracks lit on the timeline: the picked ones and those holding a selected clip (the clip keeps its colors).
+            g.push(("lit_tracks", tl.lit_tracks(cx).iter().map(|i| track(i)).collect::<Vec<_>>().join(", ")));
+            // Where the next Shift-click on a header spans from (a plain click on a picked track moves only this).
+            g.push(("track_anchor", tl.track_anchor.as_deref().map_or(String::new(), track)));
             g.push(("selected_clips", d.selected_clips.len().to_string()));
             g.push(("selected_clip_names", d.selected_clips.ids().iter().map(|i| clip(i)).collect::<Vec<_>>().join(", ")));
             g.push(("range", d.range.as_ref().map_or(String::new(), |r| format!("{:.2}-{:.2} on {}", r.s / project::PPQ, r.e / project::PPQ, r.tracks.len()))));
@@ -1443,21 +1863,45 @@ impl Shell {
             g.push(("chat_box", self.panels.as_ref().map_or(String::new(), |p| p.2.read(cx).box_text(cx))));
             // The song as words, for scripts that check what an edit did (web scenarios moved over, T2).
             let names = |f: &dyn Fn(&project::types::Track) -> bool| s.tracks.iter().filter(|t| f(t)).map(|t| t.name.clone()).collect::<Vec<_>>().join(", ");
-            let sel: Vec<_> = d.selected_clips.ids().iter().filter_map(|i| s.clips.iter().find(|c| &c.id == i)).collect();
+            let by_id: std::collections::HashMap<&str, &std::sync::Arc<project::types::Clip>> = s.clips.iter().map(|c| (c.id.as_str(), c)).collect();
+            let sel: Vec<_> = d.selected_clips.ids().iter().filter_map(|i| by_id.get(i.as_str()).copied()).collect();
             g.push(("track_names", names(&|_| true)));
+            // Every track's volume and pan, for scripts that check nothing changed them (the wheel only scrolls).
+            g.push(("mix_values", s.tracks.iter().map(|t| format!("{:.1}/{:.2}", t.volume_db, t.pan)).collect::<Vec<_>>().join(" ")));
             g.push(("muted_tracks", names(&|t| t.mute)));
             g.push(("hidden_tracks", names(&|t| d.hidden.contains(&t.id)))); // for this person (the Tracks list)
             g.push(("group_tracks", names(&|t| t.group)));
+            // Each header's chips after its name as drawn ("Bass: Inactive, Time"), tracks without any left out.
+            g.push(("header_tags", s.tracks.iter().filter_map(|t| {
+                let tags = tl.head_of(&t.id, cx).tags();
+                (!tags.is_empty()).then(|| format!("{}: {}", t.name, tags.into_iter().map(|(_, w)| w).collect::<Vec<_>>().join(", ")))
+            }).collect::<Vec<_>>().join("; ")));
+            // Each group and the tracks right inside it ("Group 1: Bass, Keys"; groups ";"-separated).
+            g.push(("groups", s.tracks.iter().filter(|t| t.group).map(|gr| format!("{}: {}", gr.name, s.tracks.iter().filter(|t| t.parent.as_deref() == Some(gr.id.as_str())).map(|t| t.name.as_str()).collect::<Vec<_>>().join(", "))).collect::<Vec<_>>().join("; ")));
             g.push(("vca_tracks", names(&|t| t.vca)));
             g.push(("mix_groups", s.mix_groups.iter().map(|m| m.name.clone()).collect::<Vec<_>>().join(", ")));
+            // Each track's own clips (not takes) by name and beats, sorted ("Bass 16.00-32.00"): where a cut or trim landed.
+            g.push(("track_clips", { let mut v: Vec<(String, f64, f64)> = s.clips.iter().filter(|c| c.lane.is_none()).map(|c| (track(&c.span.t), c.span.s, c.end_tick)).collect(); v.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))); v.iter().map(|(t, a, b)| format!("{t} {:.2}-{:.2}", a / project::PPQ, b / project::PPQ)).collect::<Vec<_>>().join(", ") }));
             g.push(("sections", s.sections.iter().map(|x| format!("{}@{:.2}", x.name, x.start / project::PPQ)).collect::<Vec<_>>().join(", ")));
             g.push(("bpm", format!("{}", s.bpm)));
+            g.push(("selected_clip_lengths", d.selected_clips.ids().iter().filter_map(|i| tl.data.project.tracks.iter().flat_map(|t| t.clips.iter()).find(|c| &c.id == i)).map(|c| format!("{:.2}", c.len_beats)).collect::<Vec<_>>().join(", ")));
+            g.push(("sig", s.tempo.as_ref().map_or(String::new(), |m| { let (n, d) = m.sig_at(0.0); format!("{n}/{d}") })));
             g.push(("selected_clip_starts", sel.iter().map(|c| format!("{:.2}", c.span.s / project::PPQ)).collect::<Vec<_>>().join(", ")));
             g.push(("selected_clip_tracks", sel.iter().map(|c| track(&c.span.t)).collect::<Vec<_>>().join(", ")));
             g.push(("selected_clip_gains", sel.iter().map(|c| format!("{}", c.gain_db)).collect::<Vec<_>>().join(", ")));
             g.push(("selected_clip_fades", sel.iter().filter(|c| c.fades.is_some()).count().to_string()));
+            // Each selected clip's Fade In and Fade Out in ms, as Clip View shows them ("1318/122").
+            g.push(("selected_clip_fade_ms", sel.iter().map(|c| { let t = crate::clipprops::texts(s, c, crate::clipprops::frames_of(s, c)); format!("{}/{}", t.fin, t.fout) }).collect::<Vec<_>>().join(", ")));
             g.push(("selected_clip_muted", sel.iter().filter(|c| c.mute).count().to_string()));
-            g.push(("comments", s.comments.len().to_string()));
+            // The project's comment threads, from the comments doc the Chat lists (Song.comments is only filled when a file is
+            // read, so it stayed 0 after a comment was sent).
+            g.push(("comments", d.own_threads().len().to_string()));
+            // The whole song as one number (its words hashed): `keep:song_sig` and `same:song_sig` check an Undo put
+            // everything back, whatever the edit touched (the monkey's invariants, option 5 of the agentic UI testing
+            // page). `sane` is "yes" unless the song holds something no edit should leave (`song_problems`).
+            g.push(("song_sig", song_sig(s)));
+            let bad = song_problems(s);
+            g.push(("sane", if bad.is_empty() { "yes".to_string() } else { bad.join("; ") }));
             // The selected track's comp: each range copied to Main and the take it plays ("16.00-32.00 Take 3").
             let comps = d.selected_track.as_deref().and_then(|id| project::edit::find_track(s, id)).map_or(String::new(), |t| {
                 let mut v: Vec<_> = t.comps.iter().collect();
@@ -1465,7 +1909,47 @@ impl Shell {
                 v.iter().map(|c| format!("{:.2}-{:.2} {}", c.s / project::PPQ, c.e / project::PPQ, t.lanes.iter().find(|l| l.id == c.lane).map_or("Main", |l| l.name.as_str()))).collect::<Vec<_>>().join(", ")
             });
             g.push(("comps", comps));
+            if let Some(p) = &self.panels { g.extend(p.1.read(cx).glance(cx)); }
         }
         g
     }
+}
+
+/// The song's words hashed (`serde_json` of `project::types::Song`): two songs with the same content have the same sig.
+impl Shell {
+    /// The open project's song as JSON lines (what `song_sig` hashes, pretty): `same:song_sig` names the lines that
+    /// differ when it fails.
+    pub(super) fn song_lines(&self, cx: &App) -> Vec<String> {
+        self.doc.as_ref().map_or(vec![], |d| serde_json::to_string_pretty(&song_as_heard(&d.read(cx).song)).unwrap_or_default().lines().map(str::to_string).collect())
+    }
+}
+
+/// The song for comparing: a comment's time shift of 0 is the same as none (Undo of Insert Silence leaves 0s behind,
+/// as project/tests/undo_everything.rs reads them).
+fn song_as_heard(s: &project::types::Song) -> serde_json::Value {
+    let mut v = serde_json::to_value(s).unwrap_or_default();
+    if let Some(serde_json::Value::Object(m)) = v.get_mut("shifts") { m.retain(|_, x| x.as_f64() != Some(0.0)); }
+    v
+}
+
+pub(crate) fn song_sig(s: &project::types::Song) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    serde_json::to_string(&song_as_heard(s)).unwrap_or_default().hash(&mut h);
+    format!("{:016x}", h.finish())
+}
+
+/// What no edit should leave in a song: a clip that starts before the project or has no length, numbers that aren't
+/// numbers, two tracks with one id. (A deleted track's clips stay, for Bring Back Tracks: CD-24's soft delete.)
+pub(crate) fn song_problems(s: &project::types::Song) -> Vec<String> {
+    let mut out = vec![];
+    let tracks: std::collections::HashSet<&str> = s.tracks.iter().chain(&s.returns).chain(s.main.iter()).map(|t| t.id.as_str()).collect();
+    if tracks.len() < s.tracks.len() + s.returns.len() + s.main.iter().count() { out.push("two tracks share an id".to_string()); }
+    for c in &s.clips {
+        if !(c.span.s.is_finite() && c.span.o.is_finite() && c.span.n.is_finite()) { out.push(format!("clip {} has a number that isn't one", c.name)); }
+        else if c.span.s < 0.0 { out.push(format!("clip {} starts before the project", c.name)); }
+        else if c.span.n <= 0.0 { out.push(format!("clip {} has no length", c.name)); }
+    }
+    if !s.bpm.is_finite() || s.bpm <= 0.0 { out.push(format!("tempo {}", s.bpm)); }
+    out
 }

@@ -79,6 +79,144 @@ struct Fuzz {
     }
 };
 
+// The controllers' track switched A→C→D, again and again, between two blocks, stopped, a key held on A: no audio
+// thread, the blocks rendered here, so the order is fixed (CodeRabbit on #730: setThru and the audio thread both wrote
+// the let-go slots; now only the audio thread does). A lets go of its key.
+void thruHops() {
+    const auto toPage = [](std::vector<uint8_t>) {};
+    constexpr int kN = 41;  // more than the four let-go slots, and than the ring
+    constexpr int k7 = 7;
+    std::shared_ptr<ntest::Recorder> rec[kN];
+    std::shared_ptr<Chain> ch[kN];
+    for (int i = 0; i < kN; ++i) {
+        rec[i] = std::make_shared<ntest::Recorder>();
+        ch[i] = std::make_shared<Chain>(10 + i, kRate, toPage);
+        ch[i]->setSlots({ntest::slotOf(rec[i], "hop" + std::to_string(i))});
+        ch[i]->refreshLatency();
+    }
+    NativeEngine engine(NativeEngine::Locate([](const std::string&) { return fs::path(); }));
+    std::vector<std::pair<int, std::shared_ptr<Chain>>> links;
+    for (int i = 0; i < kN; ++i) links.emplace_back(i, ch[i]);
+    engine.setLinks(links);
+    engine.setTempo(120, 4, 4);
+    esn1::Song song;
+    song.tracks.resize(kN);
+    for (int t = 0; t < kN; ++t) song.tracks[std::size_t(t)].link = t;
+    engine.setSong(song.bytes(), {});
+    float l[128], r[128];
+    const auto blocks = [&](int n) {
+        for (int i = 0; i < n; ++i) engine.render(l, r, 128);
+    };
+    for (int round = 0; round < 3; ++round) {
+        engine.setThru(0, ch[0]);
+        blocks(4);
+        const uint8_t on[3] = {0x90, uint8_t(60 + round), 100};
+        ch[0]->liveMidi(on, 3);
+        ch[0]->wakeLive();
+        blocks(8);
+        const int held = rec[0]->heldCount();
+        for (int hop = 0; hop < 3 + round; ++hop) {  // no block between the switches
+            engine.setThru(1, ch[1]);
+            engine.setThru(2, ch[2]);
+            if (hop + 1 < 3 + round) engine.setThru(0, ch[0]);
+        }
+        blocks(16);
+        expect(held == 1 && rec[0]->heldCount() == 0, "A, C, D picked again and again between two blocks, round " +
+                                                          std::to_string(round + 1) + ": A's key sounded and was let go (" +
+                                                          std::to_string(held) + " then " + std::to_string(rec[0]->heldCount()) + " held)");
+    }
+    const auto key = [&](int i, int pitch) {
+        const uint8_t on[3] = {0x90, uint8_t(pitch), 100};
+        ch[i]->liveMidi(on, 3);
+        ch[i]->wakeLive();
+    };
+    // Picked again while still in the ring: A, a key held, C picked (A in the ring, no block yet), A picked again
+    // and a second key held, its blocks rendered until the first let-go is done, then C picked before the next block.
+    {
+        engine.setThru(0, ch[0]);
+        blocks(4);
+        key(0, 70);
+        blocks(8);
+        engine.setThru(1, ch[1]);
+        engine.setThru(0, ch[0]);
+        blocks(16);
+        key(0, 71);
+        blocks(8);
+        const int held = rec[0]->heldCount();
+        engine.setThru(1, ch[1]);
+        blocks(16);
+        expect(held == 1 && rec[0]->heldCount() == 0, "A picked again while still in the let-go ring, then left: its second key is let go (" +
+                                                          std::to_string(held) + " then " + std::to_string(rec[0]->heldCount()) + " held)");
+    }
+    // Seven tracks played and left between two blocks, a key held on each: four slots, the rest wait in the ring,
+    // and every one lets go with no further switch.
+    {
+        int held = 0;
+        for (int i = 0; i < k7; ++i) {
+            engine.setThru(i, ch[i]);
+            blocks(2);
+            key(i, 80);
+            blocks(4);
+            held += rec[i]->heldCount();
+        }
+        engine.setThru(-1, nullptr);
+        // A slot stays while its chain still sounds (a release, kLiveIdleMs after its last event): the ones waiting in
+        // the ring get theirs then. Blocks until every key is let go, at most a few seconds.
+        int left = k7;
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(int(2 * Chain::kLiveIdleMs));
+        while (left > 0 && std::chrono::steady_clock::now() < until) {
+            blocks(16);
+            left = 0;
+            for (int i = 0; i < k7; ++i) left += rec[i]->heldCount();
+            if (left > 0) ntest::sleepMs(20);
+        }
+        expect(held == k7 && left == 0, "seven tracks left with a key held each, more than the slots: all let go (" + std::to_string(held) +
+                                            " held, " + std::to_string(left) + " left)");
+    }
+    // Playing, ↓ held through the tracks: a key held on the first, then forty tracks picked in turn with nothing
+    // played on them (CodeRabbit on #730). Only the first has a let-go to send, so the ring never fills; stopped,
+    // the first lets go.
+    {
+        engine.setThru(0, ch[0]);
+        blocks(4);
+        engine.play(0);
+        blocks(4);
+        key(0, 90);
+        // Playing, the chain's blocks run on its link thread: wait for the key to reach the instrument.
+        for (auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+             rec[0]->heldCount() == 0 && std::chrono::steady_clock::now() < until;) {
+            blocks(4);
+            ntest::sleepMs(5);
+        }
+        const int held = rec[0]->heldCount();
+        // The next track picked: the key is let go while still playing, by the chain's next playback block (it rang
+        // until Stop; CodeRabbit on #730). Its blocks run on the link thread, so a few of ours may pass first.
+        engine.setThru(1, ch[1]);
+        int took = 0;
+        for (auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+             rec[0]->heldCount() > 0 && std::chrono::steady_clock::now() < until; ++took) {
+            blocks(1);
+            ntest::sleepMs(2);
+        }
+        const int playingLeft = rec[0]->heldCount();
+        expect(held == 1 && playingLeft == 0 && took <= 64, "playing, a key held on one track, another picked: let go while playing, after " +
+                                                                std::to_string(took) + " blocks (" + std::to_string(held) + " then " +
+                                                                std::to_string(playingLeft) + " held)");
+        int most = 0;
+        for (int i = 2; i < kN; ++i) {
+            engine.setThru(i, ch[i]);
+            blocks(2);
+            most = std::max(most, engine.letGoWaiting());
+        }
+        engine.stop();
+        blocks(16);
+        expect(most <= 1 && rec[0]->heldCount() == 0, "playing, forty tracks picked in turn after it: the ring held at most " +
+                                                          std::to_string(most) + ", nothing held after Stop (" + std::to_string(rec[0]->heldCount()) + ")");
+    }
+    engine.setThru(-1, nullptr);
+    blocks(4);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -89,6 +227,7 @@ int main(int argc, char** argv) {
         if (!std::strcmp(argv[i], "--steps")) steps = std::atoi(argv[i + 1]);
     }
     std::printf("     seed %u, %d steps\n", seed, steps);
+    thruHops();
 
     auto rec0 = std::make_shared<ntest::Recorder>(), rec1 = std::make_shared<ntest::Recorder>();
     const auto toPage = [](std::vector<uint8_t>) {};
@@ -251,6 +390,30 @@ int main(int argc, char** argv) {
         chain0->liveMidi(off, 3);
         ago(300);
         expect(rec0->heldCount() == 0 && rec0->stacks() == 0, "a second play, stop and live key leave nothing held");
+        // Another track picked while a key is still down, stopped: the old track's instrument lets go of it now, not
+        // when it is picked again; stopped blocks go to the picked track's chain only (CodeRabbit on #730).
+        const uint8_t down[3] = {0x90, 72, 100};
+        chain0->liveMidi(down, 3);
+        ago(300);
+        expect(rec0->heldCount() == 1, "a key held on the picked track sounds (" + std::to_string(rec0->heldCount()) + " held)");
+        engine.setThru(1, chain1);
+        ago(300);
+        expect(rec0->heldCount() == 0, "another track picked: the old one's instrument lets go of it (" + std::to_string(rec0->heldCount()) + " held)");
+        // Picked again while its let-go slot is still listed, a key held, then left again: it lets go once more (a
+        // slot never goes because its chain is picked; CodeRabbit on #730).
+        for (int round = 0; round < 3; ++round) {
+            engine.setThru(0, chain0);
+            ago(100);
+            const uint8_t k[3] = {0x90, uint8_t(74 + round), 100};
+            chain0->liveMidi(k, 3);
+            ago(300);
+            const int heldNow = rec0->heldCount();
+            engine.setThru(1, chain1);
+            ago(300);
+            expect(heldNow == 1 && rec0->heldCount() == 0, "picked again and left again, round " + std::to_string(round + 1) +
+                                                              ": its key sounded and was let go (" + std::to_string(heldNow) + " then " +
+                                                              std::to_string(rec0->heldCount()) + " held)");
+        }
         engine.setThru(-1, nullptr);
     }
     go = false;

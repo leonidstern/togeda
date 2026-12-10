@@ -31,6 +31,8 @@ impl Spot {
         let (x, y, w, h) = self.r;
         let el = div().id(gpui::SharedString::from(self.id.clone())).absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h))
             .aria_label(gpui::SharedString::from(self.label.clone()));
+        let kind = match &self.kind { Kind::Button => "button", Kind::Toggle(_) => "switch", Kind::Slider { .. } => "slider", Kind::Meter(_) => "meter" };
+        let el = crate::targets::mark(el, &self.label, kind);
         match &self.kind {
             Kind::Button => el.role(Role::Button),
             Kind::Toggle(on) => el.role(Role::Switch).aria_toggled(if *on { Toggled::True } else { Toggled::False }),

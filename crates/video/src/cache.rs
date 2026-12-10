@@ -22,7 +22,8 @@ type Ring<T> = VecDeque<(i64, Arc<T>)>;
 
 struct State<T> {
     ring: Ring<T>,
-    target: i64,
+    /// The frame `want` last asked for; None until it first asks, so nothing is decoded before anyone wants a frame.
+    target: Option<i64>,
     /// +1 while playing or stepping forward, -1 when the position moves back.
     dir: i64,
     /// The index the decoder failed on (not retried until the target moves).
@@ -57,10 +58,12 @@ impl<T: Send + Sync + 'static> FrameCache<T> {
         let info = source.info().clone();
         let cap = cap.max(ahead + 2);
         let shared = Arc::new(Shared {
-            st: Mutex::new(State { ring: VecDeque::new(), target: 0, dir: 1, bad: None, error: None, quit: false }),
+            st: Mutex::new(State { ring: VecDeque::new(), target: None, dir: 1, bad: None, error: None, quit: false }),
             cv: Condvar::new(),
         });
         let (sh, inf, ahead_n) = (shared.clone(), info.clone(), ahead as i64);
+        // How far forward the source just decodes on (2 s, as AVFoundation's reader in the shim does).
+        let hop = (info.fps * 2.0).round().max(1.0) as i64;
         let worker = std::thread::Builder::new()
             .name("picture-decode".into())
             .spawn(move || {
@@ -80,7 +83,11 @@ impl<T: Send + Sync + 'static> FrameCache<T> {
                             st = sh.cv.wait(st).unwrap();
                         }
                     };
-                    if last != Some(idx - 1) {
+                    // A hop forward decodes on from where the source is: while playing, a decoder a frame or two
+                    // behind skips ahead this way. Only going back or a long jump starts the source over, since a
+                    // start-over decodes again from the keyframe: done on every hop it kept a 60 fps picture
+                    // falling further behind once the Mac got busy (71 frames late after a heavy track was added).
+                    if !last.is_some_and(|l| idx > l && idx - l <= hop) {
                         let _ = source.seek(inf.time_of(idx));
                     }
                     let res = source.frame_at((idx as f64 + 0.5) / inf.fps);
@@ -115,9 +122,9 @@ impl<T: Send + Sync + 'static> FrameCache<T> {
     pub fn want(&self, t: f64, playing: bool) -> Option<Shown<T>> {
         let idx = self.info.index_at(t);
         let mut st = self.shared.st.lock().unwrap();
-        if idx != st.target {
-            st.dir = if playing || idx > st.target { 1 } else { -1 };
-            st.target = idx;
+        if st.target != Some(idx) {
+            st.dir = if playing || st.target.is_none_or(|t| idx > t) { 1 } else { -1 };
+            st.target = Some(idx);
             st.bad = None;
             self.shared.cv.notify_one();
         }
@@ -147,8 +154,9 @@ impl<T> Drop for FrameCache<T> {
 
 fn next_missing<T>(st: &State<T>, info: &Info, ahead: i64) -> Option<i64> {
     let last = (info.frames() - 1).max(0);
+    let target = st.target?;
     (0..=ahead)
-        .map(|k| st.target + st.dir * k)
+        .map(|k| target + st.dir * k)
         .filter(|i| (0..=last).contains(i))
         .find(|i| Some(*i) != st.bad && !st.ring.iter().any(|f| f.0 == *i))
 }
@@ -161,7 +169,7 @@ fn best<T>(ring: &Ring<T>, idx: i64) -> Option<Shown<T>> {
 fn evict<T>(st: &mut State<T>, cap: usize) {
     while st.ring.len() > cap {
         // Drop the frame farthest from the target; behind it counts double so the ring leans ahead.
-        let t = st.target;
+        let t = st.target.unwrap_or(0);
         let (pos, _) = st.ring.iter().enumerate().max_by_key(|(_, f)| if (f.0 - t) * st.dir < 0 { (t - f.0).abs() * 2 } else { (f.0 - t).abs() }).unwrap();
         st.ring.remove(pos);
     }

@@ -1,4 +1,4 @@
-//! Versions as marks in the song's history (web/src/arrange/localVersions.ts `songAt`, collab.ts `applyState`): the
+//! Versions as marks in the song's history (web/src/arrange/localVersions.ts (deleted with the web editor) `songAt`, collab.ts `applyState`): the
 //! project as it was at a version is a fork of the doc at that mark; Restore writes that state forward as new edits
 //! (one undo step for the caller's `tx`), so history is never rewound.
 use super::*;

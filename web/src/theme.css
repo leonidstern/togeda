@@ -21,8 +21,16 @@
   --font-sans: Inter, sans-serif;
 
   /* tokens.json: begin (made by design/tokens.mjs, don't edit by hand) */
-  /* Six sizes (design audit, Leo 2026-10-28), Regular and Medium only. */
+  /* The app uses four sizes (Leo 2026-12-04, "text size a)"): 8 for a name
+     inside a drawn piano-roll note, the strips' In/Out (Leo 2026-12-04, board
+     pin 140, "go t2"; the browser's lists went back to 10 the same day: "way to
+     small", and to 11 on 2026-12-08, "1pt bigger"), 10 small words, 11
+     everything else, 13 titles and the big displays; Regular only (Leo
+     2026-12-04, "no bold": emphasis is a color step). sm, title and display
+     stay only for the web pages (listen, review, waitlist); the app never reads
+     them (ds-check). */
   --text-*: initial;
+  --text-nano: 8px;
   --text-micro: 10px;
   --text-xs: 11px;
   --text-sm: 12px;
@@ -44,18 +52,113 @@
   --shadow-sheet: 0 20px 60px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
   --shadow-sheet-near: 0 2px 6px rgba(0, 0, 0, 0.35);
 
-  /* On the 4 px grid. Controls h-ctl-xs to h-ctl; a segmented control is h-ctl
-     outside with items 2 px in (24); bars are the panel tops; the ruler and the
-     bars level with it; the timeline's rows. Main's row is a track row, a take
-     lane is ctl, a list row with a second line is bar (Leo 2026-12-01: same
-     values, one name; sizes used in one place live there). */
-  --spacing-ctl-xs: 18px;
-  --spacing-ctl-sm: 22px;
-  --spacing-ctl: 28px;
+  /* On the 2 px grid. Controls h-ctl-xs to h-ctl, compact as in Live (Leo
+     2026-12-03, "shrink inputs like live": 20 px, their words 11 px, small ones
+     10); a segmented control is h-ctl outside with items 2 px in (16); bars are
+     the panel tops; the ruler and the bars level with it; the timeline's rows.
+     Main's row is a track row, a take lane is ctl, a list row with a second
+     line is bar (Leo 2026-12-01: same values, one name; sizes used in one place
+     live there). */
+  --spacing-ctl-xs: 14px;
+  --spacing-ctl-sm: 16px;
+  --spacing-ctl: 20px;
   --spacing-bar: 40px;
-  --spacing-toolbar: 52px;
-  --spacing-ruler: 56px;
+  --spacing-toolbar: 40px;
+  --spacing-ruler: 36px;
   --spacing-track: 64px;
+
+  /* Spacing by purpose (S6, Leo 2026-12-04), px on the 2 px grid. GPUI:
+     theme::SPACE_*. */
+  --spacing-inline: 2px;
+  --spacing-tight: 4px;
+  --spacing-gap: 8px;
+  --spacing-section: 16px;
+  --spacing-row-y: 2px;
+  --spacing-pad-panel: 10px;
+
+  /* Leo 2026-12-04, margin system: one inset per kind of box, set in the kit
+     container, screens never pad a box themselves. sheet: kit::sheet and the
+     Togeda Settings window; panel: floating panels and side panels (head, Chat
+     list, Chat box); pop: the Audio/MIDI menus, the plug-in picker, the pin
+     card; card: plug-in cards. px on the 2 px grid. GPUI: theme::INSET_*;
+     ds-check fails other padding on those containers. */
+  --inset-sheet: 16px;
+  --inset-panel: 10px;
+  --inset-pop: 8px;
+  --inset-card: 6px;
+
+  /* How strong a dimmed whole is (S1 state roles, Leo 2026-12-04): disabled
+     controls, a bypassed or stopped part, quiet words, a picture under the
+     pointer; flash: where an agent's run just changed things, at its start (Leo
+     2026-12-05, motion rec 3); lift: a playing Session clip's body up to the
+     playhead, toward the page (motion rec 16); hush: the veil over a strip that
+     solo silences (motion rec 22, lighter on Leo's pin "maybe less dim"). GPUI:
+     theme::O_*. */
+  --opacity-disabled: 0.4;
+  --opacity-dim: 0.55;
+  --opacity-quiet: 0.7;
+  --opacity-hover: 0.9;
+  --opacity-flash: 0.45;
+  --opacity-lift: 0.3;
+  --opacity-hush: 0.15;
+
+  /* One control's own sizes (S7, S9, S12, Leo 2026-12-04), px. GPUI:
+     theme::P_*. Panels on four steps, smaller (Leo 2026-12-04, "panels can be
+     smaller", "do recs"): 240, 280, 340, 440; the browser and side panels are
+     panel. Sheets on three widths (Leo 2026-12-04, "do recs"): a confirmation
+     is panel-lg 340, a sheet 440, a big one (Export, Keyboard Shortcuts)
+     sheet-lg 780. hit: the smallest clickable size (Leo 2026-12-04, "do recs"
+     5): every mark keeps its drawn size, its hit zone grows to at least this,
+     centered on it, the nearest mark winning (editor_core::hit::HIT). */
+  --size-knob: 26px;
+  --size-knob-lg: 32px;
+  --size-knob-box: 28px;
+  --size-knob-col: 56px;
+  --size-icon: 16px;
+  --size-icon-lg: 20px;
+  --size-panel-sm: 240px;
+  --size-panel: 280px;
+  --size-panel-lg: 340px;
+  --size-sheet: 440px;
+  --size-sheet-lg: 780px;
+  --size-label: 64px;
+  --size-label-lg: 112px;
+  --size-field: 84px;
+  --size-num: 56px;
+  --size-mark: 3.5px;
+  --size-mark-hot: 4.5px;
+  --size-pin: 5px;
+  --size-grab: 6px;
+  --size-flag-w: 8px;
+  --size-flag-h: 10px;
+  --size-loop-strip: 4px;
+  --size-scrollbar: 4px;
+  --size-meter: 9px;
+  --size-strip: 22px;
+  --size-hit: 16px;
+  --size-sync-chip: 180px;
+
+  /* Durations in ms (S10, Leo 2026-12-04; trimmed to four the same day): waits
+     show after fast and stay slow, a launching clip blinks at base, an agent's
+     edit and a wait's sweep at pulse. GPUI: theme::M_*. */
+  --motion-fast: 150ms;
+  --motion-base: 250ms;
+  --motion-slow: 400ms;
+  --motion-pulse: 1200ms;
+
+  /* What draws over what (S11, Leo 2026-12-04): GPUI's deferred priority, float
+     (the picture window, plug-in pickers) under pop (menus, inline fields)
+     under sheet. GPUI: theme::Z_*. */
+  --layer-float: 0;
+  --layer-pop: 1;
+  --layer-sheet: 2;
+
+  /* Named text styles (S5, Leo 2026-12-04): size from the type scale, weight,
+     line height in px. GPUI: theme::TS_* with `.text_style()`
+     (kit::TextStyled); screens never set their own leading or weight. */
+  --text-style-label: 400 11px/13px;
+  --text-style-caption: 400 10px/13px;
+  --text-style-body: 400 11px/16px;
 
   /* Every color is oklch(L% C H) (Leo 2026-12-03, OKLCH and P3 page):
      design/oklch.mjs turns it into the sRGB hex the web uses and into Display
@@ -65,21 +168,25 @@
      over it (menus, pop-ups, sheets) and the black edges. Everything in the
      flow is soft: white (or black) at an opacity over what it sits on, so a
      part one level deeper comes out a step lighter by itself (Leo 2026-12-01,
-     hard and soft surfaces; four fill steps, 4 8 12 20 %). */
+     hard and soft surfaces). Three fill steps, 8 12 20 %, and two greys: the
+     frame (fill-2: browser, toolbar, headers, mixer) and the work (well: slots,
+     lanes, the clip editor) (Leo 2026-12-04, grey option 7; fill-1 merged into
+     fill-2). */
   --color-edge: #000000; /* edges and lines between parts */
   --color-page: #1c1c1e; /* the page, lanes, fields; text on light fills (avatars, pins, a lit mute) */
   --color-float: #2c2c2e; /* menus, pop-ups, sheets: hard surfaces over the flow */
   --color-white: #ffffff;
+  --color-label: #1c1c1e; /* words on light fills: track colors, avatars, pins, a lit mute (the page's dark in every theme) */
+  --color-on-accent: #ffffff; /* words on the accent */
+  --color-well: #3f3f41; /* the work grey: slots, the waveform well, plug-in pictures and the open clip name bar; fill-2 on fill-2, one step from the frame grey (Leo 2026-12-04, grey option 7, "two greys: frame and work"; was one step below the page) */
   --color-sunk: rgb(0 0 0 / 20%); /* meters, the Main lane, folder lanes */
-  --color-fill-1: rgb(255 255 255 / 4%); /* the browser panel, take lanes, the ruler, the selected lane */
-  --color-fill-2: rgb(255 255 255 / 8%); /* toolbar, track headers, a segmented control's track, a selected row, dividers */
+  --color-fill-2: rgb(255 255 255 / 8%); /* the frame grey: the browser, toolbar, track headers, the mixer, the ruler, take lanes, a selected row, dividers (Leo 2026-12-04, grey option 7: fill-1 merged into it) */
   --color-fill-3: rgb(255 255 255 / 12%); /* buttons */
   --color-fill-4: rgb(255 255 255 / 20%); /* a chosen segment, a lit toggle */
   --color-fg: rgb(255 255 255 / 88%);
   --color-fg-2: rgb(255 255 255 / 60%); /* secondary text */
   --color-fg-3: rgb(255 255 255 / 36%); /* tertiary text, placeholders */
   --color-sunk-solid: #161618;
-  --color-fill-1-solid: #252527; /* the soft fills made solid where they usually sit, for the canvas and parts drawn over content */
   --color-fill-2-solid: #2e2e30;
   --color-fill-2-twice-solid: #3f3f41; /* fill-2 on fill-2: a segment track on a panel, the ruler's play strip */
   --color-fill-3-solid: #474749; /* a button on a panel */
@@ -89,10 +196,37 @@
   --color-fade-handle: #8cff5a; /* fade handles, Live's lime (Leo 2026-10-28; F5, 2026-12-02) */
   --color-warning: #ffd60a; /* problems, and a compressor's squash meter (Leo 2026-12-01: orange dropped) */
   --color-danger: #ff453a; /* problems; End, Leave, Delete */
-  --color-ruler-tick: #8e8e8f; /* the ruler, lighter than the lanes as in Live (Leo 2026-10-28) */
-  --color-ruler-text: #d3d3d4;
+  --color-ruler-tick: #929293; /* the ruler, lighter than the lanes as in Live (Leo 2026-10-28) */
+  --color-ruler-text: #d5d5d6;
   --color-sel-time: #a3d2e5; /* selected time and clips, Live's light blue (Leo 2026-10-28) */
   --color-insert: #5cc8ee;
+  --color-line-edge: var(--color-edge); /* a line between regions: the toolbar's foot, the browser's edge, the Detail View's top (Leo 2026-12-04, line system L1) */
+  --color-line-dark: rgb(0 0 0 / 45%); /* a debossed line's dark half, and a line down */
+  --color-line-light: rgb(255 255 255 / 6%); /* a debossed line's light half (lines across only); white at a medium opacity in a light theme (sasa's bold themes review, 2026-12-07) */
+  --color-line-grid: rgb(0 0 0 / 8%); /* beat and row lines in the timeline and the roll */
+  --color-line-grid-bar: rgb(0 0 0 / 30%); /* bar lines in the timeline and the roll */
+  --color-line-outline: rgb(255 255 255 / 12%); /* the rare control that needs an edge (a field on a well) */
+  --color-line-grid-well: rgb(255 255 255 / 6%); /* beat lines inside a well (the Clip View's waveform) */
+  --color-hover: rgb(255 255 255 / 6%); /* a control or row under the pointer (S1 state roles, Leo 2026-12-04) */
+  --color-pressed: rgb(255 255 255 / 12%); /* a control being pressed */
+  --color-row-hover: rgb(255 255 255 / 4%); /* a list row under the pointer */
+  --color-lit: rgb(255 255 255 / 20%); /* a control that is on: a lit toggle, a chosen segment or tab (state contract, Leo 2026-12-04 "do recs" 6) */
+  --color-row-picked: rgb(255 255 255 / 12%); /* a selected list or menu row (the browser's step; state contract) */
+  --color-mixed: rgb(255 255 255 / 36%); /* a value that differs across a multi-selection: its dash or its word (state contract) */
+  --color-zebra: rgb(255 255 255 / 3%); /* every other bar of the timeline and the roll (Bitwig) */
+  --color-accent-wash: rgb(10 132 255 / 15%); /* a selected row or cell's background (S3 accent washes) */
+  --color-accent-pick: rgb(10 132 255 / 35%); /* something that can be picked or mapped (MIDI Map Mode, a look's free cell), a selected key or chip */
+  --color-accent-strong: rgb(10 132 255 / 55%); /* picked and held */
+  --color-warning-wash: rgb(255 214 10 / 20%); /* behind a warning's words */
+  --color-warning-mark: rgb(255 214 10 / 35%); /* a warning's mark over the timeline (dropped frames) */
+  --color-sel-wash: rgb(163 210 229 / 22%); /* selected time over an automation lane */
+  --color-sel-edge: rgb(163 210 229 / 50%); /* its edge */
+  --color-veil: rgb(28 28 30 / 60%); /* over a muted clip or an inactive header (track color uses, S8) */
+  --color-scrim: rgb(0 0 0 / 45%); /* behind a sheet, and outside what is seen or looped (the overview, the roll's loop) (S4 scrims) */
+  --color-on-picture: rgb(0 0 0 / 70%); /* a box under words over the picture */
+  --color-halo: rgb(0 0 0 / 50%); /* under a mark or curve so it reads on any clip */
+  --color-meter: var(--color-level); /* a level meter's bar (S13 meter zones) */
+  --color-meter-clip: var(--color-danger); /* a level meter above 0 dB */
 
   /* Track colors by the model's color index (CD-10). Earthy, muted palette (Leo
      2026-12-02, P5 on the component lab; was Leo's palette of 2026-10-27); new
@@ -124,7 +258,7 @@
   html, body { margin: 0; }
   body { background: var(--color-page); color: var(--color-fg); font: 13px/1.35 var(--font-sans); -webkit-font-smoothing: antialiased; }
   /* Leo: Regular by default, Medium at most, never Semibold or Bold. */
-  b, strong, th { font-weight: 500; }
+  b, strong, th { font-weight: 400; }
   button { cursor: default; }
   button:disabled { opacity: 0.4; }
   svg.stroke, .stroke { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }

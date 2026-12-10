@@ -1,0 +1,13 @@
+# A key named by its word types its character into a name field, as the Mac's own key does (the monkey's takes run
+# typed "minus" into a section's Togeda Note, 2026-12-04).
+open: Demo Song
+do:GoToStart
+do:ForwardOneBar
+do:AddSection  # its name field opens
+type:Pre
+key:minus
+key:shift-minus
+key:space
+key:shift-a
+key:enter
+expect:sections~Pre-_ A@4.00

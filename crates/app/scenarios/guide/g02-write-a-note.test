@@ -1,0 +1,11 @@
+# Write a note for agents: a section's name with the note after "@"; the name keeps only the part before it.
+# covers: 02-working-together "To write a note"
+# covers: EDT-SECT-1
+open: Demo Song
+do:GoToStart
+do:ForwardOneBar
+do:ForwardOneBar
+do:AddSection
+type:Bridge @play it softer
+key:enter
+expect:sections=Intro@0.00, Bridge@8.00, Verse@16.00, Chorus@48.00, Verse 2@80.00, Outro@112.00

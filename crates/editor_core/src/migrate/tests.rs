@@ -156,7 +156,9 @@ fn settings_come_over_once_and_never_over_newer_ones() {
     assert_eq!(prefs["keys"], "logic");
     assert_eq!(crate::collections::Collections::from_json(&prefs["collections"]).name(0), "Mine");
     assert_eq!(crate::fade_dialog::presets_in(&prefs["fadePresets"])[0].name, "Soft");
-    assert_eq!((&prefs["infoHelp"], &prefs["launcher"], &prefs["follow"], &prefs["stopReturn"], &prefs["overview"]), (&json!(false), &json!(true), &json!(true), &json!(true), &json!(false)));
+    assert_eq!((&prefs["infoHelp"], &prefs["follow"], &prefs["stopReturn"], &prefs["overview"]), (&json!(false), &json!(true), &json!(true), &json!(false)));
+    // The web's clip launcher choice doesn't come over: the native Arrangement shows it only when asked here (Leo 2026-12-04).
+    assert!(!prefs.contains_key("launcher") && !prefs.contains_key("clipLauncher"));
     assert_eq!((&prefs["autoFollows"], &prefs["sessionMixer"], &prefs["buffer"], &prefs["inputMonitor"], &prefs["sleepSilent"]), (&json!(true), &json!(180.0), &json!(512.0), &json!(false), &json!(false)));
     assert_eq!((&prefs["detailHidden"], &prefs["previewOn"]), (&json!(true), &json!(false)));
     assert_eq!(crate::picture_edit::Person::from_json(&prefs["picture"]).overlay.top, true);
@@ -169,7 +171,7 @@ fn settings_come_over_once_and_never_over_newer_ones() {
     assert_eq!(crate::projects::Marks::from_json(&prefs["projects"]).pins, vec![file.clone()]);
     assert!(!r.settings.contains(&"follow".to_string()));
     let roll = crate::roll::prefs::Prefs::parse(&std::fs::read_to_string(t.roll.as_ref().unwrap()).unwrap());
-    assert_eq!((roll.row, roll.lane_h), (14.0, 80.0));
+    assert_eq!((roll.row, roll.lane_h), (28.0, 80.0)); // the web's rows from before they doubled: twice as tall
     assert_eq!(r.midi, 1);
     let m = crate::midimap::Store::parse(&std::fs::read_to_string(t.midi.as_ref().unwrap()).unwrap());
     assert_eq!(m.global[0].target, "vol:master");

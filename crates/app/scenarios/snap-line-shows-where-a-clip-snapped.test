@@ -1,0 +1,5 @@
+# A clip dragged onto another clip's edge shows a line down the tracks there while it holds (motion rec 30, Leo 2026-12-05).
+open: Demo Song
+size: 1440x900
+hold:@clip:Guitar>+-382,1
+expect:snap_line=16.00

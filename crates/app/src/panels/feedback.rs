@@ -5,6 +5,7 @@
 //! status line, and the window's layout as text. Ticked in the sheet: where you are (on), an earlier session and names
 //! (off). Ids, not names, unless "Include names" is ticked; "Show What's Sent" shows exactly the bundle; nothing
 //! leaves before Send. Not here: the voice note (the native app has no recorder for it yet).
+use crate::kit::ScrollBar;
 use crate::kit::{sheet, theme, Checkbox, FieldEvent, Push, Select, TextField, Tone};
 use crate::panels::audio::LiveOf;
 use editor_core::share::{self, Site};
@@ -71,7 +72,7 @@ pub struct FeedbackSheet {
 }
 impl EventEmitter<FeedbackEvent> for FeedbackSheet {}
 
-fn grey(s: impl Into<SharedString>) -> gpui::Div { div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(s.into()) }
+fn grey(s: impl Into<SharedString>) -> gpui::Div { div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(s.into()) }
 fn note(s: &'static str) -> gpui::Div { grey(s).pl(theme::sp(5.5)) }
 
 impl FeedbackSheet {
@@ -122,7 +123,7 @@ impl FeedbackSheet {
     fn send(&mut self, cx: &mut Context<Self>) {
         if self.busy || self.sent || self.body.trim().is_empty() { return; }
         let Some(live) = (self.live)(cx) else {
-            self.msg = Some(("Sending feedback needs the Togeda app, which isn't connected.".into(), true));
+            self.msg = Some((super::audio::needs_engine("Sending feedback"), true));
             return cx.notify();
         };
         self.busy = true;
@@ -182,7 +183,7 @@ impl FeedbackSheet {
             }
         }
         d.when_some(self.shown.clone(), |d, s| d.child(div().id("feedback-preview").max_h(theme::sp(50.)).overflow_y_scroll().p(theme::sp(2.)).rounded(px(theme::R2))
-                .bg(theme::c(theme::PAGE)).text_size(px(theme::T_XS)).child(s)))
+                .bg(theme::c(theme::PAGE)).text_size(px(theme::T_XS)).child(s).scroll_bar(format!("feedback-preview-{}", cx.entity_id()))))
     }
 
     /// Whether the optional ticks show (for tests).
@@ -207,7 +208,7 @@ impl Render for FeedbackSheet {
             .child(buttons);
         div().size_full().track_focus(&self.focus)
             .on_key_down(cx.listener(|_, ev: &gpui::KeyDownEvent, _, cx| if ev.keystroke.key == "escape" { cx.emit(FeedbackEvent::Close) }))
-            .child(sheet::sheet("Send Feedback", 480.0, body))
+            .child(sheet::sheet("Send Feedback", theme::P_SHEET, body))
     }
 }
 

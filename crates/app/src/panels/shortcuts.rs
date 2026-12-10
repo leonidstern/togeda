@@ -2,6 +2,7 @@
 //! same table the keyboard and the menu bar use (commands.rs), in the key set the person picks, then the
 //! mouse gestures. Picking a set puts the keyboard and the menus on it at once and remembers it. Menus are the groups (File, Edit, Clip, Track, View, Transport, Audio); a command with no key in
 //! the set isn't listed. 
+use crate::kit::ScrollBar;
 use crate::commands::{shortcut_sections, KeySet};
 use crate::kit::{sheet, theme, Push, Seg, Tone};
 use gpui::{App, Context, EventEmitter, FocusHandle, KeyDownEvent, SharedString, Window, div, prelude::*, px};
@@ -36,7 +37,7 @@ impl Render for ShortcutsSheet {
             .child(div().flex_1().min_w_0().child(name.to_string()))
             .child(div().flex_none().max_w(theme::sp(48.)).text_color(theme::c(theme::FG_2)).text_right().child(keys));
         let group = |title: &str, rows: Vec<gpui::Div>| div().flex().flex_col().gap(theme::sp(1.))
-            .child(div().pb(theme::sp(1.)).mb(theme::sp(1.)).border_b_1().border_color(theme::c(theme::EDGE)).font_weight(gpui::FontWeight::MEDIUM).child(title.to_string()))
+            .child(div().pb(theme::sp(1.)).mb(theme::sp(1.)).border_b_1().border_color(crate::kit::line::edge_color()).font_weight(gpui::FontWeight::NORMAL).child(title.to_string()))
             .children(rows);
         // Three columns by length: the longer groups first so none runs far past the others.
         let mut cols: [Vec<gpui::Div>; 3] = Default::default();
@@ -46,13 +47,13 @@ impl Render for ShortcutsSheet {
         for (menu, rows) in sections {
             let c = (0..3).min_by_key(|i| fill[*i]).unwrap_or(0);
             fill[c] += rows.len() + 2;
-            let rs = rows.into_iter().map(|(n, k)| row(n, mac_symbols(&k.join(" or ")))).collect();
+            let rs = rows.into_iter().map(|(n, k)| row(n, mac_symbols(&keys_line(&k)))).collect();
             cols[c].push(group(menu, rs));
         }
         let mouse = div().flex().flex_col().gap(theme::sp(1.))
-            .child(div().pb(theme::sp(1.)).mb(theme::sp(1.)).border_b_1().border_color(theme::c(theme::EDGE)).font_weight(gpui::FontWeight::MEDIUM).child("Mouse"))
+            .child(div().pb(theme::sp(1.)).mb(theme::sp(1.)).border_b_1().border_color(crate::kit::line::edge_color()).font_weight(gpui::FontWeight::NORMAL).child("Mouse"))
             .children(editor_core::shortcuts::GESTURES.iter().map(|(what, how)| div().flex().items_baseline().gap(theme::sp(3.))
-                .child(div().w(theme::sp(70.)).flex_none().child(what.to_string()))
+                .child(div().w(px(theme::P_PANEL)).flex_none().child(what.to_string()))
                 .child(div().flex_1().min_w_0().text_color(theme::c(theme::FG_2)).child(mac_symbols(how)))));
         let body = div().flex().flex_col().gap(theme::sp(3.))
             .child(div().flex().items_center().gap(theme::sp(3.)).child(div().text_color(theme::c(theme::FG_2)).child("Key set")).child(sets)
@@ -60,12 +61,18 @@ impl Render for ShortcutsSheet {
             .child(div().text_color(theme::c(theme::FG_2)).child(mac_symbols(editor_core::shortcuts::set_note(self.set.code()))))
             .child(div().id("shortcuts-list").max_h(theme::sp(150.)).overflow_y_scroll().flex().flex_col().gap(theme::sp(5.))
                 .child(div().flex().gap(theme::sp(8.)).children(cols.into_iter().map(|c| div().flex().flex_col().flex_1().min_w_0().gap(theme::sp(5.)).children(c))))
-                .child(mouse))
+                .child(mouse).scroll_bar(format!("shortcuts-list-{}", cx.entity_id())))
             .child(div().flex().justify_end().child(Push::new("shortcuts-done", "Done").tone(Tone::Main).on_click(cx.listener(|_, _, _, cx| cx.emit(ShortcutsEvent::Close)))));
         div().size_full().track_focus(&self.focus)
             .on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| if ev.keystroke.key == "escape" { cx.emit(ShortcutsEvent::Close) }))
-            .child(sheet::sheet("Keyboard Shortcuts", 980.0, body))
+            .child(sheet::sheet("Keyboard Shortcuts", theme::P_SHEET_LG, body))
     }
+}
+
+/// A command's keys as one line that wraps only before an "or" and keeps the key after it on its line: "Delete or Forward
+/// Delete or ⌘B" never leaves "⌘B" alone (non-breaking spaces inside each key and after each "or").
+fn keys_line(keys: &[impl AsRef<str>]) -> String {
+    keys.iter().map(|k| k.as_ref().replace(' ', "\u{a0}")).collect::<Vec<_>>().join(" or\u{a0}")
 }
 
 /// Control, Option, Shift and Cmd as the Mac's symbols (Leo 2026-12-02, "control, option cmd as icons pls", "shift too").
@@ -78,5 +85,9 @@ mod symbol_tests {
     #[test]
     fn modifier_words_become_the_macs_symbols() {
         assert_eq!(super::mac_symbols("Cmd+Shift+Z or Control+Option+."), "⌘⇧Z or ⌃⌥.");
+    }
+    #[test]
+    fn a_wrapped_key_line_keeps_or_with_the_key_after_it() {
+        assert_eq!(super::keys_line(&["Delete", "Forward Delete", "Cmd+B"]), "Delete or\u{a0}Forward\u{a0}Delete or\u{a0}Cmd+B");
     }
 }

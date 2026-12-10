@@ -9,6 +9,7 @@
 //! arrangement shows: Tab into Session View leaves it.
 //! The controllers come in through the app (`midi`); the logic is editor_core's midimap.rs and midimap_targets.rs.
 //! Mappings are the person's own, kept in their config folder, never in the project.
+use crate::kit::ScrollBar;
 use super::timeline_float::small;
 use super::Timeline;
 use crate::panels::audio::{controllers, pop, tab_row, LiveOf};
@@ -23,7 +24,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 /// The MIDI menu's width (the Audio menu's frame).
-pub const MENU_W: f32 = 420.0;
+pub const MENU_W: f32 = crate::kit::theme::P_SHEET;
 
 /// The map's state in the window.
 #[derive(Default)]
@@ -53,6 +54,8 @@ pub struct MapUi {
     typing: Option<(String, bool, Entity<TextField>)>,
     /// What the controls show in Map mode, as last published (midimap_link::Marks).
     pub(super) marks: Rc<Marks>,
+    /// Each target a controller moves: when its flash began and its newest message (motion rec 11).
+    hits: HashMap<String, (std::time::Instant, std::time::Instant)>,
     /// A status set by shots (pictures have no Togeda app).
     #[cfg(feature = "shots")]
     pub(crate) shown_status: Option<crate::audio::AudioStatus>,
@@ -60,12 +63,22 @@ pub struct MapUi {
 
 /// A mappable control drawn by the GPUI tree in Map mode (Live's): tinted in the accent, outlined while picked, and once
 /// mapped its words ("1/N 36") over it on a solid ground, so the control under them never shows through.
-pub(crate) fn mark_tint<E: Styled + ParentElement + FluentBuilder>(e: E, picked: bool, text: Option<&str>) -> E {
-    e.bg(theme::ca(theme::ACCENT, if picked { 0.55 } else { 0.25 }))
+pub(crate) fn mark_tint<E: Styled + ParentElement + FluentBuilder>(e: E, picked: bool, lit: bool, text: Option<&str>) -> E {
+    e.bg(theme::c(if picked || lit { theme::ACCENT_STRONG } else { theme::ACCENT_PICK }))
         .when(picked, |d| d.border_1().border_color(theme::c(theme::ACCENT)))
         .when_some(text.map(str::to_string), |d, t| d.child(div().absolute().inset_0().rounded(px(theme::R1)).bg(theme::c(theme::FILL_3_SOLID))
-            .child(div().size_full().flex().items_center().justify_center().rounded(px(theme::R1)).bg(theme::ca(theme::ACCENT, if picked { 0.55 } else { 0.35 }))
+            .child(div().size_full().flex().items_center().justify_center().rounded(px(theme::R1)).bg(theme::c(if picked || lit { theme::ACCENT_STRONG } else { theme::ACCENT_PICK }))
                 .text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG)).whitespace_nowrap().child(t))))
+}
+
+/// A controller's message for `key` at `now`: true when it begins a touch (none for a pulse), which flashes. Touches
+/// that ended go.
+fn touch(hits: &mut HashMap<String, (std::time::Instant, std::time::Instant)>, key: String, now: std::time::Instant) -> bool {
+    hits.retain(|_, (_, last)| now.saturating_duration_since(*last) < theme::M_PULSE);
+    match hits.get_mut(&key) {
+        Some((_, last)) => { *last = now; false }
+        None => { hits.insert(key, (now, now)); true }
+    }
 }
 
 /// What a controller's move did, to be applied to the window.
@@ -183,12 +196,28 @@ impl Timeline {
             on: self.midimap.map.on,
             picked: self.midimap.map.learning.clone(),
             texts: self.midimap.map.mappings.iter().map(|m| (m.target.clone(), mm::on_control(&m.src))).collect(),
+            lit: self.midimap.hits.iter().filter(|(_, (t, _))| t.elapsed() < theme::M_FAST).map(|(k, _)| k.clone()).collect(),
             owner: Some(cx.entity_id()),
         };
         if *self.midimap.marks != now || cx.try_global::<Marks>() != Some(&now) {
             self.midimap.marks = Rc::new(now.clone());
             cx.set_global(now);
         }
+    }
+
+    /// Motion rec 11: in Map mode, a control flashes the strong accent for M_FAST when a controller starts moving it,
+    /// once a touch (Leo 2026-12-05, "11 can be spammy"): messages that keep coming while it turns don't flash it
+    /// again; a pause of pulse makes the next move a new touch. Reduce Motion keeps it: it is a light, not a move.
+    pub(in crate::app) fn midi_hit(&mut self, keys: impl Iterator<Item = String>, cx: &mut Context<Self>) {
+        let now = std::time::Instant::now();
+        let mut began = false;
+        for k in keys { began |= touch(&mut self.midimap.hits, k, now); }
+        if !began { return; }
+        self.midi_marks(cx);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(theme::M_FAST + std::time::Duration::from_millis(5)).await;
+            let _ = this.update(cx, |t, cx| { t.midi_marks(cx); cx.notify(); });
+        }).detach();
     }
 
     fn midi_map_flush(&mut self, cx: &mut Context<Self>) {
@@ -250,6 +279,7 @@ impl Timeline {
             let eff = self.midi_run(cx, |map, h| { got = map.message(&port, &d, now, h); });
             for (k, v, c) in &eff { self.midi_effect(k, *v, *c, cx); }
             changed |= !eff.is_empty();
+            if self.midimap.map.on { self.midi_hit(eff.iter().map(|e| e.0.clone()), cx); }
             learned |= got == Handled::Learned;
         }
         let fx = self.midi_run(cx, |map, h| map.tick(now, h));
@@ -377,7 +407,7 @@ impl Timeline {
             .child(Push::new("midi-map-mode", "Map Mode").small()
                 .on_click(|_, w, cx| w.dispatch_action(Box::new(crate::commands::MidiMapMode), cx)));
         let page = self.midi_controllers(cx);
-        Some(pop("midi-menu", "MIDI", MENU_W).occlude().child(head).child(div().id("midi-page").flex_1().min_h_0().overflow_y_scroll().child(page)).into_any_element())
+        Some(pop("midi-menu", "MIDI", MENU_W).occlude().child(head).child(div().id("midi-page").flex_1().min_h_0().overflow_y_scroll().child(page).scroll_bar("midi-page")).into_any_element())
     }
 
     /// Controllers: each with Use (its knobs, keys and buttons come in) and Feedback (its lights and motor faders follow).
@@ -412,7 +442,7 @@ impl Timeline {
         let learning = self.midimap.map.learning.clone();
         let status = match &learning {
             Some(k) => format!("Move a knob, fader or button for {}.", view.label(k).unwrap_or_else(|| k.clone())),
-            None if !has => "Controllers come in through the Togeda app. It isn't running.".to_string(),
+            None if !has => crate::panels::audio::needs_engine("Controllers"),
             None if !st.midi_ins.iter().any(|p| p.open) => "No MIDI controller found.".to_string(),
             None => "Click a control, then move one on your controller.".to_string(),
         };
@@ -429,7 +459,7 @@ impl Timeline {
         };
         let word = |s: &str| div().child(s.to_string()).into_any_element();
         let mut table = div().id("mapping-browser-rows").flex().flex_col()
-            .child(cols([word("Path"), word("Name"), word("Ch"), word("Control"), word("Min"), word("Max")], true).border_b_1().border_color(theme::c(theme::FILL_2)));
+            .child(cols([word("Path"), word("Name"), word("Ch"), word("Control"), word("Min"), word("Max")], true).border_b_1().border_color(crate::kit::line::clear()).relative().child(crate::kit::line::edge(crate::kit::line::Side::Bottom)));
         if list.is_empty() { table = table.child(div().px(theme::sp(1.)).py(theme::sp(1.)).child(small("No mappings yet.", theme::FG_3))); }
         for m in &list {
             let picked = row_sel.as_deref() == Some(m.id.as_str());
@@ -441,14 +471,15 @@ impl Timeline {
                 let text = if cont { view.end_text(&m.target, if max { m.max } else { m.min }) } else { String::new() };
                 let (id, key) = (m.id.clone(), m.target.clone());
                 div().id(gpui::SharedString::from(format!("mm-{}-{}", if max { "max" } else { "min" }, m.id))).min_h(px(theme::H_CTL_XS)).cursor_text().child(text)
-                    .when(cont, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |t, _, window, cx| { cx.stop_propagation(); t.midi_type_end(&id, &key, max, window, cx); })))
+                    // A click selects the row; a double-click types (kit::types_on).
+                    .when(cont, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |t, ev: &gpui::MouseDownEvent, window, cx| { if !crate::kit::types_on(ev.click_count) { return; } cx.stop_propagation(); t.midi_type_end(&id, &key, max, window, cx); })))
                     .into_any_element()
             };
             let (lo, hi) = (end(false), end(true));
             let id = m.id.clone();
             let row = cols([word(&path), word(&name), word(&(m.src.ch + 1).to_string()), word(&mm::control_col(&m.src)), lo, hi], false)
                 .id(gpui::SharedString::from(format!("mm-row-{}", m.id))).rounded(px(theme::R1))
-                .when(picked, |d| d.bg(theme::ca(theme::ACCENT, 0.35)))
+                .when(picked, |d| d.bg(theme::c(theme::ACCENT_PICK)))
                 .when(!picked && last.as_deref() == Some(m.id.as_str()), |d| d.bg(theme::c(theme::FILL_2)))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |t, _, window, cx| {
                     t.midimap.row = Some(id.clone());
@@ -465,7 +496,7 @@ impl Timeline {
             let (picked, text) = mk.of(&key).unwrap_or((false, None));
             let k2 = key.clone();
             mark_tint(div().id(gpui::SharedString::from(format!("mm-chip-{key}"))).relative().flex_none().px(theme::sp(2.)).h(px(theme::H_CTL_SM)).flex().items_center()
-                .rounded(px(theme::R1)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG)).child(label), picked, text)
+                .rounded(px(theme::R1)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG)).child(label), picked, mk.lit(&key), text)
                 .on_mouse_down(MouseButton::Left, cx.listener(move |t, _, _, cx| { t.midi_map_pick(&k2, cx); }))
         };
         let wrap = || div().flex().flex_wrap().gap(theme::sp(1.));
@@ -483,7 +514,7 @@ impl Timeline {
         let section = |t: String| div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(t);
         div().id("mapping-browser").size_full().flex().flex_col().gap(theme::sp(3.)).p(theme::sp(2.)).overflow_y_scroll().bg(theme::c(theme::PAGE))
             .child(div().flex().flex_col().gap(theme::sp(1.))
-                .child(div().font_weight(gpui::FontWeight::MEDIUM).child("Mapping Browser"))
+                .child(div().font_weight(gpui::FontWeight::NORMAL).child("Mapping Browser"))
                 .child(div().text_size(px(theme::T_XS)).text_color(theme::c(if learning.is_some() { theme::FG } else { theme::FG_2 })).child(status)))
             .child(table)
             .children(details)
@@ -491,7 +522,7 @@ impl Timeline {
             .child(div().flex().flex_col().gap(theme::sp(1.)).child(section("Selected track".into())).child(selected))
             .children(sends.map(|(t, w)| div().flex().flex_col().gap(theme::sp(1.)).child(section(t)).child(w)))
             .child(small("Cmd+M or Esc ends Map mode.", theme::FG_3))
-            .into_any_element()
+            .scroll_bar("mapping-browser").into_any_element()
     }
 
     /// The selected row's settings under the table: Takeover and Knob for a knob or fader, and Delete.
@@ -537,7 +568,7 @@ impl Timeline {
         self.midi_map_delete(&id, cx)
     }
 
-    /// A click on a row's Min or Max: a field in its place, the value selected, typed in the target's own words.
+    /// A double-click on a row's Min or Max: a field in its place, the value selected, typed in the target's own words.
     fn midi_type_end(&mut self, id: &str, key: &str, max: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let Some(m) = self.midimap.map.mappings.iter().find(|m| m.id == id).cloned() else { return };
@@ -545,7 +576,7 @@ impl Timeline {
         let (live, solo) = (HashMap::new(), BTreeSet::new());
         let none = |_: &str, _: &str, _: &str| None;
         let now = self.midi_view(&song, &live, &solo, None, &none).end_text(key, if max { m.max } else { m.min });
-        let f = cx.new(|cx| { let mut f = TextField::new(if max { "Max" } else { "Min" }, cx); f.digits = true; f.inline(theme::T_XS, theme::H_CTL_XS, false); f.set_text(now, cx); f.select_whole(cx); f });
+        let f = cx.new(|cx| { let mut f = TextField::new(if max { "Max" } else { "Min" }, cx); f.digits = true; f.inline(theme::T_XS, theme::H_CTL_XS); f.set_text(now, cx); f.select_whole(cx); f });
         let (id2, key2) = (id.to_string(), key.to_string());
         self._subs.push(cx.subscribe(&f, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
@@ -580,5 +611,22 @@ impl Timeline {
         if self.midimap.map.on { self.midi_map_set(false, cx); return true; }
         if self.midimap.menu { self.midi_menu_close(cx); return true; }
         false
+    }
+}
+
+#[cfg(test)]
+mod touch_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn a_turning_knob_flashes_once_and_again_after_a_pause() {
+        let mut hits = HashMap::new();
+        let t0 = std::time::Instant::now();
+        assert!(touch(&mut hits, "vol:a".into(), t0), "the first message flashes");
+        for i in 1..50 { assert!(!touch(&mut hits, "vol:a".into(), t0 + Duration::from_millis(i * 20)), "still turning: no flash"); }
+        assert!(touch(&mut hits, "vol:b".into(), t0 + Duration::from_millis(1000)), "another control flashes on its own");
+        let after = t0 + Duration::from_millis(980) + theme::M_PULSE + Duration::from_millis(10);
+        assert!(touch(&mut hits, "vol:a".into(), after), "a pause makes a new touch");
     }
 }

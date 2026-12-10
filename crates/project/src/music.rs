@@ -106,3 +106,50 @@ pub fn quantize_groove(notes: &[Note], g: &Groove, strength: f64, feel: f64, end
         .collect()
 }
 
+
+// ---------- drums ----------
+
+/// A General MIDI drum's name, as the CLI and the piano roll's drum keys say it (midiOps.ts DRUMS).
+pub fn drum_name(p: i64) -> Option<&'static str> {
+    Some(match p { 35 => "kick 2", 36 => "kick", 37 => "rim", 38 => "snare", 39 => "clap", 40 => "snare 2", 41 => "floor tom", 42 => "hat", 43 => "tom 3", 44 => "pedal hat", 45 => "low tom", 46 => "open hat", 47 => "tom 2", 48 => "tom 2b",
+        49 => "crash", 50 => "tom 1", 51 => "ride", 52 => "china", 53 => "ride bell", 54 => "tambourine", 55 => "splash", 56 => "cowbell", 57 => "crash 2", 62 => "conga high", 64 => "conga low", 70 => "shaker", _ => return None })
+}
+
+/// A drum track (roll pick 7): its role is Drums, its first plug-in is a kit Togeda made, or its name says so
+/// (whole words: "Drums", "Beat", "Kit", "Perc").
+pub fn is_drum_track(t: &crate::types::Track) -> bool {
+    if t.role.as_deref() == Some("drums") || t.fx.first().is_some_and(|f| f.kit) { return true; }
+    let l = t.name.to_lowercase();
+    l.split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w, "drum" | "drums" | "beat" | "beats" | "kit" | "perc" | "percussion"))
+}
+
+/// A seeded number 0..1 per note and play (midiTools.ts `roll`): one copy, so the engine's snapshot (chance,
+/// velocity spread) and `togeda transform` (humanize, scatter) roll the same dice.
+pub fn roll(seed: i64, id: &str, k: f64) -> f64 {
+    let to_i32 = |x: f64| -> u32 { (x as i64) as u32 };
+    let mut h: u32 = (seed as i32 as u32) ^ 0x9e3779b9;
+    for c in id.encode_utf16() { h = (h ^ c as u32).wrapping_mul(0x85ebca6b); }
+    h = (h ^ to_i32(k + 1.0)).wrapping_mul(0xc2b2ae35);
+    h ^= h >> 16;
+    h as f64 / 4294967296.0
+}
+
+#[cfg(test)]
+mod drum_tests {
+    #[test]
+    fn roll_is_the_clis_old_u32_roll() {
+        // `togeda` had its own copy with u32 seeds and steps: the same dice for every seed and step it used.
+        let old = |seed: u32, id: &str, k: u32| { let mut h = seed ^ 0x9e3779b9; for c in id.encode_utf16() { h = (h ^ c as u32).wrapping_mul(0x85ebca6b); } h = (h ^ (k + 1)).wrapping_mul(0xc2b2ae35); h ^= h >> 16; h as f64 / 4294967296.0 };
+        for seed in [0u32, 1, 2, 3, 7, 8, 12345] { for id in ["a", "n1", "x-9"] { assert_eq!(super::roll(seed as i64, id, 0.0), old(seed, id, 0)); } }
+    }
+
+    #[test]
+    fn a_track_named_drums_or_with_the_drums_role_is_a_drum_track_and_a_chat_track_is_not() {
+        let t = |name: &str, role: Option<&str>| crate::types::Track { name: name.into(), role: role.map(str::to_string), ..Default::default() };
+        assert!(super::is_drum_track(&t("Drums", None)));
+        assert!(super::is_drum_track(&t("Lead", Some("drums"))));
+        assert!(super::is_drum_track(&t("909 Kit", None)));
+        assert!(!super::is_drum_track(&t("Chat", None)));
+        assert_eq!(super::drum_name(36), Some("kick"));
+    }
+}

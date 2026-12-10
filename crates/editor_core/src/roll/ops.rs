@@ -70,13 +70,14 @@ pub fn resize_len(moving: &[Note], grab: &Note, raw_end: f64, g: &Geom, step: f6
 pub fn resize_start(moving: &[Note], grab: &Note, raw_start: f64, g: &Geom, step: f64, bar: f64, free: bool) -> Vec<Note> {
     let end = grab.t + grab.d;
     let start = snap_tick(raw_start, step, bar, free) - g.shift;
-    let new = start.clamp(0.0, end - min_len(step, free));
+    let new = start.min(end - min_len(step, free)).max(0.0);
     let dt = new - grab.t;
     moving
         .iter()
         .map(|n| {
-            let t = (n.t + dt).max(0.0);
-            Note { t, d: (n.t + n.d - t).max(min_len(step, free)), ..n.clone() }
+            // each note's start stops a step before its own end (or where it is, for a note already shorter)
+            let t = (n.t + dt).min(n.t + n.d - min_len(step, free).min(n.d)).max(0.0);
+            Note { t, d: n.t + n.d - t, ..n.clone() }
         })
         .collect()
 }
@@ -222,7 +223,7 @@ mod tests {
 
     const BAR: f64 = 3840.0;
     fn note(id: &str, p: i64, t: f64, d: f64) -> Note { Note { id: id.into(), p, t, d, v: 100, lk: false, c: None, r: None, off: false, op: None } }
-    fn geom() -> Geom { Geom { w: 444.0, h: 300.0, row: 10.0, v0: 0.0, ppt: 0.1, list: (0..=127u8).rev().collect(), top: 127 - 72, lane_h: 52.0, lanes: 1, shift: 0.0 } }
+    fn geom() -> Geom { Geom { w: 444.0, h: 300.0, row: 10.0, v0: 0.0, ppt: 0.1, list: (0..=127u8).rev().collect(), top: 127 - 72, lane_h: 52.0, lanes: 1, shift: 0.0, keys: 0.0 } }
 
     #[test]
     fn grid_values() {

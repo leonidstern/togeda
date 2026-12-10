@@ -54,9 +54,9 @@ pub(crate) fn link_music_file(file: &str) -> PathBuf {
 
 // ---------- match-groove ----------
 
-struct Hit { track: String, role: Option<String>, p: i64, s: f64, e: f64 }
-/// midiOps.ts allNotes: every playing note of the MIDI tracks, on the timeline.
-fn all_notes(s: &Song) -> Vec<Hit> {
+pub(crate) struct Hit { pub track: String, pub role: Option<String>, pub p: i64, pub s: f64, pub e: f64 }
+/// midiOps.ts allNotes: every playing note of the MIDI tracks, on the timeline (`check` and `ear` both read it).
+pub(crate) fn all_notes(s: &Song) -> Vec<Hit> {
     let mut out = vec![];
     for c in &s.clips {
         if c.notes.is_none() || c.lane.is_some() || c.mute { continue; }

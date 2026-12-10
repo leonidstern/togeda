@@ -67,8 +67,8 @@ impl Timeline {
     /// The Clip View's Warp turned on for a clip with no tempo of its own yet: a song (over 30 s) by its beats
     /// (Auto-Warp), a loop at its guessed tempo, else at the project's tempo where it sits, whole.
     pub(crate) fn warp_turn_on(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(song) = self.song_now(cx) else { return };
-        let Some(c) = song.clips.iter().find(|c| c.id == id).map(|c| (**c).clone()) else { return };
+        let Some(song) = self.song_now(cx) else { return self.warp_one_done(cx) };
+        let Some(c) = song.clips.iter().find(|c| c.id == id).map(|c| (**c).clone()) else { return self.warp_one_done(cx) };
         let rate = Self::rate_of(&song);
         let len = Self::file_len(&song, &c);
         if c.wb.is_none() && c.wm.is_empty() && len / rate > wp::LOOP_SECONDS { return self.auto_warp(id, true, cx); }
@@ -76,6 +76,7 @@ impl Timeline {
         if c.wb.is_some() || c.blob.is_none() {
             let id = c.id.clone();
             self.write("Warp On", cx, move |e| e.set_warp(&id, &base, None));
+            self.warp_one_done(cx);
             return cx.notify();
         }
         let whole = song.tempo.as_ref().map_or(120.0, |m| m.bpm_at(c.span.s)).round();
@@ -88,13 +89,16 @@ impl Timeline {
                 None => None,
             };
             let _ = this.update(cx, |t, cx| {
-                let Some(now) = t.song_now(cx) else { return };
-                let Some(c) = now.clips.iter().find(|x| x.id == c.id).map(|c| (**c).clone()) else { return };
-                if c.warp.as_ref().is_some_and(|w| w.on) { return; }
-                match g {
-                    Some(g) => { let p = wp::loop_warp(g, &c.span, rate); t.write("Warp", cx, |e| wp::apply_loop(e, &c.id, &c.span, &p, &base)); }
-                    None => { t.write("Warp On", cx, |e| e.set_warp(&c.id, &base, Some(whole))); }
+                'w: {
+                    let Some(now) = t.song_now(cx) else { break 'w };
+                    let Some(c) = now.clips.iter().find(|x| x.id == c.id).map(|c| (**c).clone()) else { break 'w };
+                    if c.warp.as_ref().is_some_and(|w| w.on) { break 'w; }
+                    match g {
+                        Some(g) => { let p = wp::loop_warp(g, &c.span, rate); t.write("Warp", cx, |e| wp::apply_loop(e, &c.id, &c.span, &p, &base)); }
+                        None => { t.write("Warp On", cx, |e| e.set_warp(&c.id, &base, Some(whole))); }
+                    }
                 }
+                t.warp_one_done(cx);
                 cx.notify();
             });
         }).detach();
@@ -104,17 +108,26 @@ impl Timeline {
     /// marker on every bar, one Undo step. `turning_on`: when the beat is unclear Warp still comes on at the file's
     /// guessed tempo (else the project's).
     pub(crate) fn auto_warp(&mut self, id: &str, turning_on: bool, cx: &mut Context<Self>) {
-        let Some(song) = self.song_now(cx) else { return };
-        let Some(c) = song.clips.iter().find(|c| c.id == id).map(|c| (**c).clone()) else { return };
-        let Some(hash) = c.blob.clone() else { return self.status("Auto-Warp: this clip has no audio.") };
-        let Some(live) = self.live() else { return self.status("Auto-Warp needs the Togeda app to find the beats.") };
+        let Some(song) = self.song_now(cx) else { return self.warp_one_done(cx) };
+        let Some(c) = song.clips.iter().find(|c| c.id == id).map(|c| (**c).clone()) else { return self.warp_one_done(cx) };
+        let Some(hash) = c.blob.clone() else { self.warp_one_done(cx); return self.status("Auto-Warp: this clip has no audio.") };
+        let Some(live) = self.live() else { self.warp_one_done(cx); return self.status(crate::panels::audio::needs_engine("Auto-Warp")) };
         self.status(format!("Finding the beats of {}…", c.name));
         let rate = Self::rate_of(&song);
         cx.spawn(async move |this, cx| {
             let got = live.beats(hash.clone()).await;
             let _ = this.update(cx, |t, cx| {
+                t.auto_warp_found(&c.id, &hash, got, turning_on, rate, cx);
+                t.warp_one_done(cx);
+            });
+        }).detach();
+    }
+    fn auto_warp_found(&mut self, id: &str, hash: &str, got: anyhow::Result<(wp::Beats, f64)>, turning_on: bool, rate: f64, cx: &mut Context<Self>) {
+        let t = self;
+        {
+            {
                 let Some(now) = t.song_now(cx) else { return };
-                let Some(c) = now.clips.iter().find(|x| x.id == c.id && x.blob.as_deref() == Some(hash.as_str())).map(|c| (**c).clone()) else { return };
+                let Some(c) = now.clips.iter().find(|x| x.id == id && x.blob.as_deref() == Some(hash)).map(|c| (**c).clone()) else { return };
                 let map = project::edit::map_of(&now);
                 // The app finds beats at 48 kHz; spans and markers count the project's frames.
                 let plan = got.as_ref().ok().and_then(|(b, conf)| {
@@ -140,7 +153,15 @@ impl Timeline {
                     }
                 }
                 cx.notify();
-            });
-        }).detach();
+            }
+        }
+    }
+
+    /// One clip of a Warp press is done: the press's Undo step closes after its last.
+    pub(super) fn warp_one_done(&mut self, cx: &mut Context<Self>) {
+        let n = self.warp_batch.get();
+        if n == 0 { return; }
+        self.warp_batch.set(n - 1);
+        if n == 1 && let Some(d) = self.doc.clone() { d.update(cx, |d, cx| d.let_go(cx)); }
     }
 }

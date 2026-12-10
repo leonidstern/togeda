@@ -1,0 +1,10 @@
+# Get rid of a take: a range dragged on a take lane, Delete takes only that part out of the take.
+# covers: 05-arrangement "To get rid of a take"
+open: Demo Song
+click:@track:Vocals
+do:ShowTakes
+keep:clips
+drag:@take:Vocals/2|5.3>@take:Vocals/2|9
+key:backspace
+changed:clips
+expect:undo_steps=1

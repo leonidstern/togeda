@@ -316,7 +316,7 @@ pub fn offer(o: &mut Open, a: &Args) -> Result<Out> {
 fn keep_fx(o: &mut Open, w: &str, track: &str, key: &str, x: &Value, sg: &Song) -> Result<Out> {
     let name = x["name"].as_str().unwrap_or("");
     let slot = all_tracks(sg).into_iter().find(|t| t.id == track).or(sg.main.as_ref().filter(|m| m.id == track)).and_then(|t| t.fx.iter().find(|f| f.key == key)).cloned().ok_or_else(|| anyhow!("{w}: {name} couldn't go in"))?;
-    let state = x["st"].as_str().map(String::from).or_else(|| x["sh"].as_str().and_then(|h| o.plugins.get(h)).map(|b| String::from_utf8_lossy(b).to_string()));
+    let state = x["st"].as_str().map(String::from).or_else(|| x["sh"].as_str().and_then(|h| crate::ops_fx::kept_part(&o.plugins, h)).map(crate::ops_fx::part_state));
     let Some(state) = state else { bail!("{name}: its settings aren't in this project file") };
     let params: Vec<togeda_project::edit::FxParam> = slot.info.as_ref().and_then(Value::as_array).map(|l| l.iter().map(|i| {
         let id = i["id"].as_str().unwrap_or("").to_string();
@@ -337,8 +337,9 @@ fn fx_options(o: &mut Open, place: &Place, flags: &[(String, Option<String>)], a
     let s0 = get(o).ok_or_else(|| anyhow!("no plug-in"))?;
     let tname = { let sg = song(o); all_tracks(&sg).into_iter().find(|t| t.id == *track).or(sg.main.as_ref().filter(|m| m.id == *track)).map(|t| t.name.clone()).unwrap_or_default() };
     let mut keep = |o: &mut Open, b64: String, params: Value, name: &str| {
-        let sh = hex(&Sha256::digest(crate::host::b64_decode(&b64).unwrap_or_default()));
-        o.plugins.insert(sh.clone(), b64.into_bytes());
+        let raw = crate::host::b64_decode(&b64).unwrap_or_default();
+        let sh = hex(&Sha256::digest(&raw));
+        o.plugins.insert(sh.clone(), raw);
         o.parts_changed = true;
         let mut m = Map::new();
         m.insert("name".into(), json!(name));
@@ -394,9 +395,7 @@ fn fx_options(o: &mut Open, place: &Place, flags: &[(String, Option<String>)], a
     Ok(())
 }
 
-fn strip_ext(n: &str) -> String {
-    match n.rfind('.') { Some(i) if i + 1 < n.len() => n[..i].to_string(), _ => n.to_string() }
-}
+use crate::ops_taste::strip_ext;
 
 /// offers.ts loudDb: the loudest 400 ms (RMS of all channels, dB) of `n` frames from `from`, so a hit and a loop compare alike.
 fn loud_db(chs: &[Vec<f32>], from: f64, n: f64) -> Option<f64> {

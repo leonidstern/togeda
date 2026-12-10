@@ -1,5 +1,5 @@
 #![allow(clippy::needless_range_loop, clippy::possible_missing_else, clippy::collapsible_else_if, clippy::manual_range_contains, clippy::redundant_closure)]
-//! `level`, `analyze`, `ab` and the shared reading of the mix's numbers (web/scripts/headless/togeda.ts `analyze`,
+//! `level`, `analyze`, `ab` and the shared reading of the mix's numbers (crates/cli `analyze`,
 //! `lookOf`, `heardDiff`, `analyzeVs`, `level`, `abClips`). The mix is heard by togeda-render through the project's engine
 //! snapshot (render.rs, the same one `bounce` writes); `compare`, `match` and `masking` are in ops_compare.rs and ops_freq.rs.
 use crate::args::Args;

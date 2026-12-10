@@ -22,9 +22,8 @@ const FIELDS: [(&str, &str, &str); 5] = [
     ("End Pad", "ms", "Kept after it, so its tail rings out"),
 ];
 const LIMITS: [(f64, f64); 5] = [(-96.0, 0.0), (0.0, 10_000.0), (0.0, 10_000.0), (0.0, 2_000.0), (0.0, 5_000.0)];
-const PANEL_W: f32 = 300.0; // the web panel's width
-const PANEL_H: f32 = 330.0; // about its height, for keeping it in view
-const NUM_W: f32 = 64.0; // a setting's field
+const PANEL_W: f32 = crate::kit::theme::P_PANEL;
+const NUM_W: f32 = crate::kit::theme::P_LABEL;
 const UNIT_W: f32 = 22.0; // "dB", "ms"
 const PREF: &str = "strip";
 
@@ -52,7 +51,8 @@ impl Timeline {
         if self.quant.is_some() { self.quant_close(cx); } // one floating panel at a time
         self.process_hide(cx);
         let v: Settings = crate::prefs::get(PREF).and_then(|j| serde_json::from_value(j).ok()).unwrap_or_default();
-        let fields: Vec<Entity<TextField>> = (0..FIELDS.len()).map(|i| cx.new(|cx| { let mut f = TextField::number(cx); f.set_text(text(get(&v, i)), cx); f })).collect();
+        // The ms fields' steps grow with them (a 2,000 ms pad drags by 100s; Leo 2026-12-07), the dB one by its last place.
+        let fields: Vec<Entity<TextField>> = (0..FIELDS.len()).map(|i| cx.new(|cx| { let mut f = TextField::number(cx); if FIELDS[i].1 == "ms" { f.scaled = Some(1.0); } f.set_text(text(get(&v, i)), cx); f })).collect();
         let subs = fields.iter().enumerate().map(|(i, f)| cx.subscribe(f, move |t: &mut Self, f, ev: &FieldEvent, cx| {
             let Some(s) = t.strip.as_mut() else { return };
             match ev {
@@ -126,7 +126,7 @@ impl Timeline {
         let (parts, waiting) = self.strip_plan(cx);
         let say = |t: &Self, m: String| *t.shared.status.lock().unwrap() = m;
         if let Some(w) = waiting {
-            return say(self, if self.live().is_some() { format!("The level of “{w}” is still being read. Try again in a moment.") } else { "Strip Silence reads the audio's level in the Togeda app".into() });
+            return say(self, if self.live().is_some() { format!("The level of “{w}” is still being read. Try again in a moment.") } else { crate::panels::audio::needs_engine("Strip Silence") });
         }
         if parts.is_empty() { return say(self, "Select clips, or a range of time, to strip the silence from.".into()); }
         let song = doc.read(cx).song.clone();
@@ -167,7 +167,7 @@ impl Timeline {
         let what = format!("{}{}{}", n(parts.len(), "clip"), if tracks > 1 { format!(" on {tracks} tracks") } else { String::new() }, if range { " in the selection" } else { "" });
         let ready = !parts.is_empty() && waiting.is_none();
         let result = if let Some(w) = &waiting {
-            if self.live().is_some() { format!("Reading the level of “{w}”…") } else { "Strip Silence reads the audio's level in the Togeda app.".into() }
+            if self.live().is_some() { format!("Reading the level of “{w}”…") } else { crate::panels::audio::needs_engine("Strip Silence") }
         } else if parts.is_empty() { "Select clips, or a range of time.".into() }
         else if cut / rate > 0.0005 { format!("Strip takes out {:.1} s and leaves {}.", cut / rate, n(kept, "clip")) }
         else { format!("Nothing is quieter than {} dB for {} ms here.", text(s.v.db), text(s.v.silence)) };
@@ -187,6 +187,6 @@ impl Timeline {
                 .child(Push::new("strip-separate", "Separate").disabled(!ready).on_click(move |_, _, cx| { m2.update(cx, |t, cx| t.strip_apply(true, cx)).ok(); }))
                 .child(Push::new("strip-go", "Strip").tone(Tone::Main).disabled(!ready).on_click(move |_, _, cx| { m3.update(cx, |t, cx| t.strip_apply(false, cx)).ok(); })))
             .child(small("Separate cuts at the same places and keeps everything.", theme::FG_3));
-        Some(self.float_panel("strip-panel", "Strip Silence", (PANEL_W, PANEL_H), room, |t, cx| t.strip_close(cx), body, cx))
+        Some(self.float_panel("strip-panel", "Strip Silence", PANEL_W, room, |t, cx| t.strip_close(cx), body, cx))
     }
 }

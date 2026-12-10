@@ -30,8 +30,7 @@ pub struct Ask {
 type Key = (String, Option<i64>);
 type Reversed = (String, String, f64, Vec<(Clip, f64, cv::Points, cv::Points)>);
 
-const PANEL_W: f32 = 300.0;
-const PANEL_H: f32 = 150.0;
+const PANEL_W: f32 = crate::kit::theme::P_PANEL;
 const PREF_PEAK: &str = "normalizePeak";
 
 
@@ -40,11 +39,15 @@ impl Timeline {
     pub(super) fn song_now(&self, cx: &gpui::App) -> Option<std::rc::Rc<project::Song>> { self.doc.as_ref().map(|d| d.read(cx).song.clone()) }
     /// The selected time as the plans take it: (start, end, tracks).
     pub(super) fn range_tuple(&self, cx: &gpui::App) -> Option<(f64, f64, Vec<String>)> { self.range(cx).filter(|r| r.e > r.s).map(|r| (r.s, r.e, r.tracks)) }
+    /// The clips `verb_clips` gives, shared rather than copied: for what only reads them (the menus' checks and
+    /// marks, which run on each selection change; copying every clip made Select All in a big session slow).
+    pub(super) fn verb_clips_shared(&self, cx: &gpui::App) -> Vec<std::sync::Arc<Clip>> {
+        let Some(song) = self.song_now(cx) else { return vec![] };
+        project::clips_of(&song, &self.picked_clips(cx)).into_iter().cloned().collect()
+    }
     /// The clips a verb acts on (the selected time's, else the selected ones), audio or MIDI, in the main lane or a take lane.
     pub(super) fn verb_clips(&self, cx: &gpui::App) -> Vec<Clip> {
-        let Some(song) = self.song_now(cx) else { return vec![] };
-        let ids = self.picked_clips(cx);
-        song.clips.iter().filter(|c| ids.contains(&c.id)).map(|c| (**c).clone()).collect()
+        self.verb_clips_shared(cx).iter().map(|c| (**c).clone()).collect()
     }
     /// Locked clips set aside (with the line that says so); what is left may change.
     pub(super) fn unlocked(&self, clips: Vec<Clip>) -> Vec<Clip> {
@@ -211,7 +214,7 @@ impl Timeline {
     // ---------- Normalize, Reverse (read the clip's audio through the app) ----------
 
     fn normalize_now(&mut self, target: f64, each: bool, cx: &mut Context<Self>) {
-        let Some(live) = self.live() else { return self.tell("Normalize reads the audio's level in the Togeda app, which isn't connected") };
+        let Some(live) = self.live() else { return self.tell(crate::panels::audio::needs_engine("Normalize")) };
         let clips: Vec<Clip> = self.verb_clips(cx).into_iter().filter(|c| c.blob.is_some() && c.notes.is_none()).collect();
         if clips.is_empty() { return self.tell("Select clips first: Normalize sets their clip gain so they peak at a level you type"); }
         let keys: Vec<(String, Option<i32>)> = clips.iter().map(|c| (c.blob.clone().unwrap_or_default(), c.ch.map(|x| x as i32))).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
@@ -224,8 +227,8 @@ impl Timeline {
                 if !peaks.iter().any(|p| p.is_finite()) { return t.tell("Those clips are silent: there's nothing to normalize"); }
                 let gains = cv::normal_gains(&clips.iter().map(|c| c.gain_db).collect::<Vec<_>>(), &peaks, target, each);
                 t.write("Normalize", cx, |e| for (c, g) in clips.iter().zip(&gains) { if *g != c.gain_db { e.set_clip(&c.id, ClipFields { gain_db: Some(*g), ..Default::default() }); } });
-                t.tell(if clips.len() == 1 { format!("Clip gain {:+.1} dB: the clip peaks at {target} dBFS", gains[0]) }
-                    else { format!("Normalized {} to {target} dBFS{}", plural(clips.len(), "clip"), if each { " each" } else { " at the loudest" }) });
+                t.tell(if clips.len() == 1 { format!("Clip gain {} dB: the clip peaks at {} dBFS", editor_core::typo::signed(gains[0], 1), editor_core::typo::minus(&target.to_string())) }
+                    else { format!("Normalized {} to {} dBFS{}", plural(clips.len(), "clip"), editor_core::typo::minus(&target.to_string()), if each { " each" } else { " at the loudest" }) });
                 cx.notify();
             });
         }).detach();
@@ -234,7 +237,7 @@ impl Timeline {
     /// Reverse (Option+Shift+R): each clip plays its audio backwards from a new file, with two seconds of handles either
     /// side so it can still be trimmed. Clips on the same file share one reversed copy.
     pub(crate) fn reverse_clips(&mut self, cx: &mut Context<Self>) {
-        let Some(live) = self.live() else { return self.tell("Reverse writes a new file in the Togeda app, which isn't connected") };
+        let Some(live) = self.live() else { return self.tell(crate::panels::audio::needs_engine("Reverse")) };
         let Some(song) = self.song_now(cx) else { return };
         let clips: Vec<Clip> = self.verb_clips(cx).into_iter().filter(|c| c.blob.is_some() && c.notes.is_none() && c.lane.is_none()).collect();
         if clips.is_empty() { return self.tell("Select a clip to reverse"); }
@@ -350,10 +353,25 @@ impl Timeline {
         if self.verb_clips(cx).iter().all(|c| c.blob.is_none()) { return self.tell("Select clips first: Normalize sets their clip gain so they peak at a level you type"); }
         self.ask_open(AskKind::Normalize, window, cx);
     }
-    /// Rename Clip… (Option+Shift+N): the first picked clip's name.
+    /// Rename Clip… (Option+Shift+N): the first picked clip's name. With no clip and a track picked by its header,
+    /// the track's (Live's Cmd+R renames whatever is selected, Leo 2026-12-07 shortcut recs).
     pub(crate) fn rename_clip(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sel.ids().is_empty() && self.head_picked { return self.track_menu_cmd(TrackCmd::Rename, window, cx); }
         let Some(c) = self.verb_clips(cx).into_iter().next() else { return self.tell("Select a clip first") };
         if !self.rename_clip_in_place(&c.id, &c.name, window, cx) { self.ask_open(AskKind::RenameClip(c.id), window, cx); }
+    }
+    /// A double-click on a clip's name bar renames it there (inputs audit 15a, Leo 2026-12-05, as Live and Pro Tools:
+    /// it only selected, and renaming was the menu's alone). `x`, `y` in the canvas. False when not on a name bar.
+    pub(super) fn name_bar_double_click(&mut self, x: f32, y: f32, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let (ax, ay) = (x - self.view.lanes_x(), y - self.view.top());
+        let heads = self.data.heads.lock().unwrap().clone();
+        let Some(h) = crate::edit::hit_with(&self.data.project, ax, ay, self.view.x_beats, self.view.y_px, self.view.ppb, &self.data.rows, &|id| heads.get(id).copied().unwrap_or(crate::edit::NAME_H)) else { return false };
+        if h.zone != crate::edit::Zone::Name { return false; }
+        let name = self.data.project.tracks[h.track].clips[h.clip].name.clone();
+        self.sel.replace(vec![h.id.clone()]);
+        self.share_sel(cx);
+        if !self.rename_clip_in_place(&h.id, &name, window, cx) { self.ask_open(AskKind::RenameClip(h.id), window, cx); }
+        true
     }
     /// Rename Clip… on the clip's own name bar (Live's Cmd+R, Finder): the name's words in a field just round them.
     /// False when the clip isn't on its track's row in view (a take lane, scrolled away): the panel asks instead.
@@ -368,7 +386,7 @@ impl Timeline {
         if vx1 - vx0 < 28.0 { return false; }
         // The words are at the bar's left + 4 (draw.rs paint_clip); the field's edge and padding are 3.
         let w = (vx1 - vx0 - 2.0).max(120.0).min(aw - vx0 - 1.0);
-        let f = cx.new(|cx| { let mut f = TextField::new("Clip name", cx); f.inline(theme::T_XS, editor_core::edit::NAME_H - 2.0, false); f.set_text(name.to_string(), cx); f.select_whole(cx); f });
+        let f = cx.new(|cx| { let mut f = TextField::new("Clip name", cx); f.inline(theme::T_XS, editor_core::edit::NAME_H - 2.0); f.set_text(name.to_string(), cx); f.select_whole(cx); f });
         let key = id.to_string();
         self._subs.push(cx.subscribe(&f, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
@@ -420,7 +438,7 @@ impl Timeline {
         let body = body.child(div().flex().justify_end().gap(theme::sp(2.))
             .child(Push::new("ask-cancel", "Cancel").on_click(move |_, _, cx| { m1.update(cx, |t, cx| t.ask_close(cx)).ok(); }))
             .child(Push::new("ask-go", go.to_string()).tone(Tone::Main).on_click(move |_, _, cx| { m2.update(cx, |t, cx| t.ask_go(cx)).ok(); })));
-        Some(self.float_panel("ask-panel", title, (PANEL_W, PANEL_H), room, |t, cx| t.ask_close(cx), body, cx))
+        Some(self.float_panel("ask-panel", title, PANEL_W, room, |t, cx| t.ask_close(cx), body, cx))
     }
 
     // ---------- The menu bar follows the project ----------
@@ -430,11 +448,12 @@ impl Timeline {
     pub(crate) fn sync_menus(&self, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let (undos, redos) = doc.read(cx).editor().undo_steps();
-        let clips = self.verb_clips(cx);
+        let clips = self.verb_clips_shared(cx);
         let mut st = crate::commands::MenuState { undo: undos.last().map(|s| s.name.clone()), redo: redos.first().map(|s| s.name.clone()), key_set: crate::commands::KeySet::saved(), ..Default::default() };
         if editor_core::follow::on() { st.checked.push("Automation Follows Edit"); }
         if self.tb.nav.stop_returns { st.checked.push("Stop Returns to Play Start"); }
         if self.click.on { st.checked.push("Click"); }
+        if self.qwerty.is_some() { st.checked.push("Computer MIDI Keyboard"); }
         if self.click.count_in { st.checked.push("Countoff"); }
         if self.punch_on { st.checked.push("Punch In/Out"); }
         if self.click.low_latency { st.checked.push("Low Latency Monitoring"); }
@@ -466,6 +485,27 @@ impl Timeline {
 
     // ---------- The Track menu of the bar (the header's right-click items, on the selected track) ----------
 
+    /// Duplicate Track on `id`, or on the selected tracks when it is one of them (Track menu, header menu).
+    pub(in crate::app) fn duplicate_tracks(&mut self, id: &str, cx: &mut Context<Self>) {
+        let ids = self.picked(id, cx);
+        let made = self.write("Duplicate Track", cx, |e| e.duplicate_tracks(&ids)).unwrap_or_default();
+        match made.first() {
+            Some(n) => {
+                let n = n.clone();
+                if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| d.select_track(Some(n), cx)); }
+                self.tell(format!("Duplicated {}", plural(made.len(), "track")));
+            }
+            None => self.tell("That track can't be duplicated: groups, VCAs and returns hold no clips"),
+        }
+    }
+    /// Delete Track on `id`, or on the selected tracks when it is one of them (Track menu, header menu).
+    pub(super) fn delete_tracks(&mut self, id: &str, cx: &mut Context<Self>) {
+        let ids = self.picked(id, cx);
+        // One track always stays (Leo 2026-12-07, as Live): the last one asked for is kept, and says so.
+        let kept = self.write("Delete Track", cx, |e| ids.iter().filter(|t| !e.delete_track(t)).count()).unwrap_or(0);
+        if kept > 0 { self.tell("A project always keeps one track, so the last one stays"); }
+        if kept < ids.len() { if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| d.select_track(None, cx)); } }
+    }
     /// The track the Track menu acts on: the selected one (a header click or a clip's).
     fn menu_track(&self, cx: &gpui::App) -> Option<String> {
         self.doc.as_ref()?.read(cx).selected_track.clone().filter(|id| self.data.project.tracks.iter().any(|t| &t.id == id))
@@ -480,31 +520,8 @@ impl Timeline {
             }
             TrackCmd::Timebase(tb) => self.set_timebase(&id, tb, false, cx),
             TrackCmd::Inactive => self.make_inactive(&id, cx),
-            TrackCmd::Duplicate => {
-                let ids = self.picked(&id, cx);
-                let made = self.write("Duplicate Track", cx, |e| {
-                    let scratch = project::edit::Editor::new(e.doc.fork(), None, "duplicate", project::edit::Env::real());
-                    let mut out = vec![];
-                    for t in &ids {
-                        let c = e.copy_tracks_from(&scratch, &project::edit::trackcopy::CopyOpts { ids: vec![t.clone()], after: Some(t.clone()), suffix: project::edit::trackcopy::DUPLICATE.into(), ..Default::default() });
-                        out.extend(c.tracks);
-                    }
-                    out
-                }).unwrap_or_default();
-                match made.first() {
-                    Some(n) => {
-                        let n = n.clone();
-                        if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| d.select_track(Some(n), cx)); }
-                        self.tell(format!("Duplicated {}", plural(made.len(), "track")));
-                    }
-                    None => self.tell("That track can't be duplicated: groups, VCAs and returns hold no clips"),
-                }
-            }
-            TrackCmd::Delete => {
-                let ids = self.picked(&id, cx);
-                self.write("Delete Track", cx, |e| for t in &ids { e.delete_track(t); });
-                if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| d.select_track(None, cx)); }
-            }
+            TrackCmd::Duplicate => self.duplicate_tracks(&id, cx),
+            TrackCmd::Delete => self.delete_tracks(&id, cx),
             TrackCmd::Commit => {
                 let sel = self.doc.as_ref().map(|d| d.read(cx).selected_tracks()).unwrap_or_default();
                 let ids = if sel.len() > 1 && sel.contains(&id) { sel } else { vec![id] };
@@ -515,7 +532,7 @@ impl Timeline {
     /// Edit › Revert Last Agent Edit: the newest agent run not yet kept comes back out, one Undo step.
     pub(super) fn revert_last_agent_edit(&mut self, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
-        let line = doc.update(cx, |d, cx| { let id = d.open_agent_edits().first().map(|e| e.id.clone())?; d.revert_edit(&id, cx) });
+        let line = doc.update(cx, |d, cx| { d.agents_on(cx); let id = d.open_agent_edits().first().map(|e| e.id.clone())?; d.revert_edit(&id, cx) });
         self.tell(line.unwrap_or_else(|| "No agent edit to revert".into()));
     }
 }

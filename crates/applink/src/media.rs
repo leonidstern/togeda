@@ -29,7 +29,7 @@ use crate::{Error, Result};
 /// A request's body goes in pieces of this size.
 pub const CHUNK: usize = 4 << 20;
 
-/// What the media store knows about one source, by hash (web/src/media/protocol.ts `Meta`).
+/// What the media store knows about one source, by hash (web/src/media/protocol.ts (deleted with the web editor) `Meta`).
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Meta {
     pub hash: String,
@@ -160,7 +160,7 @@ impl Media {
         *self.project.lock().unwrap() = project.to_owned();
     }
 
-    /// One raw request (see web/src/media/protocol.ts `Request` for the `op`s and their fields).
+    /// One raw request (see web/src/media/protocol.ts (deleted with the web editor) `Request` for the `op`s and their fields).
     pub async fn call(&self, op: &str, fields: Value, body: &[u8]) -> Result<Reply> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
@@ -234,7 +234,7 @@ impl Media {
             Reply::Json(v) => Err(Error::Other(format!("expected samples, got {v}"))),
         }
     }
-    /// The file's peaks-v1 bytes (web/src/media/worker.ts; "PKS1").
+    /// The file's peaks-v1 bytes (web/src/media/worker.ts (deleted with the web editor); "PKS1").
     pub async fn peaks(&self, hash: &str) -> Result<Vec<u8>> {
         into_bytes(self.call("peaks", json!({"hash": hash}), &[]).await?)
     }

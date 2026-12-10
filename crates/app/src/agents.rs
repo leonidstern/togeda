@@ -110,7 +110,7 @@ async fn take_edit(cx: &mut AsyncApp, hooks: &Hooks, doc: &WeakEntity<Doc>, file
     // agent still holds the file's lock until it has the answer).
     match doc.update(cx, |d, cx| d.bring_in_parts(&parts, cx)) {
         Ok(Ok(_)) => {
-            if let Some(n) = news { cx.update(|cx| (hooks.said)(cx, format!("Brought in {} from the project's folder.", n.label))); }
+            if let Some(n) = news { cx.update(|cx| (hooks.said)(cx, fe::brought_line(&n.label))); }
             "ok".into()
         }
         Ok(Err(e)) => format!("the window couldn't take it: {e}"),
@@ -187,7 +187,7 @@ pub fn attach(doc: &Entity<Doc>, cx: &mut App, hooks: Hooks) {
                 None => doc.update(cx, |d, cx| d.bring_in(cx)),
             };
             match r {
-                Ok(Ok(true)) => cx.update(|cx| (hooks.said)(cx, format!("Brought in {} from the project's folder.", news.map_or_else(|| "an agent's edits".to_string(), |(n, _)| n.label)))),
+                Ok(Ok(true)) => cx.update(|cx| (hooks.said)(cx, news.map_or_else(|| "Brought in an agent's edits from the project's folder.".to_string(), |(n, _)| fe::brought_line(&n.label)))),
                 Ok(Ok(false)) => {}
                 Ok(Err(e)) => cx.update(|cx| (hooks.said)(cx, format!("Couldn't read the file: {e}"))),
                 Err(_) => break,
@@ -224,19 +224,66 @@ pub fn run_look(desk: &Path, prompt: &str, cancel: &std::sync::atomic::AtomicBoo
 #[derive(Debug, Default, PartialEq)]
 pub struct Ended { pub code: Option<i32>, pub timed_out: bool, pub stopped: bool }
 
+/// The process groups of the runs going now (Ask Agent, a look's agent): Quit stops them all (`stop_all`).
+static RUNNING: std::sync::Mutex<Vec<i32>> = std::sync::Mutex::new(Vec::new());
+
+/// Ends a run's whole process group: the shell, Claude Code and every `togeda` it started. TERM first, KILL after
+/// `grace` for whatever is still there.
+fn end_group(pgid: i32, grace: Duration) {
+    if pgid <= 1 { return; }
+    unsafe { libc::kill(-pgid, libc::SIGTERM); }
+    let t = std::time::Instant::now();
+    while t.elapsed() < grace && unsafe { libc::kill(-pgid, 0) } == 0 { std::thread::sleep(Duration::from_millis(20)); }
+    unsafe { libc::kill(-pgid, libc::SIGKILL); }
+}
+
+/// Quit (and Restart): every run still going ends with Togeda, children included (Leo 2026-12-07, "when quit stop
+/// running in background what ever u run"). A `togeda serve` one of them started ends by itself once this process is
+/// gone (`TOGEDA_SERVE_OWNER`).
+pub fn stop_all() {
+    let groups: Vec<i32> = std::mem::take(&mut *RUNNING.lock().unwrap_or_else(|e| e.into_inner()));
+    for &g in &groups { unsafe { libc::kill(-g, libc::SIGTERM); } }
+    for g in groups { end_group(g, Duration::from_millis(500)); }
+}
+
+/// How many runs are going (tests).
+pub fn running() -> usize { RUNNING.lock().unwrap_or_else(|e| e.into_inner()).len() }
+
 /// Starts `cmd` and waits: killed when `cancel` is set or `limit` passes. A command that can't start ends with 127.
+/// It runs in a process group of its own, which a stop, a time-out or Quit ends whole (Claude Code's `togeda`
+/// commands too, not only the shell), and a `togeda serve` it starts knows this process as its owner.
 pub fn run_command(mut cmd: std::process::Command, cancel: &std::sync::atomic::AtomicBool, limit: Duration) -> Ended {
+    use std::os::unix::process::CommandExt;
+    cmd.process_group(0).env("TOGEDA_SERVE_OWNER", std::process::id().to_string());
+    // The app ignores some signals (an ignored signal stays ignored through exec): the run gets them back, so a stop
+    // or Quit ends Claude Code and its `togeda` commands with TERM, as a terminal would, not only with the KILL after.
+    unsafe {
+        cmd.pre_exec(|| {
+            for s in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP, libc::SIGPIPE] { libc::signal(s, libc::SIG_DFL); }
+            Ok(())
+        });
+    }
     let Ok(mut child) = cmd.spawn() else { return Ended { code: Some(127), ..Default::default() } };
+    let pgid = child.id() as i32;
+    RUNNING.lock().unwrap_or_else(|e| e.into_inner()).push(pgid);
+    let forget = || RUNNING.lock().unwrap_or_else(|e| e.into_inner()).retain(|&g| g != pgid);
     let start = std::time::Instant::now();
     loop {
         match child.try_wait() {
-            Ok(Some(st)) => return Ended { code: st.code(), ..Default::default() },
+            Ok(Some(st)) => {
+                // What it left behind in its group (a `togeda` still printing) ends with it.
+                forget();
+                end_group(pgid, Duration::from_millis(200));
+                return Ended { code: st.code(), ..Default::default() };
+            }
             Ok(None) => {}
-            Err(_) => return Ended::default(),
+            Err(_) => { forget(); return Ended::default(); }
         }
         let stopped = cancel.load(std::sync::atomic::Ordering::SeqCst);
         let timed_out = start.elapsed() > limit;
         if stopped || timed_out {
+            forget();
+            end_group(pgid, Duration::from_millis(500));
             let _ = child.kill();
             let _ = child.wait();
             return Ended { code: None, timed_out, stopped };

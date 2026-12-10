@@ -9,16 +9,20 @@
 //! Tab swaps the timeline for the Session View (clip launcher and mixer: session_view/, mixer/); this person's solo and
 //! launches (`Mix`) go into every snapshot sent.
 //! Usage: gpui-timeline [project folder | file.togeda | synthetic:TxC] [--app-data DIR] [--no-app]
+pub mod zoom;
 #[cfg(feature = "native")]
 mod native;
 #[cfg(feature = "native")]
 pub(crate) mod native_menus;
-mod draw;
+pub(crate) mod draw;
+mod draw_keep;
+mod picture_view;
 pub use draw::{paint_lab_clip, with_lab_look};
 pub(crate) use draw::{paint_loop_corner, text as lab_text, vgroove};
 pub(crate) mod timeline;
 pub(crate) mod trace_hooks;
 mod shell;
+pub(crate) mod splitter;
 mod toolbar_view;
 mod loader;
 mod open;
@@ -28,8 +32,12 @@ mod tabs;
 #[cfg(test)]
 mod click_tests;
 #[cfg(test)]
+mod hit_tests;
+#[cfg(test)]
 #[cfg(test)]
 mod canrun_tests;
+#[cfg(test)]
+mod edge_scroll_tests;
 
 pub use run::run;
 
@@ -50,6 +58,8 @@ mod shots;
 #[cfg(feature = "shots")]
 pub use shots::shots;
 #[cfg(feature = "shots")]
+pub use shots::Counting;
+#[cfg(feature = "shots")]
 mod guide_shots;
 #[cfg(feature = "shots")]
 pub use guide_shots::{PartPage, guide_shots, lab_parts};
@@ -62,7 +72,7 @@ use gpui::{
     App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, Subscription, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ScrollDelta, ScrollEvent, Window, WindowBounds, WindowOptions, canvas, div, point, prelude::*, px, size,
 };
-use gpui_platform::application;
+use crate::app::zoom::application;
 use crate::commands;
 use crate::edit::{self, DragSpec, EditDoc, Hit, Plan, Zone};
 use crate::picture::PictureEvent;
@@ -75,7 +85,7 @@ use crate::mixer::{self, Mix, MixEvent, playback};
 use crate::session::{self, Live, Opened};
 use crate::roll::{self, RollView};
 use crate::session_view::SessionView;
-use project::{Peaks, Project};
+use project::Project;
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
@@ -91,23 +101,27 @@ pub const TOOLBAR_H: f32 = theme::H_TOOLBAR; // --spacing-toolbar
 pub const RULER_H: f32 = theme::H_RULER; // --spacing-ruler: as tall as the bars level with it
 pub const TRACK_H: f32 = theme::H_TRACK; // --spacing-track
 /// A take lane header's Copy to Main button, from the header's left and the lane's top: x, y, w, h.
-pub const TAKE_COPY_BTN: (f32, f32, f32, f32) = (HEADER_W - 96.0, 4.0, 88.0, theme::H_CTL - 8.0);
+pub fn take_copy_btn() -> (f32, f32, f32, f32) { (header_w() - 96.0, 4.0, 88.0, theme::H_CTL - 8.0) }
 /// A take lane header's play button (hear this take throughout), the same way.
 pub const TAKE_PLAY_BTN: (f32, f32, f32, f32) = (10.0, 4.0, 20.0, theme::H_CTL - 8.0);
-pub const HEADER_W: f32 = theme::W_HEADER; // the web's track headers
+/// The track headers' width: the splitter between them and the lanes sizes it (`editor_core::header::w`).
+pub fn header_w() -> f32 { crate::header::w() }
 pub const BEATS_PER_BAR: f64 = 4.0;
+/// The quiet words in the drop area between the last track and the pinned returns and Main (Live's).
+pub const DROP_WORDS: &str = "Drop files and plug-ins here";
 pub const ZOOM_NOTCH: f64 = 1.28; // Leo: 1.28x per wheel notch
 pub const MIN_PPB: f64 = 0.05;
 
 /// Everything the painter needs, shared cheaply with the canvas closure.
 pub struct Data {
-    pub project: Project,
+    /// Shared, so laying the rows out again (a track height, take lanes) never copies the clips.
+    pub project: Arc<Project>,
     /// Waveform summaries by file hash; the app's answers arrive after the window is up.
-    pub peaks: Arc<Mutex<HashMap<String, Peaks>>>,
+    pub peaks: crate::PeakStore,
     /// Samples read for a deep zoom (past the finest peak), by file hash and chunk.
     pub samples: Arc<Mutex<crate::samples::Samples>>,
     /// Where a clip's audio starts inside its file, in beats (the full reader's `span.o`).
-    pub offsets: HashMap<String, f64>,
+    pub offsets: Arc<HashMap<String, f64>>,
     /// A made-up project: files without peaks draw a made-up waveform (a real project draws a flat line).
     pub synth: bool,
     /// Longest clip per track, so a visible-range search can start from a binary search.
@@ -125,6 +139,8 @@ pub struct Data {
     pub fx: HashMap<String, usize>,
     /// "2 of 4" on a clip's name bar when other sounds are offered for it (sound options), by clip id.
     pub tags: HashMap<String, String>,
+    /// The clip the Detail View shows (the thread, pick 11): its name bar turns inside out.
+    pub open: Mutex<Option<String>>,
 }
 
 /// What the painter adds over the project: the selection and where a drag would drop.
@@ -133,10 +149,15 @@ pub struct Overlay {
     pub sel: Arc<HashSet<String>>,
     /// This person's loop (beats): the brace, and lines down the tracks while it plays.
     pub looped: crate::looping::Loop,
+    /// The toolbar's grid: the lines drawn down the lanes, through clips and on the ruler are the ones edits snap to.
+    pub grid: crate::grid::Grid,
     /// The brace is picked (Live's keys): drawn with the accent's outline.
     pub brace: bool,
     /// Punch In/Out's range while it's on (beats): a red bar under the loop's place in the ruler and lines down the tracks.
     pub punch: Option<(f64, f64)>,
+    /// While a clip is dragged and its edge snapped to another clip's edge, a section, the loop or the playhead
+    /// (motion rec 30): that place (beats), a line down the tracks for as long as it holds.
+    pub snap_line: Option<f64>,
     /// The sections' pills in the ruler's top strip, and where the painter leaves them for the pointer.
     pub sections: Vec<SectionOv>,
     pub pills: Rc<RefCell<Vec<(String, crate::sections::Pill)>>>,
@@ -158,7 +179,9 @@ pub struct Overlay {
     pub inserts: HashMap<String, Vec<crate::inserts::Line>>,
     pub tails: HashMap<String, Vec<crate::inserts::Line>>,
     /// Each track's output level (left, right) on the fader's scale, for the meter at its header's right.
-    pub meters: HashMap<String, (f32, f32)>,
+    pub meters: HashMap<String, crate::kit::meter::Levels>,
+    /// Controls automation drives now, "vol:<id>" / "pan:<id>" (motion rec 23).
+    pub automated: std::collections::BTreeSet<String>,
     /// Each track's automation mode as its header's picker says it ("Read", "Touch", "Latch"), Main's under `MAIN_ID`.
     pub modes: HashMap<String, String>,
     /// Automation shows (the corner's Automation button is lit); the project has a picture (no "+ Video").
@@ -166,10 +189,18 @@ pub struct Overlay {
     pub video: bool,
     /// Where a dragged insert or card would drop: the header's key in `inserts` (Main's `MAIN_ID`) and the place.
     pub ins_drop: Option<(String, usize)>,
+    /// The track whose chain's end a plug-in picked in the browser goes to (its header's "+" lit).
+    pub ins_pick_end: Option<String>,
+    /// The insert a plug-in picked in the browser will replace (Swap… waiting): the header's key and the unit.
+    pub ins_swap: Option<(String, String)>,
+    /// The header volume or pan box a single click picked (its track, whether it is the pan): drawn with the ring (13a).
+    pub box_picked: Option<(String, bool)>,
     /// Main's output level (left, right) on the fader's scale, for the meter in its header.
-    pub main_meter: (f32, f32),
+    pub main_meter: crate::kit::meter::Levels,
     /// Main's Mono and Bypass checks, lit while on (mixer::Mix, for me only).
     pub checks: (bool, bool),
+    /// The Solo/Cue switch on Cue (G1 of the cue options): S shows a headphone, Main's switch says cue.
+    pub cue_mode: bool,
     /// Main's loudness while the app plays: momentary, short-term, integrated LUFS and true peak (None without the app).
     pub loud: Option<[f64; 4]>,
     /// The picture's cut marks, in beats (yellow lines in the ruler).
@@ -200,6 +231,8 @@ pub struct Overlay {
     pub audition: Option<(usize, usize)>,
     /// The take being recorded: its track row and where it started (beats); it reaches the playhead.
     pub recording: Option<(usize, f64)>,
+    /// That take's waveform so far (motion rec 26): this pass's peaks (0-255) spread from its start to its end (beats).
+    pub rec_wave: Option<(f64, f64, Vec<u8>)>,
     /// Strip Silence's preview: track row, start and end in beats, whether that stretch stays.
     pub strip: Vec<(usize, f64, f64, bool)>,
     /// Quantize Audio's preview: its tracks' rows, and each hit with where it goes (beats).
@@ -210,6 +243,10 @@ pub struct Overlay {
     pub pins: Vec<PinOv>,
     /// Agents' cursors (where an agent's last run changed things): beat, track row (None: off the tracks shown) and name.
     pub agents: Vec<(f64, Option<usize>, String)>,
+    /// An agent's run that just came in, washed once in its color (motion rec 3): beats from and to, row, name, strength.
+    pub flashes: Vec<(f64, f64, usize, String, f32)>,
+    /// Mix boxes an agent's run just set, washing (motion rec 25): key → (who, strength).
+    pub box_washes: HashMap<String, (String, f32)>,
     /// Render with Plug-in's Preview: the clip's track row and where it plays (beats), a line over the clip.
     pub proc_at: Option<(usize, f64)>,
     /// The section notes band under the tempo track while any section has a note or a lock (timeline_notes.rs).
@@ -223,11 +260,12 @@ pub struct Overlay {
 #[derive(Clone)]
 pub struct PinOv { pub thread: String, pub row: Option<usize>, pub beat: f64, pub dx: f32, pub color: u32, pub resolved: bool, pub open: bool }
 /// A dot's radius, px.
-pub const PIN_R: f32 = 5.0;
+pub const PIN_R: f32 = crate::kit::theme::P_PIN;
 
-/// A volume or pan box held on a track header: the track, which box, its value (dB or pan) and the pointer's y at the start.
+/// A volume or pan box held on a track header: the track, which box, its value (dB or pan), the pointer's y at the start
+/// and whether it was a double-click (released without a drag, it types: `kit::types_on`).
 #[derive(Clone)]
-struct KnobDrag { id: String, pan: bool, v0: f64, y0: f32, moved: bool }
+struct KnobDrag { id: String, pan: bool, v0: f64, x0: f32, y0: f32, moved: bool, types: bool }
 
 /// A press in the clip launcher: a scene head or a cell; a drag past the launcher puts its clips on the timeline.
 #[derive(Clone)]
@@ -250,6 +288,8 @@ struct Drag {
     fine: bool,
     /// The view's left when the drag began: scrolling by the edge counts as the pointer moving on.
     x0_beats: f64,
+    /// The tracks' scroll when the drag began: scrolling by the top or bottom edge counts as the pointer moving on.
+    y0_px: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -267,7 +307,7 @@ impl View {
     /// Where the tracks start: under the ruler and the rows that stay put.
     pub fn top(&self) -> f32 { RULER_H + self.band_h }
     /// Where the lanes start: after the headers and the clip launcher.
-    pub fn lanes_x(&self) -> f32 { HEADER_W + self.launch_w }
+    pub fn lanes_x(&self) -> f32 { header_w() + self.launch_w }
 }
 
 /// A scene's column in the arrangement's clip launcher (Launcher.tsx CELL), and how many show before it scrolls.
@@ -364,7 +404,8 @@ impl Sends {
     }
 }
 /// The engine's snapshot of the project as it was at an edit, to build and send off the window's thread.
-struct SendJob { live: Arc<Live>, song: project::Song, tl: Project, patch: playback::Patch, turn: u64 }
+/// `splice`: a step of a held tempo drag, sent without a relocate (`Live::resend_spliced`, rec 8).
+struct SendJob { live: Arc<Live>, song: project::Song, tl: Project, patch: playback::Patch, turn: u64, splice: bool }
 /// What edits left for another thread (`Timeline::run_behind`): the newest save and snapshot only.
 #[derive(Default)]
 struct Behind { save: Option<edit::SaveJob>, send: Option<SendJob>, what: String, running: bool }

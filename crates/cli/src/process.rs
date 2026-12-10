@@ -201,7 +201,7 @@ fn process(o: &mut Open, a: &Args) -> Result<Out> {
                 else {
                     let bytes = crate::host::b64_decode(state).unwrap_or_default();
                     let hash = sha256_hex(&bytes);
-                    o.plugins.insert(hash.clone(), state.clone().into_bytes());
+                    o.plugins.insert(hash.clone(), bytes);
                     o.parts_changed = true;
                     sh = Some(hash);
                 }
@@ -223,7 +223,8 @@ fn process(o: &mut Open, a: &Args) -> Result<Out> {
     Ok(Out::Text(format!("rendered {}", said.join("; "))))
 }
 
-fn slice_chars(n: &str, k: usize) -> String { let u: Vec<u16> = n.encode_utf16().take(k).collect(); String::from_utf16_lossy(&u) }
+/// The first `k` UTF-16 units of a name (JavaScript's slice).
+pub(crate) fn slice_chars(n: &str, k: usize) -> String { let u: Vec<u16> = n.encode_utf16().take(k).collect(); String::from_utf16_lossy(&u) }
 
 fn steps_len(v: &Value) -> usize { v["steps"].as_array().map_or(0, Vec::len) }
 
@@ -237,4 +238,4 @@ fn sanitize(t: &str) -> String {
     out
 }
 
-fn by(a: &Args, o: &Open) -> String { a.str("by").or_else(|| a.str("agent")).unwrap_or_else(|| o.agent.clone()) }
+use crate::ops_mix::by;

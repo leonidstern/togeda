@@ -1,6 +1,6 @@
 # Clip edits people reach for first: Duplicate, Delete, Copy and Paste at the insert line, Undo.
 open: Demo Song
-click:900,219  # Bass's name bar
+click:@clip:Bass  # Bass's name bar
 do:Duplicate
 expect:clips=8
 expect:selected_clip_starts=112.00
@@ -10,9 +10,9 @@ do:Undo
 expect:clips=8
 do:Undo
 expect:clips=7
-click:900,219
+click:@clip:Bass
 do:Copy
-click:1100,300  # Keys at bar 12: the insert line
+click:@lane:Keys|12.3.75  # Keys at bar 12: the insert line
 expect:insert=46.00 on Keys  # snapped to the adaptive grid
 do:Paste
 expect:last_step=Paste

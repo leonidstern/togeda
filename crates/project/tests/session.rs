@@ -309,6 +309,32 @@ fn midi_clips_in_slots() {
     assert_eq!((at(&s1), at(&s2)), (Some(3), Some(3)), "a snapshot reads the MIDI slots back");
 }
 
+/// The piano roll edits a MIDI slot clip as it edits a timeline clip: notes keep their ids, the loop and the length
+/// change, and the clip shows to the roll as one `len` long from tick 0.
+#[test]
+fn the_piano_roll_edits_a_midi_clip_in_a_slot() {
+    let mut ed = fresh();
+    let keys = ed.add_midi_track("Keys", None, None);
+    let s1 = ed.add_scene("", None, true);
+    let id = ed.add_slot_midi(&keys, &s1, 3840.0, "MIDI", &[], None, true).unwrap();
+    let ids = ed.write_notes(&id, &[note(60, 0.0, 480.0, 100, None), note(67, 960.0, 480.0, 90, None)], &[], true).unwrap();
+    assert_eq!(ids.len(), 2);
+    let mut moved = note(62, 0.0, 480.0, 100, None);
+    moved.id = ids[0].clone();
+    ed.write_notes(&id, &[moved], &[ids[1].clone()], true);
+    ed.set_midi_loop(&id, Some((0.0, 1920.0)), true);
+    ed.set_slot_clip(&id, SlotFields { len: Some(2.0 * 3840.0), ..Default::default() });
+    let s = ed.song();
+    let c = s.session.clips.iter().find(|x| x.id == id).unwrap();
+    let ns = c.notes.as_ref().unwrap();
+    assert_eq!((ns.len(), ns[0].p, ns[0].id.as_str()), (1, 62, ids[0].as_str()), "the moved note keeps its id, the other is gone");
+    assert_eq!((c.ml, c.len), (Some((0.0, 1920.0)), 2.0 * 3840.0));
+    assert_eq!(c.n, 2.0 * 3840.0 * (60.0 / 120.0 / 960.0 * 48000.0), "the source grows with the length, so the launcher plays all of it");
+    let as_clip = c.as_midi_clip(s.rate).unwrap();
+    assert_eq!((as_clip.span.s, as_clip.span.t.as_str(), as_clip.end_tick), (0.0, keys.as_str(), 2.0 * 3840.0));
+    assert_eq!(as_clip.span.n, 2.0 * 3840.0 * (60.0 / 120.0 / 960.0 * 48000.0), "len ticks of the steady 120 BPM source");
+}
+
 /// Make Scenes from Sections takes a looped MIDI clip's notes where they play in the section.
 #[test]
 fn scenes_from_sections_take_looped_midi() {

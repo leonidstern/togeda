@@ -24,6 +24,14 @@ pub fn map_hash(m: &TempoMap) -> String {
     String::from_utf8(s).unwrap()
 }
 
+/// Whether a tempo change moves anything in `song` (what `keep_times` moves: Time tracks and the picture's guide, spotted
+/// clips, time-locked markers, comments with a picture). Without any, a tempo change is the map alone: a held tempo
+/// drag can show and play it before it is written (rec 7).
+pub fn moves_with_tempo(song: &Song) -> bool {
+    song.tracks.iter().any(|t| t.timebase == "time") || song.picture.guide.is_some() || song.picture.video.is_some()
+        || song.clips.iter().any(|c| c.spot) || song.markers.iter().any(|m| m.time)
+}
+
 /// The longest note kept (characters).
 pub const NOTE_MAX: usize = 300;
 fn clip_note(s: &str) -> String { s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(NOTE_MAX).collect() }

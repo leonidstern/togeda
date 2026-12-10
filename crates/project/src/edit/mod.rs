@@ -18,7 +18,7 @@ pub mod notes;
 pub mod roll;
 pub mod auto;
 mod time;
-pub use time::{map_hash, split_note, NOTE_MAX};
+pub use time::{map_hash, moves_with_tempo, split_note, NOTE_MAX};
 pub mod script;
 mod tracks;
 mod session;
@@ -86,7 +86,7 @@ pub fn genesis(doc: &LoroDoc, name: &str, first_track: bool) -> Result<()> {
 
 pub use clips::{ClipFields, Move, NewClip, TakePass};
 pub use time::TempoPut;
-pub use tracks::TrackFields;
+pub use tracks::{free_return_name, free_track_name, new_group_name, new_track_name, numbered_name, TrackFields};
 pub use scene2::notes_in_range;
 pub use session::{launch_q_label, notes_in, notes_in_max, notes_in_pass, played_in, NewSlotClip, SlotFields, LAUNCH_Q};
 pub use undo::{Done, Step};
@@ -237,7 +237,8 @@ impl SaveBehind {
             comments: match &self.comments { Some((f, s)) => Some(f.with(s)?), None => None },
             plugins, versions,
         };
-        crate::file::write_parts(path, &parts, at)
+        // The hidden copy of unsaved edits, after every edit: stored, not deflated (real-use profile rec 10).
+        crate::file::write_parts_packed(path, &parts, at, &[], crate::file::Pack::Working)
     }
 }
 
@@ -323,6 +324,8 @@ impl Editor {
 
     // ---------- reading ----------
 
+    /// `read::whole_reads`: whole songs read on this thread.
+    pub fn whole_reads() -> usize { crate::read::whole_reads() }
     /// The song as the page reads it (kept until the next write).
     pub fn song(&self) -> Rc<Song> { self.song_after(None) }
     /// `song()` when the caller knows which roots the writes not committed yet touched (and that none were pending
@@ -333,6 +336,7 @@ impl Editor {
         // Writes not committed yet send no events: read everything, and leave what's kept for after the commit.
         let s = if self.doc.get_pending_txn_len() > 0 && wrote.is_none() { read_song(inputs()) } else {
             let mut dirty = self.changed.lock().unwrap().replace(Dirty::default());
+            if dirty.is_none() { crate::read::count_whole(); }
             if let (Some(d), Some(w)) = (dirty.as_mut(), wrote) { d.roots.extend(w.iter().map(|r| r.to_string())); }
             let mut kept = self.kept.borrow_mut();
             if dirty.is_none() { *kept = ReadCache::default(); }
@@ -381,6 +385,8 @@ impl Editor {
     /// A key held on a stepper: its repeats are one Undo step until `release` (the key comes up).
     pub fn hold(&mut self) { let doc = self.doc.clone(); self.undo.hold(&doc); }
     pub fn release(&mut self) { let doc = self.doc.clone(); self.undo.release(&doc); }
+    /// A held step canceled: closed and taken back if it wrote anything, never offered to Redo (`Undo::release_dropped`).
+    pub fn release_dropped(&mut self) -> Option<Done> { let doc = self.doc.clone(); let r = self.undo.release_dropped(&doc); if r.is_some() { self.fresh(); } r }
     /// Writes Undo skips (origin `found`, `midi-map`, `notes`).
     pub fn quiet<R>(&mut self, origin: &str, f: impl FnOnce(&mut Editor) -> R) -> R {
         self.doc.commit();

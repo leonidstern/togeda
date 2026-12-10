@@ -35,6 +35,10 @@ with a warp marker on every bar, so a live performance stays on the grid.
 
 ![Warp settings in Clip View](images/warping.png)
 
+- Every number here drags, as in the toolbar: press it and drag up or down,
+  Shift for fine. Start and Length move by the bar, beat or sixteenth under
+  your press. A drag is one Undo step, and a double-click types the value.
+  The number boxes in Export, Quantize and Fades drag the same way.
 - **Warp** turns warping on or off for the clip.
 - The pop-up next to Warp picks the mode. **Complex** keeps the pitch, best
   for full mixes and vocals. **Re-Pitch** changes pitch with speed, like a

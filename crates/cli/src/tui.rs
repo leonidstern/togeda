@@ -1,5 +1,5 @@
 //! `togeda tui` (tui.ts): the project in the terminal. Plain ANSI, no UI library. Five views: the arrangement (tracks
-//! by bars, sections, notes per bar of MIDI tracks, the bars an open agent edit changed on a purple ground), the mix
+//! by bars stretched to fill the window, sections, notes per column of MIDI tracks, the bars an open agent edit changed on a purple ground), the mix
 //! (faders, pans, plug-ins, loudness), the comments with the agent (choices, comment, reply, ask Claude, Keep/Revert),
 //! the notes of a MIDI track (`grid`) and the plug-in chain of a track (`plugins`, `fx`); play and bounce. Space plays
 //! live through `togeda-play` on a Mac (player.rs: plug-ins as in the app, an agent's edit heard from the next bar, S solo,
@@ -257,38 +257,51 @@ impl Tui {
     fn arrangement(&mut self, s: &togeda_project::types::Song, rows: usize) -> Vec<String> {
         let bars = self.song_bars(s);
         let (name_w, meta_w) = (10usize, 22usize);
-        let cell_w = (bars + 1).min(8.max(self.cols.saturating_sub(name_w + meta_w + 4)));
-        self.bar0 = self.bar0.min(bars.saturating_sub(cell_w));
+        let room = 8.max(self.cols.saturating_sub(name_w + meta_w + 4));
+        // Bars stretch to fill the window (at most 16 columns a bar); a song too long for one column a bar scrolls.
+        let bw = (room / bars).clamp(1, 16);
+        let cell_w = if bw > 1 { bars * bw } else { (bars + 1).min(room) };
+        self.bar0 = self.bar0.min(bars.saturating_sub(if bw > 1 { bars } else { cell_w }));
         let bar0 = self.bar0;
+        let tpb = self.tpb(s);
+        // The column a tick falls in, from the first bar in view.
+        let col_of = |tick: f64| (tick / tpb * bw as f64).floor() as i64 - (bar0 * bw) as i64;
+        let beats = s.sig.0.max(1) as usize;
         let mut lines: Vec<String> = vec![];
         let mut ruler: Vec<char> = pad_end(" bar", name_w + 1).chars().collect();
-        let marks: std::collections::HashMap<i64, String> = s.markers.iter().map(|k| (self.bar_of(k.tick, s), k.name.clone())).collect();
+        let marks: std::collections::HashMap<i64, String> = s.markers.iter().map(|k| (col_of(k.tick), k.name.chars().filter(|c| !c.is_control()).collect())).collect();
+        // Bar numbers every bar when they fit, else every 2, 4, 8… bars (every 4 at one column a bar).
+        let digits = bars.to_string().len() + 1;
+        let step = if bw == 1 { 4 } else { let mut n = 1; while n * bw < digits { n *= 2; } n };
         let mut sline: Vec<char> = vec![];
         for i in 0..cell_w {
-            let b = (bar0 + i) as i64;
-            if let Some(name) = marks.get(&b) {
+            let (b, sub) = ((bar0 + i / bw) as i64, i % bw);
+            if let Some(name) = marks.get(&(i as i64)) {
                 let mut next = i + 1;
-                while next < cell_w && !marks.contains_key(&((bar0 + next) as i64)) { next += 1; }
+                while next < cell_w && !marks.contains_key(&(next as i64)) { next += 1; }
                 sline.truncate(i);
                 while sline.len() < i { sline.push(' '); }
                 sline.extend(format!("│{name}").chars().take(next - i));
             } else if sline.len() <= i { sline.push(' '); }
             let r = ruler.len() - (name_w + 1);
             if b >= bars as i64 { continue; }
-            if b % 4 == 0 && r <= i {
+            if sub == 0 && b % step as i64 == 0 && r <= i {
                 ruler.extend(std::iter::repeat_n(' ', i - r));
                 ruler.extend((b + 1).to_string().chars().take(cell_w - i));
-            } else if r <= i { ruler.extend(std::iter::repeat_n(' ', i - r + 1)); }
-        }
-        if self.play_tick >= 0.0 {
-            let at = self.bar_of(self.play_tick, s) - bar0 as i64;
-            if at >= 0 && (at as usize) < cell_w {
-                let i = name_w + 1 + at as usize;
-                let tail: Vec<char> = ruler.iter().skip(i + 1).copied().collect();
-                ruler.truncate(i);
-                ruler.push('▼');
-                ruler.extend(tail);
+            } else if r <= i {
+                ruler.extend(std::iter::repeat_n(' ', i - r));
+                // (beats shown once a bar has a column for each)
+                ruler.push(if bw > 1 && sub == 0 { '|' } else if bw >= beats && (1..beats).any(|k| k * bw / beats == sub) { '·' } else { ' ' });
             }
+        }
+        let play_col = if self.play_tick >= 0.0 { col_of(self.play_tick) } else { -1 };
+        if play_col >= 0 && (play_col as usize) < cell_w {
+            let i = name_w + 1 + play_col as usize;
+            while ruler.len() <= i { ruler.push(' '); }
+            let tail: Vec<char> = ruler.iter().skip(i + 1).copied().collect();
+            ruler.truncate(i);
+            ruler.push('▼');
+            ruler.extend(tail);
         }
         lines.push(format!("{}{}", " ".repeat(name_w + 1), dim(&sline.iter().collect::<String>())));
         lines.push(dim(&ruler.iter().collect::<String>()));
@@ -296,33 +309,46 @@ impl Tui {
         for (i, t) in s.tracks.iter().enumerate() {
             let col = PALETTE[t.color.rem_euclid(12) as usize];
             let ch = tint.get(&t.id);
-            let mut on = std::collections::HashSet::new();
-            for c in s.clips.iter().filter(|c| c.span.t == t.id && c.lane.is_none()) { for b in self.bar_of(c.span.s, s)..=self.bar_of(c.end_tick - 1.0, s) { on.insert(b); } }
-            // A MIDI track shows how many notes each bar has: a quiet bar ▁, then ▃ ▅ █ against the track's busiest bar.
+            let clips: Vec<(f64, f64)> = s.clips.iter().filter(|c| c.span.t == t.id && c.lane.is_none()).map(|c| (c.span.s, c.end_tick)).collect();
+            // A MIDI track shows how many notes start in each column: a quiet one ▁, then ▃ ▅ █ against its busiest column.
             let dens = t.midi.then(|| {
                 let beats = s.sig.0 as f64 * 4.0 / s.sig.1 as f64;
-                let mut per: Vec<usize> = vec![];
-                if let Ok(ns) = read_bars(s, &t.id, &format!("1-{}", bars + 1)) { for n in ns { let b = (n.at / beats).floor() as usize; if per.len() <= b { per.resize(b + 1, 0); } per[b] += 1; } }
+                let (mut per, mut held): (Vec<usize>, Vec<bool>) = (vec![], vec![]);
+                if let Ok(ns) = read_bars(s, &t.id, &format!("1-{}", bars + 1)) { for n in ns {
+                    let x = (n.at / beats * bw as f64).floor() as usize;
+                    // (held no further than its clip's end, as it sounds)
+                    let end = s.clips.iter().find(|c| c.id == n.clip).map_or(f64::INFINITY, |c| c.end_tick / tpb * bw as f64);
+                    let z = (((n.at + n.length) / beats * bw as f64).min(end).ceil() as usize).max(x + 1);
+                    if per.len() <= x { per.resize(x + 1, 0); }
+                    if held.len() < z { held.resize(z, false); }
+                    per[x] += 1;
+                    for h in &mut held[x + 1..z] { *h = true; }
+                } }
                 let max = per.iter().copied().max().unwrap_or(0);
-                (per, max)
+                (per, max, held)
             });
             let mut cells = String::new();
             for x in 0..cell_w {
-                let b = (bar0 + x) as i64;
+                let b = (bar0 + x / bw) as i64;
+                let at = bar0 * bw + x;
+                let (t0, t1) = (at as f64 * tpb / bw as f64, (at + 1) as f64 * tpb / bw as f64);
+                let on = clips.iter().any(|&(a, z)| a < t1 && z > t0);
                 let tinted = ch.is_some_and(|c| c.contains(&b));
                 if b >= bars as i64 { cells.push(' '); }
-                else if self.play_tick >= 0.0 && b == self.bar_of(self.play_tick, s) { cells.push_str(&format!("{}│{RESET}", self.st.fg("#ffffff"))); }
-                else if !on.contains(&b) { if tinted { cells.push_str(&format!("{} {RESET}", self.st.rgb("#3a2f6b", true))); } else { cells.push_str(&dim("░")); } }
+                else if x as i64 == play_col { cells.push_str(&format!("{}│{RESET}", self.st.fg("#ffffff"))); }
+                else if !on { if tinted { cells.push_str(&format!("{} {RESET}", self.st.rgb("#3a2f6b", true))); } else { cells.push_str(&dim("░")); } }
                 else {
-                    let n = dens.as_ref().map_or(1, |d| d.0.get(b as usize).copied().unwrap_or(0));
+                    let n = dens.as_ref().map_or(1, |d| d.0.get(at).copied().unwrap_or(0));
                     let f = dens.as_ref().map_or(1.0, |d| n as f64 / d.1.max(1) as f64);
-                    let mark = if t.mute { "▒" } else if n == 0 { "·" } else if f > 0.75 { "█" } else if f > 0.45 { "▅" } else if f > 0.2 { "▃" } else { "▁" };
-                    // Bars an open agent edit changed keep their notes-per-bar mark on a purple ground.
+                    // (a column a note started before still sounds in: ─)
+                    let mark = if t.mute { "▒" } else if n == 0 && dens.as_ref().is_some_and(|d| d.2.get(at).copied().unwrap_or(false)) { "─" } else if n == 0 { "·" } else if f > 0.75 { "█" } else if f > 0.45 { "▅" } else if f > 0.2 { "▃" } else { "▁" };
+                    // Bars an open agent edit changed keep their notes mark on a purple ground.
                     if tinted { cells.push_str(&format!("{}{}{mark}{RESET}", self.st.fg(if n == 0 { "#8a84b8" } else { col }), self.st.rgb("#3a2f6b", true))); }
+                    else if mark == "─" { cells.push_str(&format!("{}{mark}{RESET}", self.st.fg(col))); }
                     else if n == 0 && dens.is_some() { cells.push_str(&dim(mark)); } else { cells.push_str(&format!("{}{mark}{RESET}", self.st.fg(col))); }
                 }
             }
-            let fx = if t.fx.is_empty() { String::new() } else { format!(" {}", dim(&cut(&format!("[{}]", t.fx.iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join(", ")), meta_w - 9))) };
+        let fx = if t.fx.is_empty() { String::new() } else { format!(" {}", dim(&cut(&format!("[{}]", t.fx.iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join(", ")), meta_w - 9))) };
             let meta = format!(" {} {}{fx}", pad_start(&fixed1(t.volume_db), 5), if t.mute { inv("M") } else { dim("M") });
             let name = pad(&cut(&t.name, name_w - 1), name_w);
             lines.push(format!(" {}{cells}{meta}{}", if i == self.sel { inv(&name) } else { name }, if i == self.sel { " ◀" } else { "" }));
@@ -1141,12 +1167,16 @@ pub fn tui_cmd(rest: &[String]) -> Result<()> {
         libc::signal(libc::SIGWINCH, on_winch as *const () as usize);
         libc::signal(libc::SIGINT, on_term as *const () as usize);
         libc::signal(libc::SIGTERM, on_term as *const () as usize);
+        // The terminal closed (its window, an ssh drop): quit as with q, the player and Claude's run with it.
+        libc::signal(libc::SIGHUP, on_term as *const () as usize);
     }
     print!("{ESC}?1049h{ESC}?25l");
     let _ = std::io::stdout().flush();
     let restore = |saved: &libc::termios| {
-        print!("{RESET}{ESC}?25h{ESC}?1049l");
-        let _ = std::io::stdout().flush();
+        // (write!, not print!: after a hang-up the terminal is gone and print! would panic)
+        let mut o = std::io::stdout().lock();
+        let _ = write!(o, "{RESET}{ESC}?25h{ESC}?1049l");
+        let _ = o.flush();
         unsafe { libc::tcsetattr(0, libc::TCSANOW, saved); }
     };
     t.draw();
@@ -1170,6 +1200,10 @@ pub fn tui_cmd(rest: &[String]) -> Result<()> {
             let now = stamp(&t.o.file).0;
             if now != t.stamp && t.input.is_none() && now != 0.0 { t.reload(); t.draw(); }
         }
+        // The terminal is gone (hung up, closed): no key will come, so quit instead of waiting forever (a test's pty
+        // that went away left five `togeda tui` and a togeda-play running for days on the CI Mac, 2026-12-07).
+        if n < 0 && std::io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) { break; }
+        if n > 0 && p.revents & libc::POLLIN == 0 && p.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 { break; }
         if n > 0 && p.revents & libc::POLLIN != 0 {
             let mut buf = [0u8; 4096];
             let got = unsafe { libc::read(0, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
