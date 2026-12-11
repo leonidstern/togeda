@@ -22,6 +22,7 @@ pub struct Push {
     text: bool,
     quiet: bool,
     shrink: bool,
+    floating: bool,
     info: Option<SharedString>,
     on_click: Option<OnClick>,
     shown: Option<State>,
@@ -29,7 +30,7 @@ pub struct Push {
 
 impl Push {
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
-        Push { id: id.into(), label: label.into(), tone: Tone::Plain, small: false, disabled: false, pending: false, full: false, text: false, quiet: false, shrink: false, info: None, on_click: None, shown: None }
+        Push { id: id.into(), label: label.into(), tone: Tone::Plain, small: false, disabled: false, pending: false, full: false, text: false, quiet: false, shrink: false, floating: false, info: None, on_click: None, shown: None }
     }
     /// What the info bar says while the pointer is over it (else its word).
     pub fn info(mut self, w: impl Into<SharedString>) -> Self { self.info = Some(w.into()); self }
@@ -50,6 +51,10 @@ impl Push {
     /// Gives way when the row is short: its word on one line, cut at the end with "…" (a word with a name in it, such
     /// as Ask Claude about <track>; Leo 2026-12-03). The info bar and VoiceOver still have the whole word.
     pub fn shrink(mut self) -> Self { self.shrink = true; self }
+    /// Floats over a scrolled list (the Chat's Jump to Latest, #830): its fill solid, the button's own solid twin
+    /// (design-system rule 3: a part drawn over other content), with the pop shadow under it, so the words under it
+    /// never show through and its own words stay readable. It takes the presses over it.
+    pub fn floating(mut self) -> Self { self.floating = true; self }
     /// Drawn as in state `s` whatever the pointer does (the lab's States page).
     pub fn shown(mut self, s: State) -> Self { self.shown = Some(s); self }
     pub fn on_click(mut self, f: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static) -> Self {
@@ -68,6 +73,11 @@ pub(crate) fn tone_colors(t: Tone) -> (theme::Col, theme::Col) {
     }
 }
 
+/// The solid color that looks like the soft fill `c` over the page: what a floating control is filled with.
+pub(crate) fn solid_twin(c: theme::Col) -> theme::Col {
+    if c == theme::FILL_3 { theme::FILL_3_SOLID } else if c == theme::FILL_2 { theme::FILL_2_SOLID } else if c == theme::FILL_4 { theme::FILL_4_SOLID } else { c }
+}
+
 impl RenderOnce for Push {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         // A state shown for the lab: dimmed and lit are the control's own flags; hover, pressed and focus are drawn still.
@@ -75,6 +85,7 @@ impl RenderOnce for Push {
         if self.shown == Some(State::On) { self.tone = Tone::Lit; }
         let still = self.shown.filter(|s| matches!(s, State::Hover | State::Pressed | State::Focus)).map(|s| states::look(Control::Push, s));
         let (bg, fg) = tone_colors(self.tone);
+        let bg = if self.floating { solid_twin(bg) } else { bg };
         let fh = super::focus::handle(&self.id, window, cx);
         let wait_id = gpui::ElementId::Name(format!("{}-wait", self.id).into());
         // A pending button counts as pressed already: nothing more happens until it is done.
@@ -113,6 +124,7 @@ impl RenderOnce for Push {
             .px(px(if self.small { 6. } else { 8. }))
             .rounded(px(theme::R2))
             .when(!self.quiet, |d| d.bg(theme::c(bg)))
+            .when(self.floating, |d| d.shadow(theme::shadow_pop()).occlude())
             .text_color(theme::c(if self.quiet { theme::FG_2 } else { fg }))
             .text_size(px(if self.small { theme::T_MICRO } else { theme::T_XS }))
             .font_weight(FontWeight::NORMAL)

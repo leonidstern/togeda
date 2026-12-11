@@ -1732,6 +1732,16 @@ follow, add one line here in the same PR.
   "edit doesnt make sense", "just make text selectable and copy with shortcuts", "no need" to the arrow as Stop): no
   edit-and-resend, no right-click menu on Chat messages (their words select and copy with Cmd+C) and the arrow is always
   Send (Stop stays on Claude's working message).
+- Agents' line breaks (Leo 2026-12-10, issue #836): an agent's `togeda reply`/`comment` words with no real line break
+  get the escapes a shell's double quotes leave unescaped (`\n`, `\r\n`, `\t`, `\"`, `\\`; any other backslash stays),
+  when written and when read, so replies stored before show right too (`project::comments::unescape_agent`); a person's
+  words are never touched. Ask Agent's prompt says to write a break as `\n` on one command line.
+- Floating buttons are solid (Leo 2026-12-10, issue #830): a control over a scrolled list (the Chat's Jump to Latest)
+  is `Push::floating()`, the button's solid twin with the pop shadow, never the soft fill (design-system rule 3).
+- Consolidate on MIDI (Leo 2026-12-10, issue #839): as Live's Cmd+J, a MIDI track's clips in the selection join into one
+  MIDI clip (notes in place, loops written out, CC lanes kept, gaps empty, the first clip's name and color, one Undo
+  step; `Editor::join_midi`); mixed selections do each track's kind. Audio-only clip verbs (`canrun::AUDIO_ONLY`) grey
+  with only MIDI clips picked and their key says why (`canrun::why_not`).
 - The Chat panel's width (Leo 2026-12-10, "do them" on issue #828): its left edge drags it wider, from today's 280 up to
   half the window (`Split::Side`, `splitter::clamp_side`), lit in the accent while held, double-click back; the width is
   never kept: each project opens at 280.

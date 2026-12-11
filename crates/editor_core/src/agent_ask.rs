@@ -44,7 +44,8 @@ When you need the person to decide, ask with choices, not an open question: `{r}
 \"Picked B: ...\" is their tap: make that change, then `{r} --done \"<what changed>\"`. \
 \"Do it\" on a suggestion of yours: make the change it proposes, then --done. \
 To point at other spots, leave suggestions there: `togeda comment . \"<one point>\" --track <t> --at <bar> --to <bar> --suggest`, at most 8, one point each. \
-Answers are read in a small panel: one to three short lines, a blank line between points, no headings. \
+Answers are read in a small panel: one to three short lines, a blank line between points, no headings; \
+keep the command on one line and write a line break in the words as \\n (it shows as a real one). \
 The newest words in the thread: {text}"
     )
 }

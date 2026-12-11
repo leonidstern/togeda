@@ -1121,7 +1121,8 @@ impl Shooter {
             "media" if v == "fake" => self.fake_media()?,
             // Live states a picture has no engine for (motion recs): `motion:meters` (every meter loud, then quieter, so
             // the peak marks hold above), `motion:play@<beat>` (the transport playing there), `motion:agent@<track>`
-            // (an agent's run just changed the track's first clip), `motion:hit@<target key>` (a controller moved it).
+            // (an agent's run just changed the track's first clip), `motion:hit@<target key>` (a controller moved it),
+                // `motion:message@<words>` (Claude's comment came in).
             "motion" => {
                 let v = v.trim().to_string();
                 self.with_timeline(move |t, cx| {
@@ -1142,6 +1143,12 @@ impl Shooter {
                             if let Some(d) = t.doc.clone() { d.update(cx, |d, _| d.shot_agent_flash("Claude", &id, s, e)); }
                         }
                         Some(("hit", key)) => t.midi_hit(std::iter::once(key.to_string()), cx),
+                        Some(("message", words)) => {
+                            // `motion:message@<words>`: Claude's comment on the whole project comes in, as `togeda
+                            // comment` writes it (an escaped `\n` included), while the Chat may be scrolled up.
+                            let words = words.to_string();
+                            if let Some(d) = t.doc.clone() { d.update(cx, |d, cx| { let _ = d.edit.ed.agent_comment("Claude", &words, &serde_json::json!({ "k": "song" }), false); cx.notify(); }); }
+                        }
                         Some(("box", rest)) => {
                             // `motion:box@vol:<track name>`: an agent's run just set that box.
                             let (w, name) = rest.split_once(':').unwrap_or(("vol", rest));

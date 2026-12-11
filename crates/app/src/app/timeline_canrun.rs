@@ -63,6 +63,7 @@ impl Timeline {
             picked: picked.len(),
             picked_main: picked.iter().filter(|c| c.lane.is_none()).count(),
             picked_midi: midi.len(),
+            picked_audio: picked.iter().filter(|c| c.blob.is_some() && c.notes.is_none()).count(),
             aliased: midi.iter().any(|c| c.alias.is_some()),
             stamped: editor_core::clip_edit::any_stamped(song, &picked.iter().map(|c| &**c).collect::<Vec<_>>()),
             range: range.is_some(),
