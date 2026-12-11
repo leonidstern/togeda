@@ -187,8 +187,6 @@ it. **For** picks who it's for:
   Bounce with **Same as Source** video.
 - **To Share**: a smaller .mp4 that plays anywhere, for a director or client.
 
-![Export Video for the editor, with the loudness of the mix at the end](videos/deliver.mp4)
-
 ### For the Editor
 
 **Drops straight into their timeline.**
@@ -216,8 +214,6 @@ it. **For** picks who it's for:
   integrated loudness, true peak and loudness range, and how far the mix is
   from the target. If it's louder, **Turn Down 11.6 dB and Export Again** lowers it by exactly
   that much. Togeda never turns it up or limits it.
-
-![A mix 11.6 dB over the −24 LUFS target, turned down and exported again](videos/loudness.mp4)
 
 ### To Share
 

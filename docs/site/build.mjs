@@ -6,8 +6,6 @@
 //   node docs/site/build.mjs [out]      # default out: docs/site/dist
 //
 // Pages: README.md -> /docs/, 05-arrangement.md -> /docs/arrangement.
-// A picture whose file is an .mp4 (docs/guide/videos) becomes a
-// silent looping video with its .jpg beside it as the poster, and a Pause button under it.
 // `/` sends people to /docs/ until togeda.app has a home page of its own.
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -35,16 +33,6 @@ const size = (src) => {
     return ` width="${Math.round(png.readUInt32BE(16) / 2)}" height="${Math.round(png.readUInt32BE(20) / 2)}"`;
   } catch { return ""; }
 };
-// The videos are recorded at 2x too; their size comes from the poster (a JPEG's SOF marker).
-const posterSize = (src) => {
-  try {
-    const jpg = readFileSync(join(guide, src.replace(/\.mp4$/, ".jpg")));
-    for (let o = 2; o < jpg.length; o += 2 + jpg.readUInt16BE(o + 2)) {
-      if (jpg[o + 1] >= 0xc0 && jpg[o + 1] <= 0xc2) return ` width="${Math.round(jpg.readUInt16BE(o + 7) / 2)}" height="${Math.round(jpg.readUInt16BE(o + 5) / 2)}"`;
-    }
-  } catch {}
-  return "";
-};
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /** Bold, code, images and links inside one line. Links to other guide files become page links. */
@@ -52,8 +40,6 @@ function inline(s) {
   const code = [];
   s = s.replace(/`([^`]+)`/g, (_, c) => `\u0000${code.push(c) - 1}\u0000`);
   s = esc(s);
-  s = s.replace(/!\[([^\]]*)\]\(([^)]+\.mp4)\)/g, (_, alt, src) =>
-    `<video src="${version(src)}" poster="${version(src.replace(/\.mp4$/, ".jpg"))}"${posterSize(src)} muted loop playsinline webkit-playsinline disablepictureinpicture disableremoteplayback x-webkit-airplay="deny" preload="metadata" aria-label="${alt}"></video>`);
   s = s.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_, alt, src) => `<img src="${version(src)}" alt="${alt}"${size(src)} loading="lazy">`);
   s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, text, href) => {
     const m = href.match(/^([\w-]+\.md)(#.*)?$/);
@@ -120,11 +106,7 @@ function render(md) {
     const pic = one.match(/^<img src="([^"]+)" alt="([^"]*)"[^>]*>$/);
     // The caption is the picture's alt text, left out when it only repeats the heading above it.
     const caption = pic && pic[2] && pic[2].toLowerCase() !== heading ? `<figcaption>${pic[2]}</figcaption>` : "";
-    // A video plays while it's on screen; Pause (always shown, never on hover) stops it for good.
-    const vid = one.match(/^<video [^>]*aria-label="([^"]*)"[^>]*><\/video>$/);
-    const said = vid && vid[1] && vid[1].toLowerCase() !== heading ? ` ${vid[1]}` : "";
-    html.push(vid ? `<figure class="video">${one}<figcaption><button type="button" class="pause">Play</button>${said}</figcaption></figure>`
-      : pic ? `<figure><a href="${pic[1]}">${one}</a>${caption}</figure>` : `<p>${one}</p>`);
+    html.push(pic ? `<figure><a href="${pic[1]}">${one}</a>${caption}</figure>` : `<p>${one}</p>`);
   }
   return { title, body: html.join("\n") };
 }
@@ -137,7 +119,6 @@ const nav = (cur) => pages.map((p) => `<a href="${p.slug}"${p === cur ? ' aria-c
 rmSync(out, { recursive: true, force: true });
 mkdirSync(docs, { recursive: true });
 cpSync(join(guide, "images"), join(docs, "images"), { recursive: true });
-cpSync(join(guide, "videos"), join(docs, "videos"), { recursive: true });
 cpSync(join(here, "style.css"), join(docs, "style.css"));
 for (const f of ["favicon.svg", "apple-touch-icon.png"]) cpSync(join(here, f), join(out, f));
 // "Updated" under the name: the day the guide last changed, else today.
@@ -156,52 +137,6 @@ const cssVersion = createHash("sha1").update(readFileSync(join(here, "style.css"
 // to it. Every page sits under <base href="/docs/">, so the stylesheet and pictures resolve from /docs/.
 // The Togeda mark (native/tools/make-icon.py draws the same shape).
 const LOGO = '<svg class="logo" viewBox="0 4 20 12" aria-hidden="true"><path d="M0 4.4H20V16H15.23A5.6 5.6 0 1 0 4.77 16H0Z"/></svg>';
-// Videos play only while on screen and not with Reduce Motion on; Pause/Play under each one. The
-// button says what the video really does: iPhone Safari in Low Power Mode refuses to autoplay, and
-// then a tap (a user gesture) starts it.
-const VIDEOS = `<script>
-const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-for (const f of document.querySelectorAll("figure.video")) {
-  const v = f.querySelector("video"), b = f.querySelector(".pause");
-  let off = still, seen = false;
-  const label = () => { b.textContent = v.paused ? "Play" : "Pause"; };
-  const show = () => { if (seen && !off) v.play().catch(label); else v.pause(); label(); };
-  new IntersectionObserver(([e]) => { seen = e.isIntersecting; show(); }).observe(v);
-  const flip = () => { off = !v.paused; if (!off) seen = true; show(); };
-  b.addEventListener("click", flip);
-  v.addEventListener("click", flip);
-  v.addEventListener("play", label);
-  v.addEventListener("pause", label);
-  show();
-}
-</script>`;
-// The moving logo (Leo 2026-10-30, round 2 of the moving logo page: "R2 They take turns", timing
-// B+). The logo plays once when a page opens (Together), and again each time the mouse points at
-// it and about every 2 minutes on its own (only with the tab in front, never within 1.5 s of a
-// scroll); each play is the next one in turn: Playhead, Meter, Speaker, Together... One plays at a
-// time: pointing while one plays does nothing. Reduced motion: nothing plays. The motions are the
-// project loader's own (web/src/ui/slabMotion.js), written in here; without script the plain
-// logo stays.
-const MOTIONS = readFileSync(resolve(here, "../../web/src/ui/slabMotion.js"), "utf8").replace(/^\s*\/\/.*\n/gm, "").replace(/^export /gm, "");
-const LOGO_MOTION = `<script>
-(() => {
-${MOTIONS}
-const svg = document.querySelector(".brand .logo"), calm = matchMedia("(prefers-reduced-motion: reduce)");
-if (!svg || !svg.animate) return;
-const LOOK = { dim: { "fill-opacity": ".22" }, lit: {}, cut: { style: "fill: var(--bg)" }, px: 1 };
-let turn = 0, busy = false, scrolled = 0;
-const play = () => {
-  if (busy || calm.matches) return;
-  busy = true;
-  const done = () => { busy = false; };
-  Promise.all(playSlab(svg, TURNS[turn++ % TURNS.length], LOOK).map((a) => a.finished)).then(done, done);
-};
-play();
-svg.parentNode.addEventListener("pointerenter", (e) => { if (e.pointerType === "mouse") play(); });
-addEventListener("scroll", () => { scrolled = Date.now(); }, { passive: true });
-setInterval(() => { if (!document.hidden && Date.now() - scrolled >= 1500) play(); }, 120000);
-})();
-</script>`;
 const shell = (title, cur, body, head = "") => `<!doctype html>
 <html lang="en">
 <head>
@@ -219,15 +154,13 @@ ${head}<base href="/docs/">
 <div class="wrap">
 <aside>
 <header><div class="names"><a class="brand" href="./">${LOGO}Togeda guide</a><span>Updated ${updated}</span></div><a class="jump" href="${cur ? cur.slug : "/privacy"}#contents">Contents</a></header>
-<nav id="contents" aria-label="Guide"><span class="title">Contents</span>${nav(cur)}<a class="open" href="https://studio.togeda.app">Open Togeda</a></nav>
+<nav id="contents" aria-label="Guide"><span class="title">Contents</span>${nav(cur)}<a class="open" href="https://bridge.togeda.app">Download for Mac</a></nav>
 </aside>
 <main>
 ${body}
 </main>
 <footer><a href="./">User guide</a><a href="/privacy">Privacy Policy</a></footer>
 </div>
-${body.includes("<video") ? VIDEOS : ""}
-${LOGO_MOTION}
 </body>
 </html>
 `;
@@ -235,11 +168,11 @@ ${LOGO_MOTION}
 const onPage = (body, page) => body.replace(/href="#/g, `href="${page}#`);
 // ---------- Search engines and link previews ----------
 // Each page gets a description (its first paragraph), a canonical address, a picture for link
-// previews (its first video's poster or picture), structured data (the app, the page, its videos)
+// previews (its first picture), structured data (the app and the page)
 // and a place in sitemap.xml.
 const SITE = "https://togeda.app";
 // What people search for (Leo 2026-10-29, "add words like DAW, digital audio workstation").
-const KEYWORDS = "DAW, digital audio workstation, online DAW, browser DAW, collaborative DAW, music production, mixing, sound for picture, film scoring, post-production";
+const KEYWORDS = "DAW, digital audio workstation, Mac DAW, music production, mixing, sound for picture, film scoring, post-production, AI agents";
 const pageUrl = (slug) => (slug.startsWith("/") ? SITE + slug : `${SITE}/docs/${slug === "./" ? "" : slug}`);
 const gitDate = (file) => { try { return execFileSync("git", ["log", "-1", "--format=%cI", "--", file], { encoding: "utf8" }).trim(); } catch { return ""; } };
 const text = (html) => html.replace(/<[^>]+>/g, "").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/\s+/g, " ").trim();
@@ -254,26 +187,15 @@ function describe(body) {
   d = d.trim() || first;
   return d.length <= 200 ? d : `${d.slice(0, 157).replace(/\s+\S*$/, "")}…`;
 }
-/** A JPEG's size from its SOF marker. */
-const jpegSize = (file) => {
-  try {
-    const jpg = readFileSync(file);
-    for (let o = 2; o < jpg.length; o += 2 + jpg.readUInt16BE(o + 2)) if (jpg[o + 1] >= 0xc0 && jpg[o + 1] <= 0xc2) return [jpg.readUInt16BE(o + 7), jpg.readUInt16BE(o + 5)];
-  } catch {}
-  return null;
-};
-/** An MP4's length in seconds, from its movie header. */
-const mp4Seconds = (file) => {
-  try {
-    const b = readFileSync(file), i = b.indexOf("mvhd");
-    return b[i + 4] === 1 ? Number(b.readBigUInt64BE(i + 28)) / b.readUInt32BE(i + 24) : b.readUInt32BE(i + 20) / b.readUInt32BE(i + 16);
-  } catch { return 0; }
+/** A PNG's size from its header. */
+const pngSize = (file) => {
+  try { const b = readFileSync(file); return b.toString("ascii", 12, 16) === "IHDR" ? [b.readUInt32BE(16), b.readUInt32BE(20)] : null; } catch { return null; }
 };
 const ld = (data) => `<script type="application/ld+json">${JSON.stringify(data).replace(/</g, "\\u003c")}</script>\n`;
 function head(p, title, file) {
   const url = pageUrl(p.slug), description = describe(p.body), modified = gitDate(file);
-  const src = (p.body.match(/poster="([^"?]+)/) ?? p.body.match(/<img src="([^"?]+)/))?.[1] ?? "videos/together.jpg";
-  const size = jpegSize(join(guide, src));
+  const src = p.body.match(/<img src="([^"?]+)/)?.[1] ?? "images/arrangement.png";
+  const size = pngSize(join(guide, src));
   const image = `${SITE}/docs/${src}`;
   const og = { "og:site_name": "Togeda", "og:type": p.file === "README.md" ? "website" : "article", "og:title": title, "og:description": description, "og:url": url, "og:image": image,
     ...(size ? { "og:image:width": size[0], "og:image:height": size[1] } : {}), "og:locale": "en_US" };
@@ -284,16 +206,11 @@ function head(p, title, file) {
   const graph = [];
   if (p.file === "README.md") {
     graph.push({ "@type": "WebSite", name: "Togeda DAW guide", url },
-      { "@type": "SoftwareApplication", name: "Togeda", alternateName: "Togeda DAW", url: "https://studio.togeda.app", applicationCategory: "MultimediaApplication",
-        applicationSubCategory: "Digital audio workstation (DAW)", keywords: KEYWORDS, operatingSystem: "Web browser", description, image });
+      { "@type": "SoftwareApplication", name: "Togeda", alternateName: "Togeda DAW", url: "https://bridge.togeda.app", applicationCategory: "MultimediaApplication",
+        applicationSubCategory: "Digital audio workstation (DAW)", keywords: KEYWORDS, operatingSystem: "macOS", description, image });
   } else if (p.file) {
     graph.push({ "@type": "TechArticle", headline: p.title, description, url, image, ...(modified ? { dateModified: modified } : {}), publisher: { "@type": "Organization", name: "Togeda", url: SITE } },
       { "@type": "BreadcrumbList", itemListElement: [{ "@type": "ListItem", position: 1, name: "Togeda DAW guide", item: pageUrl("./") }, { "@type": "ListItem", position: 2, name: p.title, item: url }] });
-  }
-  for (const [, mp4, name] of p.body.matchAll(/<video src="([^"?]+)[^>]*aria-label="([^"]*)"/g)) {
-    const secs = Math.round(mp4Seconds(join(guide, mp4)));
-    graph.push({ "@type": "VideoObject", name: text(name), description: text(name), thumbnailUrl: `${SITE}/docs/${mp4.replace(/\.mp4$/, ".jpg")}`, contentUrl: `${SITE}/docs/${mp4}`,
-      uploadDate: gitDate(join(guide, mp4)) || modified, ...(secs ? { duration: `PT${secs}S` } : {}) });
   }
   if (graph.length) h += ld({ "@context": "https://schema.org", "@graph": graph });
   return h;

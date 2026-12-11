@@ -286,9 +286,7 @@ pnpm build && pnpm preview --port 4173
 The guide's pictures come from the native editor (`guide-shots`, docs/dev/native.md "Guide pictures"); the old
 web app's picture tools are gone.
 
-The guide's videos in docs/guide/videos (silent 2x 60 fps loops, H.264 .mp4 with a
-.jpg poster) were recorded from the web editor, whose recorder went with it
-(2026-12-02); new ones wait for a native recorder.
+The guide has no videos and the site no motion (Leo 2026-12-11, "no animations").
 
 For Track View with plug-ins, run the bridge's headless build with its test
 plug-ins (see [bridge.md](bridge.md)):
