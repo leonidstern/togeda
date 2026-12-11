@@ -1,7 +1,7 @@
 //! `togeda comments --frames <dir>` (picture pins rec 5): every comment with a pin on the picture as a JPEG of its
 //! frame with the pin drawn on it, named comment-<id>-<timecode>.jpg, so an agent looks at what a comment means.
-//! The Node CLI hands this to togeda-picture `--pin`; here the frame comes from AVFoundation through crates/video
-//! (`AvSource`), the pin is drawn in Rust (`togeda_video::pin`) and ImageIO writes the JPEG. Mac only.
+//! The Node CLI handed this to togeda-picture `--pin`; here the frame comes from crates/video (AVFoundation on a Mac,
+//! the person's ffmpeg on Linux), the pin is drawn in Rust (`togeda_video::pin`) and ImageIO or ffmpeg writes the JPEG.
 //! The picture is the project folder's Picture/<name> (where --attach and the window keep it), or TOGEDA_PICTURE_FILE.
 use crate::comments::{pins, Spot};
 use crate::project::Open;
@@ -15,9 +15,9 @@ pub static DRY: AtomicBool = AtomicBool::new(false);
 pub fn dry() -> bool { DRY.load(Ordering::Relaxed) }
 
 /// Stills are at most this many pixels on a side (togeda-picture's AVAssetImageGenerator maximumSize).
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 const MAX_SIDE: u32 = 1280;
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 const QUALITY: f64 = 0.85;
 
 pub fn pinned_frames(o: &Open, dir: &Path, all: bool) -> Result<String> {
@@ -57,10 +57,9 @@ pub fn pinned_frames(o: &Open, dir: &Path, all: bool) -> Result<String> {
 }
 
 /// A function that writes a pin's still: the frame at its second, scaled to fit, the pin on it, as a JPEG.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn stills(file: &Path) -> Result<impl FnMut(&Spot, &Path) -> Result<()>> {
-    use togeda_video::FrameSource;
-    let mut src = togeda_video::AvSource::open(file).map_err(|e| anyhow::anyhow!("comments --frames: {e}"))?;
+    let mut src = togeda_video::open_native(file).map_err(|e| anyhow::anyhow!("comments --frames: {e}"))?;
     Ok(move |sp: &Spot, path: &Path| -> Result<()> {
         let mut f = togeda_video::pin::fit(&src.frame_at(sp.video_seconds)?, MAX_SIDE);
         togeda_video::pin::draw(&mut f, sp.x, sp.y, sp.w, sp.h);
@@ -68,7 +67,7 @@ fn stills(file: &Path) -> Result<impl FnMut(&Spot, &Path) -> Result<()>> {
         Ok(())
     })
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn stills(_: &Path) -> Result<fn(&Spot, &Path) -> Result<()>> {
-    bail!("comments --frames reads the picture with AVFoundation: Mac only")
+    bail!("comments --frames reads the picture on a Mac or Linux only")
 }

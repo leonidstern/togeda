@@ -1,7 +1,7 @@
 //! Native picture decoding for the GPUI editor (M7 spike): a `FrameSource` gives the picture's frame at a time as RGBA,
 //! `FrameCache` keeps a small ring of decoded frames and decodes ahead on its own thread so the render thread never
-//! waits on a decoder. Two sources: `AvSource` (AVFoundation, macOS only) and `FakeSource` (generated frames with the
-//! frame number burned in, everywhere, for tests). Audio is not handled here. See README.md.
+//! waits on a decoder. Three sources: `AvSource` (AVFoundation, macOS), `FfSource` (the person's ffmpeg program, Linux)
+//! and `FakeSource` (generated frames with the frame number burned in, everywhere, for tests). Audio is not handled here. See README.md.
 pub mod cache;
 pub mod fake;
 pub mod pin;
@@ -11,6 +11,10 @@ pub mod timecode;
 pub mod av;
 #[cfg(target_os = "macos")]
 pub use av::{AvSource, export_sound, make_playable_copy, write_jpeg};
+#[cfg(target_os = "linux")]
+pub mod ffmpeg;
+#[cfg(target_os = "linux")]
+pub use ffmpeg::{FfSource, export_sound, make_playable_copy, write_jpeg};
 pub use cache::{FrameCache, Shown};
 pub use fake::FakeSource;
 
@@ -97,22 +101,27 @@ pub trait FrameSource: Send {
     fn thumb_at(&mut self, _t: f64, _tolerance: f64, _w: u32, _h: u32) -> Option<Vec<u8>> { None }
 }
 
-/// The platform's real source for a file: AVFoundation on macOS, nothing elsewhere (use `FakeSource` in tests).
+/// The platform's real source for a file: AVFoundation on macOS, the person's ffmpeg on Linux, nothing elsewhere
+/// (use `FakeSource` in tests).
 #[cfg(target_os = "macos")]
 pub fn open_native(path: &Path) -> Result<Box<dyn FrameSource>> {
     Ok(Box::new(AvSource::open(path)?))
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+pub fn open_native(path: &Path) -> Result<Box<dyn FrameSource>> {
+    Ok(Box::new(FfSource::open(path)?))
+}
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn open_native(_: &Path) -> Result<Box<dyn FrameSource>> {
-    Err(Error::Unsupported("native picture decoding is built for macOS only"))
+    Err(Error::Unsupported("native picture decoding is built for macOS and Linux only"))
 }
 
-/// Make Playable Copy and the guide audio read the file with AVFoundation: a Mac only.
-#[cfg(not(target_os = "macos"))]
+/// Make Playable Copy and the guide audio read the file with AVFoundation or ffmpeg: a Mac or Linux only.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn make_playable_copy(_: &Path, _: &Path, _: &std::sync::atomic::AtomicU64) -> Result<std::path::PathBuf> {
     Err(Error::Unsupported("Make Playable Copy is built for macOS only"))
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn export_sound(_: &Path, _: &Path) -> Result<()> {
     Err(Error::Unsupported("reading a video's sound is built for macOS only"))
 }

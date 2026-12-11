@@ -1233,7 +1233,7 @@ impl Live {
             }
         }).await.map_err(|e| format!("The export stopped: {e}"))?
     }
-    /// The app can make To Share (Export Video): it has an encoder for it (the Mac's AVFoundation).
+    /// The app can make To Share (Export Video): it has an encoder for it (the Mac's AVFoundation, ffmpeg on Linux).
     pub fn can_share_video(&self) -> bool { self.can("exportVideo") }
     /// The app does `what` (its hello's `can`: "exportCutList", "songDownload"...).
     pub fn can(&self, what: &str) -> bool { self.client.hello().can.iter().any(|c| c == what) }

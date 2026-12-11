@@ -10,7 +10,7 @@ use togeda_video::{Frame, FrameSource, Info};
 
 const VIDEO_EXT: &[&str] = &["mov", "mp4", "m4v", "mxf"];
 
-/// Opens a picture file for the window: AVFoundation on a Mac. Elsewhere (screenshots and tests on Linux) the env
+/// Opens a picture file for the window: AVFoundation on a Mac, the person's ffmpeg on Linux. On Linux (screenshots and tests) the env
 /// `TOGEDA_FAKE_PICTURE=<w>x<h>@<fps>x<frames>` stands in with generated frames, whatever the file is.
 pub fn open_source(path: &Path) -> togeda_video::Result<Box<dyn FrameSource>> {
     // `shots` (the monkey's hostile project, guide pictures) draws them on a Mac too.
