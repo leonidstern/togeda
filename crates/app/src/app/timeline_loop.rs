@@ -289,6 +289,13 @@ impl Timeline {
         self.show(at);
         cx.notify();
     }
+    /// On the loop brace itself (its ends or body in the strip), not the strip beside it.
+    pub(super) fn on_brace(&self, x: f32, y: f32) -> bool {
+        if !self.looped.has() || !self.in_play_strip(x, y) { return false; }
+        let (lx, xb, ppb) = (self.view.lanes_x(), self.view.x_beats, self.view.ppb);
+        let beat = (xb + (x - lx) as f64 / ppb).max(0.0);
+        !matches!(looping::grab(self.looped, x, beat, beat, |b| lx + ((b - xb) * ppb) as f32), Grab::New { .. })
+    }
     /// The loop's part of the bar row: its foot, where the brace lies as a thin strip under the bar numbers (Leo
     /// 2026-12-03, "loop slightly below", "smaller and filled"). Its ends and body drag there, and a drag on it where
     /// there is no brace draws a new loop; the numbers above it are the playhead's.

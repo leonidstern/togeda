@@ -547,6 +547,16 @@ follow, add one line here in the same PR.
   two rows (Leo 2026-12-03, "make top ruler same size as time ruler", one 18 px row): sections, then the bar numbers
   with the loop brace as a thin filled strip under them (Leo 2026-12-03, "loop slightly below", "smaller and filled": 4 px along the row's foot, grabbed and drawn in its bottom 6 px, `looping::LOOP_BAND`; the numbers above are the playhead's), the
   punch range, dropouts and a picture's timecode; no play strip.
+- Bar numbers act like Live's scrub area (Leo 2026-12-10, issue #831, "Bar numbers act like Live's"): a click anywhere in
+  the row plays from there when stopped; while playing it jumps at the next Launch Quantize step, to the clicked place
+  rounded down to that step (`looping::scrub_jump`); a drag still zooms and scrolls; the pointer is the pointing hand
+  (GPUI has no speaker cursor). Still no play strip.
+- Loop brace menu (issue #840, 2026-12-10): a right-click on the brace selects its time on every track and lists Copy,
+  Cut Time, Paste Time, Duplicate Time, Delete Time, Insert Silence, Select Loop Contents, Loop Playback, Add Comment to
+  Loop…; selected time's menu has the same time commands. Live's keys Cmd+Shift+X / V / D (Delete Time stays
+  Cmd+Shift+Delete); Logic's Repeat Section Control+Cmd+R for Duplicate Time (its Cmd+Shift+D stays Group Tracks); Pro
+  Tools publishes none. Duplicate Time copies clips, automation and sections inside; Paste Time pastes the clip clipboard
+  (no automation) into new time.
 - Follow Playback is off by default (Leo 2026-12-08, "do not follow trackhead while playing on zoom", "by default not
   follow"; prefs `followPlayback`, the old `follow` key and the web's `daw.follow` are not read): on, the page turns as in
   Live and Bitwig's default, and a scroll or zoom while playing pauses it until the next Play (Live's pause).
@@ -2152,7 +2162,7 @@ closed, reply from a banner; Leo 2026-10-29 "no"),
 the patch nudge and mix commands (`fx … nudge`, `fx … mix`, and a faster nudge by predicting knob effects or a warm patch; Leo 2026-11-29, "drop it": removed; `library fx-sounds` and the sound map stay), and from the QoL audit triage (Leo 2026-10-29, "do them if they improve QoL,
 no clashes, no rudiments"): Samples/Feet+Frames/Timecode 2 scales, Current
 Timecode Position, interleaved multichannel stems, 48.048 kHz pull-down,
-Shuffle mode, Clip Groups, the Separation Grabber, Cut/Paste Time,
+Shuffle mode, Clip Groups, the Separation Grabber, Cut/Paste Time (built after all for issue #840, 2026-12-10),
 auto-numbered split names, and pencil waveform repair.
 
 ## Hosting and deploy
