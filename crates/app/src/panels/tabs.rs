@@ -59,7 +59,8 @@ impl TabRow {
 impl Render for TabRow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let front = self.front;
-        let left = if window.is_fullscreen() { FULL_SCREEN_L } else { TRAFFIC_LIGHTS };
+        // Linux has no window buttons here: they are on the menu bar above (app/linux_bar.rs).
+        let left = if window.is_fullscreen() || crate::app::linux_bar::ON { FULL_SCREEN_L } else { TRAFFIC_LIGHTS };
         let (down, up, moved) = (self.pressed.clone(), self.pressed.clone(), self.pressed.clone());
         div()
             .id("tab-row")

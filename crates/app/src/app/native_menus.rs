@@ -69,8 +69,11 @@ const DOCS: &str = "https://togeda.app/docs";
 
 /// The Mac's own keys (hide, quit, open...), in every key set.
 pub fn bind_keys(cx: &mut App) {
+    // Hide and Hide Others are the Mac's alone (Linux has no hiding apps; Ctrl+H stays free there).
+    if !super::linux_bar::ON {
+        cx.bind_keys([KeyBinding::new("alt-cmd-h", HideOthers, None)]);
+    }
     cx.bind_keys([
-        KeyBinding::new("alt-cmd-h", HideOthers, None),
         KeyBinding::new("cmd-q", QuitApp, None),
         KeyBinding::new("cmd-o", OpenProject, None),
         KeyBinding::new("cmd-n", NewProject, None),
@@ -80,7 +83,7 @@ pub fn bind_keys(cx: &mut App) {
     // Logic's Cmd+M is Minimize Window; the other key sets give Cmd+M to MIDI Map Mode.
     if crate::commands::KeySet::saved() == crate::commands::KeySet::Logic { cx.bind_keys([KeyBinding::new("cmd-m", Minimize, None)]); }
     // Pro Tools' Cmd+H is Heal Separation; the other key sets keep the Mac's Hide.
-    if crate::commands::KeySet::saved() != crate::commands::KeySet::ProTools { cx.bind_keys([KeyBinding::new("cmd-h", HideApp, None)]); }
+    if crate::commands::KeySet::saved() != crate::commands::KeySet::ProTools && !super::linux_bar::ON { cx.bind_keys([KeyBinding::new("cmd-h", HideApp, None)]); }
 }
 
 /// Once, inside `application().run`: keys, handlers, the menu bar and the Dock menu.
@@ -219,6 +222,8 @@ pub fn refresh(cx: &mut App) {
         MenuItem::Action { name: "Info Bar Help".into(), action: Box::new(crate::commands::InfoBarHelp), os_action: None, checked: help_on, disabled: false },
         MenuItem::action("Keyboard Shortcuts", crate::commands::KeyboardShortcuts),
         MenuItem::separator(), MenuItem::action("Send Feedback…", crate::commands::SendFeedback)], disabled: false });
+    // Linux draws these in the window (linux_bar.rs), in its own places.
+    let bar = if super::linux_bar::ON { linux_menus(bar) } else { bar };
     cx.set_menus(bar);
     mac::menus_set();
     let mut dock = recent_items(&recent);
@@ -227,6 +232,27 @@ pub fn refresh(cx: &mut App) {
     }
     dock.push(MenuItem::action("New Project", NewProject));
     cx.set_dock_menu(dock);
+}
+
+/// The Mac's bar in Linux's places: no Togeda menu (Linux apps have none), so Quit ends File, Settings… ends Edit, and
+/// About and Check for Updates… end Help; the Window menu keeps Minimize, Maximize and Full Screen (no Bring All to
+/// Front, no hiding apps). The rows and their actions are the Mac's.
+fn linux_menus(bar: Vec<Menu>) -> Vec<Menu> {
+    let line = MenuItem::separator;
+    bar.into_iter()
+        .filter(|m| m.name.as_ref() != "Togeda")
+        .map(|mut m| {
+            match m.name.as_ref() {
+                "File" => m.items.extend([line(), MenuItem::action("Quit", QuitApp)]),
+                "Edit" => m.items.extend([line(), MenuItem::action("Settings…", crate::commands::AppSettings)]),
+                "Window" => m.items = vec![MenuItem::action("Minimize", Minimize), MenuItem::action("Maximize", Zoom),
+                    MenuItem::action("Full Screen", ToggleFullScreen), line(), MenuItem::action("Togeda", ShowTogeda)],
+                "Help" => m.items.extend([line(), MenuItem::action("Check for Updates…", CheckForUpdates), MenuItem::action("About Togeda", About)]),
+                _ => {}
+            }
+            m
+        })
+        .collect()
 }
 
 fn app_menu() -> Menu {

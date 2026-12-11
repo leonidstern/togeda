@@ -36,6 +36,7 @@ jobs:
       smoke: ${{ github.event_name == 'workflow_dispatch' || steps.f.outputs.smoke == 'true' }}
       engine: ${{ github.event_name == 'workflow_dispatch' || steps.f.outputs.engine == 'true' }}
       editor: ${{ github.event_name == 'workflow_dispatch' || steps.f.outputs.editor == 'true' }}
+      linux-app: ${{ github.event_name == 'workflow_dispatch' || steps.f.outputs.linux-app == 'true' }}
     steps:
       - uses: actions/checkout@v4
       # Fails when a job's code reads a file in another folder that its
@@ -90,6 +91,28 @@ jobs:
               - design/tokens.json
               - .claude/skills/togeda/SKILL.md
               - native/tests/engine/snapshot_v1.bin
+            linux-app:
+              - *all
+              - crates/app/**
+              - crates/engine/**
+              - crates/macshell/**
+              - crates/editor_core/**
+              - crates/project/**
+              - crates/snapshot/**
+              - crates/sync/**
+              - crates/applink/**
+              - crates/video/**
+              - crates/device/**
+              - Cargo.toml
+              - Cargo.lock
+              - rust-toolchain.toml
+              - design/tokens.json
+              - tooling/linux/**
+              - native/CMakeLists.txt
+              - native/rt/**
+              - native/media/**
+              - native/include/**
+              - native/third_party/**
             smoke:
               - *all
               - services/**
@@ -155,6 +178,28 @@ jobs:
         run: cargo test --locked -p gpui-timeline --lib --tests
         env:
           DAW_BRIDGE_HEADLESS: ${{ github.workspace }}/build/daw-bridge-headless
+
+  # The Togeda app for Linux (docs/dev/native.md "Linux"): the GPUI window with the engine in it builds, then opens the
+  # Demo Song with no screen (Xvfb, software Vulkan) and the engine starts. Always GitHub's Linux runner: the Mac
+  # Studio can't build it. The same packages as tooling/linux/Dockerfile.
+  linux-app:
+    needs: changes
+    if: needs.changes.outputs.linux-app == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang cmake ninja-build pkg-config \
+            libfontconfig-dev libfreetype-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev \
+            libvulkan1 mesa-vulkan-drivers libssl-dev libzstd-dev xvfb
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-app-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+      - run: cargo build --locked -p gpui-timeline --features native --bin gpui-timeline
+      - run: tooling/linux/smoke.sh target/debug/gpui-timeline
 
   services:
     needs: changes

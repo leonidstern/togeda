@@ -47,6 +47,8 @@ pub(super) struct Tabs {
     app_data: PathBuf,
     /// A tab's right-click menu drawn by the kit (Linux and the tests; the Mac shows its own): where, and whose file.
     menu: Option<(gpui::Point<gpui::Pixels>, PathBuf)>,
+    /// Linux's menu bar and window buttons over the tabs (app/linux_bar.rs; drawn on Linux only).
+    bar: Entity<super::linux_bar::MenuBar>,
     _sub: Subscription,
 }
 
@@ -197,7 +199,8 @@ impl Tabs {
                 if this.update(cx, |t, cx| t.release_idle(cx)).is_err() { break; }
             }
         }).detach();
-        let this = Tabs { row, tabs, front, closed: vec![], clock: 1, show_row, link, app_data, menu: None, _sub: sub };
+        let bar = cx.new(|_| super::linux_bar::MenuBar::new());
+        let this = Tabs { row, tabs, front, closed: vec![], clock: 1, show_row, link, app_data, menu: None, bar, _sub: sub };
         this.publish(cx);
         this
     }
@@ -647,7 +650,7 @@ impl Tabs {
 }
 
 impl Render for Tabs {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let infos = self.infos(cx);
         let front = self.front;
         self.row.update(cx, |r, cx| r.set(infos, front, cx));
@@ -663,9 +666,10 @@ impl Render for Tabs {
             .on_action(cx.listener(|this, _: &commands::ReopenClosedTab, window, cx| this.reopen_closed(window, cx)))
             .on_action(cx.listener(|this, _: &commands::NextTab, window, cx| this.step(1, window, cx)))
             .on_action(cx.listener(|this, _: &commands::PreviousTab, window, cx| this.step(-1, window, cx)));
-        show!(d, ShowTab1 = 0, ShowTab2 = 1, ShowTab3 = 2, ShowTab4 = 3, ShowTab5 = 4, ShowTab6 = 5, ShowTab7 = 6, ShowTab8 = 7)
+        let root = show!(d, ShowTab1 = 0, ShowTab2 = 1, ShowTab3 = 2, ShowTab4 = 3, ShowTab5 = 4, ShowTab6 = 5, ShowTab7 = 6, ShowTab8 = 7)
             .when(self.show_row, |d| d.child(div().flex_none().h(px(ROW_H)).w_full().child(self.row.clone())))
             .child(div().flex_1().min_h_0().children(shell))
-            .children(self.menu_layer(cx))
+            .children(self.menu_layer(cx));
+        super::linux_bar::wrap(root.into_any_element(), &self.bar, window)
     }
 }

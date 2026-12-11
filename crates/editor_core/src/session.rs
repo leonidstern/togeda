@@ -180,7 +180,7 @@ pub fn snapshot_track_ids(song: &Song, tl: &Project) -> Vec<String> {
         .collect()
 }
 
-/// The Mac app's data folder unless `DAW_BRIDGE_DATA` says otherwise. A test binary (`is_test_binary`) never
+/// The app's data folder (on Linux ~/.local/share/togeda) unless `DAW_BRIDGE_DATA` says otherwise. A test binary (`is_test_binary`) never
 /// gets the real one: it gets a folder of its own under the temp folder, so no test reads or writes this Mac's prefs
 /// (a card-view test once left `cardView` in the real file, Leo 2026-12-04).
 pub fn default_data_dir() -> PathBuf {
@@ -189,7 +189,11 @@ pub fn default_data_dir() -> PathBuf {
     }
     if is_test_binary() { return std::env::temp_dir().join(format!("togeda-test-data-{}", std::process::id())); }
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    home.join("Library/Application Support/DAW Bridge")
+    if cfg!(target_os = "macos") {
+        return home.join("Library/Application Support/DAW Bridge");
+    }
+    // Linux: the XDG data folder (~/.local/share/togeda), as other Linux apps keep theirs.
+    std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(".local/share")).join("togeda")
 }
 
 pub use project::alt::is_test_binary;

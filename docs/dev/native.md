@@ -489,6 +489,34 @@ CI runs the `editor` job when `crates/**`, `tooling/**`, `Cargo.toml`, `Cargo.lo
 `design/tokens.json` change. It tests every default member but the app, and the app's library on a Mac only (GPUI
 needs system libraries on Linux).
 
+## Linux
+
+The app builds and runs on Linux (x64 and arm64) from the same code; it isn't offered to people yet. What differs:
+
+- **The window draws its own chrome** (`crates/app/src/app/linux_bar.rs`): Linux has no Mac menu bar, so one bar
+  across the top holds the menus (the Mac bar's rows from `native_menus::refresh`, moved to Linux's places: no Togeda
+  menu, Quit ends File, Settings… ends Edit, About and Check for Updates… end Help) drawn with `kit::menu`, its empty
+  space is the title bar, and Minimize, Maximize and Close sit at its right end. The window is undecorated
+  (client-side decorations) and its edges resize it. The tab row has no room for Mac window buttons there.
+- **Keys**: Ctrl is the command key and Super stands for the Mac's Control (`app/zoom.rs` `os_keys` swaps them as input
+  comes in), so the command table, bindings and modifier checks stay in the Mac's words, and menus show Linux's
+  ("Ctrl+Shift+S", Alt, Super, Backspace, Enter; `commands::label`).
+- **Data folder**: `~/.local/share/togeda` (`$XDG_DATA_HOME/togeda`) in place of Application Support.
+- **What is still Mac-only**: everything behind `macshell::mac` does nothing on Linux (Open… panel, Open Recent, About,
+  updates, confirmations, Show in Finder), as do plug-in windows, MIDI and audio input, and the picture.
+
+To build and run it on a Mac, in Docker (colima) with the box in `tooling/linux/`:
+
+```sh
+docker build -t togeda-linux tooling/linux
+docker run --rm -v "$PWD":/src -v togeda-linux-target:/src/target togeda-linux \
+  cargo build -p gpui-timeline --features native --bin gpui-timeline
+docker run --rm -v "$PWD":/src -v togeda-linux-target:/src/target togeda-linux tooling/linux/smoke.sh target/debug/gpui-timeline
+```
+
+`smoke.sh` opens the Demo Song with no screen (Xvfb, software Vulkan) and checks the engine starts; CI's `linux-app`
+job runs the same build and check on GitHub's Linux runner when the app's code changes.
+
 ## Shots with no screen
 
 `shots` draws the editor offscreen through GPUI's headless app and the platform's own renderer (Metal on a Mac, wgpu

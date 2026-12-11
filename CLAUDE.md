@@ -1272,6 +1272,11 @@ follow, add one line here in the same PR.
 - Mac only for users until park/windows is back (Leo 2026-12-06, "do recs" on the code map's findings): README,
   the user guide and the download page (native/site/index.html) offer Togeda for Mac only and say Windows is on hold;
   the Windows parts of guide 03 live on park/windows. The publish job still keeps the old Windows zip on the site.
+- Togeda for Linux (Leo 2026-12-11, "run several threads and do it" on the Linux scope): the app builds and runs on
+  Linux from the same code (docs/dev/native.md "Linux"), not offered to people yet. The window draws its own menu bar
+  and Minimize/Maximize/Close (app/linux_bar.rs, undecorated); Ctrl is the command key and Super the Mac's Control
+  (app/zoom.rs `os_keys`), so keys stay written in the Mac's words; data in ~/.local/share/togeda. CI's `linux-app` job
+  builds it and opens the Demo Song on GitHub's Linux runner.
 - Togeda for Windows (Leo 2026-11-10, Windows spec page 1xmZ2NTWVfCHM7XthLX9kn):
   no code signing and no ASIO, ever unless he asks ("dont want sign any";
   picks 9c, 4d, 5b). W1 ("go recs"): the window is WebView2 (1a), the

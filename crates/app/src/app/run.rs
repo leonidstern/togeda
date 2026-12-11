@@ -145,6 +145,9 @@ pub fn run() -> anyhow::Result<()> {
                     traffic_light_position: Some(point(px(CHROME_X), px(((if tab_file.is_some() { crate::panels::tabs::HEIGHT } else { TOOLBAR_H }) - 16.0) / 2.0))), // ds-ok: AppKit's 16 px window buttons
                 }),
                 window_min_size: Some(min_window_size()),
+                // Linux: no title bar from the desktop; the window draws its own menu bar and buttons (linux_bar.rs).
+                window_decorations: super::linux_bar::ON.then_some(gpui::WindowDecorations::Client),
+                app_id: super::linux_bar::ON.then(|| "app.togeda.Togeda".to_string()),
                 ..Default::default()
             }),
             move |window, cx| {
@@ -155,7 +158,7 @@ pub fn run() -> anyhow::Result<()> {
                 #[cfg(feature = "native")]
                 native_menus::set_editor_menus(cx, std::sync::Arc::new(commands::menus));
                 let shell = proj_shell::make_project(proj_shell::ProjectIn { data: data.clone(), doc, shared: shared.clone() }, window, cx);
-                if tab_file.is_none() {
+                if tab_file.is_none() && !super::linux_bar::ON {
                     // No tab bar: the window buttons sit in the toolbar's row (traffic_light_position above).
                     shell.read(cx).timeline().update(cx, |t, _| t.buttons_here = true);
                 }
