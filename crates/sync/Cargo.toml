@@ -3,7 +3,7 @@ name = "togeda-sync"
 version = "0.1.0"
 edition = "2021"
 publish = false
-license = "LicenseRef-Proprietary"
+license = "PolyForm-Small-Business-1.0.0"
 description = "Rust client of Togeda's api (the project and comments docs, versions, uploads), for the GPUI editor"
 
 [dependencies]

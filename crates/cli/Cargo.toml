@@ -3,7 +3,7 @@ name = "togeda-cli"
 version = "0.1.0"
 edition = "2021"
 publish = false
-license = "LicenseRef-Proprietary"
+license = "PolyForm-Small-Business-1.0.0"
 
 [[bin]]
 name = "togeda"

@@ -3,7 +3,7 @@ name = "togeda-snapshot"
 version = "0.1.0"
 edition = "2021"
 description = "ESN1 engine snapshot writer in Rust (port of web/src/arrange/snapshot.ts and Engine.fill)"
-license = "LicenseRef-Proprietary"
+license = "PolyForm-Small-Business-1.0.0"
 publish = false
 
 [dependencies]

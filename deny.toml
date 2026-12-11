@@ -34,7 +34,7 @@ exceptions = [
   { crate = "cbindgen", allow = ["MPL-2.0"] },          # gpui_apple's build script only (a build tool, not linked in)
 ]
 
-# Our own crates are proprietary (`license = "LicenseRef-Proprietary"`, `publish = false`): not checked.
+# Our own crates are under PolyForm Small Business 1.0.0 (`license = "PolyForm-Small-Business-1.0.0"`, `publish = false`): not checked.
 [licenses.private]
 ignore = true
 

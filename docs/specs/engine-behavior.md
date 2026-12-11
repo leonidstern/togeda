@@ -7,7 +7,7 @@ Requirement IDs are `EB-<area><n>`; test files under `native/tests/engine/` name
 Units: frames at the engine rate (48 kHz unless a rule says otherwise). A block is what `Player::process` renders
 at once (at most 128 frames); a buffer is what the device asks for (64 to 2048, several blocks).
 
-Reference manuals (indexes in `docs/reference/`): Pro Tools Reference Guide (PT), Logic Pro User Guide (LP),
+Reference manuals: Pro Tools Reference Guide (PT), Logic Pro User Guide (LP),
 Ableton Live 12 Manual (AL).
 
 ## T. Transport

@@ -118,7 +118,7 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           # Waitlist admins (services/api/src/waitlist.rs): comma-separated
           # emails; change them with the repository variable ADMIN_EMAILS.
-          ADMIN_EMAILS: ${{ vars.ADMIN_EMAILS || 'stern@hey.com' }}
+          ADMIN_EMAILS: ${{ vars.ADMIN_EMAILS }}
         run: |
           sha=${{ github.event.workflow_run.head_sha || github.sha }}
           # Railway rejects empty values, so a missing secret is skipped with a warning.

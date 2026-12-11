@@ -9,7 +9,7 @@ name = "togeda-fuzz"
 version = "0.0.0"
 publish = false
 edition = "2021"
-license = "LicenseRef-Proprietary"
+license = "PolyForm-Small-Business-1.0.0"
 
 [package.metadata]
 cargo-fuzz = true

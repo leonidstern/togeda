@@ -3,7 +3,7 @@ name = "togeda-editor-core"
 version = "0.1.0"
 edition = "2024"
 publish = false
-license = "LicenseRef-Proprietary"
+license = "PolyForm-Small-Business-1.0.0"
 
 [lib]
 name = "editor_core"

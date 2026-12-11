@@ -3,7 +3,7 @@ name = "xtask"
 version = "0.1.0"
 edition = "2021"
 publish = false
-license = "LicenseRef-Proprietary"
+license = "PolyForm-Small-Business-1.0.0"
 description = "Repo chores: fixtures, tokens, licenses, bundle, ci (cargo xtask)"
 
 # std only, on purpose: it must build fast and never pull a crate.
