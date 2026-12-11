@@ -33,7 +33,7 @@ another app**. Close that app, or turn the controller off there.
 
 **Map anything in three moves.** MIDI Map Mode works as in Live.
 
-1. Press **Cmd+M** (or **Option+M**), or click **Map Mode** in the **MIDI**
+1. Press **Cmd+M** (or **Option+M**; Logic keys have none), or click **Map Mode** in the **MIDI**
    menu. Everything you can map gets a blue tint: Play, Stop and Loop, each
    track's number, S, volume and pan, Main's volume, and the knobs of a
    running plug-in. The **Mapping Browser** takes the browser's place.

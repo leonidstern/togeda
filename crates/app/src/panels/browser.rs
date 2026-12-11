@@ -464,6 +464,8 @@ impl BrowserPanel {
         cx.notify();
     }
     pub fn placing(&self) -> Option<&str> { self.placing.as_deref() }
+    /// Search in Browser (Live's and Logic's Cmd+F): the search box takes the keyboard at the next frame.
+    pub fn focus_search_box(&mut self, cx: &mut Context<Self>) { self.focus_search = true; cx.notify(); }
     /// While a pick waits, the list's head line says where it goes, with Cancel (Bitwig's insert header in its
     /// browser). It takes the head line's place at its height, so nothing under it moves (Leo 2026-12-10, "add this
     /// cancel somehow without pushing"); a place too long for the line ends in "…", the info bar names it whole.

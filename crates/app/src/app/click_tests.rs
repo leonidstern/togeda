@@ -487,6 +487,10 @@ fn riff_pitches(doc: &Entity<Doc>, id: &str, cx: &mut VisualTestContext) -> Vec<
 /// would take a note past G8 is refused whole (the chord keeps its shape).
 #[gpui::test]
 fn cmd_shift_arrows_move_the_selected_notes_an_octave(cx: &mut TestAppContext) {
+    // Live's and Logic's sets (Pro Tools' Cmd+Shift+↑/↓ is velocity, 2026-12-11).
+    let _g = commands::PREFS_TEST.lock().unwrap_or_else(|e| e.into_inner());
+    let was = commands::KeySet::saved();
+    commands::KeySet::Live.save();
     let (_t, doc, roll, id, cx, _dir) = open_riff(cx);
     let before = riff_pitches(&doc, &id, cx);
     let ids: Vec<String> = doc.read_with(cx, |d, _| crate::roll::clip_data(&d.song, &id).unwrap().notes.iter().filter(|n| n.p == 60 || n.p == 72).map(|n| n.id.clone()).collect());
@@ -505,6 +509,7 @@ fn cmd_shift_arrows_move_the_selected_notes_an_octave(cx: &mut TestAppContext) {
     assert_eq!(*top.last().unwrap(), 120);
     cx.simulate_keystrokes("cmd-shift-up");
     assert_eq!(riff_pitches(&doc, &id, cx), top, "refused whole, not clamped");
+    was.save();
 }
 
 /// Logic's Shift+↑ in the piano roll selects the highest note of each chord (Select Highest Notes), not an octave; with
@@ -520,6 +525,7 @@ fn logic_keys_shift_up_selects_each_chords_highest_note(cx: &mut TestAppContext)
     });
     cx.run_until_parked();
     let before = riff_pitches(&doc, &id, cx);
+    let _g = commands::PREFS_TEST.lock().unwrap_or_else(|e| e.into_inner());
     let was = commands::KeySet::saved();
     commands::KeySet::Logic.save();
     cx.update(|window, cx| { let f = roll.read(cx).focus_handle().clone(); window.focus(&f, cx) });

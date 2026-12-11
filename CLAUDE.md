@@ -238,9 +238,21 @@ follow, add one line here in the same PR.
   Control+Cmd+T Find Track, Cmd+Option+↓ / ↑ selected tracks taller / shorter (no key moves tracks), Shift+↑ / ↓ extend
   the track pick (or the range), Shift+F all after, Shift+L loop contents, Shift+Space Play Selection,
   Cmd+Option+Shift+. / , double / halve the loop, Control+` Follow, Q Quantize Audio, Cmd+Page Down Lock Clip,
-  Cmd+Option+E Save as MIDI File, Shift+→ / ← select to the next hit; Logic's own key first in its menus. Kept as
-  decided before though the DAW differs: R Record and C comment (Live: Reverse, Arm), I / O loop ends, Cmd+E Split
-  everywhere, Cmd+Shift+T Reopen Closed Tab and Cmd+M MIDI Map in Logic's set, Cmd+F Fades.
+  Cmd+Option+E Save as MIDI File, Shift+→ / ← select to the next hit; Logic's own key first in its menus. Nothing kept
+  against the DAW (Leo 2026-12-11, "dont keep decided do it as them"): Live R Reverse, F9 Record, C Record Enable Track,
+  M Computer MIDI Keyboard, O Click, 0 mutes the track when no clip is picked, Option+= / - selected tracks, Cmd+F
+  Search in Browser, no I / O, comment, Fades or Taller Tracks key; Logic Cmd+T Split only, Cmd+Shift+T Song Tempo
+  (tabs reopen from the menu), Cmd+M Minimize, Control+R Record Enable, Cmd+F Search in Browser, no Consolidate, H,
+  Option+C, Fades, MIDI Map, comment (Shift+C selects same-colored clips) or I / O key (O is Project Files).
+  Pro Tools the same way (Leo 2026-12-11, "and map protools like it too"; Avid's Pro Tools Shortcuts guide 2025.10, its
+  Commands Keyboard Focus taken as always on): letters as its a-z keys (Z/X/C/V, A/S trims, D/G fades, F crossfade,
+  B split, E Zoom Toggle, R/T zoom, H/K clip start/end to playhead, L/' clip edges, P/; select track, N, [, , / .
+  nudge), Tab / Option+Tab hits, Cmd+= Session View, Cmd+Space / F12 / Keypad 3 Record, Shift+R Record Enable,
+  Shift+K MIDI keyboard, Cmd+M Mute Clip, Cmd+H Heal (the Mac's Hide has no key there), Cmd+Shift+N New Audio Track,
+  Cmd+Control+S Save As, Option+A Fit Project, Control+↑ / ↓ selected track heights; gone there: arrows nudge / select,
+  Esc, I / O, M / S / 0, U, W, X / Z zoom, Option+→ / ←, Option+1-3 grid, Option+= / -, Option+H, Option+C,
+  Option+V, Option+P, Option+Shift+N / P, Cmd+K, Cmd+J, Cmd+I, Cmd+Option+T / R / O / ↑ / ↓, Cmd+Shift+G / T,
+  Control+Tab tabs, Control+Option+, / . comments and Cmd+Shift+↑ / ↓ in the roll.
 - The native app's key set picker lists Live first and Live is the default until a person picks (Leo 2026-12-02,
   "live first, default"); the commands' key tables stay Pro Tools, Live, Logic.
 - Pro Tools key set clashes go the Pro Tools way (Leo 2026-10-29): Option+R
@@ -273,9 +285,9 @@ follow, add one line here in the same PR.
   warp markers take Live's moves (press a hit, Shift slides, Cmd free, Cmd+I). Audio clips loop (pick 28): clip key `ml`
   [start, length] in source frames (a MIDI clip's is in ticks), Clip View's Loop; the engine gets one clip per pass
   (`snapshot::audio_loops`), trims may pass the file's end; a warped loop with markers inside is approximate at its end.
-- Tab switches Arrangement and Session View in every key set (Leo
-  2026-11-28, "tab switch to session view"); Pro Tools' Tab to Transients is
-  on Option+→ (Option+Tab still goes back). A control someone tabbed to keeps
+- Tab switches Arrangement and Session View in the Live and Logic sets (Leo
+  2026-11-28, "tab switch to session view"); since 2026-12-11 Pro Tools' set has Tab to Transients on Tab
+  (Option+Tab back) and Cmd+= for the views. A control someone tabbed to keeps
   Tab for focus, text fields keep it.
 - Ardour edit picks (Leo 2026-10-29): Lock Clips is Pro Tools' Time Lock
   (no move, nudge or trim; shared; an Option-copy still works), Solo Safe is

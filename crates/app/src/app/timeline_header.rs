@@ -278,6 +278,11 @@ impl Timeline {
     }
 
     /// Record Enable: this person's, one track at a time; not while a take records.
+    /// Record Enable Track (Live's C, Logic's Control+R): the selected track's Record Enable on or off.
+    pub(super) fn arm_selected(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.doc.as_ref().and_then(|d| d.read(cx).selected_track.clone()) else { return self.status("Record Enable: select a track first") };
+        self.arm_track(&id, cx);
+    }
     pub(super) fn arm_track(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.rec.is_some() { return self.status("Record Enable: stop the recording first"); }
         let to = (self.mix.read(cx).armed.as_deref() != Some(id)).then(|| id.to_string());
