@@ -169,6 +169,27 @@ fn keep(folder: &Path, from: &Path, bytes: &[u8]) -> Result<PathBuf> {
     anyhow::bail!("no free name for {stem}{ext} in Audio Files")
 }
 
+/// Where under `folder` each of `wants` is, by the bytes (Collect All and Save looks without copying): (hash, file)
+/// once a hash, and how many files were looked at and read. `skip`: folders never looked in.
+pub fn locate(wants: &[Want], folder: &Path, skip: &[PathBuf], cancel: &AtomicBool) -> (Vec<(String, PathBuf)>, usize, usize) {
+    let mut left: HashMap<&str, &Want> = wants.iter().map(|w| (w.hash.as_str(), w)).collect();
+    let mut files = candidates(folder, skip, cancel);
+    let names: HashSet<String> = wants.iter().map(|w| w.name.to_lowercase()).collect();
+    files.sort_by_key(|p| !p.file_name().is_some_and(|n| names.contains(&n.to_string_lossy().to_lowercase())));
+    let (mut out, mut hashed) = (vec![], 0);
+    for f in &files {
+        if left.is_empty() || cancel.load(Ordering::Relaxed) { break; }
+        let mut head = [0u8; 4096];
+        let n = std::fs::File::open(f).and_then(|mut h| std::io::Read::read(&mut h, &mut head)).unwrap_or(0);
+        let still: Vec<Want> = left.values().map(|w| (*w).clone()).collect();
+        if header_frames(&head[..n]).is_some_and(|(frames, rate)| !could_be(frames, rate, &still)) { continue; }
+        let Ok((hash, _)) = crate::audio::sha256_file(f) else { continue };
+        hashed += 1;
+        if left.remove(hash.as_str()).is_some() { out.push((hash, f.clone())); }
+    }
+    (out, files.len(), hashed)
+}
+
 /// Looks under `folder` for `wants` and copies each one found into `project_folder`'s Audio Files. `cancel` stops it
 /// between files (what was copied stays). `progress(done, of)` after each file looked at.
 pub fn find(wants: &[Want], folder: &Path, project_folder: &Path, cancel: &AtomicBool, progress: &dyn Fn(usize, usize)) -> Result<Found> {

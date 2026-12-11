@@ -164,6 +164,12 @@ actions!(
         ImportAudio,
         /// File › Save as New Project… (and a track header's menu): the selected tracks as a project of their own.
         SaveAsNewProject,
+        /// Cmd+Shift+S: File › Save As…, the project (unsaved edits too) under a new name and place picked in the Mac's
+        /// save panel, its whole folder with it; the window then has the new one open (#835).
+        SaveAs,
+        /// File › Collect All and Save (Live's): what the project uses from outside its folder copied in, the project
+        /// pointed at the copies, then saved; a sheet lists it by where it is first (#834). No key (Live has none).
+        CollectAllAndSave,
         /// File › Save a Copy…: the whole project (history, versions, audio) into a new folder in Music › Togeda, opened
         /// there; for a read-only project (deeper recs 9).
         SaveACopy,
@@ -466,6 +472,10 @@ macro_rules! table {
 
 table! { $;
     Command { name: "Save", menu: "File", place: Place::Timeline, keys: same(&["cmd-s"]), action: || Box::new(Save), line: false },
+    // Save As is Cmd+Shift+S in Pro Tools, Live and Logic alike (#835).
+    Command { name: "Save As…", menu: "File", place: Place::Editor, keys: same(&["cmd-shift-s"]), action: || Box::new(SaveAs), line: false },
+    // Live's File › Collect All and Save: no key in Live, Pro Tools or Logic (#834).
+    Command { name: "Collect All and Save", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(CollectAllAndSave), line: false },
     // Pro Tools' Bounce Mix, Live's Export Audio/Video, Logic's Bounce (docs/guide/11-shortcuts.md).
     Command { name: "Export…", menu: "File", place: Place::Editor, keys: [&["cmd-alt-b"], &["cmd-shift-r"], &["cmd-b"]], action: || Box::new(Export), line: true },
     // No key in any set, as the web's Share.

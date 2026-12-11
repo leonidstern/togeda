@@ -241,6 +241,7 @@ On Windows Ctrl+Page Up / Page Down switch tabs.
 | Snap On or Off | Option+4 |
 | Fixed or Adaptive Grid (Live's Adaptive levels, Narrowest to Widest, that follow the zoom) | Option+5 |
 | Save | Cmd+S |
+| Save As… (the same key in the Live and Logic sets) | Cmd+Shift+S |
 | Export… | Cmd+Option+B |
 | Add Comment (click a spot, or drag for a range) | C |
 | History (undo steps and versions) | Option+H |

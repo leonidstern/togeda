@@ -24,7 +24,8 @@ long silent WAV only as its sound); never copy files into Audio Files or into
 folders of your own there. Prints for listening, analysis and A/B go to
 Togeda's cache (`analyze`, `listen`, `compare` do that themselves); write a
 WAV of your own only outside the project (`$TMPDIR`), and bounce into Bounced
-Files only what the person asked to keep. `togeda clean <p>` lists what can go.
+Files only what the person asked to keep. `togeda clean <p>` lists what can go;
+`togeda collect <p> --dry` lists what the project uses from outside its folder (collect only when asked).
 
 **Look before you listen.** Printing plug-ins is the slow part. Checks of notes,
 chords, structure and the plan (`check` without `--mix`, `notes`, `plan`,

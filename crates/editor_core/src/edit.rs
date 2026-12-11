@@ -434,7 +434,7 @@ pub struct EditDoc {
 #[derive(Debug)]
 pub struct ReadOnly(pub String);
 impl std::fmt::Display for ReadOnly {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "Not saved: the project is read-only ({}). Use File › Save a Copy… to keep your edits", self.0) }
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "Not saved: the project is read-only ({}). Use File › Save As… to keep your edits", self.0) }
 }
 impl std::error::Error for ReadOnly {}
 
@@ -826,6 +826,19 @@ impl EditDoc {
         })();
         if made.is_err() { let _ = std::fs::remove_dir_all(&folder); }
         made
+    }
+    /// File › Save As… (#835): the window's project, unsaved edits included, as `<folder>/<folder's name>.togeda`,
+    /// named after the folder and under the local id `id`. Only the .togeda; `save_as` brings the rest of the folder.
+    /// Works on a read-only project (Save As is the way out of read-only). The window's own file is left as it was.
+    pub fn write_as(&mut self, folder: &Path, id: &str) -> Result<PathBuf> {
+        let name = folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let file = folder.join(format!("{name}.togeda"));
+        let tmp = file.with_extension("togeda.tmp");
+        let at = self.ed.now();
+        self.ed.save(&tmp, Some(id), &name, at, self.kept_plugins(), self.versions.clone())?;
+        std::fs::rename(&tmp, &file)?;
+        project::file::sync_dir(&file);
+        Ok(file)
     }
     /// The same for a file already read (the revision a waiting agent edit was judged by).
     pub fn bring_in_parts(&mut self, parts: &project::Parts) -> Result<bool> {
@@ -1255,7 +1268,7 @@ mod tests {
         assert!(doc.keep().is_ok() && !unsaved_path(&file).exists(), "nothing is written beside it either");
         assert!(doc.try_save().unwrap_err().downcast_ref::<ReadOnly>().is_some(), "Cmd+S says why");
         let e = doc.save().unwrap_err();
-        assert!(e.downcast_ref::<ReadOnly>().is_some() && format!("{e}").contains("Save a Copy"), "{e}");
+        assert!(e.downcast_ref::<ReadOnly>().is_some() && format!("{e}").contains("Save As"), "{e}");
         assert_eq!(std::fs::read(&file).unwrap(), bytes, "the file is as it was");
         assert!(!dir.path().join("Locked").join("Backups").read_dir().map(|mut d| d.next().is_some()).unwrap_or(false), "and no recovery copy");
 

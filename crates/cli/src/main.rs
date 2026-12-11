@@ -150,6 +150,7 @@ pub fn help_lines() -> Vec<String> {
     l.push(ops_look::LOOK_LINE.into());
     l.push(ops_alt::FIND_AUDIO_LINE.into());
     l.push(ops_alt::CLEAN_LINE.into());
+    l.push(ops_alt::COLLECT_LINE.into());
     l.extend(ops_core::all_ops().filter(|o| o.name != "color").map(|o| format!("togeda {:<62} {}", o.usage, o.help)));
     l.extend(GLOBAL_LINES.iter().map(|x| x.to_string()));
     l.push("togeda batch <project> [<file> | - | --lines '<line>\\n<line>…']   many commands in one open and save: lines of \"<command> <args…>\" without the project".into());
@@ -288,6 +289,7 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
     if cmd == "fold" { return ops_alt::fold_cmd(&rest, as_json, &wrap); }
     if cmd == "find-audio" { return ops_alt::find_audio_cmd(&rest, as_json, &wrap); }
     if cmd == "clean" { return ops_alt::clean_cmd(&rest, as_json, &wrap); }
+    if cmd == "collect" { return ops_alt::collect_cmd(&rest, as_json, &wrap); }
     if cmd == "__dump" {
         // Hidden, for tests: the project's documents as Loro holds them (song and comments), as JSON.
         let o = open(rest.first().map_or("", |x| x))?;

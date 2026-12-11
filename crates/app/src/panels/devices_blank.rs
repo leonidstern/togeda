@@ -104,7 +104,7 @@ impl DevicePanel {
     /// Whether a blank card may open: not on a project opened Read-only (nothing Claude builds could be saved), nor
     /// while Claude still works on the last device asked for, even after its card went.
     pub(crate) fn blank_free(&self, cx: &gpui::App) -> Result<(), String> {
-        if self.doc.read(cx).read_only { return Err("This project is Read-only: File › Save a Copy… to build or change a device.".into()); }
+        if self.doc.read(cx).read_only { return Err("This project is Read-only: File › Save As… to build or change a device.".into()); }
         let busy = self.blank.as_ref().is_some_and(|b| b.running) || self.building.as_ref().is_some_and(|th| self.doc.read(cx).agent_working(th));
         if busy { Err("Claude is still working on the last device.".into()) } else { Ok(()) }
     }
@@ -119,7 +119,7 @@ impl DevicePanel {
         let Some(t) = self.any_track(&track, cx) else { self.blank = None; return cx.notify() };
         // The project can turn Read-only after the chat opened (an online role read later): nothing is sent then.
         if self.doc.read(cx).read_only {
-            if let Some(b) = self.blank.as_mut() { b.said = Some("This project is Read-only: File › Save a Copy… to build or change a device.".into()); }
+            if let Some(b) = self.blank.as_mut() { b.said = Some("This project is Read-only: File › Save As… to build or change a device.".into()); }
             return cx.notify();
         }
         if !self.doc.read(cx).can_ask_agent() {

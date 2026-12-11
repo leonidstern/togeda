@@ -388,11 +388,11 @@ impl Timeline {
                 gpui::div().id("project-name").text_size(px(theme::T_XS)) /* 11, a step under the toolbar (Leo 2026-12-04, board pin 141 "smaller name", "go t2") */.flex_shrink(1.).min_w(px(72.)).max_w(px(320.)).font_weight(gpui::FontWeight::NORMAL).line_height(gpui::relative(1.2)).line_clamp(2).text_ellipsis().child(name.clone()), // ds-ok: the web name is 72-320 px wide
                 format!("{name}: this project."),
             ));
-        // A project whose file can't be written where it is (deeper recs 9): said here, File › Save a Copy… keeps it.
+        // A project whose file can't be written where it is (deeper recs 9): said here, File › Save As… keeps it.
         if let Some(why) = self.doc.as_ref().and_then(|d| d.read(cx).edit.read_only().map(str::to_string)) {
             left = left.child(info::tip(
                 gpui::div().id("read-only").flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("Read-only"),
-                format!("Read-only: {why}. Edits aren't saved; File › Save a Copy… keeps them."),
+                format!("Read-only: {why}. Edits aren't saved; File › Save As… keeps them."),
             ));
         }
         // ---- centre
