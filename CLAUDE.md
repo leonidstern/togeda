@@ -1273,7 +1273,8 @@ follow, add one line here in the same PR.
   the user guide and the download page (native/site/index.html) offer Togeda for Mac only and say Windows is on hold;
   the Windows parts of guide 03 live on park/windows. The publish job still keeps the old Windows zip on the site.
 - Togeda for Linux (Leo 2026-12-11, "run several threads and do it" on the Linux scope): the app builds and runs on
-  Linux from the same code (docs/dev/native.md "Linux"), not offered to people yet. The window draws its own menu bar
+  Linux from the same code (docs/dev/native.md "Linux"), not offered to people yet. Defaults the build chose, not his
+  picks yet: the window draws its own menu bar
   and Minimize/Maximize/Close (app/linux_bar.rs, undecorated); Ctrl is the command key and Super the Mac's Control
   (app/zoom.rs `os_keys`), so keys stay written in the Mac's words; data in ~/.local/share/togeda. CI's `linux-app` job
   builds it and opens the Demo Song on GitHub's Linux runner.

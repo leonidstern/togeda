@@ -147,7 +147,7 @@ pub fn run() -> anyhow::Result<()> {
                 window_min_size: Some(min_window_size()),
                 // Linux: no title bar from the desktop; the window draws its own menu bar and buttons (linux_bar.rs).
                 window_decorations: super::linux_bar::ON.then_some(gpui::WindowDecorations::Client),
-                app_id: super::linux_bar::ON.then(|| "app.togeda.Togeda".to_string()),
+                app_id: super::linux_bar::ON.then(|| "togeda".to_string()), // the .desktop file's StartupWMClass
                 ..Default::default()
             }),
             move |window, cx| {
