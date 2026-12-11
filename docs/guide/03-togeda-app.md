@@ -589,7 +589,7 @@ choose **Quit Togeda**.
 One window, three tabs:
 
 - **General:** **Open at Login**, **Zoom**, **Agent** (who the Chat asks: Claude Code, Codex,
-  OpenCode or Cursor Agent; it works only through `togeda`), the version and **Check for Updates…**.
+  OpenCode or Cursor Agent; it changes only this project), the version and **Check for Updates…**.
 - **Theme:** **Paper**, or **Custom**: your own theme, tuned right there.
 - **Plug-ins:** which formats the browser's **Plug-ins** list shows (AU, VST3, CLAP),
   **Keep plug-in windows in front** (on by default), and how many were found,

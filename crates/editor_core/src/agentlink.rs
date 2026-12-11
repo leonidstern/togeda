@@ -41,8 +41,9 @@ pub const CLAUDE_MD: &str = "@AGENTS.md\n";
 pub fn write_agents_md(folder: &std::path::Path) {
     if !folder.is_dir() { return; }
     for (name, body) in [("AGENTS.md", AGENTS_MD), ("CLAUDE.md", CLAUDE_MD)] {
-        let p = folder.join(name);
-        if !p.exists() { let _ = std::fs::write(p, body); }
+        // create_new: a file the person saves meanwhile is never written over
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().write(true).create_new(true).open(folder.join(name)) { let _ = f.write_all(body.as_bytes()); }
     }
 }
 

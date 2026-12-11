@@ -114,7 +114,7 @@ impl AppSettings {
                 cx.refresh_windows();
                 cx.notify();
             }))))
-            .child(grey("Ask in the Chat starts it on the project's folder. It works only through togeda.")));
+            .child(grey("Ask in the Chat starts it on the project's folder. It changes only this project.")));
         let mut row = div().flex().items_center().gap(theme::sp(3.))
             .child(match version { Some(v) if !v.is_empty() => format!("Version {v}"), _ => format!("Version {}", env!("CARGO_PKG_VERSION")) });
         if let Some(check) = self.system.check_updates.clone() {

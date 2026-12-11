@@ -144,10 +144,11 @@ exec claude -p \"$2\" --output-format json --setting-sources '' --strict-mcp-con
 --tools Bash,Read,Agent --allowedTools 'Bash(togeda:*)' 'Bash(togeda *)' 'Read(./**)' \
 \"${a[@]}\" > \"$4\" 2> \"$5\"";
 
-/// Codex: its sandbox (writes only in this folder and ~/.togeda, no network), never asks, none of the person's config
-/// (MCP servers, rules, profiles; the sign-in stays). It can run other commands inside that sandbox.
-const CODEX: &str = "c=(--json --skip-git-repo-check --ignore-user-config -c 'sandbox_mode=\"workspace-write\"' -c 'approval_policy=\"never\"' \
--c \"sandbox_workspace_write.writable_roots=[\\\"$HOME/.togeda\\\"]\"); \
+/// Codex: its sandbox (writes only in this folder, no network), never asks, none of the person's config (MCP servers,
+/// rules, profiles; the sign-in stays). It can run other commands inside that sandbox, so it could clear TOGEDA_GUARD:
+/// the sandbox is what holds there. Nothing outside the folder is writable, so the steps Undo can't take back (taste
+/// remove, library forget, patterns clean, groove remove: all in ~/.togeda) and other projects stay out of reach.
+const CODEX: &str = "c=(--json --skip-git-repo-check --ignore-user-config -c 'sandbox_mode=\"workspace-write\"' -c 'approval_policy=\"never\"'); \
 if [ -n \"$3\" ]; then exec codex exec resume \"${c[@]}\" \"$3\" \"$p\" > \"$4\" 2> \"$5\"; else exec codex exec \"${c[@]}\" \"$p\" > \"$4\" 2> \"$5\"; fi";
 
 /// OpenCode: everything denied but reading and `togeda` commands (its config from the environment, over the person's).
@@ -158,7 +159,7 @@ a=(); [ -n \"$3\" ] && a=(--session \"$3\"); exec opencode run --format json \"$
 /// togeda). A folder with its own different rules is left as it is and the run refused (exit 125).
 pub const CURSOR_RULES: &str = "{\"permissions\":{\"allow\":[\"Shell(togeda)\",\"Read(**)\"],\"deny\":[\"Write(**)\"]}}";
 const CURSOR: &str = "r='{\"permissions\":{\"allow\":[\"Shell(togeda)\",\"Read(**)\"],\"deny\":[\"Write(**)\"]}}'; \
-if [ -e .cursor/cli.json ]; then [ \"$(cat .cursor/cli.json)\" = \"$r\" ] || exit 125; else mkdir -p .cursor && printf '%s' \"$r\" > .cursor/cli.json; fi; \
+if [ -e .cursor/cli.json ]; then [ \"$(cat .cursor/cli.json)\" = \"$r\" ] || exit 125; else { mkdir -p .cursor && printf '%s' \"$r\" > .cursor/cli.json; } || exit 125; fi; \
 a=(); [ -n \"$3\" ] && a=(--resume \"$3\"); exec cursor-agent -p --output-format json --trust \"${a[@]}\" \"$p\" > \"$4\" 2> \"$5\"";
 
 /// Claude Code's script (tests and older callers).
@@ -195,7 +196,7 @@ pub fn done_for(runner: Runner, rc: Option<i32>, timed_out: bool, stopped: bool,
     match rc {
         Some(127) => return msg(format!("{} isn't installed on this computer ({}).", runner.product(), runner.site())),
         Some(126) => return msg("The togeda command line isn't set up: run it once from Togeda's repo (docs/dev/agents.md).".into()),
-        Some(125) => return msg("This project's folder has its own Cursor rules (.cursor/cli.json): Togeda leaves them and doesn't start Cursor Agent here.".into()),
+        Some(125) => return msg("Cursor Agent needs Togeda's rules in this project's folder (.cursor/cli.json): the folder has other rules there, or they couldn't be written. It wasn't started.".into()),
         _ => {}
     }
     if timed_out { return msg("The agent took over 15 minutes and was stopped.".into()); }
@@ -276,6 +277,10 @@ mod tests {
         assert!(oc.contains(r#""*":"deny""#) && oc.contains(r#""togeda *":"allow""#) && oc.contains("--session"));
         let cur = Runner::Cursor.script();
         assert!(cur.contains(CURSOR_RULES) && cur.contains("exit 125") && cur.contains("--resume"));
+        // its rules not written: Cursor Agent doesn't start without them
+        assert!(cur.contains("> .cursor/cli.json; } || exit 125"));
+        // nothing outside the folder is writable for Codex (the sandbox holds where it could clear TOGEDA_GUARD)
+        assert!(!codex.contains("writable_roots"));
         // only Claude Code has workers; the others' first message carries the brief
         let a = Ask { runner: Runner::Codex, ..ask() }.args();
         assert!(!a[4].contains("Agent tool") && a[4].contains("one track at a time") && a[1].contains("p=\"$b"));

@@ -1340,10 +1340,12 @@ up). The agent hears what is in Audio Files: sounds not yet copied there
 Agent picks who Ask starts: Claude Code (default), Codex CLI, OpenCode or Cursor Agent (`agent_ask::Runner`, prefs
 `agentRunner`). Each runs through the same login-shell script with the same arguments, `TOGEDA_AGENT=<code>` (claude,
 codex, opencode, cursor: the Chat names them Claude, Codex, OpenCode, Cursor), `TOGEDA_GUARD` and `TOGEDA_ASK`, so
-guard.rs checks every `togeda` command of any of them. Each is locked down its own way:
-- Codex: `codex exec --json --ignore-user-config` with `sandbox_mode="workspace-write"` (writes only in the folder and
-  ~/.togeda, no network), `approval_policy="never"`; resumes with `codex exec resume <id>`. It can run other commands
-  inside that sandbox: the loosest of the four.
+guard.rs checks every `togeda` command of any of them (Codex's: see below). Each is locked down its own way:
+- Codex: `codex exec --json --ignore-user-config` with `sandbox_mode="workspace-write"` (writes only in the folder, no
+  network), `approval_policy="never"`; resumes with `codex exec resume <id>`. It can run other commands inside that
+  sandbox, so it could clear `TOGEDA_GUARD` (`env -u`): for Codex the sandbox is what holds. Nothing outside the
+  folder is writable, so other projects and the steps Undo can't take back (taste remove, library forget, patterns
+  clean, groove remove, all in ~/.togeda) are refused by the sandbox, and links and Freesound by its no network.
 - OpenCode: `opencode run --format json`, `OPENCODE_CONFIG_CONTENT` denies everything but reads and `togeda`
   (`bash: {"*": "deny", "togeda *": "allow"}`); resumes with `--session`. The person's MCP servers still load.
 - Cursor Agent: `cursor-agent -p --output-format json --trust`, rules in the folder's `.cursor/cli.json` (allow

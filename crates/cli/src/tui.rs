@@ -569,6 +569,7 @@ impl Tui {
     fn ask(&mut self, thread: &str, text: &str) {
         let runner = editor_core::agent_ask::Runner::saved();
         if self.agent.is_some() { return self.say(&format!("{} is still working on the last ask", runner.name())); }
+        if !editor_core::agent_ask::thread_ok(thread) { return self.say("! not a comment to ask about"); }
         let runs = std::env::temp_dir().join("togeda-tui-runs");
         let _ = std::fs::create_dir_all(&runs);
         let ask = editor_core::agent_ask::Ask { runner, dir: self.o.dir.clone(), thread: thread.to_string(), text: text.to_string(), resume: None, runs };
