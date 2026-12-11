@@ -37,7 +37,7 @@ servers: not the audio, the comments or the versions. Versions, Trash and
 presets work offline.
 
 Togeda also keeps a copy of the project in a folder in **Music › Togeda**,
-like a Pro Tools session.
+with its audio files and backups beside it.
 
 To work on the project with someone, choose **Share › Put Online and
 Share**. See [Share](#share). The project goes online with its history,
@@ -165,7 +165,7 @@ you have open, else how long ago it was last edited (**2 h**, **3 d**).
   narrower. See [Find plug-ins and sounds](03-togeda-app.md#find-plug-ins-and-sounds).
 - **Arrangement** (middle): tracks and clips on a timeline. Press **Tab**
   to switch to [Session View](06-session-view.md), which is also the mixer,
-  and Tab again to come back. **Cmd+=**, Pro Tools' Mix window key, works too. Drag the edge between the track
+  and Tab again to come back. **Cmd+=** works too. Drag the edge between the track
   headers and the clips to give names more room. Togeda keeps both widths, and a double-click on an edge puts it back.
 - **Detail View** (bottom): **Clip View** shows the selected clip, and
   **Track View** the selected track's plug-ins. Click **Clip** or **Track**
@@ -274,7 +274,7 @@ If there is none, it goes on the selected track, or else on a new track.
 
 ### Files with a time stamp
 
-**Stems that line up by themselves.** WAVs from Pro Tools, field recorders and most DAWs carry a time stamp
+**Stems that line up by themselves.** WAVs from field recorders and most DAWs carry a time stamp
 (BWF). It is the time of day they were recorded, or where they sat in the
 session. Such a file lands at that time, counted from the project's **Start
 Timecode**. So stems from another session line up by themselves. See [Start
@@ -283,7 +283,7 @@ timecode and time stamps](04-picture.md#start-timecode-and-time-stamps).
 A file without a time stamp lands where you drop or paste it.
 
 Sometimes the time stamps are before the project's start, or an hour or more
-after it. For example, a Pro Tools session at 01:00:00:00 dropped on a
+after it. For example, stems from a session at 01:00:00:00 dropped on a
 project that starts at 00:00:00:00. Then the files keep their spacing from
 where you dropped them. The message at the bottom says which Start Timecode
 would place them.
@@ -299,8 +299,8 @@ up from left to right as its audio comes in. The info bar counts what's left
 
 ### Projects from another DAW
 
-**Bring your sessions with you.** **Import** also opens a `.dawproject` file from Bitwig Studio, Cubase,
-Studio One and other DAWs.
+**Bring your sessions with you.** **Import** also opens a `.dawproject` file from
+any DAW that writes one.
 
 - Audio, fades, warping, sends, volume and pan come across.
 - MIDI tracks come across with their notes and their instrument.

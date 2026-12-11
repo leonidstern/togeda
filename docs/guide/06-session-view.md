@@ -1,11 +1,10 @@
 # Session View
 
 **Jam with your clips.** Session View is a grid of clips you start and stop
-while the project plays, as in Ableton Live. Try out arrangements, play
+while the project plays. Try out arrangements, play
 over the parts of a song, or audition ideas without touching the timeline.
 
-Press **Tab** to open it, as in Live, or **Cmd+=**, as Pro Tools' Mix
-window, or click the view icon at the bottom right.
+Press **Tab** to open it, or **Cmd+=**, or click the view icon at the bottom right.
 
 Each column is a track and each row a **scene**. Under each column is that
 track's mixer: this is Togeda's mixer (see [Mixing](08-mixing.md)). With
@@ -25,7 +24,7 @@ headphones while the speakers keep the mix (see [Cue](08-mixing.md#cue)).
   A MIDI track's slots hold MIDI clips; audio goes on audio tracks. Each clip
   is a thin bar in its track's color with its name, so many scenes fit.
 - Double-click an empty slot on a MIDI track to make an empty one-bar MIDI
-  clip there, as in Live. **Insert MIDI Clip** (Cmd+Shift+M) does the same in
+  clip there. **Insert MIDI Clip** (Cmd+Shift+M) does the same in
   the selected slot, and so does the slot's right-click menu.
 - **Make Scenes from Sections** builds one scene per section of the
   arrangement, so you can jam over the parts of your song.
@@ -77,7 +76,7 @@ headphones while the speakers keep the mix (see [Cue](08-mixing.md#cue)).
 
 **Audition versions without leaving the arrangement.** Choose **View › Show
 Clip Launcher** and the clip launcher sits between the track headers and the
-timeline, as in Bitwig: one column per scene, a small strip per track at the
+timeline: one column per scene, a small strip per track at the
 top of its row. It stays hidden until you ask for it.
 When an agent posts several versions of a part as scenes, you play each one
 against the song and keep the one you like.

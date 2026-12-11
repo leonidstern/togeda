@@ -2,12 +2,12 @@
 
 **Deliver exactly what the next person needs.** Stems that line up from the
 same start, a mix for mastering, the picture with your mix for the editor,
-or an AAF for Pro Tools and the video editor.
+or an AAF for the mix stage and the video editor.
 Choose 48 or 44.1 kHz and 24-bit, 16-bit with dither or 32-bit float. Print
 your plug-ins, or leave them out.
 
 **See every file before you export.** **Export** in the toolbar opens the
-Export window. Or press **Cmd+Option+B**, Bounce Mix in Pro Tools
+Export window. Or press **Cmd+Option+B**
 (**Cmd+Shift+R** with Live keys, **Cmd+B** with Logic keys). The settings
 are on the left. On the right are the files you'll get, with their names,
 mono or stereo, and the plug-ins in each. The window opens with the choices
@@ -58,8 +58,7 @@ the project has a picture.
   only for 16-bit.
 - **Video**: one `.mov` for the editor, with your picture and the Main mix
   ([Video](#video)).
-- **AAF**: one `.aaf` file for Pro Tools, Media Composer, Premiere Pro and
-  DaVinci Resolve, with the audio inside it ([AAF](#aaf)).
+- **AAF**: one `.aaf` file for post-production DAWs and video editors, with the audio inside it ([AAF](#aaf)).
 
 **Range** (stems and mix): **Whole Project** from bar 1 to the end of the last
 clip, the **Loop**, the **Selection** (a range, or from the first selected
@@ -92,19 +91,19 @@ the computer can't make AAC files, the box is grayed out and says so.
 
 **Time stamp**: every WAV carries a BWF time stamp at its first sample,
 counted from the project's Start Timecode (see [Start timecode and time
-stamps](04-picture.md#start-timecode-and-time-stamps)). In Pro Tools,
-**Spot to Original Time Stamp** puts the files where they were in the project,
+stamps](04-picture.md#start-timecode-and-time-stamps)). A DAW that spots
+files to their time stamps puts them where they were in the project,
 also when you export from bar 9 rather than bar 1.
 
 **Tempo in the file**: when the tempo holds over the whole range, every WAV
 also carries it, with its beats and time signature (an ACID chunk, and a note
-in iXML). Drop a stem into Ableton Live, Logic or another Togeda project and
+in iXML). Drop a stem into another DAW or Togeda project and
 it plays at its tempo, no warping by hand. When the tempo changes in the range
 the files carry none, and the export says so.
 
 **As long as it takes.** A WAV over 4 GB, such as a long film mix at 96 kHz or
-a night of stems, is written as RF64 (BW64), which Pro Tools, Logic, Nuendo,
-Reaper and every broadcast tool read. Shorter files stay plain WAV.
+a night of stems, is written as RF64 (BW64), which current DAWs and broadcast tools
+read. Shorter files stay plain WAV.
 
 **File name**: Togeda names the file from the project, the bars, the tempo
 and the format. Type your own name to use that instead.
@@ -124,8 +123,8 @@ and the format. Type your own name to use that instead.
 - **Left Out**: the files are dry, as if every plug-in were off.
 
 `Session info.txt` says which one you chose, the tail, and lists the
-plug-ins. To carry the plug-ins themselves and their settings to Bitwig
-Studio, Cubase or Studio One, ask Claude for a DAWproject file (**Ask Agent…**):
+plug-ins. To carry the plug-ins themselves and their settings to a DAW that
+reads DAWproject, ask Claude for a DAWproject file (**Ask Agent…**):
 tracks, clips, sends, plug-in settings, automation and sections.
 
 **Checked before it starts.** Before an export, Commit Track or Render with
@@ -146,7 +145,7 @@ Anyone who can view a project can export it.
 
 ## AAF
 
-**Hand off to Pro Tools.** Send your tracks to a post house's Pro Tools, or
+**Hand off to the mix stage.** Send your tracks to a post house, or
 back to the editor, as an AAF. Choose **AAF** under **Export** and press **Export**.
 
 ![Export as AAF](images/aaf-export.png)
@@ -156,9 +155,8 @@ back to the editor, as an AAF. Choose **AAF** under **Export** and press **Expor
   each track's volume and pan with their automation, and the markers. A
   warped clip goes as it plays here, rendered at the project's tempo.
 - **The audio is inside** the `.aaf`, at 48 kHz 24-bit, one mono file per
-  channel, as Pro Tools keeps it. A stereo clip comes in as a stereo clip.
-  Pro Tools copies the audio into the session's Audio Files when you import
-  it (**File > Import > Session Data**).
+  channel. A stereo clip comes in as a stereo clip. The receiving DAW copies
+  the audio into its session when you import it.
 - **Timecode:** with a picture track, the sequence starts at the picture's
   timecode at the project's start, so it lands on the editor's frames. Without
   one it starts at 00:00:00:00.

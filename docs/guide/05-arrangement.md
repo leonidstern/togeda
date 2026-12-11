@@ -33,13 +33,13 @@ line, so every track still shows.
   to one. **Keypad Enter** adds one at the playhead and opens its name. While
   the project plays, it adds one without the name, so you can keep marking.
   **Lock to Time** in a section's right-click menu keeps it at its time when
-  the tempo changes (Logic's Lock SMPTE Position). A locked section shows a
+  the tempo changes. A locked section shows a
   padlock. Click a section to go there, **drag** it to move it, and
   **Option**-click it to delete it. **Section Color** in its menu colors the
   tag, and a faint line runs down the tracks where each section starts.
   **Option+,** and **Option+.** go to the section before or after the
-  playhead. A section's menu also edits the project by sections, as Ardour
-  does: **Duplicate Section** puts a copy right after it, **Move Section
+  playhead. A section's menu also edits the project by sections:
+  **Duplicate Section** puts a copy right after it, **Move Section
   Earlier** and **Later** swap it with its neighbor, and **Delete Section and
   Its Time** takes it out of the project. Each moves every track's clips and
   automation with it, in one undo step. The **Sections** list in the browser
@@ -51,7 +51,7 @@ line, so every track still shows.
   ![The Sections list in the browser, the Chorus selected](images/browser-sections.png)
 - **Bar numbers**, one row as tall as the time ruler: drag up or down to
   zoom, and sideways to scroll. Double-click to fit the whole project. A
-  click anywhere in the row plays from there, as Live's scrub area does.
+  click anywhere in the row plays from there.
   While the project plays, the jump waits for the next step of **Launch
   Quantize** (1 Bar to start), so the music stays in time. With a range selected, small blue flags
   mark its start and end. Drag one to move that end. Drag the playhead's
@@ -65,26 +65,26 @@ line, so every track still shows.
   runs down the tracks at each end. To draw a new loop, press
   along the row's bottom edge, hold for a moment, then drag, so a slip while
   clicking doesn't make one. **L** loops the selected clips, or turns the
-  loop on and off. Right-click the brace for Live's time commands on the
+  loop on and off. Right-click the brace for time commands on the
   loop's bars: **Copy**, **Cut Time**, **Paste Time**, **Duplicate Time**,
   **Delete Time** and **Insert Silence**. A film project shows the picture's timecode in this row
   too.
 
-Under the tracks, as in Live, the **time ruler** counts minutes and seconds
+Under the tracks, the **time ruler** counts minutes and seconds
 from the project's start along its tempo.
 
-The bar numbers are lighter than the tracks, as in Live:
+The bar numbers are lighter than the tracks:
 each number sits beside a line, and beats read 1.2, 1.3, 1.4.
 When zoomed out, every few bars are numbered; zoomed in,
 the beats and then the sixteenths get numbers too, as bars.beats.sixteenths
 (**3.2**, **3.2.3**). However far you zoom, the place at the left edge stays
 on the ruler, so it always says where you are.
 
-Selected time is light blue, as in Live: a range lights the time it covers
+Selected time is light blue: a range lights the time it covers
 on each track, whole clips and empty space alike, with the grid showing
 through and a thin blue line at each end. A selected clip keeps its color
-and waveform; its track's lane lights up a step, as in Live. The clip open
-in the piano roll or Clip View below stands out, as in Live: its body takes a
+and waveform; its track's lane lights up a step. The clip open
+in the piano roll or Clip View below stands out: its body takes a
 quieter light blue under its colored name bar, and the notes you select in the
 piano roll show on it in the track's color.
 
@@ -94,7 +94,7 @@ leaves a thin cyan line on that track, on the grid, that slowly fades in and
 out so you can find it. Hold **Shift** to place it freely. Over a selected clip the
 line is dark. Selecting time, picking a clip or pressing **Esc** clears it.
 
-This line is the **insert line**, Pro Tools' edit cursor. While the project
+This line is the **insert line**. While the project
 is stopped, edits at one point use it instead of the playhead:
 
 - **Cmd+E** (or **B**) splits the clip under it.
@@ -105,7 +105,7 @@ is stopped, edits at one point use it instead of the playhead:
 
 Without an insert line, or while the project plays, they use the playhead.
 
-**Space** and the **Play** button start there too, as in Live. The playhead
+**Space** and the **Play** button start there too. The playhead
 jumps to the insert line and plays on. The line stays, so the next **Space**
 starts at it again. With time selected, play starts where the selection
 starts. If you move the playhead after the click, with the bar numbers, a
@@ -113,8 +113,8 @@ section, a typed position or a second **Stop**, play starts at the playhead
 until you click the tracks again. **Esc** clears the line. Togeda keeps the line
 with the project: open the project again and **Space** still starts there.
 
-The right end of the info bar shows where the pointer is on the timeline, as
-Pro Tools' Cursor display does, snapped as a click there would be. Over the
+The right end of the info bar shows where the pointer is on the timeline,
+snapped as a click there would be. Over the
 tracks a faint line under the pointer shows the same place: where a click or
 a drag will start on the grid. Hold **Shift** (no snap) and it goes away.
 
@@ -132,7 +132,7 @@ While playing, they set it at the playhead. Right-click the loop fields for
 ## Song Tempo and time signatures
 
 **Ramps, steps and odd bars.** A project can change tempo and time
-signature as it goes, as in Live, where the song's tempo is an automation
+signature as it goes, and the song's tempo is an automation
 lane of Main. There is no tempo track: open Main's lane chooser and pick
 **Song Tempo** (or choose **Show or Hide Song Tempo** in the View menu). The
 tempo line is drawn over Main's row or in a lane of its own, like any other
@@ -169,7 +169,7 @@ signature changes along.
 
 ## Clips
 
-**Edit fast, the way you're used to.** A clip has two zones, as in Live:
+**Edit fast, the way you're used to.** A clip has two zones:
 
 - **Move**: drag a clip by its **name bar** at the top. A narrow clip
   keeps what matters: under 120 pixels its loop count goes, under 40 its name
@@ -178,10 +178,9 @@ signature changes along.
   Hold **Option** to copy it, **Shift** to drag without snapping. A copy
   starts only after the pointer has moved a little further than a move does,
   so an Option-click that slips doesn't leave a duplicate. A clip off the
-  grid keeps its distance from the grid as it moves (Pro Tools' Relative
-  Grid). A drag straight up or down to another track keeps its time, even if
+  grid keeps its distance from the grid as it moves. A drag straight up or down to another track keeps its time, even if
   your hand drifts a little sideways. Drop clips below the last track and
-  each gets a new track of its own kind, as in Live. Press **Tab** while
+  each gets a new track of its own kind. Press **Tab** while
   dragging to carry them into Session View and drop them on slots. The arrow
   keys move the selected clips by the **Nudge** amount (below).
 - **Select time**: drag anywhere in a clip below its name bar, or on empty
@@ -195,12 +194,12 @@ signature changes along.
   pointer on a fade handle. Where the audio file itself starts or ends, the
   info bar says so, such as "the file starts here: it can only get
   shorter".
-- **Slide the audio** (Pro Tools' slip inside a clip): **Control+Cmd**-drag
+- **Slide the audio** inside a clip: **Control+Cmd**-drag
   anywhere in a clip. The audio moves under
   the clip while its place, length and fades stay, so you can pick a
   different take of a loop or line up a hit without trimming. It stops at
   the file's start and end, and the info bar says how far it went.
-- **Stretch** (Pro Tools' TCE Trim): **Control+Cmd**-drag a clip's edge.
+- **Stretch**: **Control+Cmd**-drag a clip's edge.
   The other edge stays and the same audio
   plays faster or slower to fill the new length, so a music cue fits a
   picture hit in one drag. It works by [warping](07-warping.md): a clip that
@@ -215,7 +214,7 @@ signature changes along.
   **Delete** removes.
 - **Separate at every hit or grid line**: right-click a clip or a range and
   choose **Separate Clip › At Transients** or **On Grid**. At Transients cuts
-  just before each hit, as Pro Tools' Separate Clip at Transients does, with
+  just before each hit, with
   the sensitivity you last used in [Quantize Audio](#quantize-audio). On Grid
   cuts on every line of the grid you snap to, or on every beat when Snap is
   off. Nothing moves and no audio is lost, so the pieces play as before.
@@ -234,7 +233,7 @@ signature changes along.
   also click the name in Clip View.
 - **Loop**: drag the **loop corner** (the circular arrow at the right end of
   the name bar) to the right. The clip repeats end to end up to where you let
-  go, and the last repeat is cut short there, as with Logic's loop pointer.
+  go, and the last repeat is cut short there.
   Drag the corner back to remove repeats. The repeats are ordinary clips, so
   you can move, trim or delete any one of them. One moved on its own leaves
   the loop.
@@ -243,7 +242,7 @@ signature changes along.
   again.
   For exact lengths and shapes, use the [Fades dialog](#the-fades-dialog).
 - **Lock**: **Lock Clip** in the right-click menu keeps the selected clips
-  where they are (Pro Tools' Time Lock). They can't be moved, nudged or
+  where they are. They can't be moved, nudged or
   trimmed until **Unlock Clip**, and a note says so if you try. A locked clip
   says **Locked** before its name. The lock is saved in the project.
   An **Option**-drag still copies a locked clip.
@@ -268,7 +267,7 @@ signature changes along.
   selected clips, into one new clip per track, as they sound there, with clip
   gain, fades, crossfades and warping. Gaps become silence. The track's fader
   and plug-ins aren't printed. On a MIDI track (**Cmd+J** in the Live key
-  set) the MIDI clips join into one MIDI clip, as in Live: every note stays
+  set) the MIDI clips join into one MIDI clip: every note stays
   where it played, a looping clip's repeats are written out, controller
   lanes come along and gaps become empty bars. It takes the first clip's
   name and color, and one **Cmd+Z** brings the clips back. With audio and
@@ -284,11 +283,11 @@ signature changes along.
   its edge holds there, a blue line runs down the tracks at that place.
 - **Drag past the edge**: drag a clip, an edge, a range, a fade, an
   automation point, the loop brace or one of its ends, or a section to the
-  edge of the timeline and the view scrolls along, as in Live, faster the further past the edge you go.
+  edge of the timeline and the view scrolls along, faster the further past the edge you go.
   Keep going over the browser or past the window: it keeps scrolling while
   you hold. Clips and ranges also scroll up and down. In a zoomed-in Clip
   View the **S** and **E** flags, warp markers and selected time do the same.
-- **Grid**: new projects start on Live's **adaptive** grid, which follows the
+- **Grid**: new projects start on the **adaptive** grid, which follows the
   zoom: **Narrowest**, **Narrow**, **Medium**, **Wide** or **Widest** lines
   apart, whatever the zoom. **Option+1** narrows it, **Option+2** widens it,
   **Option+3** switches it to triplets and back (1/8 to 1/8T), **Option+4**
@@ -298,7 +297,7 @@ signature changes along.
   The lines you see are the grid you snap to, at every zoom: down the
   tracks, through clips and as small notches on the ruler above the loop, so
   a loop or an edit always lands on a line you can see.
-  As in Live, the right-click menu of a clip, a range or an empty lane ends
+  The right-click menu of a clip, a range or an empty lane ends
   with the grid: **Snap to Grid**, **Adaptive Grid**, **Fixed Grid** (8, 4
   and 2 Bars, 1 Bar, then 1/2 to 1/32), **Narrow Grid**, **Widen Grid** and
   **Triplet Grid**.
@@ -356,29 +355,28 @@ so you always see which clip you're editing.
     and **Fade Out** in ms, the fade shape and **Loop**. Drag a fade's value up
     or down and its steps grow with it: a few ms on a short fade, 50 ms on a
     fade over a second. Hold **Shift** for fine steps, or double-click to type
-    it. **Loop** makes an audio clip repeat, as
-    Live's Loop switch: turn it on and drag the clip's right edge past the end
+    it. **Loop** makes an audio clip repeat:
+    turn it on and drag the clip's right edge past the end
     of its audio, and the clip as it was plays again and again. A small notch
     in the clip's top edge marks each pass. Turn it off and the clip plays
     straight through again, cut at the audio's end.
   - **Warp**: the [warp settings](07-warping.md).
   - **Clip FX**: see [Render a plug-in onto a clip](08-mixing.md#render-a-plug-in-onto-a-clip).
-- Select several audio clips and Clip View edits all of them, as Live's
-  Clip View does: a typed Gain, the −6 to +6 steps (each clip from its own
+- Select several audio clips and Clip View edits all of them: a typed Gain, the −6 to +6 steps (each clip from its own
   gain), fades and their shape, Loop, Warp, its mode, Transpose and
   Formants.
 
-On the clip's waveform, drag to select time on the clip, as in Live. It's the
+On the clip's waveform, drag to select time on the clip. It's the
 same range as in the arrangement, so **Delete**, **Cmd+E**, **Cmd+X** and
 **Cmd+C** act on it. A click on the bar numbers above it moves the
 playhead.
 
 To look closer, **Cmd+scroll** or pinch over the waveform to zoom at the
 pointer, and scroll to move along. Or drag down on the bar numbers to zoom
-in, up to zoom out, and sideways to move along, as in Live. Double-click them
+in, up to zoom out, and sideways to move along. Double-click them
 to see the whole clip again. Zoom out past the clip to see the rest of its
 file, dimmed. Drag the **S** and **E** flags on the bar numbers to move where
-the clip starts and ends, as Live's Start and End markers; the audio stays
+the clip starts and ends; the audio stays
 where it plays. They snap to the grid; hold **Cmd** to move them freely.
 
 ![Clip View](images/clip-view.png)
@@ -413,9 +411,9 @@ The edit keys on a range:
   across the range, the last copy cut at its end.
 - **Option+Shift+T** (**Trim to Selection**) trims the clips to the range.
 - **Cmd+D** puts a copy right after it, and the range moves onto the copy.
-- **Cmd+E** splits the clips at both edges (Separate in Pro Tools).
+- **Cmd+E** splits the clips at both edges.
 - **Shift+Delete** (**Delete and Close Gap**) takes the range's time out of
-  just those tracks. Their later clips move up, as Pro Tools' Shuffle does.
+  just those tracks. Their later clips move up.
   **Insert Silence on These Tracks** in the range's menu does the opposite.
 - **Cmd+J** (**Heal**) joins pieces of one clip that still sit end to end,
   for example after an unwanted split. It works on the selected clips or the
@@ -460,11 +458,11 @@ someone moves meanwhile keeps its move.
 
 **Jump from hit to hit.** With Pro Tools keys, **Tab** moves the playhead to the next hit in
 the selected track's audio, such as a drum hit or the start of a note or word,
-or to the next clip edge, as Tab to Transients does in Pro Tools, and **Option+Tab** goes to the one before
+or to the next clip edge, and **Option+Tab** goes to the one before
 (**Cmd+=** switches Arrangement and Session View there). With Logic keys, **Control+.** and **Control+,**.
 
 - With Logic keys, **Control+.** and **Control+,** go to the next and
-  previous hit, and **Shift+→** and **Shift+←** select up to it, as in Logic.
+  previous hit, and **Shift+→** and **Shift+←** select up to it.
 - Add **Shift** to select from the playhead up to the hit, or to extend a
   range to it. With a range, it looks at the range's tracks.
 - To split right on a hit, select up to it, then press **Cmd+E**.
@@ -478,7 +476,7 @@ next fades in. Use
 
 - **On selected clips**, every edit between them gets a 10 ms crossfade that
   ends right at the edit, so a drum hit or word that starts there plays in
-  full. This is Batch Fades in Pro Tools. With one clip selected, both of its
+  full. With one clip selected, both of its
   edges get one.
 - **With a range** over an edit, the crossfade covers the range. A range
   with no edit in it fades in the clips that start inside it and fades out
@@ -486,8 +484,7 @@ next fades in. Use
 
 **D** fades a clip in from its start to the insert line, or the playhead.
 **G** fades it out from there to its end. With a range, they fade up to its
-end and from its start. These are the Pro Tools keys for Fade
-from Start and Fade to End.
+end and from its start. These are Fade from Start and Fade to End.
 
 ![A crossfade across an edit on Bass](images/crossfade.png)
 
@@ -505,7 +502,7 @@ other clip edge already gets a short fade so it doesn't click.
 
 **Exact fades, in batches.** **Cmd+F**, or **Fades…** in the right-click
 menu, opens the Fades dialog for
-the selected clips or the range, as in Pro Tools:
+the selected clips or the range:
 
 - **Fade In** and **Fade Out**: on or off, the length in milliseconds and the
   shape (Linear, Equal Power, Fast Start or Slow Start), with a picture of
@@ -526,7 +523,7 @@ keeps the settings under a name on this Mac. Click a preset to load it.
 
 **Clean up a recording in seconds.** **Cmd+U**, or **Strip Silence…** in the
 right-click menu, opens the Strip Silence panel for the selected clips, or
-the part of them inside a range, as in Pro Tools. It floats over the
+the part of them inside a range. It floats over the
 timeline, so you see what it will do while you change it. The audio that
 would go is dark, and each piece that would stay has a white outline.
 
@@ -550,8 +547,7 @@ clips. **Close** or **Esc** closes it.
 ### Quantize Audio
 
 **Tighten the groove.** **Quantize Audio…**, in the right-click menu of a
-range or a clip, moves the hits in a recording onto the grid, as Beat
-Detective does in Pro Tools. Select a range across the tracks to tighten, or
+range or a clip, moves the hits in a recording onto the grid. Select a range across the tracks to tighten, or
 their clips, then open it:
 
 - **Method**: **Slices** cuts the audio at each hit and moves the pieces.
@@ -604,7 +600,7 @@ Chat, like any agent edit.
 ## Clip gain
 
 **Even out a part before any plug-in.** The dashed line in Clip View is the
-clip's gain, as in Pro Tools. Use it to tame a loud word in a vocal, for
+clip's gain. Use it to tame a loud word in a vocal, for
 example.
 
 - **Drag the line** up or down to change the whole clip. The **Gain** field
@@ -617,7 +613,7 @@ example.
   first and last points' levels before and after them.
 - **Double-click** a point, or **Option**-click it, to remove it. Right-click
   for **Add Gain Point** and **Clear Gain Points**.
-- **Control+Shift+↑** and **Control+Shift+↓** raise or lower the selected clips' gain by 1 dB, as in Pro Tools.
+- **Control+Shift+↑** and **Control+Shift+↓** raise or lower the selected clips' gain by 1 dB.
 
 A clip with points shows its line on the timeline too, and its waveform
 follows it. The points stay on the same sound when you trim, split or copy the
@@ -647,7 +643,7 @@ track. A MIDI track's header says **MIDI**.
   track between them, and **Cmd**-click to add or remove one.
   Dropping files on an empty "Audio N" track names it after the first file,
   and the whole drop is one **Cmd+Z**. Audio dropped or pasted onto a MIDI
-  track gets a new audio track of its own, as in Live.
+  track gets a new audio track of its own.
 - Clips move and paste only onto tracks of their kind. Dragged over the other
   kind of track, a clip stays on its own track.
 - **Duplicate Track** (**Option+Shift+D**, or right-click a header) adds a
@@ -655,10 +651,10 @@ track. A MIDI track's header says **MIDI**.
   copy has the track's clips, takes, Session View clips, plug-ins with their
   settings, racks, sends, Input and Output, automation, volume, pan and
   color. Click a track's header and press **Cmd+D** to
-  duplicate the track, as in Live (clicking the header lets go of selected clips).
-- **Compact headers, laid out like Live's.** Each header has the name on one line, with the chat
+  duplicate the track (clicking the header lets go of selected clips).
+- **Compact headers.** Each header has the name on one line, with the chat
   button at its end. Under it is **Out**, where the track plays, then the plug-ins on one line. On the
-  right is Live's grid: the track number, **S** and the red dot (**Record Enable**), with volume and pan
+  right is a small grid: the track number, **S** and the red dot (**Record Enable**), with volume and pan
   under them. Click **Out** to pick another track or Main. A long name ends in "…", and the info bar
   shows it in full.
 - **Make a track taller for more.** From about one and a third times the standard height, a track shows **In**
@@ -681,7 +677,7 @@ track. A MIDI track's header says **MIDI**.
   Soloing stays yours.
 - **Cmd+Option+Up** and **Cmd+Option+Down** move the selected tracks up or
   down one place, each press one undo step. It's also in the header's menu.
-- **Make Inactive** in the header's menu (Pro Tools' wording) turns a track
+- **Make Inactive** in the header's menu turns a track
   off. It plays nothing, its plug-ins stop running in the Togeda
   app, and it can't be soloed. Its header greys out and says
   **Inactive**. **Make Active** brings it back. Use it for a track you want
@@ -693,11 +689,11 @@ track. A MIDI track's header says **MIDI**.
 - A new track goes right after the selected one. Click a track's header and press **Delete**
   (or **Cmd+Delete**, or **Delete Track** in the header's right-click menu) to delete the
   selected tracks, in one undo step. With clips selected, Delete takes the clips first.
-  A project always keeps one track, as in Live, so the last one stays.
+  A project always keeps one track, so the last one stays.
 - **Cmd+Option+F** (**Find Track…**) finds a track by name and scrolls to it.
 - **Main** is the last row. When there are more tracks than fit, Main stays
   at the bottom of the view, and the tracks scroll behind it. Scrolled all
-  the way down, it sits under the last track again. As in Live, its header
+  the way down, it sits under the last track again. Its header
   keeps the same height and doesn't list plug-ins: click it, and its
   plug-ins show in Track View below.
 
@@ -705,8 +701,7 @@ track. A MIDI track's header says **MIDI**.
 
 ### Timebase: Bars or Time
 
-**Music on the grid, sound on the picture.** Each track follows the bars or stays at its time, as Pro Tools' tick-based
-and sample-based tracks do. Right-click a header and pick **Timebase**:
+**Music on the grid, sound on the picture.** Each track follows the bars or stays at its time. Right-click a header and pick **Timebase**:
 
 - **Bars: Follows the Tempo**: when the tempo changes, the track's clips,
   take copies and automation stay on their bars, so a part played at 120 BPM
@@ -727,7 +722,7 @@ until you choose otherwise. The timebase is saved in the project.
 
 **Your whole chain, right on the track.** Under **Out** are the track's plug-ins, in the order they play. At the
 standard height they share one line, and **+2** means two more are in Track View. On a taller track each one gets its
-own line, as in the Pro Tools Edit window.
+own line.
 
 - The square turns a plug-in on and off. Filled is on, and an outline with a
   grey name is off. **Missing** or **Failed** in yellow means it isn't running for
@@ -738,7 +733,7 @@ own line, as in the Pro Tools Edit window.
 
 ![An insert with its latency](images/insert-latency.png)
 - Click a name to open its **Plug-in Window** and see that plug-in in
-  **Track View**, as in Pro Tools. Click it again to close the window. Right-click for the same menu as the plug-in's
+  **Track View**. Click it again to close the window. Right-click for the same menu as the plug-in's
   **···** in Track View: **Show Plug-in Window**, **Turn Off**, **Swap…**,
   **Show in Track View**, **Load Preset**, **Save Preset…**, **Fold**,
   **Move Left** and **Right**, **Group Plug-ins** and **Delete**. See
@@ -753,7 +748,7 @@ own line, as in the Pro Tools Edit window.
   that track's chain; drop it below the last track for a new track with it
   (an instrument gets a MIDI track named after it).
 - **+**, or **+ Add Plug-in** on a track with none, opens the browser on
-  **Plug-ins** to add one at the end, as in Bitwig: a blue line marks where it goes,
+  **Plug-ins** to add one at the end: a blue line marks where it goes,
   and a double-click or **Return** puts it there. See
   [Plug-ins and racks](08-mixing.md#plug-ins-and-racks). You can also drag
   one in from the browser's **Plug-ins** section.
@@ -794,7 +789,7 @@ A take has no length limit: past 4 GB it turns into an RF64 file by itself,
 and your Mac doesn't go to sleep while you record.
 
 **Loop it, pass after pass.** With Loop Playback on, recording keeps
-looping, as in Pro Tools and Logic. Each pass lands as a take of its own,
+looping. Each pass lands as a take of its own,
 on its own lane, and the last whole pass plays on the track. Ride the synth's knobs
 or sing the line again, then comp the best bars (see [Takes](#takes)). A
 last pass shorter than a second is dropped.
@@ -836,7 +831,7 @@ Press **Cmd+Shift+P** with no time selected to turn the punch range off or
 on again. Each pass round a loop gets its own punched take.
 
 **Play through your plug-ins without the lag.** With **Low Latency
-Monitoring** on (Audio menu, as in Logic), plug-ins with more than 5 ms of
+Monitoring** on (Audio menu), plug-ins with more than 5 ms of
 latency on the recording track and on Main switch off while a take records,
 so what you play comes straight back. They come back when you stop. The
 Audio menu names the ones it switched off; instruments always stay on.
@@ -876,7 +871,7 @@ hears it through the mic.
 
 ## Takes
 
-**Comp the best take, bar by bar.** Takes work like playlists in Pro Tools. When a track has several takes, the
+**Comp the best take, bar by bar.** When a track has several takes, the
 track plays the first one and the others stay hidden. **U**, or **Show Takes**
 in the track's right-click menu, shows them as lanes under the track.
 
@@ -900,14 +895,14 @@ To get rid of a take, double-click it on its lane and press **Delete**. With
 a range dragged on a take lane, **Delete** takes only that part out of the
 take. Right-click inside the selection for the same **Delete**. Where the
 comp plays that take, the track keeps a copy as its own clip, so the comp
-sounds the same, as with Pro Tools' main playlist. **Cmd+Z** brings it back.
+sounds the same. **Cmd+Z** brings it back.
 
-**Takes edit like clips**, as in Live and Pro Tools. A take's name bar moves
+**Takes edit like clips.** A take's name bar moves
 it onto another take lane, or onto the track itself, where it plays in place
 of what was there. **Option** copies it. Its edges trim it, its corners
 set fades, and Clip View works on it too. The comp keeps sounding the same:
 whatever it played from the take before the edit stays on the track as the
-track's own clip, as Pro Tools' main playlist keeps copies.
+track's own clip.
 
 ## MIDI clips and the piano roll
 
@@ -935,8 +930,8 @@ track without an instrument, or with its instrument switched off, plays a
 plain test tone so you can still hear the pitches and timing.
 
 **Start anywhere.** Start the project in the middle of a long note, jump, or
-loop back, and the instrument plays the notes already sounding there, as
-Pro Tools, Logic and Live chase notes. Delete or move a note while it
+loop back, and the instrument plays the notes already sounding there.
+Delete or move a note while it
 sounds, or let one run past the loop's end, and it stops: nothing hangs.
 Change the tempo while playing and the playhead stays on its beat (while
 recording, stop first: a take keeps one tempo).
@@ -988,7 +983,7 @@ In the piano roll:
   the selection. **Delete** removes the selected notes, **↑ ↓** move them a
   semitone (with **Shift** or **Cmd+Shift**, an octave; with Logic keys
   **Option** and **Option+Shift**, while **Shift+↑ ↓** select the highest or
-  lowest note of each chord, as in Logic), **← →** move them a grid step, and
+  lowest note of each chord), **← →** move them a grid step, and
   **Cmd+A** selects every note. Notes stay between C-2 and G8: a move that
   would take one past them doesn't happen, so a chord keeps its shape.
 - **Drag a stem** in the velocity lane to set that note's velocity. With
@@ -999,7 +994,7 @@ In the piano roll:
   Frame or Off. Hold **Cmd** to place them freely.
 - **Cmd+scroll** or pinch to zoom, scroll to move through the pitches, and
   **Shift+scroll** to move along the clip. Drag **down or up on the ruler**
-  to zoom in or out around that spot, and sideways to scroll, as in Live.
+  to zoom in or out around that spot, and sideways to scroll.
   **=** and **−** zoom in and out too. Zoomed out, the bar numbers go every
   2, 4 or 8 bars so they never crowd. A click on the ruler still moves the
   playhead.
@@ -1007,8 +1002,8 @@ In the piano roll:
 **Room for every note.** Make the rows taller or shorter: drag **sideways on
 the keys**, or **Option+scroll** over the roll. Rows start at 20 pixels and go from 6 to 48,
 and from 14 pixels up every white key shows its name. For more of the roll,
-**drag the Detail View's top edge** (the line above its row) up,
-as in Live; drag it down for more tracks. Double-click the edge and the
+**drag the Detail View's top edge** (the line above its row) up;
+drag it down for more tracks. Double-click the edge and the
 Detail View takes all the room there is, leaving the ruler and a track above
 it; double-click again for its starting height. Its height stays as you left it in each
 project, and the row height everywhere, for you only.
@@ -1016,12 +1011,12 @@ project, and the row height everywhere, for you only.
 ![The piano roll made taller by dragging the Detail View's top edge up](images/piano-roll-tall.png)
 
 **One row, values in fixed places.** The row over the piano roll holds the
-clip and what your hand is on, as in Live 12. Its left half never moves:
+clip and what your hand is on. Its left half never moves:
 **Clip | Track** and the clip's name, then **Start**, **Length** and **Loop**
 with the loop's start and length. Its right half follows you:
 
 - Select notes and it shows their **Pitch**, **Start**, **Length**,
-  **Velocity** and **Chance**, as Bitwig's Inspector does. Type a value and
+  **Velocity** and **Chance**. Type a value and
   every selected note takes it, or drag a name up or down to move them all
   by the same amount. **Start** moves the selection so its first note starts
   there. A field says **Mixed** when the notes differ.
@@ -1071,7 +1066,7 @@ lane. **Option+1** and **Option+2** make the grid finer or wider, **Option+3**
 turns triplets on and off and **Option+4** turns snapping off and on, as
 everywhere in Togeda. With two or more notes selected, small markers sit
 over the ends of the selection on the ruler: drag one to stretch or squeeze
-the notes' timing (Live's Note Stretch).
+the notes' timing.
 
 **Bring MIDI in, take it out.** Drop a .mid file on the timeline, or use
 Import, and each of its parts lands on a MIDI track from that bar (onto the
@@ -1080,7 +1075,7 @@ clip menu saves the selected MIDI clips as a .mid, a part per track.
 
 **See the parts together.** Select MIDI clips on up to eight tracks (Shift-
 or Cmd-click them) and the piano roll shows all of them, each in its track's
-color, like Live's Multi-Clip Editing. You edit one at a time: its notes are
+color. You edit one at a time: its notes are
 bright, the others faint behind it. Click another clip's note, or its name
 over the ruler, to edit that one instead.
 
@@ -1106,14 +1101,14 @@ bar, or **More** for **Expression**, **Sustain**, **Volume**, **Pan**,
 line; drag a point to move it, double-click a point to delete it, and
 right-click the lane to clear it. The clip's instrument plays the lanes
 live and in every export; start anywhere and it gets each lane's value
-there first, as Pro Tools and Logic chase controllers. A track without an
+there first. A track without an
 instrument ignores them.
 
 **Notes that change as the loop plays.** Ask Claude for them (**Ask
 Agent…** on the notes): a note can repeat 2 to 16 times inside its own
 length (a hi-hat roll from one note), speeding up or slowing down, and play
 only on some passes of the loop: the first only, all but the first, or every
-second, third or fourth (Bitwig's Occurrence and Recurrence). The roll draws
+second, third or fourth. The roll draws
 repeats as ticks inside the note, and a note on some passes only with a
 dashed top edge.
 
@@ -1124,11 +1119,10 @@ scale. Drum tracks are left alone.
 **One part, many places.** Select a MIDI clip and choose **Duplicate as
 Alias** in its menu, or select several and choose **Link as Aliases**: the
 clips now play the same notes, and a note edit in any of them changes all of
-them (Bitwig's Clip Aliases). Their name bars say **Alias**. **Unlink Alias**
+them. Their name bars say **Alias**. **Unlink Alias**
 makes a clip its own again, with its notes as they are.
 
-**Loop** in the clip's settings repeats part of the clip to its end, like a
-clip loop in Live. Drag the brace on the piano roll's ruler to move the loop
+**Loop** in the clip's settings repeats part of the clip to its end. Drag the brace on the piano roll's ruler to move the loop
 or change its length. The clip itself moves, trims, splits, copies and
 repeats like any audio clip, and its notes go with it.
 
@@ -1136,8 +1130,7 @@ repeats like any audio clip, and its notes go with it.
 
 **Play your own loop from the keys.** In Togeda for Mac, right-click an audio
 clip and choose **Slice to MIDI Track**. Each piece becomes a pad of a drum
-kit in Apple's AUSampler, on a new MIDI track, as Live's Slice to New MIDI
-Track does. A MIDI clip plays the pads exactly where the audio played them,
+kit in Apple's AUSampler, on a new MIDI track. A MIDI clip plays the pads exactly where the audio played them,
 so it sounds the same. Then move, quantize, repeat or rewrite the notes.
 
 - **At Transients**: a real drum kit. Each hit is cut just before it, with
@@ -1342,7 +1335,7 @@ with them.
 All of them are in [Keyboard shortcuts](11-shortcuts.md).
 
 **Stop** leaves the playhead exactly where you heard it stop. To have Stop
-put it back where play started, as in Pro Tools, press **Control+N** or
+put it back where play started, press **Control+N** or
 choose **Stop Returns to Play Start** in the ruler's right-click menu; the
 same again turns it off. Going somewhere off screen while
 stopped, with a section key or a typed position, scrolls the view there.

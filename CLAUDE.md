@@ -2492,3 +2492,6 @@ Cargo.toml and package.json). No GPL, LGPL or AGPL code is copied in or translat
 No other DAW is named in commits, PR titles or bodies, issues, release notes or new site copy (Leo 2026-12-11), except
 where a real feature needs the name (opening an .als, a key set, an AAF or DAWproject for another app). Notes mapping
 other DAWs' manuals or source are not kept in the repo.
+The website (docs/guide, the home and download pages) makes no comparisons to other DAWs ("as in X", "X's feature")
+(Leo 2026-12-11, "comparison from website remove"); it names another app only for a real feature: key sets, opening an
+.als, AAF and DAWproject in and out, marker files for other apps.

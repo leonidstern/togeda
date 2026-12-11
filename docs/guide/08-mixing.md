@@ -8,8 +8,7 @@ and watch LUFS and true peak.
 ## Mixer
 
 **A full mixer, under your clips.** The mixer is in **Session View**, under
-the clip columns, as in Ableton Live. Press **Tab**, as in Live, or **Cmd+=**,
-the Mix window key in Pro Tools.
+the clip columns. Press **Tab** or **Cmd+=**.
 
 Each strip has the Out pop-up, a knob for each send, the peak level, volume,
 pan, fader and meter, the track number (turns the track on and off) and
@@ -56,7 +55,7 @@ undo step.
 **Change ten tracks as easily as one.** **Cmd**-click track headers, or the
 track names above the Session View columns, to select several tracks.
 **Shift**-click selects every track from the last one you clicked. Then a
-change on any of them goes to all of them, as in Logic:
+change on any of them goes to all of them:
 
 - **Out**: every selected track plays into the same track or return. A track
   that would make a feedback loop keeps its Out, and a message says so.
@@ -102,7 +101,7 @@ them, and exports ignore them.
 ## Cue
 
 **Check a track in your headphones while the room hears the mix.** Cue works
-as in Ableton Live. Switch **solo** to **cue** on Main, and each track's
+like this: switch **solo** to **cue** on Main, and each track's
 **S** turns into a headphone. A cued track plays on **Cue Out**, a second
 pair of outputs on your interface, after its plug-ins and before its fader
 (PFL). Main doesn't change, so the speakers keep playing the mix.
@@ -134,7 +133,7 @@ Double-click or **Option**-click it for 0 dB.
 **Make your mix move.** Automation changes a track's volume or pan, or
 Main's volume, over time. Press **A**, or click the **Automation** icon (a line through points) above
 the track headers; it lights while automation shows. Each track's automation line shows over its own clips, and
-Main's on Main, as in Live and Logic. No track changes height and nothing
+Main's on Main. No track changes height and nothing
 moves.
 
 The first pop-up under the track's name picks **Volume** or **Pan**. To see
@@ -143,7 +142,7 @@ Volume). That lane opens under the track. Pick it again to close it, and
 its points stay.
 
 **Automate any plug-in.** Every parameter of a track's plug-ins can have
-its own lane, as in Pro Tools. Right-click the line and pick **Show Plug-in
+its own lane. Right-click the line and pick **Show Plug-in
 Lane**, then the plug-in and the parameter. Its lane opens under the track,
 and you draw and edit it like Volume. A plug-in lane goes from 0 to 100%
 of the parameter's range. Once it has points, the first pop-up lists it
@@ -159,7 +158,7 @@ the track edits the line.
 - **Click the line** to add a point there. **Drag the line** between two
   points to move that stretch up or down. Both points keep their time. The
   line brightens under the pointer when a click would grab it.
-- **Option-drag** to draw the line freehand, as with Pro Tools' Pencil. The
+- **Option-drag** to draw the line freehand. The
   pointer becomes a crosshair. What you draw replaces the line under
   it, and the line before and after stays as it was. Togeda keeps only the
   points the shape needs, and one **Cmd+Z** takes the whole stroke back.
@@ -175,7 +174,7 @@ the track edits the line.
   the line outside it where it was. Drag the range's left or right edge to
   change just that end.
 - **Write Current Volume to Selection**, in the line's right-click menu, puts
-  the value you hear now flat across the range, as in Pro Tools.
+  the value you hear now flat across the range.
 - **Click a point**, or Shift-click for more, and the Clip View shows its
   **Time** and **Value** to type. With several points, a new time moves them
   all and keeps their spacing, and a new value sets them all.
@@ -203,7 +202,7 @@ the track edits the line.
 
 Touch and Latch record plug-in lanes too: turn the plug-in's knob in Track
 View, or in its own window, while playing. While you hold it, its lane lets
-go of it, as in Pro Tools. A plug-in parameter records once it has a lane,
+go of it. A plug-in parameter records once it has a lane,
 shown or with points.
 
 Touch and Latch write where you hear the music, after your speakers' delay.
@@ -231,12 +230,11 @@ app](03-togeda-app.md). New projects start with no returns. With four, **+ Retur
 
 **Send any track anywhere.** The **Out** pop-up at the top of a mixer strip sends a track to another track
 or a return instead of Main, for example to put several tracks through one
-plug-in. Solo keeps the path open, as in Ableton Live.
+plug-in. Solo keeps the path open.
 
 ## Group tracks
 
-**Bus a section with one keystroke.** A group track sums the tracks inside it, like a summing stack in Logic or a
-group track in Live: one fader, pan, plug-ins and sends for all of them.
+**Bus a section with one keystroke.** A group track sums the tracks inside it: one fader, pan, plug-ins and sends for all of them.
 
 - Select the tracks (**Cmd**-click their headers) and press **Cmd+G**, or
   right-click one of them and pick **Group 3 Tracks**, with three selected.
@@ -259,8 +257,7 @@ group track in Live: one fader, pan, plug-ins and sends for all of them.
 
 In **Track View**, Cmd+G still groups the selected plug-ins into a rack.
 
-DAWproject imports keep groups. A group from Bitwig, Cubase or Studio
-One comes in as a group with its tracks inside.
+DAWproject imports keep groups. A group in the file comes in as a group with its tracks inside.
 
 ![A group track, open](images/group-tracks.png)
 
@@ -269,7 +266,7 @@ One comes in as a group with its tracks inside.
 ## Mix groups and VCAs
 
 **Move a whole section together.** A **mix group** links tracks without
-summing them, like a mix group in Pro Tools. While it's on, moving the
+summing them. While it's on, moving the
 volume of one moves the others by as much, mute and solo go to all of them,
 and clicking one selects them all. Pan and
 Out stay each track's own.
@@ -280,8 +277,7 @@ Out stay each track's own.
   several selected. It also turns the group off and on, and the line
   then says **(off)**. Deleting the group keeps the tracks.
 
-A **VCA** is a fader with no audio, like a VCA Master in Pro Tools or a VCA in
-Logic. It turns the tracks that follow it up or down by as much as it moves,
+A **VCA** is a fader with no audio. It turns the tracks that follow it up or down by as much as it moves,
 on top of their own faders, so you can ride a whole section and keep its
 balance.
 
@@ -314,7 +310,7 @@ to right. The track's header lists the same plug-ins by name. See
 - Drag plug-ins in from the browser's **Plug-ins** section, or use **+ Add
   Plug-in** at the end. The **+** in each gap between cards adds one right
   there. Drag a card to reorder.
-- **Pick from the browser, as in Bitwig.** Every **+**, **+ Add Plug-in** and
+- **Pick from the browser.** Every **+**, **+ Add Plug-in** and
   **Swap…** opens the browser on **Plug-ins**, with the search ready for you to type. The line over the
   list says where your pick goes, such as **Insert on Bass before Pro-Q 3**, and in
   Track View the **+** in that gap turns blue. A pick for the end of the chain
@@ -331,15 +327,15 @@ to right. The track's header lists the same plug-ins by name. See
 - **A|B** in a card's head compares two settings: B is a copy you can change,
   and a click goes back to A. A rack has the same **A|B**.
 - The wrench by the arrow at the left of every card's head is **Plug-in
-  Window**, as in Live: it shows the plug-in's own window, lights blue while
+  Window**: it shows the plug-in's own window, lights blue while
   the window is open, and a second click hides it.
 - The head also opens the card's **Look**. On a narrow card it's in the
   **···** menu.
 - While playing, each card shows its CPU in a line at its foot. A card that says **Asleep:
   silent** is resting on silence. See [Audio settings](#audio-settings).
 - Click the arrow by a plug-in's name, or double-click its title bar, to
-  **fold** it to a narrow strip with its name and preset written up the side,
-  as in Live. Double-click the strip, or click its arrow, to open it again.
+  **fold** it to a narrow strip with its name and preset written up the side.
+  Double-click the strip, or click its arrow, to open it again.
 - **Cmd+G** groups the selected plug-ins into a **rack**. **Cmd+Shift+G**
   ungroups.
 
@@ -347,7 +343,7 @@ to right. The track's header lists the same plug-ins by name. See
 
 ### Racks
 
-**Eight macros, endless sounds.** A rack looks like Live's: the title bar with its name,
+**Eight macros, endless sounds.** A rack has a title bar with its name,
 [preset](#presets) and three small buttons, **Macros**, **Devices** and **Map**.
 
 - **Macros** shows the rack's macros in one column, only the ones in use.
@@ -367,7 +363,7 @@ to right. The track's header lists the same plug-ins by name. See
 ### Presets
 
 **Your best sounds, in every project.** Save a rack or a single plug-in with its settings as a **preset**, and load it
-on any track in any of your projects, as in Pro Tools and Logic. Presets are
+on any track in any of your projects. Presets are
 kept on your Mac, and a loaded one is copied into the project.
 
 ![A rack's preset in its title bar](images/presets-line.png)
@@ -437,7 +433,7 @@ the title with **Keep** and **Back**.
 - An insert's right-click menu has **Load Preset** and **Save Preset…** too,
   as the card's **···** does.
 - **No gap, no lost notes.** A preset of the same plug-in goes into the
-  plug-in that's playing, as in Pro Tools and Logic, so the sound changes
+  plug-in that's playing, so the sound changes
   while the project plays and held notes keep sounding. A preset of another
   plug-in, or a rack, loads beside it, and the old one plays on until the new
   one is ready; a new instrument picks up the notes already held.
@@ -556,8 +552,8 @@ knobs turn the device right there; to change its blocks, ask Claude.
 
 **Share the sound, not the plug-ins.** **Commit Track** in a track's
 right-click menu prints the track through its
-plug-ins to a new audio track right under it, called "*name* Committed", as
-in Pro Tools. Use it to play the sound on a Mac without the same plug-ins,
+plug-ins to a new audio track right under it, called "*name* Committed".
+Use it to play the sound on a Mac without the same plug-ins,
 or to save CPU.
 
 ![Commit Track in the track menu](images/commit-track.png)
@@ -603,8 +599,7 @@ start from it. Below the line:
    change its settings. Only you hear it. It plays again a moment after each
    change. With a time selection inside the clip, it loops only that part.
    A yellow line moves over the clip where the preview plays, and your
-   playhead stays where it was. Play, Space or Stop end the preview, as in
-   Pro Tools.
+   playhead stays where it was. Play, Space or Stop end the preview.
 3. **Render** prints it as a new version. The clip's name now says which
    plug-ins play, such as "Bass (Test Gain)".
 
@@ -733,7 +728,7 @@ and a kit's pads. So every card looks like Togeda, whoever made it.
   and black wells for rows and pictures. Values and knobs are white and grey;
   a value turns blue only while you hold it.
 
-**Values you drag, as in Live.** Every value on a card works the same way.
+**Values you drag.** Every value on a card works the same way.
 
 - Drag a value up or down to change it. Hold **Shift** to drag finely.
 - Double-click it, or **Option**-click it, for its default.
@@ -762,7 +757,7 @@ A card shows the first look it finds: yours, then the one a device brings in
 its file, then Auto. Pins stay on top of any look.
 
 **Small plug-ins, big knobs.** A plug-in with up to six knobs and nothing else
-gets big knobs across its card, as Live's small devices do: up to three side
+gets big knobs across its card: up to three side
 by side, four to six in two columns, each value under its knob.
 
 **What Claude changed, at a glance.** A value Claude's newest ask set has a
@@ -887,7 +882,7 @@ until you or Claude fill it.
 ## Audio settings
 
 **Low latency, no surprises.** **Audio** in the info bar opens
-the Audio menu, in three tabs, as in Live, Logic and Bitwig:
+the Audio menu, in three tabs:
 
 - **Output**: **Output Device**, **Cue Out**, **Engine Rate**, **Buffer
   Size** and the latency they make, and the dropouts heard while playing. Dropouts while
@@ -948,8 +943,8 @@ Togeda says so. It's there within a minute.
 - Plug-ins run in the Togeda app, lined up exactly, and their windows and
   knobs work as always.
 - **Hear your tweaks right away.** The track you've selected, the one your
-  MIDI controller plays and any track with a plug-in window open play live,
-  as Logic's live track: a knob, a preset or a note there is heard about
+  MIDI controller plays and any track with a plug-in window open play live:
+  a knob, a preset or a note there is heard about
   0.1 s later instead of 0.3 s. The other tracks keep a safe lead so heavy
   sessions don't drop out. A track that drops out goes back to the safe lead
   until you select it again. It reaches the plug-ins your track plays into: move a fader into a return's
@@ -971,7 +966,7 @@ Togeda says so. It's there within a minute.
 - Recording works too: from another track, or from your interface's inputs
   (see below).
 
-**Dial in your latency.** **Buffer Size** is Pro Tools' H/W Buffer Size.
+**Dial in your latency.** **Buffer Size** sets how much audio the interface handles at once.
 It's in the Audio menu, and in
 **Audio › Buffer Size** on the menu bar: 64, 128, 256 (to start), 512,
 1024 or 2048 samples.
@@ -987,7 +982,7 @@ It's in the Audio menu, and in
 **Play at the rate you work in.** **Engine Rate** sets the rate Togeda,
 your plug-ins and your interface run at: 44.1, 48 (to start), 88.2 or
 96 kHz. It's in the Audio menu, and in **Audio › Engine Rate** on the menu
-bar. It belongs to this computer, as in Ableton Live, not to the project:
+bar. It belongs to this computer, not to the project:
 
 - Your projects don't change. Files at any rate play at the engine's rate.
 - The engine starts again at the new rate, where you were.
@@ -1054,8 +1049,7 @@ interface's direct monitoring.
 ### Dropouts
 
 **Find out why it clicked.** Every dropout you hear while playing gets a **yellow mark** in the ruler's
-bar numbers and a line in the Audio menu that says where and why, as Ardour
-marks xruns:
+bar numbers and a line in the Audio menu that says where and why:
 
 - **Dropout · Bass: Omnisphere**: the plug-in behind it, named with its
   track. Togeda notes which plug-in took longest on each track, so when a
@@ -1075,12 +1069,11 @@ They stay in your tab, not in the project.
 ### Plug-ins
 
 **See what's using your CPU.** With the Togeda app running, the Audio menu's
-**Plug-ins** tab lists the **heaviest plug-ins** while playing, as a share of one core,
-like Ableton's Performance Impact. Click one to open its track in Track View.
+**Plug-ins** tab lists the **heaviest plug-ins** while playing, as a share of one core.
+Click one to open its track in Track View.
 
 - **Sleep silent plug-ins** (on): a plug-in with a second of silence going in
-  and coming out rests until sound comes, as with Pro Tools' Dynamic Plug-in
-  Processing. A reverb or delay stays awake until its tail dies away. Turn
+  and coming out rests until sound comes. A reverb or delay stays awake until its tail dies away. Turn
   it off if a plug-in makes sound on its own, like noise or tape hiss.
 - **Safe mode: plug-ins off** (under **This Project**) opens the project without
   loading its plug-ins. If the Togeda app closes twice in a row while loading a
