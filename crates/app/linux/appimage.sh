@@ -84,10 +84,13 @@ fi
 HELPERS=()
 if [ -n "$ENGINE" ]; then
   CMAKE_BUILD=$(dirname "$ENGINE")
-  if cmake --build "$CMAKE_BUILD" --target help 2>/dev/null | grep -q 'togeda-plugins'; then
+  # The engine's build is Ninja (crates/engine/build.rs), whose target list `--target help` doesn't print.
+  if grep -qs 'togeda-plugins' "$CMAKE_BUILD/build.ninja" "$CMAKE_BUILD/Makefile"; then
     echo "== Plug-in helpers"
     nice -n 10 cmake --build "$CMAKE_BUILD" --target togeda-helper togeda-plugins
     HELPERS=("$CMAKE_BUILD/togeda-helper" "$CMAKE_BUILD/togeda-plugins")
+  else
+    echo "== No plug-in helpers in the engine's build: plug-ins will run in the app's process"
   fi
 fi
 

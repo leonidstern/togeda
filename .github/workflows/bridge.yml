@@ -337,6 +337,7 @@ jobs:
           test "$(cat squashfs-root/usr/share/togeda/version)" = "0.1.${{ github.run_number }}"
           desktop-file-validate squashfs-root/togeda.desktop
           ldd squashfs-root/usr/bin/togeda | grep -q 'libtogeda_engine.so => .*squashfs-root/usr/bin/../lib/'
+          for h in togeda-plugins togeda-helper; do test -x squashfs-root/usr/lib/togeda/$h; if ldd squashfs-root/usr/lib/togeda/$h | grep 'not found'; then exit 1; fi; done
           rm -rf squashfs-root
       - uses: actions/upload-artifact@v4
         with:
