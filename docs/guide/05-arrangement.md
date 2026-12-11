@@ -79,7 +79,10 @@ on the ruler, so it always says where you are.
 Selected time is light blue, as in Live: a range lights the time it covers
 on each track, whole clips and empty space alike, with the grid showing
 through and a thin blue line at each end. A selected clip keeps its color
-and waveform; its track's lane lights up a step, as in Live.
+and waveform; its track's lane lights up a step, as in Live. The clip open
+in the piano roll or Clip View below stands out, as in Live: its body takes a
+quieter light blue under its colored name bar, and the notes you select in the
+piano roll show on it in the track's color.
 
 **Click to edit, not to jump.** Only these rows, and a picture track's
 filmstrip, move the playhead. A click on the tracks selects instead. It
@@ -963,8 +966,10 @@ In the piano roll:
   copies it.
 - **Drag on the empty grid** to select notes in a box, and **Shift** adds to
   the selection. **Delete** removes the selected notes, **↑ ↓** move them a
-  semitone (with **Shift**, an octave), **← →** move them a grid step, and
-  **Cmd+A** selects every note.
+  semitone (with **Shift** or **Cmd+Shift**, an octave; with Logic keys
+  **Option** too), **← →** move them a grid step, and
+  **Cmd+A** selects every note. Notes stay between C-2 and G8: a move that
+  would take one past them doesn't happen, so a chord keeps its shape.
 - **Drag a stem** in the velocity lane to set that note's velocity. With
   several notes selected, they all change by the same amount. Zoomed out,
   where stems stand closer than 4 pixels, the lane draws the curve without

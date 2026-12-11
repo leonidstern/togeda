@@ -921,6 +921,7 @@ impl Timeline {
         data.samples = self.data.samples.clone(); // the files' samples stay: an edit doesn't change them
         data.tags = crate::offers::tags(&song);
         data.open = Mutex::new(self.data.open.lock().unwrap().clone());
+        data.open_notes = Mutex::new(self.data.open_notes.lock().unwrap().clone());
         data.bars = crate::ruler::Bars::of_song(&song);
         self.data = Arc::new(data);
         self.refresh_pins(cx);
@@ -1647,6 +1648,7 @@ impl Timeline {
         data.samples = d.samples.clone();
         data.tags = d.tags.clone();
         data.open = Mutex::new(d.open.lock().unwrap().clone());
+        data.open_notes = Mutex::new(d.open_notes.lock().unwrap().clone());
         data.bars = d.bars.clone();
         data.heads = Mutex::new(d.heads.lock().unwrap().clone());
         data.painted = Mutex::new(d.painted.lock().unwrap().clone());

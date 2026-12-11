@@ -462,6 +462,69 @@ fn tracks_holding_selected_clips_are_lit_and_only_they(cx: &mut TestAppContext) 
     assert!(!lit[left], "a track with no selected clip stays unlit: {lit:?}");
 }
 
+/// Riff 1 (the fixture's MIDI clip: 60, 64, 67, 72, 67, 64, 62, 65) selected, so the Detail View shows it in the
+/// piano roll; the roll and the clip's id.
+fn open_riff(cx: &mut TestAppContext) -> (Entity<Timeline>, Entity<Doc>, Entity<crate::roll::RollView>, String, &mut VisualTestContext, tempfile::TempDir) {
+    let (shell, t, doc, cx, dir) = open_shell(cx);
+    let id = doc.read_with(cx, |d, _| d.song.clips.iter().find(|c| c.name == "Riff 1").unwrap().id.clone());
+    let mut sel = crate::edit::Selection::default();
+    sel.replace(vec![id.clone()]);
+    t.update(cx, |t, _| t.sel = sel.clone());
+    doc.update(cx, |d, cx| d.select_clips(sel, cx));
+    cx.run_until_parked();
+    shell.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    let roll = shell.read_with(cx, |s, _| s.roll()).expect("the piano roll");
+    (t, doc, roll, id, cx, dir)
+}
+
+/// The notes of Riff 1 the roll has selected, by pitch.
+fn riff_pitches(doc: &Entity<Doc>, id: &str, cx: &mut VisualTestContext) -> Vec<i64> {
+    doc.read_with(cx, |d, _| { let mut v: Vec<i64> = crate::roll::clip_data(&d.song, id).unwrap().notes.iter().map(|n| n.p).collect(); v.sort(); v })
+}
+
+/// #833: Cmd+Shift+↑/↓ in the piano roll moves the selected notes an octave, one Undo step a press, and a move that
+/// would take a note past G8 is refused whole (the chord keeps its shape).
+#[gpui::test]
+fn cmd_shift_arrows_move_the_selected_notes_an_octave(cx: &mut TestAppContext) {
+    let (_t, doc, roll, id, cx, _dir) = open_riff(cx);
+    let before = riff_pitches(&doc, &id, cx);
+    let ids: Vec<String> = doc.read_with(cx, |d, _| crate::roll::clip_data(&d.song, &id).unwrap().notes.iter().filter(|n| n.p == 60 || n.p == 72).map(|n| n.id.clone()).collect());
+    roll.update(cx, |r, _| r.select(ids.clone()));
+    cx.update(|window, cx| { let f = roll.read(cx).focus_handle().clone(); window.focus(&f, cx) });
+    cx.simulate_keystrokes("cmd-shift-up");
+    let mut up: Vec<i64> = before.iter().map(|&p| if p == 60 || p == 72 { p + 12 } else { p }).collect();
+    up.sort();
+    assert_eq!(riff_pitches(&doc, &id, cx), up, "60 and 72 went up an octave");
+    assert_eq!(doc.read_with(cx, |d, _| d.edit.ed.undo.label(false)), "Undo Move Notes", "one step");
+    cx.simulate_keystrokes("cmd-shift-down");
+    assert_eq!(riff_pitches(&doc, &id, cx), before, "and down again");
+    // Up past the top: 84 is fine, 96, 108, 120 too; a fifth press would put 132 past 127, so nothing moves.
+    for _ in 0..4 { cx.simulate_keystrokes("cmd-shift-up"); }
+    let top = riff_pitches(&doc, &id, cx);
+    assert_eq!(*top.last().unwrap(), 120);
+    cx.simulate_keystrokes("cmd-shift-up");
+    assert_eq!(riff_pitches(&doc, &id, cx), top, "refused whole, not clamped");
+}
+
+/// #837 and #838: the clip open in the piano roll is the one the timeline marks, and the notes selected in the roll are
+/// the ones its arrangement preview draws as selected.
+#[gpui::test]
+fn the_open_clip_and_its_selected_notes_show_on_the_timeline(cx: &mut TestAppContext) {
+    let (t, doc, roll, id, cx, _dir) = open_riff(cx);
+    assert_eq!(t.read_with(cx, |t, _| t.data.open.lock().unwrap().clone()), Some(id.clone()), "Riff 1 is the open clip");
+    let lit = |t: &Entity<Timeline>, cx: &mut VisualTestContext| t.read_with(cx, |t, _| {
+        let keys = t.data.open_notes.lock().unwrap().clone();
+        let c = t.data.project.tracks.iter().flat_map(|x| x.clips.iter()).find(|c| c.id == id).unwrap().clone();
+        c.notes.iter().zip(&c.note_keys).filter(|(_, k)| keys.contains(k)).map(|(n, _)| n.0).collect::<Vec<u8>>()
+    });
+    assert!(lit(&t, cx).is_empty(), "nothing selected yet");
+    let ids: Vec<String> = doc.read_with(cx, |d, _| crate::roll::clip_data(&d.song, &id).unwrap().notes.iter().filter(|n| n.p == 67).map(|n| n.id.clone()).collect());
+    roll.update(cx, |r, cx| { r.select(ids); cx.notify(); });
+    cx.run_until_parked();
+    assert_eq!(lit(&t, cx), vec![67, 67], "both 67s are marked on the clip");
+}
+
 #[gpui::test]
 fn the_chat_button_opens_the_chat_with_its_box_typing_and_a_second_press_closes_it(cx: &mut TestAppContext) {
     let (shell, _t, _doc, cx, _dir) = open_shell(cx);
