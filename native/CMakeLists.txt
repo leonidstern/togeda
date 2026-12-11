@@ -705,11 +705,12 @@ if(APPLE)
     MACOSX_BUNDLE_BUNDLE_VERSION ${DAW_BRIDGE_BUILD}
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
 
-  # Sparkle 2.6.4 (MIT) updates the app (Leo 2026-10-27). Only fetched here:
+  # Sparkle 2.10.1 (MIT) updates the app (Leo 2026-10-27; 2.6.4 until 2026-12-11: 2.9+ reads the appcast's
+  # sparkle:hardwareRequirements, so Intel copies skip the Apple-silicon-only builds). Only fetched here:
   # crates/app/macos/bundle.sh copies Sparkle.framework out of this build's _deps folder into Togeda.app.
   FetchContent_Declare(sparkle
-    URL https://github.com/sparkle-project/Sparkle/releases/download/2.6.4/Sparkle-2.6.4.tar.xz
-    URL_HASH SHA256=50612a06038abc931f16011d7903b8326a362c1074dabccb718404ce8e585f0b
+    URL https://github.com/sparkle-project/Sparkle/releases/download/2.10.1/Sparkle-2.10.1.tar.xz
+    URL_HASH SHA256=1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27
     DOWNLOAD_EXTRACT_TIMESTAMP ON
     SOURCE_SUBDIR no-cmake)
   FetchContent_MakeAvailable(sparkle)
