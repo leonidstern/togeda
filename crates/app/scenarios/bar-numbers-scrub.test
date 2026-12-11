@@ -1,0 +1,15 @@
+# Issue #831 (Leo 2026-12-10, "Bar numbers act like Live's"): the bar numbers are Live's scrub area. The pointer says a
+# click plays; a click while stopped plays from there; while playing the jump waits for the next Launch Quantize step
+# (1 Bar to start) and lands on that step's place in the clicked bar.
+open: Demo Song
+size: 1440x900
+engine:fake
+move:@bar:6
+frame
+expect:cursor=PointingHand
+click:@bar:6
+expect:playing=yes
+expect:playhead~20.
+click:@bar:11
+expect:scrub=40.00 at 24.00  # playing at bar 6: the jump goes at bar 7, to bar 11's start
+expect:playhead~20.

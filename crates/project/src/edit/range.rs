@@ -315,14 +315,16 @@ impl Editor {
         mid
     }
 
-    /// Live's Duplicate Time: the song between s and e again right after it, on every track: clips, automation and the
+    /// Live's Duplicate Time: the song between s and e again right after it, on every track: clips (take lanes too),
+    /// automation and the
     /// sections that start inside; what was from `e` on (comments on a time too) moves later by the range's length.
     /// One commit.
     pub fn duplicate_time(&mut self, s: f64, e: f64) {
         let (s, e) = (js_round(s), js_round(e));
         if e - s <= 0.0 { return; }
         let inside: Vec<Marker> = self.song().markers.iter().filter(|m| m.tick >= s && m.tick < e).cloned().collect();
-        self.copy_range(s, e, e, None, false);
+        // Take lanes too, so a comp playing across the loop plays its take in the copy as well.
+        self.copy_range(s, e, e, None, true);
         for m in &inside { self.marker_copy(m, m.tick - s + e); }
         self.commit();
     }

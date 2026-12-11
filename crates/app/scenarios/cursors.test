@@ -19,7 +19,7 @@ frame
 expect:cursor=ResizeUpDown
 move:@bar:6
 frame
-expect:cursor=ResizeUpDown
+expect:cursor=PointingHand  # the bar numbers play like Live's scrub area (#831); GPUI has no speaker cursor
 move:@ruler:loop
 frame
 expect:cursor=PointingHand
