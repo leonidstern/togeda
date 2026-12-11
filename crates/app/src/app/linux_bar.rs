@@ -109,10 +109,13 @@ impl Render for MenuBar {
         let button = |id: &'static str, ic: icon::Icon, said: &'static str, f: fn(&mut Window)| {
             title_bar_control(icon::seg_button_said(id, ic, said, None, theme::FG, said).on_click(move |_, window, _| f(window)))
         };
-        bar = bar.child(div().flex_none().flex().items_center().gap(px(theme::SPACE_INLINE))
+        // Only while the app draws the window's frame: where the window manager draws its own title bar (Openbox, Xfce
+        // and other X11 desktops), its buttons are the window's and a second set here would repeat them.
+        let own_frame = matches!(window.window_decorations(), Decorations::Client { .. });
+        bar = bar.when(own_frame, |bar| bar.child(div().flex_none().flex().items_center().gap(px(theme::SPACE_INLINE))
             .child(button("win-minimize", icon::Icon::Minimize, "Minimize", |w| w.minimize_window()))
             .child(button("win-maximize", icon::Icon::Maximize, "Maximize", |w| w.zoom_window()))
-            .child(button("win-close", icon::Icon::Close, "Close", |w| w.remove_window())));
+            .child(button("win-close", icon::Icon::Close, "Close", |w| w.remove_window()))));
         let bar = title_bar(bar, &self.press);
 
         let open = self.open.and_then(|i| {
