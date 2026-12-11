@@ -216,6 +216,16 @@ int main(int argc, char** argv) {
     if (formats.find("test") != std::string::npos) add("Test");
     add("Togeda");  // user devices (issue #631): no files to open, so always
     if (env("DAW_BRIDGE_MIDI") == "test") b->setMidi(makeTestMidi());  // "Togeda Test Controller" (Midi.h)
+#ifdef __linux__
+    // The computer's own MIDI ports and microphone through ALSA, for tests through the real device code (the Mac's
+    // CoreMIDI code is the app's alone).
+    if (env("DAW_BRIDGE_MIDI") == "system") b->setMidi(makeSystemMidi());
+    if (env("DAW_BRIDGE_MIC") == "system") {
+        std::error_code ec;
+        std::filesystem::create_directories(o.dataDir / "mic", ec);
+        b->setMic(std::make_shared<HardwareHub>(makeSystemMic(), nullptr, o.dataDir / "mic", env("DAW_BRIDGE_HW_MAC", "Test Mac")));
+    }
+#endif
     // Outboard gear (Hardware.h): DAW_BRIDGE_HW=loop:<frames> is the test
     // interface whose outputs come back into its inputs that many frames later.
     if (const std::string hw = env("DAW_BRIDGE_HW"); hw.rfind("loop:", 0) == 0) {

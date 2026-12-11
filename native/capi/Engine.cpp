@@ -33,6 +33,8 @@ std::string macComputerName();
 void watchPluginWindows(bridge::Bridge& b, std::function<void(const std::string& combo, bool repeat)> key);
 void unwatchPluginWindows();
 }  // namespace togeda_embed
+#else
+#include <unistd.h>  // gethostname
 #endif
 
 using namespace bridge;
@@ -284,11 +286,17 @@ extern "C" TogedaEngine* togeda_engine_start(const TogedaEngineConfig* c, char* 
 #endif
     if (formats.find("test") != std::string::npos) add("Test");
     add("Togeda");  // user devices (issue #631): part of the app, whatever formats are picked
-#ifdef __APPLE__
-    // MIDI controllers, the audio interface for outboard gear and the microphone.
+#if defined(__APPLE__) || defined(__linux__)
+    // MIDI controllers, the audio interface for outboard gear and the microphone (Core Audio and CoreMIDI on a Mac,
+    // ALSA on Linux).
     e->bridge->setMidi(makeSystemMidi());
     if (!c->null_out) {
+#ifdef __APPLE__
         const std::string mac = togeda_embed::macComputerName();
+#else
+        char host[256] = {};
+        const std::string mac = gethostname(host, sizeof host - 1) == 0 && host[0] ? host : "Linux";
+#endif
         e->bridge->setHardware(std::make_shared<HardwareHub>(makeSystemDuplex(), makeHardwareMidi(makeSystemMidi()), o.dataDir, mac));
         std::error_code ec;
         fs::create_directories(o.dataDir / "mic", ec);

@@ -45,7 +45,7 @@ public:
 };
 
 // Platform ports: CoreMIDI (io/MidiMac.mm), the Windows MIDI API
-// (win/MidiWin.cpp); null where there are none (Linux).
+// (win/MidiWin.cpp), the ALSA sequencer on Linux (io/MidiAlsa.cpp); null where there are none.
 std::unique_ptr<MidiPorts> makeSystemMidi();
 // Test ports for the headless build and e2e tests: one input and one output,
 // both called "Togeda Test Controller" (DAW_BRIDGE_MIDI=test).

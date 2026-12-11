@@ -401,6 +401,19 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   real-time null clock (no sound card, and always in the headless build) for tests. `TOGEDA_OUT_WAV=<file>` keeps
   what any of them played as a 32-bit float WAV, so a Linux test with no sound card listens to the real playback path
   (`TOGEDA_OUT_WAV=heard.wav togeda-play <project>`; native-out-test checks it frame for frame).
+- Linux devices (io/AlsaLib.h, one dlopen of libasound for all of them): the Audio menu's Output Device lists ALSA's
+  outputs (`default`, PipeWire/PulseAudio, each card as `plughw:CARD=…`, names from the person's own .asoundrc) and
+  moves the output there (what's queued plays out first; a picked device that won't open plays the system's until it
+  does); the microphone and the Hardware Interface are ALSA inputs (plugin_host/HardwareAlsa.cpp: `TOGEDA_IN_DEVICE`,
+  `TOGEDA_HW_DEVICE` when nothing is picked; a Bluetooth input is skipped as on a Mac); MIDI is the ALSA sequencer
+  (io/MidiAlsa.cpp: plugging and unplugging announced, timed sends from a thread of their own, held notes and pedals
+  let go when a port closes, is unplugged or Togeda quits; a port plugged back in while open plays again by itself).
+  The headless host takes them with `DAW_BRIDGE_MIDI=system` and `DAW_BRIDGE_MIC=system`. Tests, silent and with no
+  sound card: alsa-midi-test (the test is the controller and the synth on the real sequencer; a container needs
+  `--device /dev/snd/seq`, else it skips; timed sends are held to what a thread of the test's own manages on the same
+  computer, since a virtual machine's timer is loose) and alsa-io-test (ALSA's file plug-in as microphone, interface
+  and outputs: every frame recorded, played and moved exactly once). No JACK or PipeWire code of our own: both
+  reach Togeda through ALSA.
 - Messages (only from the window's own connection): `nativeOn {project, buffer}`,
   `nativeBuffer {frames}` (answered by `nativeOut {out}`), `nativeOff`, `nativeSong {snap, sources}`, `nativePlay {from}`,
   `nativeStop`, `nativeLoop {on, start, end}`, `nativeLive {i, what, v}`;
