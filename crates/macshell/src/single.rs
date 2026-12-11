@@ -169,6 +169,7 @@ impl Server {
         std::thread::Builder::new()
             .name("togeda-handoff".into())
             .spawn(move || {
+                *SERVING.lock().unwrap_or_else(|e| e.into_inner()) = Some(self.path.clone());
                 let _keep = Cleanup(self.path.clone());
                 for s in self.listener.incoming() {
                     let Ok(mut s) = s else { continue };
@@ -185,6 +186,19 @@ impl Server {
     #[cfg(not(unix))]
     pub fn serve(self, got: impl Fn(Vec<String>) + Send + 'static) {
         drop(got);
+    }
+}
+
+/// The socket being served, for `release`.
+#[cfg(unix)]
+static SERVING: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// Quitting: the socket goes, so the next launch doesn't knock on a closed door first (the serving thread doesn't
+/// end before the process does).
+pub fn release() {
+    #[cfg(unix)]
+    if let Some(p) = SERVING.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        let _ = std::fs::remove_file(p);
     }
 }
 

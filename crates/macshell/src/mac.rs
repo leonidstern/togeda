@@ -352,6 +352,8 @@ pub fn about() {
     unsafe {
         sys::togeda_shell_about()
     }
+    #[cfg(not(target_os = "macos"))]
+    crate::desktop::about();
 }
 
 /// Main thread silent for more than `seconds`: a line in <data_dir>/hangs.log.

@@ -26,9 +26,18 @@ impl Swatch {
     pub fn new(rgb: Option<u32>, on: bool, act: impl Fn(&mut Window, &mut App) + 'static) -> Self { Swatch { rgb, on, act: Rc::new(act) } }
 }
 
+/// The Finder is the Mac's: elsewhere a row says the folder instead ("Show in Finder" is "Show in Folder" on Linux).
+/// The command keeps its name (its keys, `command_key`, the guide).
+pub fn os_words(label: SharedString) -> SharedString {
+    if cfg!(target_os = "macos") || !label.contains("Finder") {
+        return label;
+    }
+    label.replace("in Finder", "in Folder").replace("Finder", "file manager").into()
+}
+
 impl MenuItem {
     pub fn new(label: impl Into<SharedString>, act: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        MenuItem::Item { label: label.into(), key: None, checked: false, disabled: false, act: Rc::new(act) }
+        MenuItem::Item { label: os_words(label.into()), key: None, checked: false, disabled: false, act: Rc::new(act) }
     }
     /// A row that opens `items` beside it.
     pub fn sub(label: impl Into<SharedString>, items: Vec<MenuItem>) -> Self { MenuItem::Sub { label: label.into(), items } }

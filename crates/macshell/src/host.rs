@@ -16,6 +16,8 @@ pub enum Ask {
     Save { name: String, done: Box<dyn FnOnce(SaveAnswer)> },
     /// File › Open…: a project file or folder, None when canceled.
     Open { done: Box<dyn FnOnce(Option<PathBuf>)> },
+    /// A notice with OK alone (About Togeda).
+    Info { title: String, text: String },
     /// Show in the file manager.
     Reveal(PathBuf),
     /// Quit was answered yes: the app ends.

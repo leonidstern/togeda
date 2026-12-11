@@ -261,6 +261,7 @@ pub fn in_app(native: &Native, cx: &mut App) {
     // later launch hands over (`togeda <file>` from the desktop) go where the Mac's Launch Services sends them.
     #[cfg(not(target_os = "macos"))]
     {
+        super::desktop_shell::install(cx);
         let wake = native.tx.clone();
         macshell::host::set_waker(move || { let _ = wake.send(Req::Shell); });
         let links = native.tx.clone();
@@ -289,6 +290,9 @@ fn handle(r: Req, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, c
             }
         }
         Req::Open(path) => {
+            // Off a Mac files from the desktop and later launches come here first (route), not from GPUI's thread.
+            #[cfg(not(target_os = "macos"))]
+            mac::note_recent(&path);
             // A .dawproject, an Ableton Live Set (its samples found on this Mac and copied in) or an .aaf (Premiere,
             // Media Composer, Resolve, Pro Tools) opens as a new local project. The import reads and copies off the
             // window's thread; the project it made then opens as any file does, and the status line says what was left out.

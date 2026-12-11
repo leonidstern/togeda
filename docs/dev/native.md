@@ -93,7 +93,9 @@ never need Swift (`crates/macshell/src/desktop.rs`). The parts a Windows app can
 
 - **Questions and the open dialog** (`host.rs`): `confirm`, `ask_save` and `open_panel` queue an `Ask` and wake the
   app (`Req::Shell`); `crates/app/src/app/desktop_shell.rs` answers them with GPUI's `Window::prompt` and
-  `prompt_for_paths` (the XDG portal), one at a time. `reveal` is GPUI's `reveal_path`.
+  `prompt_for_paths` (the XDG portal), one at a time; a question is the kit's confirmation sheet (`install` sets
+  GPUI's prompt builder: default on the right, Return and Esc). `reveal` is GPUI's `reveal_path`, `about` a notice
+  with the licences, and rows saying "Finder" say "Folder" off a Mac (`kit::menu::os_words`).
 - **Quit**: the menu's Quit and the window's close button call `mac::request_quit()`, which asks the
   `on_should_quit` hook (the save question, then what's still running); `reply_quit(true)` quits through GPUI. On a
   Mac `request_quit` is false and NSApp asks the hook as before.

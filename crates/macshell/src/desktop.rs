@@ -83,6 +83,14 @@ pub fn reveal(path: &Path) {
     let _ = host::push(Ask::Reveal(path.to_path_buf()));
 }
 
+/// About Togeda: what it is and what's inside, with their licences (the Mac's About panel says the same).
+pub fn about() {
+    let text = "Make music together. Togeda runs your VST3 and CLAP plug-ins.\n\nBuilt with: GPUI (Apache 2.0), Loro (MIT), \
+        Mbed TLS (Apache 2.0), curl (curl licence), JSON for Modern C++ (MIT), Monocypher (BSD 2-Clause), the VST3 SDK (MIT), \
+        CLAP (MIT), Opus (BSD 3-Clause), FLAC (BSD 3-Clause) and dr_libs (MIT-0).";
+    let _ = host::push(Ask::Info { title: "Togeda".into(), text: text.into() });
+}
+
 pub fn on_should_quit(ask: Box<dyn FnMut()>) {
     host::set_should_quit(ask);
 }
@@ -94,6 +102,9 @@ pub fn request_quit() -> bool {
 }
 
 pub fn reply_quit(go: bool) {
+    if go {
+        crate::single::release();
+    }
     if go && host::push(Ask::QuitNow).is_err() {
         std::process::exit(0);
     }
