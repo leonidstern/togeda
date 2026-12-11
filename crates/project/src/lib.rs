@@ -10,6 +10,7 @@ pub mod audio;
 pub mod backup;
 pub mod canon;
 pub mod check;
+pub mod chat_images;
 pub mod clean;
 pub mod comment_export;
 pub mod comments;

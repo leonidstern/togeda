@@ -92,9 +92,11 @@ fn build() -> Peer {
     ]))), Some(Value::Null));
     let orig = || catch(opt(S::Obj(vec![("id", str_()), ("name", nullable(str_()))])), None);
     let choices = || catch(opt(arr(S::Obj(vec![("label", str_max(200)), ("hint", opt(str_max(200)))]), 6)), None);
+    let images = || catch(opt(arr(str_re(crate::chat_images::name_ok), crate::chat_images::MAX)), None);
     let reply = || S::Obj(vec![
         ("author", str_()), ("at", finite()), ("body", str_()), ("mentions", mentions()), ("voice", voice()), ("orig", orig()),
         ("deleted", opt(S::Any)), ("choices", choices()), ("recommend", catch(opt(int()), None)),
+        ("images", images()),
     ]);
     let thread = S::Obj(vec![
         ("author", str_()), ("at", finite()), ("body", str_()), ("anchor", anchor()), ("mentions", mentions()),
@@ -106,6 +108,7 @@ fn build() -> Peer {
         ("progress", catch(nullable(opt(S::Obj(vec![("by", str_()), ("text", str_max(300)), ("at", finite())]))), Some(Value::Null))),
         ("suggest", catch(opt(S::Bool), None)),
         ("heard", catch(opt(arr(S::Obj(vec![("peer", str_max(40)), ("counter", int())]), 64)), None)),
+        ("images", images()),
     ]);
     Peer {
         span: S::Obj(vec![("t", str_()), ("s", finite()), ("o", ge0()), ("n", num_gt(0.0))]),

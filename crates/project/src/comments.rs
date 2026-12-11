@@ -69,6 +69,7 @@ pub fn read_comments(doc: &LoroDoc) -> Vec<Thread> {
                     id: rid.clone(), author: r["author"].as_str().unwrap().into(), at: r["at"].as_f64().unwrap(), body: shown_body(r["author"].as_str().unwrap(), r["body"].as_str().unwrap()),
                     mentions: strings(r.get("mentions")), voice: r.get("voice").cloned().filter(|x| !x.is_null()), orig: r.get("orig").cloned(),
                     choices: r.get("choices").cloned(), recommend: r.get("recommend").and_then(Value::as_i64),
+                    images: crate::chat_images::read(r.get("images")),
                 });
             }
         }
@@ -84,7 +85,8 @@ pub fn read_comments(doc: &LoroDoc) -> Vec<Thread> {
             anchor: v["anchor"].clone(), mentions: strings(v.get("mentions")), voice: v.get("voice").cloned().filter(|x| !x.is_null()), orig: v.get("orig").cloned(),
             reactions: v.get("reactions").cloned(), resolved: v.get("resolved").cloned().filter(|x| !x.is_null()),
             edited_at: v.get("editedAt").and_then(Value::as_f64), progress: v.get("progress").cloned().filter(|x| !x.is_null()),
-            suggest: v.get("suggest").and_then(Value::as_bool).unwrap_or(false), heard: v.get("heard").cloned(), replies, extra,
+            suggest: v.get("suggest").and_then(Value::as_bool).unwrap_or(false), heard: v.get("heard").cloned(),
+            images: crate::chat_images::read(v.get("images")), replies, extra,
         });
     }
     out.sort_by(|a, b| sorted_cmp(a.at, b.at).then_with(|| a.id.cmp(&b.id)));

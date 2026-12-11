@@ -140,6 +140,14 @@ impl Doc {
         self.start_ask(thread, text, cx);
         Ok(())
     }
+    /// The pictures on an ask's newest words (the thread's newest message not an agent's), as the agent opens them
+    /// from the project's folder; only those still there.
+    pub fn ask_images(&self, thread: &str) -> Vec<String> {
+        let Some(t) = self.edit.ed.threads().into_iter().find(|t| t.id == thread) else { return vec![] };
+        let newest = t.replies.iter().rev().find(|r| !r.author.starts_with("agent:")).map(|r| &r.images).unwrap_or(&t.images);
+        let dir = self.folder();
+        newest.iter().filter(|n| project::chat_images::path(&dir, n).is_file()).map(|n| project::chat_images::relative(n)).collect()
+    }
     /// The track an ask is on (its comment's track, or its clip's), None for the whole project or a section.
     pub fn ask_track(&self, thread: &str) -> Option<String> {
         let t = self.edit.ed.threads().into_iter().find(|t| t.id == thread)?;
@@ -169,7 +177,8 @@ impl Doc {
         let resume = self.sessions().get(thread).and_then(|k| runner.own_session(k));
         let runs = runs_dir();
         let _ = std::fs::create_dir_all(&runs);
-        let ask = Ask { runner, dir: self.folder(), thread: thread.to_string(), text: text.to_string(), resume, runs };
+        let images = self.ask_images(thread);
+        let ask = Ask { runner, dir: self.folder(), thread: thread.to_string(), text: text.to_string(), resume, runs, images };
         let cancel = Arc::new(AtomicBool::new(false));
         self.agent.working.insert(thread.to_string(), cancel.clone());
         self.agent.failed.remove(thread);

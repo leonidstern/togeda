@@ -572,7 +572,7 @@ impl Tui {
         if !editor_core::agent_ask::thread_ok(thread) { return self.say("! not a comment to ask about"); }
         let runs = std::env::temp_dir().join("togeda-tui-runs");
         let _ = std::fs::create_dir_all(&runs);
-        let ask = editor_core::agent_ask::Ask { runner, dir: self.o.dir.clone(), thread: thread.to_string(), text: text.to_string(), resume: None, runs };
+        let ask = editor_core::agent_ask::Ask { runner, dir: self.o.dir.clone(), thread: thread.to_string(), text: text.to_string(), resume: None, runs, images: vec![] };
         let shell = ["/bin/zsh", "/bin/bash"].into_iter().find(|p| std::path::Path::new(p).exists()).unwrap_or("/bin/sh");
         // This togeda answers the agent's togeda commands when no other is on its PATH (a checkout, CI).
         let mut path = std::env::var("PATH").unwrap_or_default();

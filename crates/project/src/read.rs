@@ -33,7 +33,7 @@ pub const CLIP_PREFIXES: &[&str] = &["wm:", "n:", "cc:"];
 pub const SESSION_CLIP_KEYS: &[&str] = &["kind", "span", "name", "blob", "ch", "gainDb", "ct", "by", "loop", "lq", "warp", "wb", "len", "midi", "ml", "deleted"];
 pub const SESSION_CLIP_PREFIXES: &[&str] = &["wm:", "n:"];
 pub const MARKER_KEYS: &[&str] = &["tick", "name", "lock", "color", "about", "noAgent"];
-pub const THREAD_KEYS: &[&str] = &["author", "at", "body", "anchor", "mentions", "voice", "orig", "reactions", "resolved", "editedAt", "deleted", "replies", "progress", "suggest", "heard"];
+pub const THREAD_KEYS: &[&str] = &["author", "at", "body", "anchor", "mentions", "voice", "orig", "reactions", "resolved", "editedAt", "deleted", "replies", "progress", "suggest", "heard", "images"];
 pub const META_KEYS: &[&str] = &["bpm", "rate", "sig", "masterId", "grooves", "scale", "scorePlan", "launchQ", "startTc", "tempoProtect", "video", "videoAt", "videoCopy", "videoCuts", "videoGuide", "videoPops", "videoRate", "videoVersions", "videoLock", "name"];
 pub const KNOWN_ROOTS: &[&str] = &["meta", "clips", "structure", "markers", "files", "folders", "tempo", "sigs", "autoPts", "autoWr", "mixGroups", "scenes", "sceneData", "notes", "pictureCode", "agentDecisions"];
 
