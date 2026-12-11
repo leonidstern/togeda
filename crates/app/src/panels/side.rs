@@ -5,6 +5,9 @@
 //! Versions lists the project's versions (name and time only, Leo's rule; no auto versions), Undo lists your undo
 //! steps, newest on top.
 //! Agent edits show as cards (agent_cards.rs) and Ask Agent runs the person's Claude Code (agent_state.rs). Not yet here: voice notes.
+//! Pictures (Leo 2026-12-11, "do recs" 1-2): a screenshot pasted or a picture file dropped into the box waits there as a
+//! thumbnail, goes into the project's Chat Images with the message (project::chat_images) and to the agent asked
+//! (agent_ask: Claude Code reads it, Codex and OpenCode get it attached); a message shows its pictures, a click opens one.
 use crate::kit::ScrollBar;
 use super::state::{Doc, DocEvent};
 use crate::kit::{theme, FieldEvent, MenuItem, Push, Seg, TextField};
@@ -43,6 +46,53 @@ pub struct Msg {
     /// The color of the track it points at (a bar range or a clip on a track): the message's edge and its place's
     /// mark take it (Leo 2026-12-08, "accents on bar or instrument with colors").
     pub color: Option<u32>,
+    /// Its pictures: names in the project's Chat Images.
+    pub images: Vec<String>,
+}
+
+/// A picture waiting in the Chat's box: its kind, bytes and the image the thumbnail draws.
+#[derive(Clone)]
+pub struct Pending { pub kind: &'static str, pub bytes: std::sync::Arc<Vec<u8>>, image: std::sync::Arc<gpui::Image> }
+
+impl Pending {
+    pub fn new(kind: &'static str, bytes: std::sync::Arc<Vec<u8>>) -> Self {
+        let format = match kind { "jpg" => gpui::ImageFormat::Jpeg, "gif" => gpui::ImageFormat::Gif, "webp" => gpui::ImageFormat::Webp, _ => gpui::ImageFormat::Png };
+        Pending { kind, image: std::sync::Arc::new(gpui::Image::from_bytes(format, (*bytes).clone())), bytes }
+    }
+}
+
+/// Which pictures can wait in the box: the ones a message can keep, up to `chat_images::MAX` with `have` waiting;
+/// the refused ones say why (the last reason).
+pub fn take_pictures(have: usize, list: Vec<(Option<&'static str>, std::sync::Arc<Vec<u8>>)>) -> (Vec<Pending>, Option<String>) {
+    use project::chat_images::{MAX, MAX_BYTES};
+    let (mut ok, mut why) = (vec![], None);
+    for (kind, bytes) in list {
+        match kind {
+            None => why = Some("Only PNG, JPEG, GIF and WebP pictures go in the Chat.".to_string()),
+            Some(_) if bytes.len() > MAX_BYTES => why = Some(format!("A picture can be at most {} MB.", MAX_BYTES / (1024 * 1024))),
+            Some(_) if have + ok.len() >= MAX => why = Some(format!("A message takes at most {MAX} pictures.")),
+            Some(k) => ok.push(Pending::new(k, bytes)),
+        }
+    }
+    (ok, why)
+}
+
+/// A message's pictures under its words, each `P_THUMB_LG` tall and as wide as the message, whole; a click opens one
+/// in the computer's viewer. One that isn't in the project's folder here says so in its place.
+pub fn pictures(folder: &std::path::Path, m: &Msg) -> Option<gpui::AnyElement> {
+    use gpui::StyledImage as _;
+    if m.images.is_empty() || folder.as_os_str().is_empty() { return None; }
+    Some(div().flex().flex_col().gap(theme::sp(1.)).pt(theme::sp(0.5))
+        .children(m.images.iter().enumerate().map(|(i, n)| {
+            let path = project::chat_images::path(folder, n);
+            let missing = format!("Missing: {n}");
+            crate::info::tip(div().id(gpui::SharedString::from(format!("pic-{}-{i}", m.id))), "Picture: click to open it")
+                .w_full().h(px(theme::P_THUMB_LG)).cursor_pointer()
+                .child(gpui::img(path.clone()).size_full().object_fit(gpui::ObjectFit::Contain)
+                    .with_fallback(move || div().size_full().flex().items_center().justify_center().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(missing.clone()).into_any_element()))
+                .on_click(move |_, _, cx| { cx.stop_propagation(); cx.open_with_system(&path); })
+        }))
+        .into_any_element())
 }
 
 /// A message's fill (Leo 2026-12-08, "lighter, more color like labit's chat", "in togeda theme, light track colors"):
@@ -134,6 +184,7 @@ pub fn chat(song: &Song, threads: &[Thread], me: &str, reads: &editor_core::chat
         v.push(Msg {
             thread: t.id.clone(), author: t.author.clone(), at: t.at, body: t.body.clone(), place: place.clone(), tick, mine: project::comments::is_me(&t.author, me), resolved, quote: None,
             id: t.id.clone(), mentions: t.mentions.clone(), answered: project::comments::is_me(&t.author, me) && answered(t, t.at, me), new: !project::comments::is_me(&t.author, me) && t.at > seen, color,
+            images: t.images.clone(),
         });
         for r in &t.replies {
             let (who, said) = editor_core::chat::answers(t, r.at, &r.author, &r.id);
@@ -143,6 +194,7 @@ pub fn chat(song: &Song, threads: &[Thread], me: &str, reads: &editor_core::chat
                 // Your own words quoted say "You", never your account's id (Leo 2026-12-07: a long id ran out of the card).
                 mine: project::comments::is_me(&r.author, me), resolved, quote: Some((if project::comments::is_me(who, me) { "You".into() } else { author_name(who) }, said)),
                 id: r.id.clone(), mentions: r.mentions.clone(), answered: project::comments::is_me(&r.author, me) && answered(t, r.at, me), new: !project::comments::is_me(&r.author, me) && r.at > seen, color,
+                images: r.images.clone(),
             });
         }
     }
@@ -276,6 +328,9 @@ pub struct SidePanel {
     pub(super) chat_sel: super::chat_text::Shared,
     chat_text_focus: gpui::FocusHandle,
     notes: Entity<super::notes::NotesEditor>,
+    /// Pictures waiting in the box to go with the next message, and why the last ones couldn't.
+    pub(super) pics: Vec<Pending>,
+    pic_note: Option<String>,
     _subs: Vec<Subscription>,
 }
 
@@ -283,7 +338,7 @@ impl SidePanel {
     pub fn new(doc: Entity<Doc>, kind: Kind, cx: &mut Context<Self>) -> Self {
         // The box's words show wrapped under it (`composer`), so the field's own placeholder stays empty.
         // It grows with its words up to 6 lines, then scrolls inside (#825, Leo 2026-12-10).
-        let field = cx.new(|cx| { let mut f = TextField::new("", cx).multi(BOX_LINES); f.bare = true; f.corner = Some((ARROW_COL, theme::H_CTL)); f });
+        let field = cx.new(|cx| { let mut f = TextField::new("", cx).multi(BOX_LINES); f.bare = true; f.pictures = true; f.corner = Some((ARROW_COL, theme::H_CTL)); f });
         let subs = vec![
             cx.observe(&doc, |_, _, cx| cx.notify()),
             cx.subscribe(&doc, |this: &mut Self, _, ev: &DocEvent, cx| {
@@ -314,12 +369,14 @@ impl SidePanel {
                     _ => {}
                 }
             }),
+            // A screenshot or copied picture files pasted into the box wait there for the next message.
+            cx.subscribe(&field, |this: &mut Self, _, ev: &crate::kit::field::PastedPictures, cx| this.add_pictures(ev.0.clone(), cx)),
         ];
         let versions = cx.new(|cx| super::versions::VersionsPanel::new(doc.clone(), cx));
         let notes = cx.new(|cx| super::notes::NotesEditor::new(doc.clone(), cx));
         let tab = if kind == Kind::Comments { Tab::Chat } else { Tab::Undo };
         SidePanel { chat_scroll: gpui::ScrollHandle::new(), chat_seen: Default::default(), chat_limit: std::cell::Cell::new(CHAT_LIMIT), chat_scope: None, chat_behind: Default::default(), versions, notes, doc, kind, tab, field, want_focus: false, line: None, picker: false, more: None, comments_tab: Tab::Chat, history_tab: Tab::Undo,
-            opened_at: super::now_ms(), back: Default::default(), chat_sel: Default::default(), chat_text_focus: cx.focus_handle(), _subs: subs }
+            opened_at: super::now_ms(), back: Default::default(), chat_sel: Default::default(), chat_text_focus: cx.focus_handle(), pics: vec![], pic_note: None, _subs: subs }
     }
     pub fn kind(&self) -> Kind { self.kind }
     /// The Chat box's words (shots' `chat_box`).
@@ -370,9 +427,45 @@ impl SidePanel {
             Enter::Send => self.send(false, cx),
         }
     }
+    /// Pictures pasted or dropped into the box: they wait there as thumbnails (the box takes the keyboard).
+    pub fn add_pictures(&mut self, list: Vec<(Option<&'static str>, std::sync::Arc<Vec<u8>>)>, cx: &mut Context<Self>) {
+        if list.is_empty() { return; }
+        if self.doc.read(cx).folder().as_os_str().is_empty() {
+            self.pic_note = Some("Pictures go in the project's folder: this project has none here yet.".into());
+        } else {
+            let (ok, why) = take_pictures(self.pics.len(), list);
+            self.pics.extend(ok);
+            self.pic_note = why;
+        }
+        self.want_focus = true;
+        cx.notify();
+    }
+    /// Files dropped on the Chat's box: the pictures among them (others are left out, and it says so).
+    fn drop_files(&mut self, paths: &[std::path::PathBuf], cx: &mut Context<Self>) {
+        let mut list = vec![];
+        for p in paths {
+            match project::chat_images::kind_of(p) {
+                Some(k) => if let Ok(b) = std::fs::read(p) { list.push((Some(k), std::sync::Arc::new(b))) },
+                None => list.push((None, std::sync::Arc::new(vec![]))),
+            }
+        }
+        self.add_pictures(list, cx);
+    }
     fn send(&mut self, ask: bool, cx: &mut Context<Self>) {
         let body = self.field.read(cx).text().trim().to_string();
-        if body.is_empty() { return; }
+        if body.is_empty() && self.pics.is_empty() { return; }
+        // The pictures go into the project's Chat Images first: a message never names one that isn't there.
+        let mut images = vec![];
+        if !self.pics.is_empty() {
+            let folder = self.doc.read(cx).folder();
+            let stem = format!("chat-{}", super::now_ms() as u64);
+            for p in &self.pics {
+                match project::chat_images::keep(&folder, &stem, p.kind, &p.bytes) {
+                    Ok(n) => images.push(n),
+                    Err(e) => { self.pic_note = Some(e); cx.notify(); return; }
+                }
+            }
+        }
         // A reviewer's newer comment means the agent's answer isn't the newest: Ask Agent starts a new message.
         let reviewer_newest = self.review_answering(cx).is_some();
         let sent = self.doc.update(cx, |d, cx| {
@@ -391,8 +484,8 @@ impl SidePanel {
             let people = editor_core::chat::people(&d.own_threads(), &d.user);
             let mentions = editor_core::chat::mentions_in(&body, &people);
             let id = match &answering {
-                Some(t) => d.edit.ed.reply(t, &body, &mentions).then(|| t.clone()),
-                None => d.edit.ed.add_comment(&anchor, &body, &mentions, None),
+                Some(t) => d.edit.ed.reply_with(t, &body, &mentions, &images).then(|| t.clone()),
+                None => d.edit.ed.add_comment_with(&anchor, &body, &mentions, None, &images),
             };
             d.edit.dirty = true;
             d.last_step = Some(if answering.is_some() { "Reply".into() } else { "Add Comment".into() });
@@ -405,6 +498,8 @@ impl SidePanel {
         });
         if sent {
             self.field.update(cx, |f, cx| f.set_text("", cx));
+            self.pics.clear();
+            self.pic_note = None;
         }
     }
 
@@ -498,6 +593,7 @@ impl SidePanel {
         let threads = d.threads_kept();
         let msgs = narrowed(&d.song, chat(&d.song, &threads, &d.user, &d.reads), &threads, d.narrow.as_ref().map(|n| n.0.as_str()));
         let me = d.user.clone();
+        let folder = d.folder();
         let line = self.line.clone();
         let groups = d.agent_groups_kept();
         let status = self.agent_status(cx);
@@ -589,7 +685,7 @@ impl SidePanel {
                 // A reviewer's comment has no pin of its own: a click shows its time.
                 let tick = m.tick;
                 let open_words = format!("{}'s comment: click to open it here", m.author);
-                let msg = message_sel(i, &m, &me, Some((&sel, &focus))).when(pinned, |d| crate::info::tip(d, open_words).on_click(move |_, _, cx| doc.update(cx, |_, cx| match tick {
+                let msg = message_sel(i, &m, &me, Some((&sel, &focus))).children(pictures(&folder, &m)).when(pinned, |d| crate::info::tip(d, open_words).on_click(move |_, _, cx| doc.update(cx, |_, cx| match tick {
                     Some(tick) if editor_core::reviewback::is_review(&thread) => cx.emit(super::DocEvent::Show { tick }),
                     _ => cx.emit(super::DocEvent::OpenPin(thread.clone())),
                 })));
@@ -729,7 +825,8 @@ impl SidePanel {
     /// (Ask Agent, Answer Claude, answer a reviewer, or Send).
     fn composer(&self, ask_label: Option<String>, review_ask: Option<String>, review_note: Option<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         use crate::kit::icon::Icon;
-        let empty = self.field.read(cx).text().is_empty();
+        let empty = self.field.read(cx).text().is_empty() && self.pics.is_empty();
+        let no_words = self.field.read(cx).text().is_empty();
         let focused = self.field.read(cx).focus_handle_is(window, cx);
         let answer = review_ask.as_ref().or(ask_label.as_ref().filter(|l| l.starts_with("Answer ")));
         let words = match (answer, &ask_label) {
@@ -743,8 +840,23 @@ impl SidePanel {
         // Lighter panels P-f (Leo 2026-12-03): the line over the box debossed, the field fill-3 with no frame at rest
         // (its accent ring while typed in stays).
         div().id("chat-box").flex().flex_col().gap(theme::sp(1.5)).p(px(theme::INSET_PANEL)).flex_none().border_t_1().border_color(crate::kit::line::clear())
+            // Picture files dropped on the box wait there for the message (a wash shows where they go).
+            .drag_over::<gpui::ExternalPaths>(|s, _, _, _| s.bg(theme::c(theme::ACCENT_WASH)))
+            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| this.drop_files(paths.paths(), cx)))
             .child(crate::kit::line::edge(crate::kit::line::Side::Top))
             .when_some(review_note, |d, n| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::DANGER)).child(n)))
+            .when_some(self.pic_note.clone(), |d, n| d.child(div().id("pic-note").text_size(px(theme::T_XS)).text_color(theme::c(theme::DANGER)).child(n)))
+            // Pictures waiting to go with the message: a thumbnail each, × takes one out.
+            .when(!self.pics.is_empty(), |d| d.child(div().id("chat-pics").flex().flex_wrap().gap(theme::sp(1.))
+                .children(self.pics.iter().enumerate().map(|(i, p)| {
+                    crate::targets::mark(div().id(("chat-pic", i)), &format!("Picture {}", i + 1), "control").relative().size(px(theme::P_THUMB)).overflow_hidden().rounded(px(theme::R2)).bg(theme::c(theme::FILL_3))
+                        .child(gpui::img(p.image.clone()).size_full().object_fit(gpui::ObjectFit::Cover))
+                        .child(crate::info::tip(div().id(("chat-pic-off", i)), "Take this picture out of the message")
+                            .absolute().top_0().right_0().size(px(theme::P_ICON)).flex().items_center().justify_center().rounded(px(theme::R1))
+                            .bg(theme::c(theme::FILL_2)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG)).hover(|s| s.bg(theme::c(theme::FILL_3)))
+                            .child("×")
+                            .on_click(cx.listener(move |this, _, _, cx| { cx.stop_propagation(); if i < this.pics.len() { this.pics.remove(i); } this.pic_note = None; cx.notify(); })))
+                }))))
             // Send inside the box, as labit's (Leo 2026-12-08, "send inside input, like on labit"). What it does (Ask
             // Agent, Answer Claude, answer a reviewer, or Send where no agent can be asked) is its tip; Return does it too.
             // labit's box (Leo 2026-12-08, "send button rework it too pls make it similar to labit behaviour"): one
@@ -759,7 +871,7 @@ impl SidePanel {
                     // The box's words while it is empty, on one line cut with "…": a long track name never makes them a
                     // second line (Leo 2026-12-03, "same here"). Set as the typed words are (size, line, inset), so
                     // nothing jumps on the first key (inputs audit 16a, Leo 2026-12-05: the hint was 13 px over 11 px).
-                    .when(empty, |d| d.child(crate::kit::field::hint(div().min_w_0().truncate().child(words)))))
+                    .when(no_words, |d| d.child(crate::kit::field::hint(div().min_w_0().truncate().child(words)))))
                 // The arrow in the field's bottom-right corner, over the column the field keeps for it.
                 .child(div().absolute().right(theme::sp(1.)).bottom(theme::sp(1.)).debug_selector(|| "box-arrow".into()).child({
                         let (tip, what) = match (&review_ask, &ask_label) {
@@ -1114,6 +1226,43 @@ mod tests {
         // Claude still works on that thread: the ask waits its turn in the queue (Leo 2026-12-08), no Claude Code starts.
         assert_eq!(step.as_deref(), Some("Reply"));
         assert_eq!(doc.read_with(cx, |d, _| d.queued_at(&id)), Some(0), "and asks the agent: it waits for the run on its thread");
+    }
+
+    /// Pictures in the Chat (Leo 2026-12-11, "do recs" 1-2): a pasted screenshot waits in the box, goes into the
+    /// project's Chat Images with the message, and the ask hands it to the agent.
+    #[gpui::test]
+    fn a_pasted_screenshot_goes_with_the_message_to_the_agent(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+        let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+        // A run on the whole project already works: the new ask waits its turn, so no agent starts in a test.
+        doc.update(cx, |d, _| { d.agent.working.insert("busy".into(), std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))); });
+        cx.update(crate::kit::init);
+        let (view, cx) = cx.add_window_view(|_, cx| SidePanel::new(doc.clone(), Kind::Comments, cx));
+        cx.run_until_parked();
+        let png = b"\x89PNG\r\n\x1a\nnot really a picture".to_vec();
+        cx.write_to_clipboard(gpui::ClipboardItem::new_image(&gpui::Image::from_bytes(gpui::ImageFormat::Png, png.clone())));
+        view.update_in(cx, |v, window, cx| { let h = v.field.read(cx).focus_handle(cx); window.focus(&h, cx) });
+        cx.dispatch_action(crate::kit::field::Paste);
+        cx.run_until_parked();
+        assert_eq!(view.read_with(cx, |v, cx| (v.pics.len(), v.box_text(cx))), (1, String::new()), "the picture waits in the box, no words pasted");
+        // A picture the Chat can't keep is refused with a reason, the waiting one stays.
+        view.update(cx, |v, cx| v.add_pictures(vec![(None, std::sync::Arc::new(vec![1]))], cx));
+        assert!(view.read_with(cx, |v, _| v.pic_note.clone()).is_some_and(|n| n.contains("PNG")));
+        view.update_in(cx, |v, _, cx| v.field.update(cx, |f, cx| f.set_text("make the kick like this", cx)));
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let (t, folder) = doc.read_with(cx, |d, _| (d.edit.ed.threads().into_iter().find(|t| t.body == "make the kick like this").unwrap(), d.folder()));
+        assert_eq!(t.images.len(), 1, "the message names its picture");
+        assert_eq!(std::fs::read(project::chat_images::path(&folder, &t.images[0])).unwrap(), png, "kept in the project's Chat Images");
+        assert_eq!(view.read_with(cx, |v, _| v.pics.len()), 0, "the box is empty again");
+        assert_eq!(doc.read_with(cx, |d, _| d.queued_at(&t.id)), Some(0), "the agent is asked");
+        assert_eq!(doc.read_with(cx, |d, _| d.ask_images(&t.id)), vec![format!("Chat Images/{}", t.images[0])], "and gets the picture");
+        // Pictures alone are a message too.
+        view.update(cx, |v, cx| v.add_pictures(vec![(Some("jpg"), std::sync::Arc::new(vec![0xff, 0xd8]))], cx));
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(doc.read_with(cx, |d, _| d.edit.ed.threads().iter().any(|t| t.body.is_empty() && t.images.len() == 1 && t.images[0].ends_with(".jpg"))));
     }
 
     /// The Chat's words copy (Leo 2026-12-07, "make it copyable"): selected words go to the clipboard on Cmd+C, Cmd+A

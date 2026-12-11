@@ -155,6 +155,9 @@ pub struct SessionView { pub scenes: Vec<SceneRow>, pub clips: Vec<SessionClip>,
 pub struct Reply {
     pub id: String, pub author: String, pub at: f64, pub body: String, pub mentions: Vec<String>, pub voice: Option<Value>,
     pub orig: Option<Value>, pub choices: Option<Value>, pub recommend: Option<i64>,
+    /// Pictures on it, names in the project's Chat Images (chat_images.rs).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<String>,
 }
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -164,6 +167,9 @@ pub struct Thread {
     pub anchor: Value, pub mentions: Vec<String>, pub voice: Option<Value>, pub orig: Option<Value>,
     pub reactions: Option<Value>, pub resolved: Option<Value>, pub edited_at: Option<f64>,
     pub progress: Option<Value>, pub suggest: bool, pub heard: Option<Value>,
+    /// Pictures on it, names in the project's Chat Images (chat_images.rs).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<String>,
     pub replies: Vec<Reply>, pub extra: Extra,
 }
 

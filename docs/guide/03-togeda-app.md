@@ -209,6 +209,7 @@ To save a project under a new name or in a new place:
 - The project file, `.togeda`: the project with its whole history, its
   comments and every plug-in setting.
 - **Audio Files:** every sound the project uses that's on this Mac.
+- **Chat Images:** pictures you sent in the Chat, there once you send one.
 - **Bounced Files:** your exports. A mix, stems and **To Share** are made by
   the app and saved straight here ([Export](09-export.md#straight-into-your-project)).
 - **Backups:** a copy of the saved project at most every 5 minutes, the
@@ -546,6 +547,15 @@ usual width.
 lines, so you can read your ask back before you send it. Past six lines it
 stops growing and scrolls, with the scroll bar on its right. Return sends;
 Shift+Return starts a new line. After sending, it is one line again.
+
+**Show it, don't describe it.** Paste a screenshot into the Chat's box (Cmd+V),
+or drag picture files onto it, and they go with your ask: the agent looks at
+them before it changes anything. Each picture waits in the box as a small
+thumbnail, with × to take it out. PNG, JPEG, GIF and WebP pictures work, up to
+8 a message and 25 MB each, and a picture can go with no words at all. Sent
+pictures are kept in the project's folder, in **Chat Images**, and show under
+their message: click one to open it. Claude Code, Codex and OpenCode see the
+pictures. Cursor's agent gets only where they are kept.
 
 What it changes for one ask is one message under your ask, in plain words
 ("Added the Pad track, set Bass to −3 dB"), with **Listen**, **Before** and

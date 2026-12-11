@@ -1793,6 +1793,12 @@ follow, add one line here in the same PR.
   "edit doesnt make sense", "just make text selectable and copy with shortcuts", "no need" to the arrow as Stop): no
   edit-and-resend, no right-click menu on Chat messages (their words select and copy with Cmd+C) and the arrow is always
   Send (Stop stays on Claude's working message).
+- Pictures in the Chat (Leo 2026-12-11, "1,2" on the screenshots answer; 3 a Screenshot of Togeda button not taken): a
+  screenshot pasted (Cmd+V) or picture files dropped on the Chat's box wait there as thumbnails and go with the message,
+  kept in the project's folder `Chat Images/` (key `images` on a comment or reply, bare names only; project/chat_images.rs;
+  PNG, JPEG, GIF, WebP, 8 a message, 25 MB each); a message shows them, a click opens one. The ask hands them to the agent:
+  Claude Code reads them (paths in its task), Codex gets `--image` on a new session, OpenCode `--file`, Cursor's agent the
+  paths only (its headless mode takes no pictures). Not built: agents sending pictures back (4).
 - Agents' line breaks (Leo 2026-12-10, issue #836): an agent's `togeda reply`/`comment` words with no real line break
   get the escapes a shell's double quotes leave unescaped (`\n`, `\r\n`, `\t`, `\"`, `\\`; any other backslash stays),
   when written and when read, so replies stored before show right too (`project::comments::unescape_agent`); a person's

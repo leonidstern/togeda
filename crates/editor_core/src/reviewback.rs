@@ -80,10 +80,10 @@ pub fn threads(song: &Song, reviews: &[TeamReview]) -> Vec<Thread> {
             out.push(Thread {
                 id: format!("{PREFIX}{}", c.id), author: who(r, c), at: c.created * 1000.0, body: c.body.clone(), anchor, mentions: vec![],
                 voice: None, orig: None, reactions: None, resolved: c.done.then(|| json!({ "by": "", "at": 0 })), edited_at: None,
-                progress: None, suggest: false, heard: None,
+                progress: None, suggest: false, heard: None, images: vec![],
                 replies: replies.iter().map(|y| Reply {
                     id: y.id.clone(), author: who(r, y), at: y.created * 1000.0, body: y.body.clone(), mentions: vec![], voice: None,
-                    orig: None, choices: None, recommend: None,
+                    orig: None, choices: None, recommend: None, images: vec![],
                 }).collect(),
                 extra,
             });
@@ -253,7 +253,7 @@ mod tests {
         let (id, who, (rid, cid)) = answering(&t, "Anna").unwrap();
         assert_eq!((id.as_str(), who.as_str(), rid.as_str(), cid.as_str()), ("rv:c1", "Ben", "r1", "c1"));
         assert!(answering(&t, "Ben").is_none(), "your own message isn't answered");
-        t[0].replies.push(Reply { id: "c2".into(), author: "Anna".into(), at: 200_000.0, body: "Done".into(), mentions: vec![], voice: None, orig: None, choices: None, recommend: None });
+        t[0].replies.push(Reply { id: "c2".into(), author: "Anna".into(), at: 200_000.0, body: "Done".into(), mentions: vec![], voice: None, orig: None, choices: None, recommend: None, images: vec![] });
         assert_eq!(t[0].replies.len(), 1);
         assert!(answering(&t, "Anna").is_none(), "answered: the newest message is yours");
         let own_newest = vec![Thread { at: 900_000.0, ..t[0].clone() }];

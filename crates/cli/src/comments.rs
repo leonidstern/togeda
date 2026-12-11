@@ -156,6 +156,9 @@ pub fn pins(s: &Song, doc: Option<&loro::LoroDoc>, all: bool) -> Vec<(String, St
 }
 
 /// The comments, oldest first; open ones only unless `all`; `for_name`: only those that @mention it.
+/// A message's pictures as an agent opens them: paths from the project's folder ("Chat Images/<name>").
+fn pictures(names: &[String]) -> J { arr(names.iter().map(|x| J::Str(togeda_project::chat_images::relative(x))).collect()) }
+
 pub fn list_comments(s: &Song, doc: Option<&loro::LoroDoc>, all: bool, for_name: Option<&str>) -> J {
     let threads = doc.map(read_comments).unwrap_or_default();
     let mut out: Vec<(f64, J)> = vec![];
@@ -164,6 +167,7 @@ pub fn list_comments(s: &Song, doc: Option<&loro::LoroDoc>, all: bool, for_name:
         if !all && resolved { continue; }
         let replies: Vec<(f64, J)> = r.replies.iter().map(|x| {
             let mut o = vec![("id", J::Str(x.id.clone())), ("author", J::Str(x.author.clone())), ("at", n(x.at)), ("body", J::Str(x.body.clone()))];
+            if !x.images.is_empty() { o.push(("images", pictures(&x.images))); }
             if let Some(ch) = x.choices.as_ref().and_then(|c| c.as_array()) {
                 o.push(("choices", arr(ch.iter().enumerate().map(|(i, c)| J::Str(format!("{}: {}{}{}", (b'A' + i as u8) as char, c["label"].as_str().unwrap_or(""), c["hint"].as_str().filter(|h| !h.is_empty()).map_or(String::new(), |h| format!(" - {h}")), if x.recommend == Some(i as i64) { " (recommended)" } else { "" }))).collect())));
             }
@@ -179,6 +183,7 @@ pub fn list_comments(s: &Song, doc: Option<&loro::LoroDoc>, all: bool, for_name:
         let mut o = vec![("id", J::Str(r.id.clone())), ("author", J::Str(r.author.clone())), ("at", n(r.at)), ("body", J::Str(r.body.clone())),
             ("where", obj(vec![("track", w.track.map_or(J::Null, J::Str)), ("from", w.from.map_or(J::Null, J::Str)), ("to", w.to.map_or(J::Null, J::Str)), ("text", J::Str(w.text))]))];
         if let Some((piece, read)) = piece_of(s, &anchor) { o.push(("piece", J::Str(piece))); o.push(("read", J::Str(read))); }
+        if !r.images.is_empty() { o.push(("images", pictures(&r.images))); }
         if let Some(sp) = spot_of(s, &anchor) {
             // A pin on a cut list's frame (agent video pick 3): the layers and shot under it, so the agent edits that one.
             let below = under_pin(s, sp.video_seconds, sp.x, sp.y, sp.w, sp.h);

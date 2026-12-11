@@ -323,7 +323,7 @@ mod tests {
         t.resolved = Some(json!({"by":"Ben","at":50}));
         assert!(answered(&t, 10.0, "Anna"), "resolved with nothing after it");
         t.resolved = None;
-        t.replies.push(project::types::Reply { id: "r".into(), author: "Anna".into(), at: 20.0, body: "me again".into(), mentions: vec![], voice: None, orig: None, choices: None, recommend: None });
+        t.replies.push(project::types::Reply { id: "r".into(), author: "Anna".into(), at: 20.0, body: "me again".into(), mentions: vec![], voice: None, orig: None, choices: None, recommend: None, images: vec![] });
         assert!(!answered(&t, 10.0, "Anna"), "your own reply doesn't answer you");
         t.replies[0].author = "Ben".into();
         assert!(answered(&t, 10.0, "Anna"));

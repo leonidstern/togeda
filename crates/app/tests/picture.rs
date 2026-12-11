@@ -92,7 +92,7 @@ fn the_picture_is_found_in_its_folder_and_pins_land_on_their_frames() {
             id: id.into(), author: author.into(), at: 0.0, body: "x".into(),
             anchor: serde_json::json!({ "k": "time", "s": tick, "e": null, "piece": piece }),
             mentions: vec![], voice: None, orig: None, reactions: None,
-            resolved: resolved.then(|| serde_json::json!(1)), edited_at: None, progress: None, suggest: false, heard: None,
+            resolved: resolved.then(|| serde_json::json!(1)), edited_at: None, progress: None, suggest: false, heard: None, images: vec![],
             replies: vec![], extra: Default::default(),
         }
     };

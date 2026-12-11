@@ -15,7 +15,13 @@ impl Editor {
     }
     /// A new comment thread (anchor: `{k:"clip"|"time"|"song", ...}`). Returns its id.
     pub fn add_comment(&mut self, anchor: &Value, body: &str, mentions: &[String], voice: Option<&Value>) -> Option<String> {
-        if body.trim().is_empty() && voice.is_none() { return None; }
+        self.add_comment_with(anchor, body, mentions, voice, &[])
+    }
+    /// A new comment thread with pictures (names in the project's Chat Images, `chat_images`): pictures alone are a
+    /// message too.
+    pub fn add_comment_with(&mut self, anchor: &Value, body: &str, mentions: &[String], voice: Option<&Value>, images: &[String]) -> Option<String> {
+        let images = kept_images(images);
+        if body.trim().is_empty() && voice.is_none() && images.is_empty() { return None; }
         let id = self.new_id();
         let text = crate::util::utf16_prefix(body.trim(), BODY_MAX);
         let at = self.now();
@@ -30,6 +36,7 @@ impl Editor {
         m.insert("anchor", lv(anchor)).unwrap();
         m.insert("heard", heard).unwrap();
         if let Some(v) = voice { m.insert("voice", lv(v)).unwrap(); }
+        if !images.is_empty() { m.insert("images", llist(images)).unwrap(); }
         m.insert("resolved", LoroValue::Null).unwrap();
         m.insert("editedAt", LoroValue::Null).unwrap();
         m.insert("deleted", LoroValue::Null).unwrap();
@@ -61,17 +68,22 @@ impl Editor {
         self.comments.as_ref().unwrap().commit();
     }
     /// True once the reply is in.
-    pub fn reply(&mut self, id: &str, body: &str, mentions: &[String]) -> bool {
-        if body.trim().is_empty() { return false; }
+    pub fn reply(&mut self, id: &str, body: &str, mentions: &[String]) -> bool { self.reply_with(id, body, mentions, &[]) }
+    /// A reply with pictures (`add_comment_with`).
+    pub fn reply_with(&mut self, id: &str, body: &str, mentions: &[String], images: &[String]) -> bool {
+        let images = kept_images(images);
+        if body.trim().is_empty() && images.is_empty() { return false; }
         let Some(t) = self.thread(id) else { return false };
         let Some(ValueOrContainer::Container(Container::Map(replies))) = t.get("replies") else { return false };
         let text = crate::util::utf16_prefix(body.trim(), BODY_MAX);
         let rid = self.new_id();
         let at = self.now();
-        replies.insert(&rid, lobj(vec![
+        let mut pairs = vec![
             ("author", LoroValue::from(self.user.as_str())), ("at", lnum(at)), ("body", LoroValue::from(text)),
             ("mentions", llist(mentions.iter().map(|x| LoroValue::from(x.as_str())).collect())), ("deleted", LoroValue::Null),
-        ])).unwrap();
+        ];
+        if !images.is_empty() { pairs.push(("images", llist(images))); }
+        replies.insert(&rid, lobj(pairs)).unwrap();
         self.comments.as_ref().unwrap().commit();
         true
     }
@@ -97,5 +109,41 @@ impl Editor {
             }
         }
         self.comments.as_ref().unwrap().commit();
+    }
+}
+
+/// The pictures a message keeps: bare Chat Images names only, at most `chat_images::MAX`.
+fn kept_images(images: &[String]) -> Vec<LoroValue> {
+    images.iter().filter(|n| crate::chat_images::name_ok(n)).take(crate::chat_images::MAX).map(|n| LoroValue::from(n.as_str())).collect()
+}
+
+#[cfg(test)]
+mod picture_tests {
+    use super::*;
+
+    fn fresh() -> Editor {
+        let doc = loro::LoroDoc::new();
+        doc.set_peer_id(1).unwrap();
+        doc.get_map("meta").insert("bpm", 120).unwrap();
+        doc.commit();
+        Editor::new(doc, None, "u1", Env::fixed(1_700_000_000_000.0))
+    }
+
+    #[test]
+    fn a_message_keeps_its_pictures_and_pictures_alone_are_a_message() {
+        let mut e = fresh();
+        let song = serde_json::json!({ "k": "song" });
+        let pics = vec!["c1.png".to_string(), "../away.png".to_string(), "c1-1.jpg".to_string()];
+        let id = e.add_comment_with(&song, "", &[], None, &pics).expect("pictures alone are a message");
+        assert!(e.reply_with(&id, "and this", &[], &["r1.webp".to_string()]));
+        assert!(!e.reply_with(&id, " ", &[], &["../x.png".to_string()]), "no words and no kept picture: nothing");
+        assert!(e.add_comment_with(&song, "  ", &[], None, &[]).is_none());
+        let t = crate::comments::read_comments(e.comments.as_ref().unwrap()).into_iter().find(|t| t.id == id).unwrap();
+        assert_eq!(t.images, vec!["c1.png", "c1-1.jpg"], "a name that points elsewhere is never kept");
+        assert_eq!(t.replies[0].images, vec!["r1.webp"]);
+        // a message with none writes no key, so older readers see nothing new
+        let plain = e.add_comment(&song, "hi", &[], None).unwrap();
+        let raw = serde_json::to_value(e.comments.as_ref().unwrap().get_map("comments").get_deep_value()).unwrap();
+        assert!(raw[&plain].get("images").is_none());
     }
 }

@@ -67,6 +67,7 @@ impl Render for PinCard {
             return div().id("pin-card");
         };
         let me = d.user.clone();
+        let folder = d.folder();
         let msgs = chat(&d.song, std::slice::from_ref(&t), &d.user, &d.reads);
         let place = crate::pins::pin_of(&d.song, &t).map(|p| p.place).unwrap_or_else(|| "The whole project".into());
         let resolved = t.resolved.is_some();
@@ -101,7 +102,7 @@ impl Render for PinCard {
             )
             .child(
                 div().id("pin-msgs").flex().flex_col().gap(theme::sp(2.)).max_h(theme::sp(80.)).overflow_y_scroll()
-                    .children(msgs.iter().enumerate().map(|(i, m)| message(i, m, &me))).scroll_bar(format!("pin-msgs-{}", cx.entity_id())),
+                    .children(msgs.iter().enumerate().map(|(i, m)| message(i, m, &me).children(super::side::pictures(&folder, m)))).scroll_bar(format!("pin-msgs-{}", cx.entity_id())),
             )
             .child(self.field.clone())
             .child(

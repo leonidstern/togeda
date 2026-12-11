@@ -36,6 +36,33 @@ pub struct TabOut { pub text: String, pub back: bool }
 #[derive(Clone, Debug, PartialEq)]
 pub struct PastedLines(pub String);
 
+/// A picture pasted into a field that takes them (`pictures`): one a picture, its kind (`png`, `jpg`, `gif`, `webp`;
+/// None for one the Chat can't keep, a TIFF) and its bytes. Copied picture files come as pictures, not their paths.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PastedPictures(pub Vec<(Option<&'static str>, std::sync::Arc<Vec<u8>>)>);
+
+/// The pictures on a clipboard: picture data (a screenshot) and copied picture files, read from disk. Other files
+/// are left out; an empty list when there are none.
+pub fn clipboard_pictures(item: &gpui::ClipboardItem) -> Vec<(Option<&'static str>, std::sync::Arc<Vec<u8>>)> {
+    use gpui::{ClipboardEntry, ImageFormat};
+    let mut out = vec![];
+    for e in item.entries() {
+        match e {
+            ClipboardEntry::Image(i) => {
+                let kind = match i.format { ImageFormat::Png => Some("png"), ImageFormat::Jpeg => Some("jpg"), ImageFormat::Gif => Some("gif"), ImageFormat::Webp => Some("webp"), _ => None };
+                out.push((kind, std::sync::Arc::new(i.bytes.clone())));
+            }
+            ClipboardEntry::ExternalPaths(p) => for f in p.paths() {
+                if let Some(kind) = project::chat_images::kind_of(f) {
+                    if let Ok(b) = std::fs::read(f) { out.push((Some(kind), std::sync::Arc::new(b))); }
+                }
+            },
+            _ => {}
+        }
+    }
+    out
+}
+
 actions!(
     togeda_field,
     [
@@ -105,6 +132,8 @@ pub struct TextField {
     pub light: bool,
     /// What a paste does with line breaks.
     pub breaks: Breaks,
+    /// A paste of pictures (a screenshot, copied picture files) goes to its owner as `PastedPictures` (the Chat's box).
+    pub pictures: bool,
     /// Typed in place of the words it renames (None: the form's well).
     pub inline: Option<Inline>,
     /// Its words centered in the box while they fit, as the value it opened over shows them (inputs audit 11a, Leo
@@ -504,6 +533,10 @@ impl TextField {
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         if self.locked { return window.play_system_bell(); }
+        if self.pictures {
+            let pics = cx.read_from_clipboard().map(|c| clipboard_pictures(&c)).unwrap_or_default();
+            if !pics.is_empty() { return cx.emit(PastedPictures(pics)); }
+        }
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
             let text = editor_core::notes::normalize_breaks(&text);
             match self.breaks {
@@ -609,7 +642,7 @@ impl TextField {
             move |w: &mut Window, cx: &mut App| { me.update(cx, |t, cx| { t.menu = None; f(t, w, cx); cx.notify(); }).ok(); }
         };
         let none = self.selected_range.is_empty();
-        let clip = cx.read_from_clipboard().and_then(|c| c.text()).is_some_and(|t| !t.is_empty());
+        let clip = cx.read_from_clipboard().is_some_and(|c| c.text().is_some_and(|t| !t.is_empty()) || (self.pictures && !clipboard_pictures(&c).is_empty()));
         let all = self.selected_range.len() == self.content.len();
         vec![
             MenuItem::new("Cut", run(|t, w, cx| t.cut(&Cut, w, cx))).command_key("Cut").disabled(none || self.locked),
@@ -1162,6 +1195,7 @@ impl TextField {
             bare: false,
             light: false,
             breaks: Breaks::Flatten,
+            pictures: false,
             inline: None,
             center: false,
             digits: false,
@@ -1357,6 +1391,7 @@ pub fn word_at(s: &str, at: usize) -> Range<usize> {
 
 impl EventEmitter<FieldEvent> for TextField {}
 impl EventEmitter<PastedLines> for TextField {}
+impl EventEmitter<PastedPictures> for TextField {}
 impl EventEmitter<TabOut> for TextField {}
 
 /// The field's keys; call once when the app starts.
