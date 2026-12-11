@@ -3820,7 +3820,7 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
                 for (const auto& pi : slot->plugin->params())
                     if (pi.id == "mac") where = pi.text;
                 st["status"] = "away";
-                st["error"] = "its gear is on " + where + ". Commit the track on that Mac, or turn it off";
+                st["error"] = "its gear is on " + where + ". Commit the track on that " + std::string(kMachine) + ", or turn it off";
             }
         } else if (!desc) {
             st["status"] = scanning_ ? "loading" : "missing";  // it may not be listed yet

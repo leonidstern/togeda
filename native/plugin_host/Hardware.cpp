@@ -197,8 +197,8 @@ void HardwareHub::keeper() {
             }
             told = true;
         }
-        // Another interface or buffer size: another estimate of the round trip.
-        if (running_ && buffer_.load(std::memory_order_relaxed) != tripBuffer_) tripChanged();
+        // Another interface or buffer size, or the device's own round trip known now: another estimate of the round trip.
+        if (running_ && (buffer_.load(std::memory_order_relaxed) != tripBuffer_ || duplex_->roundTripHint() != tripHint_)) tripChanged();
         // Stop for synths whose clock playback has passed (play stopped).
         if (running_) {
             const int64_t t = now();
@@ -223,6 +223,12 @@ void HardwareHub::keeper() {
     }
 }
 
+// Unmeasured: what the device's own queues say (ALSA), else a cycle out and a cycle in, and a little for the converters.
+int HardwareHub::estimate(int buffer) const {
+    const int hint = duplex_ && running() ? duplex_->roundTripHint() : 0;
+    return hint > 0 ? hint : 2 * std::max(16, buffer) + 96;
+}
+
 // A round trip is kept per interface, buffer and rate; 48 kHz keeps the key
 // from before rates, so round trips measured then still count.
 std::string HardwareHub::tripKey(const std::string& id, int buffer) const {
@@ -234,8 +240,9 @@ void HardwareHub::tripChanged() {
     const AudioDuplex::Info info = duplex_ && running() ? duplex_->info() : AudioDuplex::Info{};
     const int buffer = buffer_.load(std::memory_order_relaxed);
     tripBuffer_ = buffer;
+    tripHint_ = duplex_ && running() ? duplex_->roundTripHint() : 0;
     const auto it = roundTrips_.find(tripKey(info.id, buffer));
-    const int t = it != roundTrips_.end() ? it->second : 2 * std::max(16, buffer) + 96;
+    const int t = it != roundTrips_.end() ? it->second : estimate(buffer);
     if (trip_.exchange(t, std::memory_order_relaxed) != t) tellTrip_ = true;
 }
 
@@ -453,8 +460,7 @@ int HardwareHub::roundTrip(bool* measured) {
     std::lock_guard<std::mutex> l(mutex_);
     const auto it = roundTrips_.find(tripKey(info.id, size));
     if (measured) *measured = it != roundTrips_.end();
-    // Unmeasured: a cycle out and a cycle in, and a little for the converters.
-    return it != roundTrips_.end() ? it->second : 2 * std::max(16, size) + 96;
+    return it != roundTrips_.end() ? it->second : estimate(size);
 }
 
 bool HardwareHub::setRoundTrip(int frames, int measuredAt) {
@@ -952,7 +958,7 @@ public:
         if (onParamChanged) onParamChanged(indexOf("port"));
     }
     void ping(std::function<void(bool, int, std::string)> done) override {
-        if (!here_) return done(false, 0, "The gear is on " + ownerName() + ". Use it on this Mac first.");
+        if (!here_) return done(false, 0, "The gear is on " + ownerName() + ". Use it on this " + std::string(kMachine) + " first.");
         std::thread([life = life_, hub = hub_, insert = kind_ == kInsert, outPair = out_.load(), inPair = in_.load(),
                      port = port(), ch = channel_.load(), rev = delayRev_.load(), done = std::move(done)] {
             if (!insert && port.empty()) return done(false, 0, "Pick the synth's MIDI port first.");

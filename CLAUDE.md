@@ -1307,8 +1307,9 @@ follow, add one line here in the same PR.
   Mix, Invert, Delay with Ping) and Hardware Instrument (MIDI Clock and
   Start/Stop to a synth's own sequencer, its audio back into an audio track;
   no MIDI notes to the synth yet) are built-in plug-ins of the Togeda
-  app (`native/plugin_host/Hardware.h`, docs/dev/bridge.md), Mac only, with the
-  Audio menu's Hardware Interface. Prints (Commit Track, Render with Plug-in,
+  app (`native/plugin_host/Hardware.h`, docs/dev/bridge.md), on a Mac and on Linux (Leo 2026-12-11, "do plugins and
+  inserts and native things": the same plug-ins on the Linux interface, its round trip kept fixed through dropouts),
+  with the Audio menu's Hardware Interface. Prints (Commit Track, Render with Plug-in,
   Export) run through the gear in real time; the gear stays on the Mac it was
   set up on, others play the track without it and hear it through Commit.
   Gear latency (Leo 2026-11-11, "why its 100plus ms?", pick 1): in Native a

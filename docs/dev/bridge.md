@@ -416,6 +416,17 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   adds a real-time round trip through a silent PipeWire node whose input hears its output (clicks come back where
   the host clock says they played: 0.07 ms spread, no dropouts, in a container on the Mac Studio). No JACK or PipeWire
   code of our own: both reach Togeda through ALSA.
+- Outboard gear on Linux: Hardware Insert and Hardware Instrument run on the Hardware Interface as on a Mac (the same
+  HardwareHub; the chain inside the interface's cycle in Native). The ALSA interface keeps its round trip fixed: an
+  overrun or underrun on either side starts both streams again in one step, the output two cycles ahead as at first
+  (PipeWire's and PulseAudio's ALSA plug-ins can't link the two, and recovering one side or letting the output start
+  when its queue fills moved the return by whole cycles); before a Ping or Calibrate the estimate is the device's own
+  queues (`AudioDuplex::roundTripHint`: a cycle, what waits to be read and what waits to play, the median of 16 cycles
+  after the start), not two cycles and 96 (608 frames where the real one was 1280). A Mac's interface has no hint and
+  keeps that estimate. On Linux the plug-ins say "computer" where a Mac's say "Mac" (`kMachine`, `hardware::MACHINE`).
+  Test: alsa-io-test under alsa-loop.sh puts a Hardware Insert on the PipeWire loop, as Native runs it, with a
+  150 ms stall in the middle: Ping the same three times and equal to the estimate, every click back to the frame at
+  its level, after the dropout too (768 frames at 256 a cycle, five runs out of five).
 - Messages (only from the window's own connection): `nativeOn {project, buffer}`,
   `nativeBuffer {frames}` (answered by `nativeOut {out}`), `nativeOff`, `nativeSong {snap, sources}`, `nativePlay {from}`,
   `nativeStop`, `nativeLoop {on, start, end}`, `nativeLive {i, what, v}`;

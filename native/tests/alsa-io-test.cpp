@@ -13,6 +13,8 @@
 //    won't open plays the system's output, and "" goes back to it;
 //  - with TOGEDA_ALSA_LOOP (tests/alsa-loop.sh: a silent PipeWire whose input hears its output), real time: clicks
 //    played come back through the microphone, each the same time later, with no dropouts.
+//    And a Hardware Insert on that loop, run inside the interface's cycle as Native runs it: Ping steady and equal to the
+//    estimate from the device's queues, every click back to the frame at its level, after a dropout in the middle too.
 //
 // Skips (passes) without libasound.
 //
@@ -23,6 +25,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -115,6 +118,112 @@ bool ramp(Taken& t, size_t n, int from, std::string& why) {
             return why = buf, false;
         }
     return true;
+}
+
+// A Hardware Insert through ALSA, in real time (TOGEDA_ALSA_LOOP: a device whose input hears its output, so the
+// "gear" is a cable). As the native engine runs it: inside the interface's own I/O cycle (Hardware.h, Timing).
+//  - the interface opens on the picked device and Ping measures the round trip, the same every time;
+//  - with Delay from Ping the insert's latency is that round trip, and every click a track sends through the gear comes
+//    back exactly that many frames later, at the level it went out: the chain's compensation lines it up to the frame;
+//  - with no Delay the estimate is used and named, and it isn't below the real round trip (a click never comes back
+//    before the chain expects it).
+void hardwareInsert(const std::string& device, const fs::path& dir) {
+    constexpr int kRate = 48000, kEvery = 6000, kClick = 8;
+    constexpr int32_t kStall = 2 * kRate;  // where the chain stalls for 150 ms, so both sides of the device run dry
+    const fs::path hubDir = dir / "gear";
+    fs::create_directories(hubDir);
+    auto hub = std::make_shared<HardwareHub>(makeSystemDuplex(), nullptr, hubDir, "Test Linux");
+    hub->setRate(kRate);
+    hub->pick(device);
+    auto host = makeHardwareHost(hub);
+    std::unique_ptr<Plugin> plug;
+    std::string error;
+    host->create("Hardware:Insert", kRate, 4096, [&](std::unique_ptr<Plugin> p, std::string e) { plug = std::move(p), error = std::move(e); });
+    expect(plug != nullptr, "a Hardware Insert is made on Linux " + error);
+    if (!plug) return;
+    const std::string route = R"({"v":1,"out":0,"in":0})";  // Out 1-2 back into In 1-2: the loop has two channels
+    plug->setState(std::vector<uint8_t>(route.begin(), route.end()));
+    expect(waitFor([&] { return hub->running(); }), "the interface opens on " + device + " while the insert exists " + hub->status().error);
+    const HardwareHub::Status st = hub->status();
+    std::printf("     interface %s: %d in, %d out, %d frames a cycle\n", st.info.name.c_str(), st.info.ins, st.info.outs, st.info.buffer);
+    waitFor([&] { return hub->now() > 2 * kRate / 10; });  // a moment of cycles: the device's queues are full
+
+    plug->setCycled(true);  // as the native engine runs it: the latency is the round trip alone
+    waitFor([&] { return hub->roundTrip() != 2 * hub->buffer() + 96; }, 1000);  // the device's own round trip, once settled
+    const int estimate = plug->latency();
+    std::vector<int> pings;
+    for (int i = 0; i < 3; ++i) {
+        int frames = 0;
+        if (hub->ping(0, "", 0, 0, frames, error)) pings.push_back(frames);
+        else std::printf("     ping: %s\n", error.c_str());
+    }
+    std::printf("     round trip estimated %d, pinged", estimate);
+    for (int p : pings) std::printf(" %d", p);
+    std::printf(" frames\n");
+    const bool steady = pings.size() == 3 && *std::max_element(pings.begin(), pings.end()) - *std::min_element(pings.begin(), pings.end()) <= 1;
+    expect(steady, "Ping measures the round trip through ALSA, the same each time");
+    expect(!pings.empty() && std::abs(estimate - pings[0]) <= 48,
+           "before a Ping the estimate is what the device's queues say, within a millisecond of the real round trip");
+    if (pings.empty()) return;
+
+    auto* control = dynamic_cast<HardwareControl*>(plug.get());
+    std::mutex m;
+    bool pinged = false;
+    int pingFrames = 0;
+    std::string pingError;
+    control->ping([&](bool ok, int frames, std::string e) {
+        std::lock_guard<std::mutex> l(m);
+        pinged = true, pingFrames = ok ? frames : -1, pingError = std::move(e);
+    });
+    waitFor([&] { std::lock_guard<std::mutex> l(m); return pinged; });
+    if (pingFrames < 0) std::printf("     the insert's Ping: %s\n", pingError.c_str());
+    const int latency = plug->latency();
+    expect(pingFrames > 0 && latency == pingFrames, "the insert's Ping sets its Delay, and in the cycle its latency is just that (" +
+                                               std::to_string(latency) + ")");
+
+    // The chain inside the interface's cycle: clicks out, the insert's output kept by stream position.
+    struct Run final : CycleClient {
+        Plugin* p = nullptr;
+        int32_t pos = 0;
+        std::vector<float> out = std::vector<float>(size_t(kRate) * 4);
+        std::vector<float> l = std::vector<float>(8192), r = std::vector<float>(8192);
+        void cycle(int64_t io, int frames) override {
+            if (pos + frames > int32_t(out.size())) return;
+            if (pos < kStall && pos + frames >= kStall) std::this_thread::sleep_for(std::chrono::milliseconds(150));  // a dropout
+            for (int i = 0; i < frames; ++i) {
+                const int32_t k = (pos + i) % kEvery;
+                l[size_t(i)] = r[size_t(i)] = pos + i >= kEvery && k < kClick ? 0.5f : 0.0f;
+            }
+            tCycleIo = io;
+            p->pace(1, pos, frames, true);
+            BlockTime t;
+            t.playing = true;
+            p->process(l.data(), r.data(), frames, t);
+            tCycleIo = INT64_MIN;
+            std::copy(l.begin(), l.begin() + frames, out.begin() + pos);
+            pos += frames;
+        }
+    } run;
+    run.p = plug.get();
+    hub->attach(&run);
+    waitFor([&] { return run.pos + 8192 > int32_t(run.out.size()); }, 8000);
+    hub->detach(&run);
+    // Each click sent at k*kEvery comes back at k*kEvery + latency, as loud as it went.
+    int clicks = 0, onTime = 0;
+    float level = 0;
+    for (int32_t at = kEvery; at + latency + kClick < run.pos; at += kEvery) {
+        if (at + latency > kStall - 2 * kEvery && at < kStall + kRate / 2) continue;  // lost in the dropout, and settling after it
+        ++clicks;
+        int first = -1;
+        for (int32_t i = at + latency - 200; i < at + latency + 200; ++i)
+            if (std::fabs(run.out[size_t(i)]) > 0.25f) { first = i; break; }
+        if (first == at + latency) ++onTime, level = std::max(level, std::fabs(run.out[size_t(first)]));
+        else std::printf("     click %d back %+d frames off\n", clicks, first < 0 ? 99999 : first - (at + latency));
+    }
+    expect(clicks >= 20 && onTime == clicks, "every click through the gear comes back where the chain's latency puts it, to the frame, after a dropout too (" +
+                                                 std::to_string(onTime) + " of " + std::to_string(clicks) + ")");
+    expect(std::fabs(level - 0.5f) < 0.01f, "at the level it went out (" + std::to_string(level) + ")");
+    plug.reset();
 }
 
 }  // namespace
@@ -338,6 +447,7 @@ int main() {
                "each is heard where the host clock says it played, plus the device's own delay");
         expect(!trip.empty() && trip.back() - trip.front() < 2.0, "the round trip never moves by 2 ms or more: takes stay in time");
         expect(out->overloads() == 0, "no dropouts");
+        hardwareInsert(loop, dir);
     }
 
     unsetenv("TOGEDA_OUT_DEVICE");

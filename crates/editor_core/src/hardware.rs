@@ -27,6 +27,9 @@ pub const GEAR_NOT_IN_APP: &str = "Outboard gear prints in real time, which the 
 /// Hardware Instrument (else Hardware Insert).
 pub fn is_instrument(plugin: &str) -> bool { plugin == "Hardware:Instrument" }
 
+/// What the gear's computer is called in the hardware plug-ins' words: a Mac, else (Linux) a computer.
+pub const MACHINE: &str = if cfg!(target_os = "macos") { "Mac" } else { "Computer" };
+
 /// Where a hardware plug-in's gear is (the app's `hw` answer).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GearHere { pub here: bool, pub mac: String, pub instrument: bool, pub port: String }
