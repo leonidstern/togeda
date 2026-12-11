@@ -1,0 +1,20 @@
+# Consolidate on MIDI clips (issue #839, Leo 2026-12-10): Cmd+J (Live's set) joins a MIDI track's selected clips into
+# one MIDI clip as Live does, one Undo step; it never says there's no audio to consolidate.
+open: Demo Song
+do:NewMidiTrack
+drag:@lane:MIDI 1|1>@lane:MIDI 1|3
+do:InsertMidiClip
+drag:@lane:MIDI 1|4>@lane:MIDI 1|6
+do:InsertMidiClip
+expect:clips=9
+click:@clip:MIDI#2
+shift:650,441  # the first MIDI clip's name bar (a held key's click takes points only)
+expect:selected_clips=2
+key:cmd-j
+expect:clips=8
+expect:status~Consolidated into 1 clip
+expect:selected_clips=1
+expect:selected_clip_starts=0.00
+expect:selected_clip_lengths=20.00
+key:cmd-z
+expect:clips=9

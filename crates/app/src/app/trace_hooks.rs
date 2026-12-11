@@ -355,6 +355,10 @@ fn allow(t: std::any::TypeId, tl: &gpui::WeakEntity<super::timeline::Timeline>, 
     now.dragging = crate::drags::active(cx);
     if !editor_core::canrun::can_run(name, &now) {
         trace::log("cmd-off", name);
+        // A key for a greyed verb says why where there is more to say than grey (#839: audio verbs on MIDI clips).
+        if let (Some(why), Some(t)) = (editor_core::canrun::why_not(name, &now), tl.upgrade()) {
+            t.update(cx, |t, cx| { t.tell(why); cx.notify(); });
+        }
         cx.stop_propagation();
         return false;
     }

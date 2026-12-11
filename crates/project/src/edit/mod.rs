@@ -11,6 +11,7 @@
 pub mod undo;
 pub mod clips;
 pub mod loopclip;
+pub mod join;
 mod collab;
 pub mod agent;
 pub mod agent_edits;

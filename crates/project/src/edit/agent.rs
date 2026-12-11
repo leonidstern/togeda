@@ -27,7 +27,7 @@ impl Editor {
     }
     /// A new comment from an agent (comments.ts addComment). Returns its id.
     pub fn agent_comment(&mut self, by: &str, body: &str, anchor: &Value, suggest: bool) -> Result<String> {
-        let text = utf16_prefix(body.trim(), 4000);
+        let text = utf16_prefix(crate::comments::unescape_agent(body).trim(), 4000);
         if text.is_empty() { return Err(crate::link::CliError("usage", "comment: some words to say".into()).into()); }
         let id = comment_id(self.now());
         let at = self.now();
@@ -50,7 +50,7 @@ impl Editor {
     }
     /// An answer in a thread under the agent's name (comments.ts replyTo).
     pub fn agent_reply(&mut self, by: &str, id: &str, body: &str, resolve: bool, choices: &[(String, Option<String>)], recommend: Option<usize>) -> Result<String> {
-        let text = utf16_prefix(body.trim(), 4000);
+        let text = utf16_prefix(crate::comments::unescape_agent(body).trim(), 4000);
         if text.is_empty() { return Err(crate::link::CliError("usage", "reply: some words to say".into()).into()); }
         if choices.len() == 1 || choices.len() > 6 { return Err(crate::link::usage("reply: 2 to 6 --choice")); }
         if !choices.is_empty() && resolve { return Err(crate::link::usage("reply: a question with choices stays open (no --done)")); }
@@ -60,10 +60,10 @@ impl Editor {
         let replies = match t.get("replies") { Some(ValueOrContainer::Container(Container::Map(r))) => r, _ => t.insert_container("replies", LoroMap::new())? };
         let mut v = vec![("author", LoroValue::from(format!("agent:{by}"))), ("at", lnum(at)), ("body", LoroValue::from(text)), ("mentions", llist(vec![])), ("deleted", LoroValue::Null)];
         if !choices.is_empty() {
-            let clean = |l: &str| clean_choice(l);
+            let clean = |l: &str| clean_choice(&crate::comments::unescape_agent(l));
             v.push(("choices", llist(choices.iter().map(|(l, h)| {
                 let mut p = vec![("label", LoroValue::from(clean(l)))];
-                if let Some(h) = h.as_ref().filter(|h| !h.is_empty()) { p.push(("hint", LoroValue::from(utf16_prefix(h, 120)))); }
+                if let Some(h) = h.as_ref().filter(|h| !h.is_empty()) { p.push(("hint", LoroValue::from(utf16_prefix(&crate::comments::unescape_agent(h), 120)))); }
                 lobj(p)
             }).collect())));
             if let Some(r) = recommend { v.push(("recommend", LoroValue::I64(r as i64))); }
@@ -112,7 +112,7 @@ impl Editor {
     }
     /// Edits the agent's own comment or reply `id` (`comment --edit`). Returns what it did.
     pub fn agent_edit(&mut self, by: &str, id: &str, body: &str) -> Result<String> {
-        let text = utf16_prefix(body.trim(), 4000);
+        let text = utf16_prefix(crate::comments::unescape_agent(body).trim(), 4000);
         if text.is_empty() { return Err(crate::link::usage("comment --edit <id>: the new words")); }
         let (t, rid) = self.own_comment(by, id)?;
         let at = self.now();
@@ -156,7 +156,7 @@ impl Editor {
     }
     /// What the agent is on in a thread (`reply --progress`).
     pub fn agent_progress(&mut self, by: &str, id: &str, text: &str) -> Result<String> {
-        let line = utf16_prefix(text.trim(), 300);
+        let line = utf16_prefix(crate::comments::unescape_agent(text).trim(), 300);
         if line.is_empty() { return Err(crate::link::usage("reply --progress: what you're on now")); }
         let t = self.thread_map(id)?;
         let at = self.now();
