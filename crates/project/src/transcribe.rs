@@ -62,7 +62,8 @@ fn db(x: f64) -> f64 { 10.0 * (x + 1e-20).log10() }
 /// The audio at about 16 kHz (a whole step down from the file's rate, after a windowed-sinc low-pass), and its rate.
 pub fn down(mono: &[f32], rate: f64) -> (Vec<f32>, f64) {
     let k = ((rate / 16000.0).floor() as usize).max(1);
-    if k == 1 { return (mono.to_vec(), rate); }
+    let clean = |x: f32| if x.is_finite() { x } else { 0.0 };
+    if k == 1 { return (mono.iter().map(|x| clean(*x)).collect(), rate); }
     let half = 16 * k;
     let fc = 0.45 / k as f64; // of the old rate
     let taps: Vec<f64> = (0..=2 * half).map(|i| {
@@ -77,7 +78,7 @@ pub fn down(mono: &[f32], rate: f64) -> (Vec<f32>, f64) {
         let mut acc = 0.0;
         let lo = c.saturating_sub(half);
         let hi = (c + half).min(mono.len() - 1);
-        for j in lo..=hi { acc += mono[j] as f64 * taps[j + half - c]; }
+        for j in lo..=hi { acc += clean(mono[j]) as f64 * taps[j + half - c]; }
         *slot = acc as f32;
     }
     (out, rate / k as f64)
@@ -176,7 +177,47 @@ pub fn pitch_path(mono: &[f32], rate: f64, lo: f64, hi: f64) -> Vec<Frame> {
             });
         }
     });
-    // The path: states 0..nb voiced bins, nb..2nb the same bins unvoiced.
+    // The path, in blocks of about two minutes cut at the quietest frame near each block's end (a long take's
+    // back pointers would otherwise take hundreds of megabytes).
+    let block = (120.0 / HOP_S) as usize;
+    let mut cuts = vec![0];
+    while *cuts.last().unwrap() < frames {
+        let at = *cuts.last().unwrap();
+        let mut end = (at + block).min(frames);
+        if end < frames {
+            let look = (10.0 / HOP_S) as usize;
+            end = (end - look..end).min_by(|&a, &b| per[a].1.total_cmp(&per[b].1)).unwrap_or(end).max(at + 1);
+        }
+        cuts.push(end);
+    }
+    // The blocks side by side, a few at a time (each holds its own back pointers).
+    let mut parts: Vec<Vec<usize>> = vec![vec![]; cuts.len() - 1];
+    for group in (0..parts.len()).collect::<Vec<_>>().chunks(threads.min(4)) {
+        let done: Vec<(usize, Vec<usize>)> = std::thread::scope(|s| {
+            let hs: Vec<_> = group.iter().map(|&i| { let (a, b, per) = (cuts[i], cuts[i + 1], &per); s.spawn(move || (i, viterbi(&per[a..b], lo, hi))) }).collect();
+            hs.into_iter().map(|h| h.join().expect("pitch path block")).collect()
+        });
+        for (i, p) in done { parts[i] = p; }
+    }
+    let path: Vec<usize> = parts.concat();
+    let (m0, m1) = (hz_to_midi(lo), hz_to_midi(hi));
+    let nb = (((m1 - m0) / BIN).ceil() as usize).max(1);
+    let t0 = (w + tmax) as f64 / 2.0 / sr;
+    (0..frames).map(|fi| {
+        let (cands, lv) = &per[fi];
+        let st = path[fi];
+        let total: f64 = cands.iter().map(|c| c.1).sum();
+        let f0 = if st < nb {
+            let centre = m0 + st as f64 * BIN;
+            cands.iter().filter(|c| (c.0 - centre).abs() <= 1.5 * BIN).max_by(|a, b| a.1.total_cmp(&b.1)).map_or(centre, |c| c.0)
+        } else { f64::NAN };
+        Frame { t: t0 + (fi * hop) as f64 / sr, f0, p: total.min(1.0), db: *lv }
+    }).collect()
+}
+
+/// The pitch path's states through frames' candidates (pitch MIDI, chance): pYIN's hidden Markov model, states
+/// 0..nb voiced 20-cent bins between `lo` and `hi` Hz, nb..2nb the same bins unvoiced.
+fn viterbi(per: &[(Vec<(f64, f64)>, f64)], lo: f64, hi: f64) -> Vec<usize> {
     let (m0, m1) = (hz_to_midi(lo), hz_to_midi(hi));
     let nb = (((m1 - m0) / BIN).ceil() as usize).max(1);
     let bin_of = |m: f64| (((m - m0) / BIN).round().max(0.0) as usize).min(nb - 1);
@@ -187,6 +228,7 @@ pub fn pitch_path(mono: &[f32], rate: f64, lo: f64, hi: f64) -> Vec<Frame> {
     let ns = 2 * nb;
     let mut score = vec![0.0f64; ns];
     let mut next = vec![0.0f64; ns];
+    let frames = per.len();
     let mut back: Vec<u16> = vec![0; frames * ns];
     let mut obs = vec![0.0f64; ns];
     for (fi, (cands, _)) in per.iter().enumerate() {
@@ -222,17 +264,7 @@ pub fn pitch_path(mono: &[f32], rate: f64, lo: f64, hi: f64) -> Vec<Frame> {
         let mut st = (0..ns).max_by(|&a, &b| score[a].total_cmp(&score[b])).unwrap();
         for fi in (0..frames).rev() { path[fi] = st; if fi > 0 { st = back[fi * ns + st] as usize; } }
     }
-    let t0 = (w + tmax) as f64 / 2.0 / sr;
-    (0..frames).map(|fi| {
-        let (cands, lv) = &per[fi];
-        let st = path[fi];
-        let total: f64 = cands.iter().map(|c| c.1).sum();
-        let f0 = if st < nb {
-            let centre = m0 + st as f64 * BIN;
-            cands.iter().filter(|c| (c.0 - centre).abs() <= 1.5 * BIN).max_by(|a, b| a.1.total_cmp(&b.1)).map_or(centre, |c| c.0)
-        } else { f64::NAN };
-        Frame { t: t0 + (fi * hop) as f64 / sr, f0, p: total.min(1.0), db: *lv }
-    }).collect()
+    path
 }
 
 // ---------- notes from the path ----------
@@ -291,7 +323,8 @@ pub fn notes_of(fr: &[Frame], tune: f64, o: MelodyOpts) -> Vec<Heard> {
     let n = fr.len();
     let shortest = ((o.shortest / HOP_S).round() as usize).max(2);
     // Voiced and loud enough; the pitch with the tuning off, through a 5-frame median.
-    let on: Vec<bool> = fr.iter().map(|f| f.f0.is_finite() && f.db > floor).collect();
+    // Below -120 dB (a level no take is recorded at) is silence, however alone it is.
+    let on: Vec<bool> = fr.iter().map(|f| f.f0.is_finite() && f.db > floor && f.db > -120.0).collect();
     let mut q = vec![f64::NAN; n];
     for i in 0..n {
         if !on[i] { continue; }
@@ -425,7 +458,10 @@ pub fn notes_of(fr: &[Frame], tune: f64, o: MelodyOpts) -> Vec<Heard> {
 }
 
 /// A note's velocity from its level against the loudest note's: 127 at the top, about half 24 dB under it.
-pub fn velocity(db: f64, top: f64) -> i64 { (127.0 * 10f64.powf((db - top) / 40.0)).round().clamp(16.0, 127.0) as i64 }
+pub fn velocity(db: f64, top: f64) -> i64 {
+    let v = 127.0 * 10f64.powf((db - top) / 40.0);
+    if v.is_finite() { v.round().clamp(16.0, 127.0) as i64 } else if db.is_finite() && db >= top { 127 } else { 16 }
+}
 
 /// Bend points for a pitch bend lane of ±2 semitones (0.5 the middle): from where the note starts (a scoop starts
 /// below), thinned to where it moves 4 cents or more, at most one every 20 ms, back to the middle at its end.
@@ -548,6 +584,7 @@ pub fn chords(spans: &[Vec<&Chroma>]) -> Vec<Chord> {
         let tonal = tot > 0.0 && peak / (tot / 12.0) > 1.8 && e > loudest * 1e-4;
         let norm = c.iter().map(|x| x * x).sum::<f64>().sqrt().max(1e-12);
         let btop = (0..12).max_by(|&i, &j| b[i].total_cmp(&b[j])).unwrap();
+        let lone = c.iter().filter(|x| **x >= 0.3 * peak).count() < 2;
         let bsum: f64 = b.iter().sum();
         let row: Vec<f64> = states.iter().map(|st| match st {
             None => if tonal { 0.35 } else { 0.9 },
@@ -558,6 +595,8 @@ pub fn chords(spans: &[Vec<&Chroma>]) -> Vec<Chord> {
                 for (k, &t) in tones.iter().enumerate() { dot += c[t] * if k == 0 { 1.2 } else { 1.0 }; }
                 let mut s = dot / norm / (1.2f64.powi(2) + 2.0).sqrt();
                 if bsum > 0.0 && btop == r { s += 0.12 * b[r] / bsum; }
+                // A lone note (or its octaves) is no chord.
+                if lone { s *= 0.3; }
                 if !tonal { s *= 0.5; }
                 s
             }

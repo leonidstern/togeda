@@ -79,12 +79,24 @@ pub fn sources_of<'a>(song: &Song, clips: impl IntoIterator<Item = &'a Clip>, ra
 /// The tick of source frame `f` of clip `c`.
 fn tick_of(song: &Song, c: &Clip, f: f64) -> f64 { c.span.s + src_to_ticks(song, c, f - c.span.o, c.span.o) }
 
-/// A clip's channel (or its first two mixed) between source frames a and b.
+/// A clip's channel (or its first two) between source frames a and b, each as long as b - a: what a file lacks (a
+/// channel shorter than another, past its end) is silence, and so is a sample that isn't a number.
+fn chans_of(c: &Clip, chs: &[Vec<f32>], a: f64, b: f64) -> Vec<Vec<f32>> {
+    let (a, b) = (a.max(0.0) as usize, b.max(0.0) as usize);
+    let pick: Vec<&Vec<f32>> = match c.ch { Some(k) => chs.get(k as usize).or(chs.first()).into_iter().collect(), None => chs.iter().take(2).collect() };
+    if pick.is_empty() || b <= a { return vec![vec![0.0; b.saturating_sub(a)]]; }
+    pick.iter().map(|ch| (a..b).map(|i| ch.get(i).copied().filter(|x| x.is_finite()).unwrap_or(0.0)).collect()).collect()
+}
+
+/// The same, as one: the channels' mean, or the first channel alone when they cancel (a stereo take out of phase).
 fn mono_of(c: &Clip, chs: &[Vec<f32>], a: f64, b: f64) -> Vec<f32> {
-    let n = chs.first().map_or(0, |x| x.len());
-    let (a, b) = ((a.max(0.0) as usize).min(n), (b.max(0.0) as usize).min(n));
-    let pick: Vec<&Vec<f32>> = match c.ch { Some(k) => vec![chs.get(k as usize).unwrap_or(&chs[0])], None => chs.iter().take(2).collect() };
-    (a..b).map(|i| pick.iter().map(|ch| ch[i]).sum::<f32>() / pick.len() as f32).collect()
+    let x = chans_of(c, chs, a, b);
+    if x.len() == 1 { return x.into_iter().next().unwrap(); }
+    let mix: Vec<f32> = (0..x[0].len()).map(|i| x.iter().map(|ch| ch[i]).sum::<f32>() / x.len() as f32).collect();
+    let pow = |v: &[f32]| v.iter().map(|s| (*s as f64).powi(2)).sum::<f64>();
+    let each = x.iter().map(|ch| pow(ch)).sum::<f64>() / x.len() as f64;
+    if each > 0.0 && pow(&mix) < 0.1 * each { return x.into_iter().next().unwrap(); }
+    mix
 }
 
 /// The clips' pieces heard: one result for each source track, in the order the tracks first come. `audio` gives a
@@ -154,13 +166,18 @@ pub fn hear<'a>(song: &Song, sources: &[Source], rate: f64, audio: impl Fn(&str)
                     let blob = c.blob.as_deref().unwrap_or_default();
                     let chs = audio(blob).ok_or_else(|| format!("{}: its audio isn't here yet", c.name))?;
                     let all = hits(blob).ok_or_else(|| format!("{}: its hits aren't found yet", c.name))?;
-                    let inside: Vec<f64> = all.iter().copied().filter(|h| *h >= *a && *h < *b).collect();
-                    let src: Vec<Vec<f32>> = match c.ch { Some(k) => vec![chs.get(k as usize).unwrap_or(&chs[0]).clone()], None => chs.iter().take(2).cloned().collect() };
+                    // In order, once each, at least 30 ms apart (two hits closer than that are one).
+                    let mut inside: Vec<f64> = all.iter().copied().filter(|h| h.is_finite() && *h >= *a && *h < *b).collect();
+                    inside.sort_by(f64::total_cmp);
+                    let gap = rate * 0.03;
+                    inside.dedup_by(|x, keep| *x - *keep < gap);
+                    let src = chans_of(c, chs, 0.0, *b);
                     for (i, &h) in inside.iter().enumerate() {
                         let s = (h - PRE_HIT).max(*a);
                         let e = inside.get(i + 1).map_or(*b, |n| n - PRE_HIT).min(s + rate).max(s + 1.0);
                         let slice: Vec<Vec<f32>> = src.iter().map(|ch| ch[(s as usize).min(ch.len())..(e as usize).min(ch.len())].to_vec()).collect();
-                        if slice[0].len() < 64 { continue; }
+                        // Too short to hear, or silence (under -100 dB): no hit.
+                        if slice[0].len() < 64 || slice.iter().flatten().all(|x| x.abs() < 1e-5) { continue; }
                         sounds.push(kit::hit_sound(&slice, rate, Some(&kit::before_of(&src, s))));
                         at.push(tick_of(song, c, h));
                     }
@@ -223,6 +240,8 @@ pub fn hear<'a>(song: &Song, sources: &[Source], rate: f64, audio: impl Fn(&str)
         }
         made.sort_by(|a, b| a.t.total_cmp(&b.t).then(a.p.cmp(&b.p)));
         if o.kind == Kind::Melody {
+            // One voice: of notes starting together (clips over each other) the loudest stays.
+            made.dedup_by(|x, keep| { if (x.t - keep.t).abs() < 1.0 { if x.v > keep.v { std::mem::swap(x, keep); } true } else { false } });
             for i in 0..made.len().saturating_sub(1) { let next = made[i + 1].t; if made[i].t + made[i].d > next { made[i].d = (next - made[i].t).max(1.0); } }
         }
         let role = match o.kind {

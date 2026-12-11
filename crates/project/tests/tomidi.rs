@@ -1,6 +1,7 @@
 //! Convert to MIDI (edit::tomidi, transcribe): made-up takes heard back as notes on a new MIDI track, and a small
 //! bench: each take scored note for note (pitch right and start within 50 ms), `cargo test --release -p
-//! togeda-project --test tomidi -- --nocapture` prints the scores. Real takes stay off the repo.
+//! togeda-project --test tomidi -- --nocapture` prints the scores; the edge cases and `TOMIDI_FUZZ=<rounds>` random audio
+//! check nothing breaks. Real takes stay off the repo.
 use loro::LoroDoc;
 use std::collections::HashMap;
 use std::f64::consts::PI;
@@ -325,4 +326,263 @@ fn a_real_take() {
     let mut ls: Vec<f64> = lens.iter().map(|l| l.1).collect(); ls.sort_by(f64::total_cmp);
     if !ls.is_empty() { println!("lengths p10 {:.2} p50 {:.2} p90 {:.2}", ls[ls.len() / 10], ls[ls.len() / 2], ls[ls.len() * 9 / 10]); }
     for n in notes.iter().take(60) { println!("  {:.2}-{:.2} {:.2} sure {:.2} {:.0}dB", n.a, n.b, n.raw, n.sure, n.db); }
+}
+
+// ---------- edge cases (Leo 2026-12-11, "make this algo bulletproof run edgecases") ----------
+
+/// What every conversion must hold, whatever went in: no panic; notes 0-127 with finite starts, lengths over 0 and
+/// velocities 1-127 inside the heard stretch (a grid move aside); sure 0..1; bend 0..1 at finite ticks; and every
+/// result places as a track and clip.
+fn sound(ed: &mut Editor, got: &[tomidi::Heard2], lo: f64, hi: f64, grid: f64) -> Result<usize, String> {
+    let slack = grid.max(BEAT) / 2.0 + 1.0; // a start may move half a grid step toward the grid
+    let mut n = 0;
+    for h in got {
+        for m in &h.notes {
+            if !(0..=127).contains(&m.p) { return Err(format!("pitch {}", m.p)); }
+            if !(1..=127).contains(&m.v) { return Err(format!("velocity {}", m.v)); }
+            if !m.t.is_finite() || !m.d.is_finite() || m.d <= 0.0 { return Err(format!("time {} {}", m.t, m.d)); }
+            if m.t < lo - slack || m.t > hi + slack { return Err(format!("note at {} outside {lo}..{hi}", m.t)); }
+            if !(0.0..=1.0).contains(&m.sure) { return Err(format!("sure {}", m.sure)); }
+        }
+        for (t, v) in &h.bend { if !t.is_finite() || !(0.0..=1.0).contains(v) { return Err(format!("bend {t} {v}")); } }
+        if !h.notes.is_empty() { ed.place_heard(h).map_err(|e| format!("place: {e}"))?; }
+        n += h.notes.len();
+    }
+    Ok(n)
+}
+
+/// One file on one clip (`o` frames into it, `n` long, channel `ch`), heard every way; returns what each kind made
+/// (Err for a refusal, which must be a plain message) or panics with the case's name.
+fn every_way(name: &str, chs: Vec<Vec<f32>>, hits: Vec<f64>, o: f64, n: f64, ch: Option<i64>, setup: &dyn Fn(&mut Editor)) -> Vec<String> {
+    let mut out = vec![];
+    for kind in Kind::ALL {
+        for (bend, sens, shortest, grid, amount) in [(false, 0.5, 70.0, BEAT / 4.0, 0.5), (true, 0.0, 20.0, 1.0, 1.0), (true, 1.0, 1000.0, BEAT / 6.0, 1.0)] {
+            let opts = Opts { bend, sensitivity: sens, shortest_ms: shortest, grid, amount, ..Opts::new(kind) };
+            let (chs, hits) = (chs.clone(), hits.clone());
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let mut ed = fresh();
+                setup(&mut ed);
+                let t = ed.add_track("Vox", None, None);
+                let mut nc = NewClip::audio(&t, 0.0, "h", n, "take");
+                nc.offset = o;
+                nc.ch = ch;
+                ed.add_clip(nc, true);
+                let song = ed.song();
+                let c = song.clips.iter().find(|c| c.span.t == t).unwrap().clone();
+                let (lo, hi) = (c.span.s, c.end_tick);
+                let files: HashMap<String, Vec<Vec<f32>>> = [("h".to_string(), chs)].into();
+                let hm: HashMap<String, Vec<f64>> = [("h".to_string(), hits)].into();
+                match tomidi::hear(&song, &tomidi::sources_of(&song, [&*c], None), SR, |h| files.get(h).map(|v| v.as_slice()), |h| hm.get(h).map(|v| v.as_slice()), &opts) {
+                    Ok(got) => sound(&mut ed, &got, lo, hi, opts.grid).map(|n| format!("{n}")),
+                    Err(e) => { assert!(!e.is_empty()); Ok(format!("refused: {e}")) }
+                }
+            }));
+            match r {
+                Ok(Ok(s)) => out.push(format!("{}: {s}", kind.word())),
+                Ok(Err(e)) => out.push(format!("FAIL {name} / {} {opts:?}: {e}", kind.word())),
+                Err(p) => out.push(format!("FAIL {name} / {} {opts:?}: panicked: {}", kind.word(), p.downcast_ref::<String>().cloned().or(p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default())),
+            }
+        }
+    }
+    out
+}
+
+fn tone(hz: f64, secs: f64, amp: f64) -> Vec<f32> { (0..(secs * SR) as usize).map(|i| (amp * (2.0 * PI * hz * i as f64 / SR).sin()) as f32).collect() }
+fn noise(secs: f64, amp: f64, seed: u64) -> Vec<f32> { let mut r = Rng(seed); (0..(secs * SR) as usize).map(|_| (amp * r.next()) as f32).collect() }
+
+#[test]
+fn edge_cases_never_break() {
+    let none: &dyn Fn(&mut Editor) = &|_| {};
+    let mut r = Rng(11);
+    let tune_ = sing(&Take { notes: tune(&[60.0, 62.0, 64.0, 65.0, 67.0], 0.3, 0.35, 0.08), vib: 0.2, slide: 0.0, noise: 0.002, off: 0.0, wander: 0.03, bright: 0.6 }, 4);
+    let n = |v: &Vec<f32>| v.len() as f64;
+    let every = |len: usize, step: usize| (0..len).step_by(step).map(|i| i as f64).collect::<Vec<f64>>();
+    let mut cases: Vec<(&str, Vec<Vec<f32>>, Vec<f64>, f64, f64, Option<i64>)> = vec![];
+    // Sizes.
+    cases.push(("one sample", vec![vec![0.3]], vec![0.0], 0.0, 1.0, None));
+    cases.push(("100 samples", vec![noise(100.0 / SR, 0.5, 1)], vec![0.0, 50.0], 0.0, 100.0, None));
+    cases.push(("20 ms tone", vec![tone(440.0, 0.02, 0.5)], vec![0.0], 0.0, 960.0, None));
+    cases.push(("60 ms tone", vec![tone(440.0, 0.06, 0.5)], vec![0.0], 0.0, 2880.0, None));
+    // Levels and bad samples.
+    let silence = vec![0f32; (3.0 * SR) as usize];
+    cases.push(("silence", vec![silence.clone()], vec![], 0.0, n(&silence), None));
+    cases.push(("denormals", vec![vec![1e-40f32; (2.0 * SR) as usize]], vec![], 0.0, 2.0 * SR, None));
+    cases.push(("DC offset", vec![tune_.iter().map(|x| x + 0.6).collect()], vec![], 0.0, n(&tune_), None));
+    cases.push(("clipped hard", vec![tune_.iter().map(|x| (x * 40.0).clamp(-1.0, 1.0)).collect()], vec![], 0.0, n(&tune_), None));
+    cases.push(("over full scale", vec![tune_.iter().map(|x| x * 30.0).collect()], vec![], 0.0, n(&tune_), None));
+    cases.push(("-90 dB", vec![tune_.iter().map(|x| x * 3e-5).collect()], vec![], 0.0, n(&tune_), None));
+    let mut nan = tune_.clone();
+    for i in (0..nan.len()).step_by(4801) { nan[i] = f32::NAN; }
+    nan[1000] = f32::INFINITY;
+    nan[2000] = f32::NEG_INFINITY;
+    cases.push(("NaN and inf samples", vec![nan.clone()], vec![0.0, 24000.0], 0.0, n(&nan), None));
+    cases.push(("all NaN", vec![vec![f32::NAN; 48000]], vec![0.0, 100.0], 0.0, 48000.0, None));
+    cases.push(("loud noise", vec![noise(3.0, 0.9, 2)], every(144000, 12000), 0.0, 144000.0, None));
+    cases.push(("one click", vec![{ let mut v = vec![0f32; 96000]; v[48000] = 1.0; v }], vec![48000.0], 0.0, 96000.0, None));
+    // Pitch extremes.
+    cases.push(("30 Hz (below range)", vec![tone(30.0, 2.0, 0.5)], vec![], 0.0, 96000.0, None));
+    cases.push(("41 Hz", vec![tone(41.0, 2.0, 0.5)], vec![], 0.0, 96000.0, None));
+    cases.push(("1550 Hz", vec![tone(1550.0, 2.0, 0.5)], vec![], 0.0, 96000.0, None));
+    cases.push(("5 kHz (above range)", vec![tone(5000.0, 2.0, 0.5)], vec![], 0.0, 96000.0, None));
+    cases.push(("23 kHz (past Nyquist of 16 k)", vec![tone(23000.0, 2.0, 0.5)], vec![], 0.0, 96000.0, None));
+    let gliss: Vec<f32> = { let mut ph = 0.0; (0..(4.0 * SR) as usize).map(|i| { ph += 2.0 * PI * midi_to_hz(36.0 + 60.0 * i as f64 / (4.0 * SR)) / SR; (0.4 * ph.sin()) as f32 }).collect() };
+    cases.push(("5-octave glide", vec![gliss.clone()], vec![], 0.0, n(&gliss), None));
+    let octaves: Vec<f32> = (0..20).flat_map(|i| tone(if i % 2 == 0 { 220.0 } else { 440.0 }, 0.1, 0.5)).collect();
+    cases.push(("octave jumps every 100 ms", vec![octaves.clone()], vec![], 0.0, n(&octaves), None));
+    let two: Vec<f32> = tone(220.0, 2.0, 0.3).iter().zip(tone(330.0, 2.0, 0.3)).map(|(a, b)| a + b).collect();
+    cases.push(("two voices", vec![two.clone()], vec![], 0.0, n(&two), None));
+    // Drums' hits that make no sense.
+    let (beat, bh) = pattern(drum, &["kick", "hat", "snare", "hat"], 0.25);
+    cases.push(("no hits", vec![beat.clone()], vec![], 0.0, n(&beat), None));
+    cases.push(("hits outside the file", vec![beat.clone()], vec![-500.0, 1e9, f64::NAN, f64::INFINITY], 0.0, n(&beat), None));
+    cases.push(("hits unsorted and twice", vec![beat.clone()], { let mut h = bh.clone(); h.reverse(); h.extend(bh.iter().copied()); h }, 0.0, n(&beat), None));
+    cases.push(("a hit every 2 ms", vec![beat.clone()], every(beat.len(), 96), 0.0, n(&beat), None));
+    // Clips and channels.
+    cases.push(("clip past the file's end", vec![tune_.clone()], vec![1000.0], 0.0, n(&tune_) * 3.0, None));
+    cases.push(("clip starting past the file", vec![tune_.clone()], vec![], n(&tune_) + 100.0, 48000.0, None));
+    cases.push(("channel 5 of a mono file", vec![tune_.clone()], vec![0.0], 0.0, n(&tune_), Some(5)));
+    cases.push(("no channels", vec![], vec![0.0], 0.0, 48000.0, None));
+    cases.push(("channels of different lengths", vec![tune_.clone(), tune_[..1000].to_vec()], vec![0.0], 0.0, n(&tune_), None));
+    cases.push(("stereo out of phase", vec![tune_.clone(), tune_.iter().map(|x| -x).collect()], vec![0.0], 0.0, n(&tune_), None));
+    cases.push(("offset into the file", vec![tune_.clone()], bh.clone(), 30000.0, n(&tune_) - 30000.0, None));
+    let _ = r.next();
+    let mut lines = vec![];
+    let mut fails = vec![];
+    for (name, chs, hits, o, len, ch) in cases {
+        let got = every_way(name, chs, hits, o, len, ch, none);
+        fails.extend(got.iter().filter(|g| g.starts_with("FAIL")).cloned());
+        lines.push(format!("{name:<34} {}", got.iter().step_by(3).map(|s| s.replace("refused: ", "✗ ")).collect::<Vec<_>>().join(" · ")));
+    }
+    // The project's own tempo and scale.
+    let setups: Vec<(&str, Box<dyn Fn(&mut Editor)>)> = vec![
+        ("tempo 20", Box::new(|e: &mut Editor| e.set_tempo(20.0, 0.0))),
+        ("tempo 999", Box::new(|e: &mut Editor| e.set_tempo(999.0, 0.0))),
+        ("7/8", Box::new(|e: &mut Editor| e.set_sig(7, 8))),
+        ("tempo ramp", Box::new(|e: &mut Editor| { e.edit_tempo(&[togeda_project::edit::TempoPut { id: None, tick: Some(BEAT), bpm: Some(60.0), ramp: Some(true) }, togeda_project::edit::TempoPut { id: None, tick: Some(BEAT * 4.0), bpm: Some(200.0), ramp: Some(false) }], &[]).unwrap(); })),
+        ("scale D dorian", Box::new(|e: &mut Editor| e.set_scale(Some((2, "dorian"))))),
+        ("scale unknown mode", Box::new(|e: &mut Editor| e.set_scale(Some((11, "nonsense"))))),
+    ];
+    for (name, s) in &setups {
+        let got = every_way(name, vec![tune_.clone()], bh.clone(), 0.0, n(&tune_), None, s.as_ref());
+        fails.extend(got.iter().filter(|g| g.starts_with("FAIL")).cloned());
+        lines.push(format!("{name:<34} {}", got.iter().step_by(3).cloned().collect::<Vec<_>>().join(" · ")));
+    }
+    println!("\n{}", lines.join("\n"));
+    assert!(fails.is_empty(), "{} failures:\n{}", fails.len(), fails.join("\n"));
+}
+
+/// Random audio (tones, glides, noise, clicks, silence, bad samples), random settings, clips and ranges: whatever
+/// comes in, every kind keeps `sound`'s rules. `TOMIDI_FUZZ=<rounds>` for more (default 60).
+#[test]
+fn random_audio_and_settings_never_break() {
+    let rounds: u64 = std::env::var("TOMIDI_FUZZ").ok().and_then(|v| v.parse().ok()).unwrap_or(60);
+    let mut fails = vec![];
+    let mut seen: std::collections::BTreeMap<String, usize> = Default::default();
+    for seed in 1..=rounds {
+        let mut r = Rng(seed * 7919);
+        let u = |r: &mut Rng| (r.next() + 1.0) / 2.0;
+        let secs = 0.01 + 6.0 * u(&mut r).powi(2);
+        let len = (secs * SR) as usize;
+        let chans = (u(&mut r) * 3.0) as usize; // 0, 1 or 2
+        let mut chs: Vec<Vec<f32>> = vec![];
+        for _ in 0..chans {
+            let mut x = vec![0f32; len];
+            for _ in 0..(1 + (u(&mut r) * 6.0) as usize) {
+                let (a, b) = { let a = (u(&mut r) * len as f64) as usize; (a, (a + (u(&mut r) * len as f64 * 0.5) as usize).min(len)) };
+                let amp = 10f64.powf(-4.0 * u(&mut r)) * if u(&mut r) < 0.1 { 20.0 } else { 1.0 };
+                let (f0, f1) = (20.0 * 2f64.powf(10.0 * u(&mut r)), 20.0 * 2f64.powf(10.0 * u(&mut r)));
+                let kind = (u(&mut r) * 4.0) as usize;
+                let mut ph = 0.0;
+                for i in a..b {
+                    let k = (i - a) as f64 / (b - a).max(1) as f64;
+                    ph += 2.0 * PI * (f0 + (f1 - f0) * k) / SR;
+                    x[i] += (amp * match kind { 0 => ph.sin(), 1 => (0..6).map(|h| (ph * (h + 1) as f64).sin() * 0.6f64.powi(h)).sum(), 2 => r.next(), _ => if i == a { 1.0 } else { 0.0 } }) as f32;
+                }
+            }
+            if u(&mut r) < 0.15 { for _ in 0..5 { let i = (u(&mut r) * len as f64) as usize; if i < len { x[i] = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY][(u(&mut r) * 2.99) as usize]; } } }
+            if u(&mut r) < 0.2 { x.truncate((u(&mut r) * len as f64) as usize); }
+            chs.push(x);
+        }
+        let hits: Vec<f64> = (0..(u(&mut r) * 40.0) as usize).map(|_| if u(&mut r) < 0.05 { f64::NAN } else { (u(&mut r) * 1.2 - 0.1) * len as f64 }).collect();
+        let o = if u(&mut r) < 0.3 { u(&mut r) * len as f64 } else { 0.0 };
+        let n = ((len as f64 - o) * (0.2 + u(&mut r) * 1.2)).max(1.0);
+        let ch = if u(&mut r) < 0.2 { Some((u(&mut r) * 3.0) as i64) } else { None };
+        let range = (u(&mut r) < 0.3).then(|| { let a = u(&mut r) * 8.0 * BEAT; (a, a + u(&mut r) * 8.0 * BEAT) });
+        for kind in Kind::ALL {
+            let opts = Opts { bend: u(&mut r) < 0.5, key: u(&mut r) < 0.7, sensitivity: u(&mut r), shortest_ms: 20.0 + 980.0 * u(&mut r).powi(3),
+                grid: [0.0, 1.0, BEAT / 6.0, BEAT / 4.0, BEAT * 4.0][(u(&mut r) * 4.99) as usize], amount: u(&mut r), ..Opts::new(kind) };
+            let bpm = 20.0 + 400.0 * u(&mut r);
+            let scale = u(&mut r) < 0.3;
+            let (chs, hits) = (chs.clone(), hits.clone());
+            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let mut ed = fresh();
+                ed.set_tempo(bpm, 0.0);
+                if scale { ed.set_scale(Some(((seed % 12) as i64, ["major", "minor", "dorian"][(seed % 3) as usize]))); }
+                let t = ed.add_track("Vox", None, None);
+                let mut nc = NewClip::audio(&t, BEAT * (seed % 5) as f64, "h", n, "take");
+                nc.offset = o;
+                nc.ch = ch;
+                ed.add_clip(nc, true);
+                let song = ed.song();
+                let c = song.clips.iter().find(|c| c.span.t == t).unwrap().clone();
+                let (lo, hi) = match range { Some((a, b)) => (a.max(c.span.s), b.min(c.end_tick)), None => (c.span.s, c.end_tick) };
+                let files: HashMap<String, Vec<Vec<f32>>> = [("h".to_string(), chs)].into();
+                let hm: HashMap<String, Vec<f64>> = [("h".to_string(), hits)].into();
+                let src = tomidi::sources_of(&song, [&*c], range);
+                match tomidi::hear(&song, &src, SR, |h| files.get(h).map(|v| v.as_slice()), |h| hm.get(h).map(|v| v.as_slice()), &opts) {
+                    Ok(got) => sound(&mut ed, &got, lo, hi, opts.grid).map(|n| if n > 0 { "notes".to_string() } else { "none".into() }),
+                    Err(e) => if e.is_empty() { Err("an empty refusal".into()) } else { Ok(e.split(':').next_back().unwrap_or("").trim().to_string()) },
+                }
+            }));
+            match res {
+                Ok(Ok(what)) => *seen.entry(what).or_insert(0) += 1,
+                Ok(Err(e)) => fails.push(format!("seed {seed} {}: {e}", kind.word())),
+                Err(p) => fails.push(format!("seed {seed} {}: panicked: {}", kind.word(), p.downcast_ref::<String>().cloned().or(p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default())),
+            }
+        }
+    }
+    println!("{rounds} rounds: {seen:?}");
+    assert!(fails.is_empty(), "{} failures:\n{}", fails.len(), fails.join("\n"));
+}
+
+/// A long take: ten minutes of singing is heard in seconds, its path in blocks (memory stays flat).
+#[test]
+fn a_ten_minute_take() {
+    let t = Take { notes: tune(&[60.0, 62.0, 64.0, 65.0, 67.0, 65.0, 64.0, 62.0], 0.3, 0.35, 0.1), vib: 0.2, slide: 0.0, noise: 0.002, off: 0.0, wander: 0.03, bright: 0.6 };
+    let one = sing(&t, 9);
+    let long: Vec<f32> = one.iter().copied().cycle().take((600.0 * SR) as usize).collect();
+    let started = std::time::Instant::now();
+    let (_, got) = convert(long, exact(Kind::Melody), None);
+    let took = started.elapsed().as_secs_f64();
+    let reps = 600.0 / (one.len() as f64 / SR);
+    println!("10 min: {} notes ({:.0} expected) in {took:.1} s", got[0].notes.len(), reps * 8.0);
+    assert!((got[0].notes.len() as f64 - reps * 8.0).abs() <= reps * 8.0 * 0.03, "{}", got[0].notes.len());
+    assert!(took < 30.0, "{took}");
+}
+
+/// Several clips: two overlapping on one track and one on another make one new track each; converting again names
+/// the next ones "… 2"; a range across both clips takes only its part.
+#[test]
+fn clips_on_two_tracks_and_twice() {
+    let t = Take { notes: tune(&[60.0, 64.0, 67.0], 0.2, 0.3, 0.1), vib: 0.1, slide: 0.0, noise: 0.002, off: 0.0, wander: 0.0, bright: 0.6 };
+    let a = sing(&t, 1);
+    let mut ed = fresh();
+    let v = ed.add_track("Vox", None, None);
+    let k = ed.add_track("Keys", None, None);
+    ed.add_clip(NewClip::audio(&v, 0.0, "h", a.len() as f64, "one"), true);
+    ed.add_clip(NewClip::audio(&v, BEAT, "h", a.len() as f64, "two"), true);
+    ed.add_clip(NewClip::audio(&k, 0.0, "h", a.len() as f64, "three"), true);
+    let files: HashMap<String, Vec<Vec<f32>>> = [("h".to_string(), vec![a])].into();
+    for round in 0..2 {
+        let song = ed.song();
+        let src = tomidi::sources_of(&song, song.clips.iter().map(|c| &**c).filter(|c| c.blob.is_some()), if round == 0 { None } else { Some((BEAT * 1.5, BEAT * 2.5)) });
+        let got = tomidi::hear(&song, &src, SR, |h| files.get(h).map(|v| v.as_slice()), |_| None, &Opts::new(Kind::Melody)).unwrap();
+        assert_eq!(got.len(), 2, "one result a track");
+        for h in &got {
+            for w in h.notes.windows(2) { assert!(w[0].t + w[0].d <= w[1].t + 0.5, "melody notes don't overlap"); }
+            ed.place_heard(h).unwrap();
+        }
+    }
+    let names: Vec<String> = ed.song().tracks.iter().map(|t| t.name.clone()).collect();
+    assert!(names.contains(&"Vox Melody".to_string()) && names.contains(&"Vox Melody 2".to_string()) && names.contains(&"Keys Melody 2".to_string()), "{names:?}");
 }
