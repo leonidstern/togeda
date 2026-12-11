@@ -235,17 +235,41 @@ impl Drop for Work {
 
 fn none(_: &mut Prep) -> Result<()> { Ok(()) }
 
+/// The guide's pictures are drawn in Graphite · Bold, a dark start that sits on togeda.app/docs's dark pages (Leo
+/// 2026-12-11, "do recs" on the dark guide pictures); the app itself ships Paper only.
+const GUIDE_THEME: &str = "dark-bold";
+
+/// Puts the theme `key` in use: a shipped theme as it is, a start from tokens.json `theme-starts` as the live theme
+/// through a file of this run's own (kit::theme_live), the way Settings' Custom draws one.
+fn use_theme(key: &str) -> Result<()> {
+    let shipped = crate::kit::theme::THEMES.iter().any(|t| t.key == key);
+    match crate::kit::theme_derive::seeds_of(key).filter(|_| !shipped) {
+        Some(seeds) => {
+            let file = std::env::temp_dir().join(format!("togeda-guide-start-{}.json", std::process::id()));
+            let mut m = seeds.clone();
+            m.insert("key".into(), crate::kit::theme_live::KEY.into());
+            std::fs::write(&file, serde_json::to_string(&serde_json::Value::Object(m))?)?;
+            // SAFETY: set before any window opens; nothing else reads the environment meanwhile.
+            unsafe { std::env::set_var("TOGEDA_LIVE_THEME", &file) };
+            crate::kit::theme_live::reload().map_err(anyhow::Error::msg)?;
+            crate::kit::theme::set_theme(crate::kit::theme_live::KEY);
+        }
+        None => crate::kit::theme::set_theme(key),
+    }
+    Ok(())
+}
+
 /// The `guide-shots` binary.
 pub fn guide_shots() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (mut out, mut only, mut full, mut list, mut lab, mut roll) = (PathBuf::from("docs/guide/images"), None::<Vec<String>>, false, false, false, false);
-    if let Ok(t) = std::env::var("TOGEDA_THEME") { crate::kit::theme::set_theme(&t); }
+    use_theme(&std::env::var("TOGEDA_THEME").unwrap_or_else(|_| GUIDE_THEME.into()))?;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--out" => out = it.next().map(PathBuf::from).unwrap_or(out),
-            // Pictures in a theme (design/tokens.json `themes`).
-            "--theme" => crate::kit::theme::set_theme(it.next().map_or("", String::as_str)),
+            // Pictures in a theme (design/tokens.json `themes`, or a `theme-starts` key).
+            "--theme" => use_theme(it.next().map_or("", String::as_str))?,
             "--only" => only = it.next().map(|s| s.split(',').map(str::to_string).collect()),
             "--full" => full = true,
             "--list" => list = true,

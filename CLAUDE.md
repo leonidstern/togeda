@@ -96,6 +96,8 @@ follow, add one line here in the same PR.
   `docs/guide/images/*.png`; before a Bridge release run, one PR re-shoots them all with the native editor's
   `guide-shots` (offscreen, docs/dev/native.md "Guide pictures") and merges first. A new picture still gets its
   `shot(...)` line in the PR that needs it.
+- Guide pictures are dark (Leo 2026-12-11, "do recs" on the dark guide pictures): `guide-shots` draws them in Graphite ·
+  Bold, the `dark-bold` start, to sit on the site's dark pages; the app itself stays Paper only.
 - **No animations on the website** (Leo 2026-12-11, "strip website contents to its core, no animations, super lean
   copy"): togeda.app/docs has no videos (docs/guide/videos deleted); the logo's motion stays (Leo 2026-12-11, "keep logo
   motion", below); the home page and download page stay short. This replaces the guide videos rule (2026-10-29).

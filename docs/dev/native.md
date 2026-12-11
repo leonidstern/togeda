@@ -856,6 +856,10 @@ target/release/guide-shots --only comments,mixer --out /tmp/shots   # some, else
 target/release/guide-shots --list             # names and what each shows
 ```
 
+The pictures are drawn in Graphite · Bold (`dark-bold` in tokens.json `theme-starts`, `GUIDE_THEME`), dark like
+togeda.app/docs's pages, though the app ships Paper only; `--theme KEY` (a shipped theme or a start) or `TOGEDA_THEME`
+draws them in another.
+
 It builds the Night Drive demo (the Demo Song builder's stems, its inserts, peaks made from the stems) in a temp
 folder, and for each picture copies it, runs the picture's setup (comments, notes, versions, a tempo map, MIDI
 tracks…) as Anna or Ben through `EditDoc`, opens the 1440x860 window, runs its steps and crops the 2x image to the
