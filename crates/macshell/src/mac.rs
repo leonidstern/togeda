@@ -366,29 +366,35 @@ pub fn start_watchdog(data_dir: &Path, seconds: f64) {
     let _ = (data_dir, seconds);
 }
 
-/// Starts Sparkle when the app bundle has it and its public key; false in development builds (no updater).
+/// Starts Sparkle when the app bundle has it and its public key; false in development builds (no updater). On Linux
+/// Togeda's own updater (crates/updates) when the AppImage was built to update.
 pub fn updates_start() -> bool {
     #[cfg(target_os = "macos")]
     unsafe {
         return sys::togeda_shell_updates_start() != 0;
     }
+    #[cfg(target_os = "linux")]
+    return togeda_updates::start();
     #[allow(unreachable_code)]
     false
 }
 
-/// Togeda > Check for Updates…: Sparkle's own window. False without an updater.
+/// Togeda > Check for Updates…: Sparkle's own window. False without an updater. On Linux a check now; what it finds
+/// is `togeda_updates::status()` and, for a newer build, the update bar.
 pub fn check_for_updates() -> bool {
     #[cfg(target_os = "macos")]
     unsafe {
         return sys::togeda_shell_check_for_updates() != 0;
     }
+    #[cfg(target_os = "linux")]
+    return togeda_updates::check_now();
     #[allow(unreachable_code)]
     false
 }
 
 /// `ready(version)` once Sparkle has downloaded an update and holds it for Restart (Swift Updates.swift); called on the
-/// main thread, at once when one is already waiting. Never without a Mac.
-pub fn on_update_ready(ready: impl FnMut(String) + 'static) {
+/// main thread, at once when one is already waiting. On Linux from the updater's thread (hence Send).
+pub fn on_update_ready(ready: impl FnMut(String) + Send + 'static) {
     #[cfg(target_os = "macos")]
     {
         unsafe extern "C" fn tramp(ctx: *mut c_void, v: *const c_char) {
@@ -398,16 +404,21 @@ pub fn on_update_ready(ready: impl FnMut(String) + 'static) {
         let boxed: Box<Box<dyn FnMut(String)>> = Box::new(Box::new(ready));
         unsafe { sys::togeda_shell_on_update_ready(Box::into_raw(boxed) as *mut c_void, Some(tramp)) }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    togeda_updates::on_update_ready(ready);
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     drop(ready);
 }
 
 /// The update bar's Restart: Sparkle installs the waiting update, quits and opens Togeda again. False when none waits.
+/// On Linux the new AppImage takes the old one's place and starts once this process ends: the caller quits Togeda.
 pub fn install_update() -> bool {
     #[cfg(target_os = "macos")]
     unsafe {
         return sys::togeda_shell_install_update() != 0;
     }
+    #[cfg(target_os = "linux")]
+    return togeda_updates::install_update();
     #[allow(unreachable_code)]
     false
 }

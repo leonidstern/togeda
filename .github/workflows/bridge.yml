@@ -21,6 +21,12 @@
 # (Leo 2026-11-09: the app is just Togeda). The feeds keep their addresses, so
 # installed apps keep updating.
 #
+# Linux (only when the run is started with "Also build and publish Togeda for Linux"): the linux-app job builds
+# Togeda-x86_64.AppImage (crates/app/linux/appimage.sh) with the same update key; publish signs it like the Mac zip
+# and writes https://bridge.togeda.app/linux.json (the parked Windows app's windows.json shape), which the app's own
+# updater reads hourly (crates/updates). A run without it keeps the last published Linux build and feed, as for
+# Windows.
+#
 # The app has no web view and no web build inside (Leo 2026-12-01, web removal
 # step 3). It keeps the old app's bundle id, data folder and feed, so installed
 # copies of the web-view app update to it in place.
@@ -37,6 +43,15 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths: ["native/**", ".github/workflows/bridge.yml"]
   workflow_dispatch:
+    inputs:
+      linux:
+        description: Also build and publish Togeda for Linux (the AppImage)
+        type: boolean
+        default: false
+      linux_only:
+        description: Only build the Linux AppImage to try it (no Mac build, no tests, nothing published)
+        type: boolean
+        default: false
 
 concurrency:
   group: bridge-${{ github.ref }}
@@ -44,7 +59,7 @@ concurrency:
 
 jobs:
   linux:
-    if: ${{ !github.event.pull_request.draft }}
+    if: ${{ !github.event.pull_request.draft && !inputs.linux_only }}
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
@@ -107,7 +122,7 @@ jobs:
           rm -f seed key.der
 
   macos:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !inputs.linux_only
     needs: [key]
     runs-on: ${{ vars.CI_RUNNER || 'macos-15' }}
     env:
@@ -282,10 +297,62 @@ jobs:
           path: dist/Togeda-macos.zip
           retention-days: 1
 
+  # Togeda for Linux as an AppImage: only on a run started with the linux input.
+  linux-app:
+    if: github.event_name == 'workflow_dispatch' && (inputs.linux || inputs.linux_only)
+    needs: [key]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Packages (tooling/linux/Dockerfile's list) and the checks' desktop tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential clang cmake ninja-build pkg-config \
+            libfontconfig-dev libfreetype-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev \
+            libvulkan1 mesa-vulkan-drivers libssl-dev libzstd-dev libasound2-dev \
+            desktop-file-utils shared-mime-info xdg-utils libglib2.0-bin
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: bridge-linux-app-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: bridge-linux-app-${{ runner.os }}-
+      - name: Updates (feed, signature, download, swap) and the desktop integration
+        run: |
+          cargo test -p togeda-updates
+          crates/app/linux/integration-test.sh
+      - name: Build Togeda-x86_64.AppImage
+        env:
+          BUILD: ${{ github.run_number }}
+          ED_KEY: ${{ needs.key.outputs.ed }}
+        run: crates/app/linux/appimage.sh
+      - name: Check it
+        run: |
+          A=dist/Togeda-x86_64.AppImage
+          test -x "$A"
+          "$A" --appimage-extract >/dev/null
+          test -x squashfs-root/usr/bin/togeda
+          test "$(cat squashfs-root/usr/share/togeda/version)" = "0.1.${{ github.run_number }}"
+          desktop-file-validate squashfs-root/togeda.desktop
+          ldd squashfs-root/usr/bin/togeda | grep -q 'libtogeda_engine.so => .*squashfs-root/usr/bin/../lib/'
+          for h in togeda-plugins togeda-helper; do test -x squashfs-root/usr/lib/togeda/$h; if ldd squashfs-root/usr/lib/togeda/$h | grep 'not found'; then exit 1; fi; done
+          rm -rf squashfs-root
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Togeda-linux
+          path: dist/Togeda-x86_64.AppImage
+          retention-days: 1
+
   # main only: sign the build and publish it with its feed.
   publish:
-    if: github.ref == 'refs/heads/main' && needs.key.outputs.ed != ''
-    needs: [key, linux, macos]
+    # linux-app is skipped on runs without the linux input; the last Linux build stays on the site then.
+    if: >-
+      always() && github.ref == 'refs/heads/main' && needs.key.outputs.ed != ''
+      && needs.linux.result == 'success' && needs.macos.result == 'success'
+      && (needs.linux-app.result == 'success' || needs.linux-app.result == 'skipped')
+    needs: [key, linux, macos, linux-app]
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
@@ -294,6 +361,11 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: Togeda-macos
+          path: dl
+      - uses: actions/download-artifact@v4
+        if: needs.linux-app.result == 'success'
+        with:
+          name: Togeda-linux
           path: dl
       - name: Sign, publish and check
         env:
@@ -316,9 +388,24 @@ jobs:
             base64 < sig.bin | tr -d '\n'
           }
           mkdir -p site
-          # The zip is over Pages' 25 MiB a file: it goes up in parts and the site's worker serves it whole
+          # Linux: this run's AppImage, else the last published one and its feed (before the first Linux release there is none).
+          LINUX=()
+          if [ -f dl/Togeda-x86_64.AppImage ]; then
+            LINUX_FILE="Togeda-$VERSION-x86_64.AppImage"
+            LINUX_SIG="$(sign dl/Togeda-x86_64.AppImage)"
+            printf '{"build":%s,"version":"%s","url":"%s/%s","size":%s,"sig":"%s"}\n' "$BUILD" "$VERSION" "$SITE" \
+              "$LINUX_FILE" "$(wc -c < dl/Togeda-x86_64.AppImage | tr -d ' ')" "$LINUX_SIG" > site/linux.json
+            LINUX=(-- dl/Togeda-x86_64.AppImage "$LINUX_FILE" Togeda-linux.AppImage)
+          elif curl -fsS "$SITE/linux.json" -o site/linux.json; then
+            LINUX_FILE="$(sed -E 's/.*"url":"[^"]*\/([^"\/]+)".*/\1/' site/linux.json)"
+            curl -fsS "$SITE/$LINUX_FILE" -o dl/linux-last.AppImage
+            LINUX=(-- dl/linux-last.AppImage "$LINUX_FILE" Togeda-linux.AppImage)
+          else
+            rm -f site/linux.json
+          fi
+          # The zip (and the AppImage) is over Pages' 25 MiB a file: it goes up in parts and the site's worker serves it whole
           # at both addresses (native/site/parts.sh, worker.js).
-          bash native/site/parts.sh site dl/Togeda-macos.zip "Togeda-$VERSION.zip" Togeda-macos.zip
+          bash native/site/parts.sh site dl/Togeda-macos.zip "Togeda-$VERSION.zip" Togeda-macos.zip "${LINUX[@]}"
           # The parked Windows app: its last published build and feed stay on the site (a deploy replaces the
           # whole site), so its download link and installed copies keep working.
           curl -fsS "$SITE/windows.json" -o site/windows.json
@@ -345,9 +432,10 @@ jobs:
             </channel>
           </rss>
           XML
-          printf '/appcast.xml\n  Cache-Control: no-cache\n/windows.json\n  Cache-Control: no-cache\n/Togeda-windows.zip\n  Cache-Control: no-cache\n' > site/_headers
+          printf '/appcast.xml\n  Cache-Control: no-cache\n/windows.json\n  Cache-Control: no-cache\n/Togeda-windows.zip\n  Cache-Control: no-cache\n/linux.json\n  Cache-Control: no-cache\n' > site/_headers
           printf '/Togeda-Bridge-macos.zip /Togeda-macos.zip 301\n/Togeda-Bridge-windows.zip /Togeda-windows.zip 301\n' > site/_redirects
           cat site/appcast.xml site/windows.json
+          if [ -f site/linux.json ]; then cat site/linux.json; fi
           npx --yes wrangler@4.153.0 pages project create togeda-bridge --production-branch main || true
           # First as a preview: the download through the worker must be the built zip to the byte before
           # the feed that installed copies read points at it.
@@ -362,7 +450,9 @@ jobs:
           npx --yes wrangler@4.153.0 pages deploy site --project-name togeda-bridge --branch main --commit-dirty=true
           for i in 1 2 3 4 5 6; do
             if curl -fsS "$SITE/appcast.xml" | grep -q "<sparkle:version>$BUILD</sparkle:version>" \
-              && curl -fsS "$SITE/Togeda-macos.zip" | cmp -s - dl/Togeda-macos.zip; then exit 0; fi
+              && curl -fsS "$SITE/Togeda-macos.zip" | cmp -s - dl/Togeda-macos.zip \
+              && { [ ! -f dl/Togeda-x86_64.AppImage ] || { curl -fsS "$SITE/linux.json" | grep -q "\"build\":$BUILD," \
+                && curl -fsS "$SITE/Togeda-linux.AppImage" | cmp -s - dl/Togeda-x86_64.AppImage; }; }; then exit 0; fi
             sleep 10
           done
           echo "$SITE doesn't list build $BUILD"; exit 1

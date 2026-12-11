@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=Togeda
+GenericName=Music and Post-Production Studio
+Comment=Make music and sound for picture, then share it for listening and review
+Exec=togeda %U
+TryExec=togeda
+Icon=togeda
+Terminal=false
+Categories=AudioVideo;Audio;Music;Midi;Sequencer;
+Keywords=music;audio;daw;midi;recording;mixing;post-production;
+MimeType=x-scheme-handler/togeda-bridge;application/x-togeda;application/x-dawproject;application/x-aaf;application/x-als;
+StartupNotify=true
+StartupWMClass=togeda
+SingleMainWindow=true
+X-AppImage-Name=Togeda

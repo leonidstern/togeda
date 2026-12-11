@@ -7,5 +7,9 @@ license = "PolyForm-Small-Business-1.0.0"
 publish = false
 build = "build.rs"
 
+# Linux: Togeda's own updates in Sparkle's place (the AppImage).
+[target.'cfg(target_os = "linux")'.dependencies]
+togeda-updates = { path = "../updates" }
+
 [dev-dependencies]
 tempfile = "3"
