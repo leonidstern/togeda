@@ -97,9 +97,8 @@ follow, add one line here in the same PR.
   `guide-shots` (offscreen, docs/dev/native.md "Guide pictures") and merges first. A new picture still gets its
   `shot(...)` line in the PR that needs it.
 - **No animations on the website** (Leo 2026-12-11, "strip website contents to its core, no animations, super lean
-  copy"): togeda.app/docs has no videos and no logo motion (docs/guide/videos deleted, the site builder writes no
-  scripts but structured data); the home page and download page stay short. This replaces the guide videos rule
-  (2026-10-29) and the moving logo in the guide (2026-10-30).
+  copy"): togeda.app/docs has no videos (docs/guide/videos deleted); the logo's motion stays (Leo 2026-12-11, "keep logo
+  motion", below); the home page and download page stay short. This replaces the guide videos rule (2026-10-29).
 - **UI and screenshot tests are local only**. Don't add GitHub Actions jobs for them. Actions minutes are
   limited: avoid pushes that start CI nobody needs.
 - Smallest Actions use (Leo 2026-11-29, "cut it to smallest possible", "and
@@ -1019,8 +1018,14 @@ follow, add one line here in the same PR.
   browser's Web Animations play them, no animation library (Leo 2026-10-29:
   motion was dropped as a dependency); with reduced motion the meter stands
   still.
-- Moving logo in the guide (Leo 2026-10-30): removed 2026-12-11 (no animations on the website); the loader still
-  plays the motions in `web/src/ui/slabMotion.js`.
+- Moving logo in the guide (Leo 2026-10-30, picks 1, 2, 6, 7, 8, timing B+,
+  plan R2): the header's Slab plays Together when a page opens, then the next
+  in turn (Playhead, Meter without peak marks at 20 px, Speaker, Together...)
+  each time the mouse points at it or about every 2 minutes on its own, only
+  with the tab in front and never within 1.5 s of a scroll; one at a time;
+  nothing with reduced motion; the plain logo without script. The four
+  motions live once, in `web/src/ui/slabMotion.js` (plain JS): the loader
+  imports it and `docs/site/build.mjs` writes it into every page. Kept when the site went lean (Leo 2026-12-11, "keep logo motion").
 - Update bar: "New version is ready" + Reload, never auto-reload. Bump
   PROTOCOL in `services/common/src/lib.rs`, `crates/sync/src/consts.rs` and `web/src/protocol.ts` together
   when old open pages or apps can't work with new services (7 since the relay went, 2026-12-03); old apps get 426,
