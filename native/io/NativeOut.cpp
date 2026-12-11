@@ -1,5 +1,9 @@
 #include "NativeOut.h"
 
+#ifdef __linux__
+#include "LinuxAudio.h"  // PipeWire, JACK or ALSA (NativeOutLinux.cpp)
+#endif
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -872,9 +876,6 @@ private:
 
 }  // namespace
 
-#ifdef __linux__
-std::unique_ptr<NativeOut> makeAlsaOut(int rate, std::string& why);  // NativeOutAlsa.cpp
-#endif
 
 std::unique_ptr<NativeOut> NativeOut::make(bool null, int rate) {
     if (rate <= 0) rate = 48000;
@@ -884,7 +885,7 @@ std::unique_ptr<NativeOut> NativeOut::make(bool null, int rate) {
 #elif defined(__linux__)
     if (!null) {
         std::string why;
-        out = makeAlsaOut(rate, why);
+        out = makeLinuxOut(rate, why);
         if (!out) std::fprintf(stderr, "No sound output (%s): the null clock pulls the engine\n", why.c_str());
     }
 #endif

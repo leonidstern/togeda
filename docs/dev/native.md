@@ -543,7 +543,9 @@ The app builds and runs on Linux (x64 and arm64) from the same code; it isn't of
   Vulkan either way.
   Still Mac-only here: cut lists and .svg/.html pictures, and `togeda-picture` (agents' stills, sheets, conform).
 - **What is still Mac-only**: everything behind `macshell::mac` does nothing on Linux (Open… panel, Open Recent, About,
-  updates, confirmations, Show in Finder), as do plug-in windows, MIDI and audio input.
+  updates, confirmations, Show in Finder), as do plug-in windows.
+- **Sound**: PipeWire, JACK (PipeWire's own libjack only) and ALSA, picked in the Audio menu's Sound System, all
+  loaded at run time (docs/dev/bridge.md "PipeWire and JACK on Linux").
 
 To build and run it on a Mac, in Docker (colima) with the box in `tooling/linux/`:
 

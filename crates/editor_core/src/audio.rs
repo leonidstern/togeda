@@ -32,13 +32,26 @@ pub fn save_device(uid: &str, name: &str) {
     crate::prefs::set("outputDeviceName", name.into());
 }
 
-/// The Output Device menu's choices: "" (System Output, naming what it plays now) first, then every output; a kept
+/// What follows the system's own output: "" on a Mac (System Settings' output); on Linux the playing sound system's
+/// id ("pw:", "jack:", "alsa:"), which picks that system's default output.
+pub fn default_id(out: &NativeOutInfo) -> String {
+    if out.systems.is_empty() { String::new() } else { out.system.clone() }
+}
+/// The Output Device menu's value: the pick, or the default's id when it follows the system's output.
+pub fn picked_option(out: &NativeOutInfo) -> String {
+    if out.picked.is_empty() { default_id(out) } else { out.picked.clone() }
+}
+fn follows_default(out: &NativeOutInfo) -> bool {
+    out.picked.is_empty() || (!out.systems.is_empty() && out.systems.iter().any(|s| s.uid == out.picked))
+}
+
+/// The Output Device menu's choices: System Output (naming what it plays now) first, then every output; a kept
 /// device that isn't connected stays listed so the pick still reads.
 pub fn device_options(out: &NativeOutInfo) -> Vec<(String, String)> {
-    let system = if out.picked.is_empty() && !out.device.is_empty() { format!("System Output ({})", out.device) } else { "System Output".to_string() };
-    let mut v = vec![(String::new(), system)];
+    let system = if follows_default(out) && !out.device.is_empty() { format!("System Output ({})", out.device) } else { "System Output".to_string() };
+    let mut v = vec![(default_id(out), system)];
     v.extend(out.devices.iter().map(|d| (d.uid.clone(), d.name.clone())));
-    if !out.picked.is_empty() && !out.devices.iter().any(|d| d.uid == out.picked) {
+    if !follows_default(out) && !out.devices.iter().any(|d| d.uid == out.picked) {
         let name = saved_device_name();
         v.push((out.picked.clone(), if name.is_empty() { "Picked output".into() } else { name }));
     }
@@ -47,10 +60,15 @@ pub fn device_options(out: &NativeOutInfo) -> Vec<(String, String)> {
 
 /// Said under the Output Device menu when the picked one isn't the one playing (unplugged).
 pub fn device_line(out: &NativeOutInfo) -> Option<String> {
-    if out.picked.is_empty() || out.uid == out.picked || out.devices.is_empty() { return None; }
+    if follows_default(out) || out.uid == out.picked || out.devices.is_empty() { return None; }
     let name = out.devices.iter().find(|d| d.uid == out.picked).map(|d| d.name.clone()).unwrap_or_else(saved_device_name);
     let name = if name.is_empty() { "The picked output".to_string() } else { name };
     Some(format!("{name} isn't connected: playing {}.", if out.device.is_empty() { "the system's output" } else { &out.device }))
+}
+
+/// Linux's Sound System choices (io/LinuxAudio.h): each system's id and name, None on a Mac.
+pub fn system_options(out: &NativeOutInfo) -> Option<Vec<(String, String)>> {
+    (!out.systems.is_empty()).then(|| out.systems.iter().map(|s| (s.uid.clone(), s.name.clone())).collect())
 }
 
 /// The Engine Rate choices (Leo 2026-12-02, Ableton's way: a setting of this Mac, not of the project). The engine,
@@ -444,6 +462,7 @@ pub fn hardware_line(hw: &Hardware, rate: f64) -> String {
 mod tests {
 
     use super::*;
+    use applink::msg::OutDevice;
 
     #[test]
     fn an_engine_error_gives_the_why_and_one_line_until_an_output_answers() {
@@ -508,8 +527,31 @@ mod tests {
         assert_eq!(loading_line(12, 12), None);
     }
 
+    #[test]
+    fn linux_sound_systems_pick_their_default_output() {
+        let sys = |u: &str, n: &str| OutDevice { uid: u.into(), name: n.into() };
+        let linux = NativeOutInfo {
+            systems: vec![sys("pw:", "PipeWire"), sys("jack:", "JACK"), sys("alsa:", "ALSA")],
+            system: "pw:".into(),
+            devices: vec![sys("pw:usb", "USB Interface")],
+            uid: "pw:speakers".into(),
+            ..out(256)
+        };
+        assert_eq!(system_options(&linux).unwrap().len(), 3);
+        assert_eq!(picked_option(&linux), "pw:", "nothing picked: the playing system's default");
+        assert_eq!(device_options(&linux)[0].0, "pw:");
+        assert!(device_options(&linux)[0].1.starts_with("System Output ("));
+        let picked_system = NativeOutInfo { picked: "pw:".into(), ..linux.clone() };
+        assert_eq!(device_line(&picked_system), None, "a system's default isn't an unplugged device");
+        assert_eq!(device_options(&picked_system).len(), 2, "no stray 'Picked output' row");
+        let gone = NativeOutInfo { picked: "pw:gone".into(), ..linux.clone() };
+        assert!(device_line(&gone).is_some());
+        assert_eq!(system_options(&out(256)), None, "a Mac has no Sound System");
+        assert_eq!(picked_option(&out(256)), "");
+    }
+
     fn out(buffer: i64) -> NativeOutInfo {
-        NativeOutInfo { buffer, min: 64, max: 2048, rate: 48000.0, device_ms: 4.5, device: "MacBook Pro Speakers".into(), can_exclusive: None, exclusive: None, note: None, devices: vec![], uid: String::new(), picked: String::new(), channels: 2, cue_pair: 0, wireless: false }
+        NativeOutInfo { buffer, min: 64, max: 2048, rate: 48000.0, device_ms: 4.5, device: "MacBook Pro Speakers".into(), can_exclusive: None, exclusive: None, note: None, devices: vec![], uid: String::new(), picked: String::new(), channels: 2, cue_pair: 0, wireless: false, systems: vec![], system: String::new() }
     }
 
     /// Cue Out (Leo 2026-12-04, G1): Off and the pairs after Main's; a 2-out device only has Off (the menu says it

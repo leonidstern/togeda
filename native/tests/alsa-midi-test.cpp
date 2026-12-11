@@ -185,7 +185,7 @@ int main() {
         std::printf("skip no ALSA sequencer here (%s)\n", a ? "no /dev/snd/seq this user may open" : "no libasound.so.2");
         return 0;
     }
-    auto ports = makeSystemMidi();
+    auto ports = makeAlsaMidi();
     expect(ports != nullptr, "the system's MIDI ports open on the ALSA sequencer");
     if (!ports) return 1;
     Heard heard;

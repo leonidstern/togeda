@@ -351,9 +351,10 @@ target_link_libraries(daw_wire PUBLIC daw_base)
 daw_native_library(daw_io io/Midi.cpp io/NativeOut.cpp io/KeepAwake.cpp)
 target_link_libraries(daw_io PUBLIC daw_realtime)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  # Sound on Linux through ALSA (PipeWire and PulseAudio too), libasound opened at run time: no build dependency.
-  # MIDI through the ALSA sequencer, the same way (io/MidiAlsa.cpp).
-  target_sources(daw_io PRIVATE io/AlsaLib.cpp io/NativeOutAlsa.cpp io/MidiAlsa.cpp)
+  # Sound on Linux through PipeWire, JACK (PipeWire's own MIT libjack) or ALSA (io/LinuxAudio.h), each library opened
+  # at run time: no build dependency. MIDI through the ALSA sequencer and PipeWire, the same way.
+  target_sources(daw_io PRIVATE io/AlsaLib.cpp io/NativeOutAlsa.cpp io/MidiAlsa.cpp io/PipeWireLib.cpp
+    io/NativeOutPipeWire.cpp io/JackLib.cpp io/NativeOutJack.cpp io/NativeOutLinux.cpp io/MidiPipeWire.cpp io/MidiLinux.cpp)
   target_link_libraries(daw_io PUBLIC ${CMAKE_DL_LIBS})
 endif()
 if(APPLE)
@@ -380,7 +381,9 @@ target_compile_definitions(daw_native_headers INTERFACE DAW_BRIDGE_VERSION="${PR
 
 if(UNIX AND NOT APPLE)
   target_link_libraries(daw_plugin_host PUBLIC rt)  # shm_open (plug-ins in their own process, RemoteHost.cpp)
-  target_sources(daw_plugin_host PRIVATE plugin_host/HardwareAlsa.cpp)  # the microphone and audio interface (Hardware.h)
+  # the microphone and audio interface (Hardware.h) through PipeWire, JACK or ALSA (HardwareLinux.cpp picks)
+  target_sources(daw_plugin_host PRIVATE plugin_host/HardwareAlsa.cpp plugin_host/HardwarePipeWire.cpp
+    plugin_host/HardwareJack.cpp plugin_host/HardwareLinux.cpp)
 elseif(APPLE)
   # audio work intervals (rt/Realtime.cpp), the output device (io/NativeOut.cpp)
   target_link_libraries(daw_realtime PUBLIC "-framework AudioToolbox" "-framework CoreAudio" "-framework CoreFoundation")
@@ -610,12 +613,25 @@ if(TOGEDA_TESTS)
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # MIDI and recording on Linux against ALSA itself, silent: the sequencer with the test as the controller and the
     # synth (skips without /dev/snd/seq), and inputs and outputs through ALSA's file plug-in (tests/alsa-io-test.cpp).
-    foreach(t alsa-midi-test alsa-io-test)
+    # PipeWire and JACK (PipeWire's libjack) the same way, under tests/pipewire-loop.sh's own silent PipeWire
+    # (skips without one).
+    foreach(t alsa-midi-test alsa-io-test pipewire-io-test)
       add_executable(${t} tests/${t}.cpp)
       target_link_libraries(${t} PRIVATE daw_plugin_host)
       add_test(NAME ${t} COMMAND ${t})
       set_tests_properties(${t} PROPERTIES LABELS bridge)
     endforeach()
+    # Togeda's own declarations of PipeWire's structs and values (io/PipeWireLib.h) against PipeWire's headers, where
+    # they're installed (libpipewire-0.3-dev; MIT). Nothing else builds with them.
+    find_path(TOGEDA_PW_INCLUDE pipewire/stream.h PATH_SUFFIXES pipewire-0.3)
+    find_path(TOGEDA_SPA_INCLUDE spa/pod/pod.h PATH_SUFFIXES spa-0.2)
+    if(TOGEDA_PW_INCLUDE AND TOGEDA_SPA_INCLUDE)
+      add_executable(pipewire-abi-test tests/pipewire-abi-test.cpp)
+      target_include_directories(pipewire-abi-test PRIVATE ${TOGEDA_PW_INCLUDE} ${TOGEDA_SPA_INCLUDE})
+      target_link_libraries(pipewire-abi-test PRIVATE daw_io)
+      add_test(NAME pipewire-abi-test COMMAND pipewire-abi-test)
+      set_tests_properties(pipewire-abi-test PROPERTIES LABELS bridge)
+    endif()
   endif()
   option(TOGEDA_FUZZ "Build the libFuzzer programs (Clang with -fsanitize=fuzzer)" OFF)
   if(TOGEDA_FUZZ)

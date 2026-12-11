@@ -53,6 +53,13 @@ pub struct NativeOutInfo {
     /// Bluetooth or AirPlay: Togeda leaves its rate and buffer size to macOS (2026-12-10). False from an older app.
     #[serde(default)]
     pub wireless: bool,
+    /// Linux: the sound systems this computer runs (PipeWire, JACK, ALSA), each with the id that picks its default
+    /// output ("pw:", "jack:", "alsa:"; io/LinuxAudio.h). Empty on a Mac.
+    #[serde(default)]
+    pub systems: Vec<OutDevice>,
+    /// Linux: the system playing now, as its id ("pw:").
+    #[serde(default)]
+    pub system: String,
 }
 
 /// One output device: its Core Audio UID and name.

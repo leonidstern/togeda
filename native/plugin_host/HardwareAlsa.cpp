@@ -1,5 +1,5 @@
 // Recording on Linux through ALSA (Hardware.h): the microphone (makeSystemMic, recording a track whose Input is the
-// microphone, and its Calibrate) and the audio interface for outboard gear and interface inputs (makeSystemDuplex),
+// microphone, and its Calibrate) and the audio interface for outboard gear and interface inputs (makeAlsaDuplex; HardwareLinux.cpp picks the system),
 // as HardwareMac.cpp does with Core Audio. libasound is opened at run time (io/AlsaLib.h): without it both are null.
 //
 // Devices are ALSA names (AlsaLib.h pcmDevices): "default" (PipeWire's or PulseAudio's when one runs), a card as
@@ -258,12 +258,12 @@ private:
 
 }  // namespace
 
-std::unique_ptr<AudioDuplex> makeSystemDuplex() {
+std::unique_ptr<AudioDuplex> makeAlsaDuplex() {
     const Lib* a = alsa::lib();
     return a ? std::make_unique<AlsaIo>(*a, true) : nullptr;
 }
 
-std::unique_ptr<AudioDuplex> makeSystemMic() {
+std::unique_ptr<AudioDuplex> makeAlsaMic() {
     const Lib* a = alsa::lib();
     return a ? std::make_unique<AlsaIo>(*a, false) : nullptr;
 }

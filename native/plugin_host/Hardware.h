@@ -114,6 +114,15 @@ std::unique_ptr<AudioDuplex> makeSystemDuplex();
 // The Mac's microphone (rec 18): its default input device, inputs only, for the microphone in Native (a hub of its
 // own, Bridge::setMic). The cycle's host time is when its first frame was recorded. ALSA's input on Linux; null elsewhere.
 std::unique_ptr<AudioDuplex> makeSystemMic();
+#ifdef __linux__
+// On Linux both follow the Audio menu's Sound System (io/LinuxAudio.h; HardwareLinux.cpp) over these.
+std::unique_ptr<AudioDuplex> makeAlsaDuplex();
+std::unique_ptr<AudioDuplex> makeAlsaMic();
+std::unique_ptr<AudioDuplex> makePipeWireDuplex();
+std::unique_ptr<AudioDuplex> makePipeWireMic();
+std::unique_ptr<AudioDuplex> makeJackDuplex();
+std::unique_ptr<AudioDuplex> makeJackMic();
+#endif
 
 // MIDI to the gear, timed: `when` is the AudioDuplex's host clock (0: now).
 class HardwareMidi {

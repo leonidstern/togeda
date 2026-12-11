@@ -414,8 +414,7 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   computer, since a virtual machine's timer is loose) and alsa-io-test (ALSA's file plug-in as microphone, interface
   and outputs: every frame recorded, played and moved exactly once); `native/tests/alsa-loop.sh build/alsa-io-test`
   adds a real-time round trip through a silent PipeWire node whose input hears its output (clicks come back where
-  the host clock says they played: 0.07 ms spread, no dropouts, in a container on the Mac Studio). No JACK or PipeWire
-  code of our own: both reach Togeda through ALSA.
+  the host clock says they played: 0.07 ms spread, no dropouts, in a container on the Mac Studio).
 - Outboard gear on Linux: Hardware Insert and Hardware Instrument run on the Hardware Interface as on a Mac (the same
   HardwareHub; the chain inside the interface's cycle in Native). The ALSA interface keeps its round trip fixed: an
   overrun or underrun on either side starts both streams again in one step, the output two cycles ahead as at first
@@ -433,6 +432,24 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   150 ms stall in the middle: Ping the same three times and equal to the estimate (768 frames at 256 a cycle), every
   click back to the frame at its level; after the stall every click in one place again, to the frame or a whole cycle
   off (2 of 10 runs). On a busy Mac (load over 20) the container's own dropouts can move Ping too.
+- PipeWire and JACK on Linux, beside ALSA, all loaded at run time (the app runs without them): Togeda talks to PipeWire
+  itself (io/PipeWireLib.h: our own declarations of its MIT ABI, one connection, `pw::Graph` with its nodes, ports,
+  links and default devices; outputs and inputs are pw_streams at the Buffer Size as `node.latency`, an interface's
+  capture stream drives its playback stream in the same graph cycle (its `roundTripHint` is the graph's delays and
+  that cycle; JACK's, its ports' latencies and the cycle), MIDI is one pw_filter "Togeda MIDI"). JACK goes
+  only through PipeWire's own libjack (MIT), found beside libpipewire and checked to be PipeWire's; JACK2's library
+  (LGPL) is never loaded. Device ids name the system: `pw:<node>`, `jack:<client>`, anything else ALSA; a bare
+  `pw:`/`jack:`/`alsa:` is that system's default, "" picks PipeWire when it runs, else ALSA (`TOGEDA_AUDIO_SYSTEM`
+  first). The Audio menu's Sound System (PipeWire, JACK, ALSA) moves the output, microphone, interface and MIDI there
+  (io/LinuxAudio.h, NativeOutLinux.cpp, plugin_host/HardwareLinux.cpp, io/MidiLinux.cpp: MIDI lists ALSA's ports and
+  other programs' PipeWire ports together). JACK plays at JACK's rate (another Engine Rate says so).
+  `native/tests/pipewire-loop.sh build/pipewire-io-test` runs its own silent PipeWire with a loop node: clicks back
+  exactly, Buffer Size reaching the graph, the interface's round trip the same on every start, JACK, moves between
+  systems and MIDI notes back in order; `TOGEDA_INSERT_DEVICE=pw:togeda-loop native/tests/pipewire-loop.sh
+  build/alsa-io-test` runs the Hardware Insert check on PipeWire's own duplex (the estimate equal to Ping, every click
+  on its frame after the 150 ms stall: 12 runs of 12, where ALSA's PipeWire plug-in can come back a cycle apart);
+  pipewire-abi-test holds our declarations to PipeWire's headers where they're
+  installed.
 - Messages (only from the window's own connection): `nativeOn {project, buffer}`,
   `nativeBuffer {frames}` (answered by `nativeOut {out}`), `nativeOff`, `nativeSong {snap, sources}`, `nativePlay {from}`,
   `nativeStop`, `nativeLoop {on, start, end}`, `nativeLive {i, what, v}`;
