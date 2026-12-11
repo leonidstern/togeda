@@ -1059,6 +1059,8 @@ void NativeEngine::setLinks(const std::vector<std::pair<int, std::shared_ptr<Cha
             it->second.sink->engine = nullptr;
         }
         links_[it->first].on.store(0, std::memory_order_release);
+        tailOf_[it->first].store(nullptr, std::memory_order_release);
+        keepForTail(it->second.chain);
         it = wires_.erase(it);
     }
     for (const auto& [k, chain] : want) {
@@ -1079,14 +1081,25 @@ void NativeEngine::setLinks(const std::vector<std::pair<int, std::shared_ptr<Cha
         links_[k].horizon.store(std::min(kMaxHorizon, kBaseHorizon + latency), std::memory_order_relaxed);
         links_[k].cue.store(chain->lead(), std::memory_order_relaxed);  // hardware plug-ins: play waits for the gear
         links_[k].on.store(1, std::memory_order_release);
+        tailOf_[k].store(chain.get(), std::memory_order_release);
         wires_[k] = std::move(w);
     }
+}
+
+void NativeEngine::keepForTail(const std::shared_ptr<Chain>& c) {
+    // The audio thread checks tailOf_ at every stopped block before it plays a tail: two finished blocks after the
+    // pointer went, it holds the chain no longer.
+    const uint64_t now = thruBlocks_.load(std::memory_order_acquire);
+    std::erase_if(tailKept_, [&](const auto& k) { return now >= k.second + 2; });
+    tailKept_.emplace_back(c, now);
 }
 
 void NativeEngine::unwire() {
     std::lock_guard<std::mutex> l(wiresMutex_);
     for (auto& [k, w] : wires_) {
         w.chain->setTap(nullptr);
+        tailOf_[k].store(nullptr, std::memory_order_release);
+        keepForTail(w.chain);
         std::lock_guard<std::mutex> sl(w.sink->m);
         w.sink->engine = nullptr;
     }
@@ -1527,6 +1540,16 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
                     if (o && o != c && !o->lettingGo()) g.store(nullptr, std::memory_order_release);
                 }
         }
+        // Stop (#850): every chain rings on from where playback left it, live, until quiet (Chain::stopTail); a Play
+        // starts them fresh.
+        if (transport_.playing != tailPlayed_) {
+            for (int k = 0; k < daw::kBridgeLinks; ++k) {
+                Chain* ch = transport_.playing ? nullptr : tailOf_[k].load(std::memory_order_acquire);
+                if (ch) ch->stopTail();
+                tailing_[k] = ch;
+            }
+            tailPlayed_ = transport_.playing;
+        }
         if (!transport_.playing) {
             Chain* c = thru_.load(std::memory_order_acquire);
             const int k = thruLink_.load(std::memory_order_relaxed);
@@ -1573,6 +1596,38 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
                 const bool ran = o->playLive(il, ir, B, liveDeadline);
                 if (ran && otp) mixLive(otp);
                 if (!ran && !o->lettingGo()) going_[g].store(nullptr, std::memory_order_release);
+            }
+            // Stop's tails (#850): each chain left sounding, at its track's (or return's) fader, Main's at Main's.
+            // Approximate where routing goes further: a tail goes straight to the output, past groups and Main's
+            // plug-ins, and feeds no return.
+            for (int tk = 0; tk < daw::kBridgeLinks; ++tk) {
+                Chain* t = tailing_[tk];
+                if (!t) continue;
+                if (tailOf_[tk].load(std::memory_order_acquire) != t) {  // unwired: no longer ours to play
+                    tailing_[tk] = nullptr;
+                    continue;
+                }
+                bool other = t == c;  // the controllers' track and chains letting go run their own live blocks
+                for (int g = 0; g < kGoing && !other; ++g) other = going_[g].load(std::memory_order_relaxed) == t;
+                if (other) continue;
+                if (!t->playLive(il, ir, B, liveDeadline)) {
+                    if (t->liveIdle()) tailing_[tk] = nullptr;
+                    continue;
+                }
+                if (tk == s.masterLink) {
+                    const float main = live(liveControls_.gain[daw::LiveControls::kMaster], daw::LiveControls::kMaster, s.master);
+                    for (int i = 0; i < B; ++i) {
+                        outL[i] += il[i] * main;
+                        outR[i] += ir[i] * main;
+                        master = std::max(master, std::max(std::fabs(outL[i]), std::fabs(outR[i])));
+                    }
+                    continue;
+                }
+                for (const auto& x : s.tracks)
+                    if (x.link == tk) {
+                        mixLive(&x);
+                        break;
+                    }
             }
         }
         thruBlocks_.fetch_add(1, std::memory_order_release);  // done with thru_ for this block (setThru lets go after)

@@ -1375,7 +1375,9 @@ All of them are in [Keyboard shortcuts](11-shortcuts.md).
 **Stop** leaves the playhead exactly where you heard it stop. To have Stop
 put it back where play started, press **Control+N** or
 choose **Stop Returns to Play Start** in the ruler's right-click menu; the
-same again turns it off. Going somewhere off screen while
+same again turns it off. Reverbs and delays ring on after Stop and fade
+out by themselves, and notes still held let go as they would on a key's
+release. Press Play, or Stop again, to cut a tail short. Going somewhere off screen while
 stopped, with a section key or a typed position, scrolls the view there.
 
 Click the **Position** display in the toolbar to type where to go, in bars
