@@ -67,6 +67,11 @@ jobs:
       # Togeda's own 479xx and of the other runner copies' jobs (.github/runner/slot.sh).
       - run: bash .github/runner/slot.sh ${{ runner.environment }}
       - run: command -v ninja >/dev/null || sudo apt-get install -y ninja-build
+      # PipeWire for its tests below (a silent server of the tests' own); its headers only check Togeda's declarations.
+      - if: runner.os == 'Linux'
+        run: |
+          command -v apt-get >/dev/null && sudo apt-get install -y --no-install-recommends \
+            pipewire wireplumber pipewire-jack libpipewire-0.3-dev dbus || true
       - run: cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build
       - run: build/uploads-test
@@ -82,12 +87,17 @@ jobs:
       - run: build/chain-safety-test
       - run: build/device-host-test
       - run: build/midi-clock-test
-      # MIDI and recording through ALSA, silent (alsa-midi-test skips where the sequencer can't be loaded).
+      # MIDI and recording through ALSA, PipeWire and JACK, silent (alsa-midi-test skips where the sequencer can't be
+      # loaded, pipewire-io-test where PipeWire won't start).
       - if: runner.os == 'Linux'
         run: |
           ( command -v modprobe >/dev/null && sudo modprobe snd-seq ) || true
           build/alsa-io-test
           build/alsa-midi-test
+          [ -x build/pipewire-abi-test ] && build/pipewire-abi-test
+          if command -v pipewire >/dev/null && command -v dbus-daemon >/dev/null; then
+            native/tests/pipewire-loop.sh build/pipewire-io-test
+          fi
       - run: native/tests/build-vst3-sample.sh "$RUNNER_TEMP/vst3"
       - run: node native/tests/bridge-e2e.mjs build/daw-bridge-headless vst3,clap,test
         env:

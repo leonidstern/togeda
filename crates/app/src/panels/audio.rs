@@ -243,7 +243,7 @@ impl AudioMenu {
         // Output Device (Leo 2026-12-02, rec 1): System Output follows System Settings › Sound, or one device picked
         // here for this Mac (Logic's and Live's Output Device).
         let pick = if out.devices.is_empty() { None } else {
-            let mut sel = Select::new("audio-device", out.picked.clone()).width(WIDTH - 28.);
+            let mut sel = Select::new("audio-device", audio::picked_option(out)).width(WIDTH - 28.);
             let options = audio::device_options(out);
             for (id, label) in &options { sel = sel.option(id.clone(), label.clone()); }
             let v = view.clone();
@@ -254,7 +254,19 @@ impl AudioMenu {
             }))
         };
         let has_pick = pick.is_some();
+        // Sound System (Linux, io/LinuxAudio.h): PipeWire, JACK or ALSA; a pick plays that system's own output.
+        let systems = audio::system_options(out).map(|options| {
+            let mut seg = Seg::new("audio-system", out.system.clone()).fill();
+            for (id, name) in &options { seg = seg.item(id.clone(), name.clone()); }
+            let v = view.clone();
+            section("Sound System").child(seg.on_change(move |id: &SharedString, _, cx| {
+                let uid = id.to_string();
+                let name = options.iter().find(|(u, _)| *u == uid).map(|(_, n)| n.clone()).unwrap_or_default();
+                v.update(cx, |m, cx| m.with_live(cx, |l| l.set_device(&uid, &name))).ok();
+            }))
+        });
         body = body
+            .children(systems)
             .child(section("Output Device")
                 .children(pick)
                 .child(div().text_color(theme::c(theme::FG_2)).child(if has_pick { format!("Runs at {}", audio::khz(out.rate)) } else { format!("{device} · {}", audio::khz(out.rate)) }))

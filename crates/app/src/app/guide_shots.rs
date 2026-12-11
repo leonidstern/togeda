@@ -400,7 +400,7 @@ fn mac_status() -> editor_core::audio::AudioStatus {
     let uad = HwDevice { id: "uad".into(), name: "Apollo Twin".into(), ins: 10, outs: 6, buffer: Some(256) };
     editor_core::audio::AudioStatus {
         out: Some(applink::msg::NativeOutInfo { buffer: 256, min: 32, max: 4096, rate: 48000.0, device_ms: 1.4, device: "Mac Studio Speakers".into(),
-            can_exclusive: None, exclusive: None, note: None, uid: "spk".into(), picked: String::new(), channels: 2, cue_pair: 0, wireless: false,
+            can_exclusive: None, exclusive: None, note: None, uid: "spk".into(), picked: String::new(), channels: 2, cue_pair: 0, wireless: false, systems: vec![], system: String::new(),
             devices: vec![OutDevice { uid: "spk".into(), name: "Mac Studio Speakers".into() }, OutDevice { uid: "uad".into(), name: "Apollo Twin".into() }] }),
         plugins: 214,
         hardware: Some(Hardware { devices: vec![uad.clone()], picked: "uad".into(), open: true, device: Some(uad), round_trip: Some(298.0), measured: true, ..Default::default() }),

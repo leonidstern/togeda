@@ -1,4 +1,4 @@
-// MIDI on Linux through the ALSA sequencer (Midi.h makeSystemMidi): USB controllers, hardware ports and other
+// MIDI on Linux through the ALSA sequencer (Midi.h makeAlsaMidi; MidiLinux.cpp adds PipeWire's): USB controllers, hardware ports and other
 // programs' ports all show up there, PipeWire's and JACK's MIDI bridges included. libasound is opened at run time
 // (io/AlsaLib.h); a computer without it or without /dev/snd/seq has no MIDI ports, as before.
 //
@@ -428,7 +428,7 @@ private:
 
 }  // namespace
 
-std::unique_ptr<MidiPorts> makeSystemMidi() {
+std::unique_ptr<MidiPorts> makeAlsaMidi() {
     const Lib* a = alsa::lib();
     if (!a) return nullptr;
     auto midi = std::make_unique<AlsaMidi>(*a);

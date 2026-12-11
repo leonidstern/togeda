@@ -275,7 +275,7 @@ int main() {
 
     // The microphone.
     {
-        auto mic = makeSystemMic();
+        auto mic = makeAlsaMic();
         expect(mic != nullptr, "the microphone is ALSA's");
         const auto devs = mic->devices();
         const auto named = [&](const std::string& id, const std::string& name) {
@@ -313,7 +313,7 @@ int main() {
 
     // The interface: in and out in one cycle.
     {
-        auto box = makeSystemDuplex();
+        auto box = makeAlsaDuplex();
         expect(box != nullptr, "the interface is ALSA's");
         const auto devs = box->devices();
         expect(std::any_of(devs.begin(), devs.end(),
@@ -403,7 +403,7 @@ int main() {
     // in time if it never moves), with no dropouts.
     if (const char* loop = std::getenv("TOGEDA_ALSA_LOOP"); loop && *loop) {
         constexpr int kRate = 48000, kEvery = kRate / 2;
-        auto mic = makeSystemMic();
+        auto mic = makeAlsaMic();
         mic->setRate(kRate);
         struct Cyc {
             size_t at;

@@ -1,7 +1,7 @@
 // Where the native engine (NativeEngine.h) plays: the Mac's default output, or the output picked in Togeda's Audio
 // menu (setDevice), through Apple's output unit (it converts the engine's 48 kHz to the
-// device's rate when the device can't run at the engine's); on Linux ALSA's device (NativeOutAlsa.cpp,
-// TOGEDA_OUT_DEVICE); or, for tests and computers without a sound card, a clock that pulls the engine in real
+// device's rate when the device can't run at the engine's); on Linux PipeWire, JACK or ALSA (io/LinuxAudio.h, the
+// Audio menu's Sound System; TOGEDA_OUT_DEVICE for ALSA); or, for tests and computers without a sound card, a clock that pulls the engine in real
 // time into nowhere (DAW_BRIDGE_NATIVE_OUT=null). TOGEDA_OUT_WAV=<file> also keeps what any of them played.
 #pragma once
 
@@ -50,6 +50,10 @@ public:
         int channels = 2;             // the playing device's output channels (pairs = channels / 2)
         int cuePair = 0;              // the pair Cue Out plays on now (1 = outputs 3/4, ...), 0 when none
         bool wireless = false;        // Bluetooth or AirPlay: its rate and buffer size are macOS's (DevicePick.h `output`)
+        // Linux (io/LinuxAudio.h): the sound systems this computer runs, each with the id that picks its default
+        // ("pw:", "jack:", "alsa:") and its name, and the one playing now. Empty on a Mac.
+        std::vector<Device> systems;
+        std::string system;
     };
     // Cue Out (Leo 2026-12-04, G1 of the cue options): a second pair of the same device for the cue bus. setCue
     // (before start) gives the function that hands out the cue pair for the frames render just made (on the audio

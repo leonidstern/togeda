@@ -2303,7 +2303,10 @@ auto-numbered split names, and pencil waveform repair.
   card; `TOGEDA_OUT_WAV=<file>` keeps what any output played, so tests in containers listen to real playback.
   MIDI and recording on Linux (Leo 2026-12-11, the Linux app's engine piece): the ALSA sequencer for MIDI in and out
   and ALSA inputs for the microphone and the Hardware Interface, Output Device picking, all through the same dlopen'd
-  libasound (io/AlsaLib.h); no JACK or PipeWire code of our own (docs/dev/bridge.md "Linux devices").
+  libasound (io/AlsaLib.h).
+  PipeWire and JACK (Leo 2026-12-11, "do plugins and inserts and native things"): Togeda talks to PipeWire itself
+  (MIT, dlopen'd, our own declarations) and to JACK only through PipeWire's own MIT libjack, never JACK2's LGPL one;
+  the Audio menu's Sound System picks PipeWire, JACK or ALSA (docs/dev/bridge.md "PipeWire and JACK on Linux").
 - Nothing outlives Quit (Leo 2026-12-07, "when quit stop running in backgroud what ever u run"): whatever the app starts
   runs in a process group it ends on Quit (`agents::stop_all`: Ask Agent and look runs with their `togeda` commands),
   plug-in helpers end with their socket, a `togeda serve --auto` started under the app ends with it

@@ -1937,10 +1937,17 @@ json Bridge::nativeOutJson() const {
     const NativeOut::Info i = nativeOut_ ? nativeOut_->info() : NativeOut::Info{};
     json devices = json::array();
     for (const auto& d : i.devices) devices.push_back({{"uid", d.uid}, {"name", d.name}});
-    return {{"buffer", i.buffer}, {"min", i.min}, {"max", i.max}, {"rate", i.rate}, {"deviceMs", i.deviceMs}, {"device", i.device},
-            {"devices", devices},
-            {"uid", i.uid}, {"picked", i.picked}, {"channels", i.channels}, {"cuePair", i.cuePair},
-            {"wireless", i.wireless}};
+    json out = {{"buffer", i.buffer}, {"min", i.min}, {"max", i.max}, {"rate", i.rate}, {"deviceMs", i.deviceMs}, {"device", i.device},
+                {"devices", devices},
+                {"uid", i.uid}, {"picked", i.picked}, {"channels", i.channels}, {"cuePair", i.cuePair},
+                {"wireless", i.wireless}};
+    if (!i.systems.empty()) {  // Linux: the Sound System picker (io/LinuxAudio.h)
+        json systems = json::array();
+        for (const auto& s : i.systems) systems.push_back({{"uid", s.uid}, {"name", s.name}});
+        out["systems"] = systems;
+        out["system"] = i.system;
+    }
+    return out;
 }
 
 void Bridge::nativeOff() {

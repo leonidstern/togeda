@@ -80,7 +80,7 @@ native/: the C++20 engine in the same process: real-time player and mixer, audio
 - **Real-time player**: native/rt: the player, mixer, metronome, export and streams that run on the audio thread. `native/rt/`, `native/include/`
 - **Bridge and native engine**: The Bridge that serves the editor, the native engine, export, media store, uploads, song folders, sign-in. `native/services/`, `native/capi/`, `native/wire/`
 - **Cut render**: Cut lists (the picture made of code) played and rendered in the engine. `native/services/CutRender`, `native/services/ShareVideo`, `native/services/ReadPicture`, `native/services/PictureRead`
-- **Audio and MIDI I/O**: Core Audio and ALSA output, devices, MIDI (CoreMIDI, the ALSA sequencer), keeping the Mac awake. `native/io/`
+- **Audio and MIDI I/O**: Core Audio, PipeWire, JACK and ALSA output, devices, MIDI (CoreMIDI, PipeWire, the ALSA sequencer), keeping the Mac awake. `native/io/`
 - **Media**: Decode, SHA-256, peaks, Opus proxies, FLAC takes, beats, stretch, latency calibration. `native/media/`
 - **Build and glue**: CMake, the Rust crates that build and link the engine, base helpers, command-line tools. `native/CMakeLists.txt`, `native/base/`, `native/tools/`, `native/site/`, `crates/engine/`, `crates/play/`; the rest of native/ too
 
