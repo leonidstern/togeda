@@ -1354,7 +1354,7 @@ mod hint_tests {
     #[test]
     fn the_chat_hint_is_set_as_the_typed_words() {
         let src = include_str!("side.rs");
-        let at = src.find(".when(empty, |d| d.child(").expect("the empty box's words");
+        let at = src.find(".when(no_words, |d| d.child(").expect("the empty box's words");
         let line = &src[at..src[at..].find('\n').map_or(src.len(), |e| at + e)];
         assert!(line.contains("kit::field::hint("), "the hint goes through kit::field::hint: {line}");
         assert!(!line.contains("T_BASE"), "no size of its own");
