@@ -299,19 +299,34 @@ impl Editor {
             let at = js_round(p.tick - s + to) - self.shift_of(&nid);
             self.doc.get_map("autoPts").insert(&nid, llist(vec![LoroValue::from(p.lane.as_str()), lnum(at), lnum(p.v), lnum(p.sub)])).unwrap();
         }
-        let mut id = None;
-        if let Some(m) = marker {
-            let mid = self.add_marker(to, &m.name);
-            if let Some(ValueOrContainer::Container(Container::Map(v))) = self.doc.get_map("markers").get(&mid) {
-                if let Some(c) = m.color { v.insert("color", lnum(c)).unwrap(); }
-                if m.time { v.insert("lock", true).unwrap(); }
-                if let Some(a) = &m.about { v.insert("about", a.as_str()).unwrap(); }
-                if m.no_agent { v.insert("noAgent", true).unwrap(); }
-            }
-            id = Some(mid);
-        }
+        let id = marker.map(|m| self.marker_copy(m, to));
         self.commit();
         id
+    }
+    /// A copy of section `m` at `to`: its name, color, lock, note and agent lock. Doesn't commit.
+    fn marker_copy(&mut self, m: &Marker, to: f64) -> String {
+        let mid = self.add_marker(to, &m.name);
+        if let Some(ValueOrContainer::Container(Container::Map(v))) = self.doc.get_map("markers").get(&mid) {
+            if let Some(c) = m.color { v.insert("color", lnum(c)).unwrap(); }
+            if m.time { v.insert("lock", true).unwrap(); }
+            if let Some(a) = &m.about { v.insert("about", a.as_str()).unwrap(); }
+            if m.no_agent { v.insert("noAgent", true).unwrap(); }
+        }
+        mid
+    }
+
+    /// Live's Duplicate Time: the song between s and e again right after it, on every track: clips (take lanes too),
+    /// automation and the
+    /// sections that start inside; what was from `e` on (comments on a time too) moves later by the range's length.
+    /// One commit.
+    pub fn duplicate_time(&mut self, s: f64, e: f64) {
+        let (s, e) = (js_round(s), js_round(e));
+        if e - s <= 0.0 { return; }
+        let inside: Vec<Marker> = self.song().markers.iter().filter(|m| m.tick >= s && m.tick < e).cloned().collect();
+        // Take lanes too, so a comp playing across the loop plays its take in the copy as well.
+        self.copy_range(s, e, e, None, true);
+        for m in &inside { self.marker_copy(m, m.tick - s + e); }
+        self.commit();
     }
 
     /// Delete Section: the marker and its time from the whole song. One commit.

@@ -23,6 +23,9 @@ pub enum Ctx {
     /// A take lane (timeline_takes.rs).
     Take { track: String, lane: String, tick: f64 },
     Ruler { tick: f64 },
+    /// The loop brace (its strip under the bar numbers): Live's time commands on the loop's time, which the right
+    /// press selected on every track (issue #840).
+    Loop,
     Header { track: String },
     /// The tempo track (timeline_tempo.rs): the tick, and where in the canvas.
     Tempo { tick: f64, x: f32, y: f32 },
@@ -120,6 +123,17 @@ fn kit_menu(me: &WeakEntity<Timeline>) -> Vec<MenuItem> {
 fn quantize_item(me: &WeakEntity<Timeline>) -> MenuItem { MenuItem::new("Quantize Audio…", act(me, |t, cx| t.quantize_audio(cx))) }
 /// Render with Plug-in… (the clip and range menus; audio clips only).
 fn process_item(me: &WeakEntity<Timeline>) -> MenuItem { keyed(MenuItem::new("Render with Plug-in…", act(me, |t, cx| t.process_clips(cx))), "Render with Plug-in…") }
+/// Live's time commands on the selected time, every track (issue #840): Pro Tools' Delete Time and Insert Silence with
+/// Live's Cut Time, Paste Time and Duplicate Time, in Live's order.
+fn time_items(me: &WeakEntity<Timeline>, has_clip: bool) -> Vec<MenuItem> {
+    vec![
+        keyed(MenuItem::new("Cut Time", act(me, |t, cx| t.cut_time(cx))), "Cut Time"),
+        keyed(MenuItem::new("Paste Time", act(me, |t, cx| t.paste_time(cx))).disabled(!has_clip), "Paste Time"),
+        keyed(MenuItem::new("Duplicate Time", act(me, |t, cx| t.duplicate_time(cx))), "Duplicate Time"),
+        keyed(MenuItem::new("Delete Time", act(me, |t, cx| t.delete_time(cx))), "Delete Time"),
+        keyed(MenuItem::new("Insert Silence", act(me, |t, cx| t.insert_silence(cx))), "Insert Silence"),
+    ]
+}
 fn keyed(item: MenuItem, command: &str) -> MenuItem { match key_label(command) { Some(k) => item.key(k), None => item } }
 
 impl Timeline {
@@ -185,6 +199,10 @@ impl Timeline {
             Ctx::Take { track, lane, tick: (self.view.x_beats + (x - lanes_x) as f64 / self.view.ppb).max(0.0) * PPQ }
         } else if self.in_notes(y) {
             Ctx::Notes { tick: (self.view.x_beats + (x.max(lanes_x) - lanes_x) as f64 / self.view.ppb).max(0.0) * PPQ }
+        } else if self.on_brace(x, y) {
+            // As in Live, the brace's menu works on its time: the press selects it on every track.
+            self.select_loop_contents(cx);
+            Ctx::Loop
         } else if y < RULER_H && x >= lanes_x {
             Ctx::Ruler { tick: beat(self) * PPQ }
         } else if x < header_w() && y >= self.view.top() {
@@ -359,8 +377,9 @@ impl Timeline {
                     keyed(MenuItem::new("Duplicate", act(&me, |t, cx| t.duplicate(cx))), "Duplicate"),
                     keyed(MenuItem::new("Delete", act(&me, |t, cx| { t.clear_range(cx); })), "Delete"),
                     MenuItem::Divider,
-                    keyed(MenuItem::new("Insert Silence", act(&me, |t, cx| t.insert_silence(cx))), "Insert Silence"),
-                    keyed(MenuItem::new("Delete Time", act(&me, |t, cx| t.delete_time(cx))), "Delete Time"),
+                ]);
+                items.extend(time_items(&me, has_clip));
+                items.extend([
                     MenuItem::Divider,
                     keyed(MenuItem::new("Consolidate", act(&me, |t, cx| t.consolidate(cx))), "Consolidate"),
                     process_item(&me),
@@ -410,6 +429,19 @@ impl Timeline {
                 items.push(MenuItem::Divider);
                 items.push(self.tempo_add_item(*tick, cx));
                 items.push(self.sig_add_item(*tick, cx));
+                items
+            }
+            Ctx::Loop => {
+                let (s, e) = (self.looped.s * PPQ, self.looped.e * PPQ);
+                let mut items = vec![keyed(MenuItem::new("Copy", act(&me, |t, cx| t.copy(cx))), "Copy")];
+                items.extend(time_items(&me, has_clip));
+                items.extend([
+                    MenuItem::Divider,
+                    keyed(MenuItem::new("Select Loop Contents", act(&me, |t, cx| t.select_loop_contents(cx))), "Select Loop Contents"),
+                    keyed(MenuItem::new("Loop Playback", act(&me, |t, cx| t.loop_selection(cx))).checked(self.looped.on), "Loop Playback"),
+                    MenuItem::Divider,
+                ]);
+                items.extend(comment("Add Comment to Loop…", json!({ "k": "time", "s": s, "e": e, "track": null }), format!("On {}", bars(s, Some(e)))));
                 items
             }
             Ctx::Tempo { tick, x, y } => self.tempo_items(*tick, *x, *y, cx),

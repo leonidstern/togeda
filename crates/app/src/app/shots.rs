@@ -1098,6 +1098,8 @@ impl Shooter {
             // `preview:0.25`: the browser's preview bar playing a made-up mix a quarter through, with its waveform
             // (shots have no engine to play one).
             "preview" => { let at: f64 = v.trim().parse()?; self.with_browser(move |b, cx| b.shot_preview("MIX 0006 [2026-05-05 180507]", at, cx))? }
+            // `engine:fake`: Play and Stop work with no app connected (the playhead stands where play started).
+            "engine" if v == "fake" => self.with_timeline(|t, _| t.fake_engine = true)?,
             // `reopen:project`, the project as the next launch opens it: the view kept now, the timeline's own marks gone, the kept view read.
             "reopen" => self.with_timeline(|t, cx| {
                 t.keep_view_now(cx);
@@ -1119,7 +1121,8 @@ impl Shooter {
             "media" if v == "fake" => self.fake_media()?,
             // Live states a picture has no engine for (motion recs): `motion:meters` (every meter loud, then quieter, so
             // the peak marks hold above), `motion:play@<beat>` (the transport playing there), `motion:agent@<track>`
-            // (an agent's run just changed the track's first clip), `motion:hit@<target key>` (a controller moved it).
+            // (an agent's run just changed the track's first clip), `motion:hit@<target key>` (a controller moved it),
+                // `motion:message@<words>` (Claude's comment came in).
             "motion" => {
                 let v = v.trim().to_string();
                 self.with_timeline(move |t, cx| {
@@ -1140,6 +1143,12 @@ impl Shooter {
                             if let Some(d) = t.doc.clone() { d.update(cx, |d, _| d.shot_agent_flash("Claude", &id, s, e)); }
                         }
                         Some(("hit", key)) => t.midi_hit(std::iter::once(key.to_string()), cx),
+                        Some(("message", words)) => {
+                            // `motion:message@<words>`: Claude's comment on the whole project comes in, as `togeda
+                            // comment` writes it (an escaped `\n` included), while the Chat may be scrolled up.
+                            let words = words.to_string();
+                            if let Some(d) = t.doc.clone() { d.update(cx, |d, cx| { let _ = d.edit.ed.agent_comment("Claude", &words, &serde_json::json!({ "k": "song" }), false); cx.notify(); }); }
+                        }
                         Some(("box", rest)) => {
                             // `motion:box@vol:<track name>`: an agent's run just set that box.
                             let (w, name) = rest.split_once(':').unwrap_or(("vol", rest));
@@ -1229,7 +1238,7 @@ impl Shooter {
                 std::fs::create_dir_all(out)?;
                 std::fs::write(out.join(format!("{v}.txt")), lines.join("\n") + "\n")?;
             }
-            _ => anyhow::bail!("step {step}: kinds are key, do, targets, click, right, shift, cmd, alt, dbl, drag, hold, up, move, scroll, type, wait, settle, reopen, update, shot, expect, keep, same, changed, pick, trace (and state, frame)"),
+            _ => anyhow::bail!("step {step}: kinds are key, do, targets, click, right, shift, cmd, alt, dbl, drag, hold, up, move, scroll, type, wait, settle, reopen, update, engine, shot, expect, keep, same, changed, pick, trace (and state, frame)"),
         }
         Ok(false)
     }

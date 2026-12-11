@@ -727,6 +727,21 @@ fn reply_adds_an_answer_and_done_resolves_the_thread() {
     assert_eq!(e.thread(&p, &id)["resolved"], true, "a reply to a resolved thread keeps it resolved");
 }
 
+// #836: an agent's "\n" typed in a shell's double quotes arrives as a backslash and an "n".
+#[test]
+fn a_reply_with_escaped_line_breaks_keeps_real_paragraphs() {
+    let e = Env::new("rpl836");
+    let p = e.project("P");
+    let id = e.comment(&p, &["x"]);
+    e.must(&["reply", &p, &id, r"Made the bass louder.\n\nThe kick sits under it now.", "--done"]);
+    e.must(&["reply", &p, &id, r#"Pick one: \"Warm\"\tor\tbright?"#, "--choice", "Warm", "--choice", "Bright", "--recommend", "A"]);
+    let t = e.thread(&p, &id);
+    assert_eq!(t["replies"][0]["body"], "Made the bass louder.\n\nThe kick sits under it now.");
+    assert_eq!(t["replies"][1]["body"], "Pick one: \"Warm\"\tor\tbright?");
+    let c = e.comment(&p, &[r"Two points:\n\n1. louder\n2. wider"]);
+    assert_eq!(e.thread(&p, &c)["body"], "Two points:\n\n1. louder\n2. wider");
+}
+
 // RPL-2
 #[test]
 fn done_can_take_its_value_as_the_words() {

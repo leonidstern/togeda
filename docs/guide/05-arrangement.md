@@ -51,7 +51,9 @@ line, so every track still shows.
   ![The Sections list in the browser, the Chorus selected](images/browser-sections.png)
 - **Bar numbers**, one row as tall as the time ruler: drag up or down to
   zoom, and sideways to scroll. Double-click to fit the whole project. A
-  click moves the playhead there. With a range selected, small blue flags
+  click anywhere in the row plays from there, as Live's scrub area does.
+  While the project plays, the jump waits for the next step of **Launch
+  Quantize** (1 Bar to start), so the music stays in time. With a range selected, small blue flags
   mark its start and end. Drag one to move that end. Drag the playhead's
   triangle to move the playhead. Small marks like these (flags, the
   triangle, clip edges, fade handles, the loop brace's ends) take a press
@@ -63,7 +65,9 @@ line, so every track still shows.
   runs down the tracks at each end. To draw a new loop, press
   along the row's bottom edge, hold for a moment, then drag, so a slip while
   clicking doesn't make one. **L** loops the selected clips, or turns the
-  loop on and off. A film project shows the picture's timecode in this row
+  loop on and off. Right-click the brace for Live's time commands on the
+  loop's bars: **Copy**, **Cut Time**, **Paste Time**, **Duplicate Time**,
+  **Delete Time** and **Insert Silence**. A film project shows the picture's timecode in this row
   too.
 
 Under the tracks, as in Live, the **time ruler** counts minutes and seconds
@@ -259,7 +263,16 @@ signature changes along.
 - **Consolidate**: **Option+Shift+3** turns the clips in a range, or the
   selected clips, into one new clip per track, as they sound there, with clip
   gain, fades, crossfades and warping. Gaps become silence. The track's fader
-  and plug-ins aren't printed.
+  and plug-ins aren't printed. On a MIDI track (**Cmd+J** in the Live key
+  set) the MIDI clips join into one MIDI clip, as in Live: every note stays
+  where it played, a looping clip's repeats are written out, controller
+  lanes come along and gaps become empty bars. It takes the first clip's
+  name and color, and one **Cmd+Z** brings the clips back. With audio and
+  MIDI tracks selected, each track does its own kind.
+- **Audio only**: Reverse, Normalize, Strip Silence, Quantize Audio, Fades,
+  Crossfade, Separate Clip, Slice to MIDI Track and Render with Plug-in work
+  on audio clips. With only MIDI clips selected they're greyed, and their key
+  says why in the info bar.
 - **Snap targets**: with Snap on, a dragged clip, edge, fade, range, loop or
   section also snaps to things nearby: another clip's start or end, a
   section, the loop or the playhead, within 8 pixels. The tag by the pointer
@@ -418,7 +431,23 @@ length on any track, and use:
   the range on every track. Clips across it are split, and everything from
   there moves later, comments and tempo changes too.
 
-Both are in a range's right-click menu and undo in one step. The range stays
+- **Cut Time** (Live keys: **Cmd+Shift+X**): Delete Time that keeps what it
+  took on the clipboard.
+- **Paste Time** (Live keys: **Cmd+Shift+V**): adds the copied time at the
+  start of the range (else the insert line, else the playhead) with the copy
+  in it, on the tracks it came from. Everything after it moves later.
+- **Duplicate Time** (Live keys: **Cmd+Shift+D**): the range's time again
+  right after it, on every track, with its automation and sections.
+  Everything after it moves later, and the range moves onto the copy, so
+  pressing it again repeats it again.
+
+All of them are in a range's right-click menu and the loop brace's, and undo in one step.
+
+To play the loop's bars twice:
+
+1. Right-click the loop brace.
+2. Choose **Duplicate Time**. The bars are copied right after the loop, and
+   the rest of the song moves later. The range stays
 selected after the undo. The loop moves with the project. Comments stay where
 they were. When two people use them at the same moment, both apply, and a clip
 someone moves meanwhile keeps its move.

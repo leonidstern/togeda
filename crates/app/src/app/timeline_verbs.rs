@@ -35,7 +35,7 @@ const PREF_PEAK: &str = "normalizePeak";
 
 
 impl Timeline {
-    pub(super) fn tell(&self, m: impl Into<String>) { *self.shared.status.lock().unwrap() = m.into(); }
+    pub(crate) fn tell(&self, m: impl Into<String>) { *self.shared.status.lock().unwrap() = m.into(); }
     pub(super) fn song_now(&self, cx: &gpui::App) -> Option<std::rc::Rc<project::Song>> { self.doc.as_ref().map(|d| d.read(cx).song.clone()) }
     /// The selected time as the plans take it: (start, end, tracks).
     pub(super) fn range_tuple(&self, cx: &gpui::App) -> Option<(f64, f64, Vec<String>)> { self.range(cx).filter(|r| r.e > r.s).map(|r| (r.s, r.e, r.tracks)) }

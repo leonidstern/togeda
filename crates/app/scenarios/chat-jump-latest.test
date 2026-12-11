@@ -1,0 +1,21 @@
+# Jump to Latest is solid over the Chat (issue #830, Leo 2026-12-10): a message that comes in while you read further
+# up shows Jump to Latest floating over the messages; it's the button's solid twin with the pop shadow, never the soft
+# see-through fill, so the words under it don't show through.
+open: Demo Song
+size: 1440x900
+do:ShowComments
+frame
+motion:message@Pass 1: the bass a little louder, the kick under it. Listen from bar 9.
+motion:message@Pass 2: the bass a little louder, the kick under it. Listen from bar 9.
+motion:message@Pass 3: the bass a little louder, the kick under it. Listen from bar 9.
+motion:message@Pass 4: the bass a little louder, the kick under it. Listen from bar 9.
+motion:message@Pass 5: the bass a little louder, the kick under it. Listen from bar 9.
+motion:message@Pass 6: the bass a little louder, the kick under it. Listen from bar 9.
+motion:message@Pass 7: the bass a little louder, the kick under it. Listen from bar 9.
+motion:message@Pass 8: the bass a little louder, the kick under it. Listen from bar 9.
+frame
+scroll:1300,300,0,3000  # up the Chat, away from the newest
+frame
+motion:message@Made the bass louder.\n\nThe kick sits under it now.
+frame
+expect:fill@Jump to Latest=bcbcbc  # fill-3-solid in Paper

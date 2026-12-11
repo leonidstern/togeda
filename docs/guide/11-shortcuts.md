@@ -54,6 +54,9 @@ these change and everything else stays the same:
 | Fade In / Fade Out to the insert line | D / G | D / G | none |
 | Insert Silence | Cmd+Shift+E or Cmd+I | Cmd+I | Control+Cmd+I or Cmd+I |
 | Delete Time | Cmd+Shift+Delete | Cmd+Shift+Delete | Control+Cmd+X or Cmd+Shift+Delete |
+| Cut Time | none | Cmd+Shift+X | none |
+| Paste Time | none | Cmd+Shift+V | none |
+| Duplicate Time | none | Cmd+Shift+D | Control+Cmd+R (Cmd+Shift+D stays Group Tracks) |
 | Delete | Delete or Cmd+B | Delete | Delete |
 | Solo Selected Track | Shift+S or S | S or Shift+S | S |
 | Mute Selected Track | Shift+M, M or 0 | M or Shift+M | M |
@@ -103,7 +106,9 @@ these change and everything else stays the same:
 
 With Live keys, Cmd+Shift+T adds a MIDI track, as in Live, and Cmd+Option+Shift+T
 reopens a closed project tab. With Pro Tools keys Cmd+T is Trim to Selection, as in Pro Tools, and a new audio track is
-Cmd+Option+T. With Logic keys Cmd+G is Snap, as in Logic, and tracks group with Cmd+Shift+D (Logic's Track Stack).
+Cmd+Option+T. With Logic keys Cmd+G is Snap, as in Logic, and tracks group with Cmd+Shift+D (Logic's Track Stack),
+so Duplicate Time is Logic's Repeat Section key, Control+Cmd+R, there. Pro Tools has no keys for Cut Time, Paste Time
+and Duplicate Time: use the menus (Edit, or right-click selected time or the loop brace).
 On Windows Ctrl+Page Up / Page Down switch tabs.
 
 ## Transport
@@ -163,6 +168,7 @@ On Windows Ctrl+Page Up / Page Down switch tabs.
 | Copy Selection to Main (from a take lane) | Shift+Option+↑ |
 | Clip Gain Up or Down 1 dB | Control+Shift+↑ / ↓ (Windows: Ctrl+Shift+↑ / ↓) |
 | Delete Time (whole project) | Cmd+Shift+Delete |
+| Cut Time, Paste Time, Duplicate Time (whole project) | Edit menu or right-click (Live keys: Cmd+Shift+X, Cmd+Shift+V, Cmd+Shift+D) |
 | Delete and Close Gap (only on the selected tracks) | Shift+Delete |
 | Insert Silence (whole project) | Cmd+Shift+E or Cmd+I |
 | Render with Plug-in… | Option+Shift+P |
@@ -288,6 +294,8 @@ to the sound from before.
 | Scroll sideways | Shift+scroll |
 | Zoom the waveforms | Option+Shift+scroll |
 | Set the loop | Hold on the bar numbers' bottom edge, then drag |
+| Play from a bar, or jump there while playing | Click the bar numbers (playing: the jump waits for the next Launch Quantize step) |
+| Cut, copy, duplicate or delete the loop's time | Right-click the loop brace |
 | Reorder tracks | Drag a track header |
 | Resize the selected tracks | Option+Shift+drag a track header's bottom edge |
 | Mute or solo every track | Option+click M or S |

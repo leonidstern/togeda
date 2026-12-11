@@ -53,12 +53,34 @@ impl Timeline {
         self.view.x_beats = z.x_beats;
         cx.notify();
     }
-    /// A press that never moved is a click: the playhead goes there.
+    /// A press that never moved is a click: Live's scrub area (Leo 2026-12-10, issue #831, "Bar numbers act like
+    /// Live's"): stopped, play starts there; playing, playback jumps there on the next Launch Quantize step.
     pub(super) fn ruler_up(&mut self, cx: &mut Context<Self>) {
         self.tb.nav.head = false;
         let Some((d, beat)) = self.tb.nav.ruler.take() else { return };
-        if !d.moved { self.relocate(beat); }
+        if !d.moved { self.scrub(beat, cx); }
         cx.notify();
+    }
+    /// Play from `beat`, or (playing) jump there at the next Launch Quantize step, landing on that step's place.
+    pub(super) fn scrub(&mut self, beat: f64, cx: &mut Context<Self>) {
+        if !self.want_playing {
+            self.relocate(beat);
+            self.toggle_play();
+            return;
+        }
+        let lq = self.doc.as_ref().map(|d| d.read(cx).song.session.launch_q.clone()).unwrap_or_default();
+        let q = crate::looping::launch_q_beats(&lq, self.bar_beats());
+        match crate::looping::scrub_jump(self.view.playhead, beat, q) {
+            None => self.relocate(beat),
+            Some((at, to)) => self.scrub_at = Some((at, to, self.view.playhead)),
+        }
+    }
+    /// Every frame: a waiting scrub jump goes once the playhead reaches its step.
+    pub(super) fn scrub_due(&mut self) {
+        let Some((at, to, from)) = self.scrub_at else { return };
+        if !self.want_playing { self.scrub_at = None; return; }
+        let now = self.view.playhead;
+        if now + 1e-6 >= at || now + 1e-6 < from { self.scrub_at = None; self.relocate(to); }
     }
 
     /// The playhead's triangle held and moved: the playhead follows the pointer, on the grid.

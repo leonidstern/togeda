@@ -67,6 +67,8 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             focus: cx.focus_handle(),
             stopped_at: 0.0,
             shot_playing: false,
+            fake_engine: false,
+            scrub_at: None,
             shot_rec: None,
             shot_at_work: vec![],
             want_playing: false,
