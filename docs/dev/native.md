@@ -514,6 +514,10 @@ docker run --rm -v "$PWD":/src -v togeda-linux-target:/src/target togeda-linux \
 docker run --rm -v "$PWD":/src -v togeda-linux-target:/src/target togeda-linux tooling/linux/smoke.sh target/debug/gpui-timeline
 ```
 
+Checked on Ubuntu 24.04 and Fedora 43. Fedora's build packages: `gcc-c++ clang cmake ninja-build fontconfig-devel
+freetype-devel wayland-devel libxkbcommon-x11-devel libxcb-devel libX11-devel vulkan-loader mesa-vulkan-drivers
+openssl-devel libzstd-devel alsa-lib-devel` (and `xorg-x11-server-Xvfb` for smoke.sh).
+
 `smoke.sh` opens the Demo Song with no screen (Xvfb, software Vulkan) and checks the engine starts; CI's `linux-app`
 job runs the same build and check on GitHub's Linux runner when the app's code changes.
 
