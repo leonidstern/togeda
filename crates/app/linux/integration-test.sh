@@ -8,7 +8,8 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
-export HOME=$W/home XDG_DATA_HOME= XDG_CONFIG_HOME= TOGEDA_NO_DESKTOP_INTEGRATION=
+export HOME=$W/home
+unset XDG_DATA_HOME XDG_CONFIG_HOME TOGEDA_NO_DESKTOP_INTEGRATION
 mkdir -p "$HOME"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
