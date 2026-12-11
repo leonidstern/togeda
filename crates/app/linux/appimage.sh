@@ -69,7 +69,7 @@ fi
 ENGINE=${ENGINE:-}
 if readelf -d "$EXE" | grep -q 'libtogeda_engine'; then
   if [ -z "$ENGINE" ]; then
-    ENGINE=$(ls -t "$(dirname "$EXE")"/libtogeda_engine.so "$TARGET"/release/build/togeda-engine-*/out/build/libtogeda_engine.so 2>/dev/null | head -1 || true)
+    ENGINE=$(ls -t "$(dirname "$EXE")"/libtogeda_engine.so "$TARGET"/release/build/togeda-engine-*/out/build/libtogeda_engine.so "$TARGET"/release/build/togeda-engine/*/out/build/libtogeda_engine.so 2>/dev/null | head -1 || true)
   fi
   [ -f "$ENGINE" ] || { echo "libtogeda_engine.so not found (give ENGINE)" >&2; exit 1; }
   readelf -d "$EXE" | grep -q 'ORIGIN/../lib' || { echo "$EXE has no \$ORIGIN/../lib rpath: build it with this script" >&2; exit 1; }
