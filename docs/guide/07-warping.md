@@ -51,8 +51,8 @@ with a warp marker on every bar, so a live performance stays on the grid.
 - If a clip can't be stretched to the project tempo, a line under Speed says
   so, and the clip plays at its own speed.
 - To look closer, **Cmd+scroll** or pinch over the waveform. Or drag down on
-  the bar numbers to zoom in, up to zoom out, and sideways to move along, as
-  in Live. Double-click them to see the whole clip again. A click on them
+  the bar numbers to zoom in, up to zoom out, and sideways to move along.
+  Double-click them to see the whole clip again. A click on them
   still moves the playhead.
 
 ## Warp markers
@@ -62,8 +62,8 @@ to a beat.
 
 - Double-click the waveform in Clip View to add one. It snaps to a nearby
   hit, shown as a gray tick.
-- Press on a gray tick to make a marker there and drag it at once, as Live's
-  hit markers do. **Cmd+I** adds one where the selected time starts.
+- Press on a gray tick to make a marker there and drag it at once.
+  **Cmd+I** adds one where the selected time starts.
 - Drag a marker to move the audio there. It snaps to the grid; hold
   **Cmd** to move it freely.
 - **Shift**-drag a marker to slide the audio under it: the marker keeps its

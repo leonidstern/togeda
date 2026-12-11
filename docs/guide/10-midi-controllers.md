@@ -29,7 +29,7 @@ Turn **Use** off for a controller you play instruments with in another app.
 
 ## Map a knob, fader or button
 
-**Map anything in three moves.** MIDI Map Mode works as in Live.
+**Map anything in three moves.**
 
 1. Press **Cmd+M** (or **Option+M**; Logic keys have none), or click **Map Mode** in the **MIDI**
    menu. Everything you can map gets a blue tint: Play, Stop and Loop, each
@@ -72,8 +72,8 @@ clicked in.
 
 ## Mapping settings
 
-**Fine-tune every mapping.** The Mapping Browser lists every mapping, like
-Live's: **Path** and **Name** (what it moves), **Ch** (the MIDI channel),
+**Fine-tune every mapping.** The Mapping Browser lists every mapping:
+**Path** and **Name** (what it moves), **Ch** (the MIDI channel),
 **Control** (the CC, note or pitch bend), **Min** and **Max**. Click a row to
 select it; press **Delete** to remove it. Under the table the selected row
 names its controller, with **Takeover**, **Knob** and **Delete**.
@@ -131,8 +131,7 @@ ahead of what you hear: about 0.1 s for the track you play. The take is still pl
 played it.
 
 **Stop a stuck note.** A note that keeps sounding, or a tail that won't end?
-Choose **Transport › Panic (All Notes Off)** (Cmd+Shift+., as Pro Tools' All
-MIDI Notes Off). Every instrument lets go of every note and every plug-in's
+Choose **Transport › Panic (All Notes Off)** (Cmd+Shift+.). Every instrument lets go of every note and every plug-in's
 tail is cut at once; the project keeps playing.
 
 ## Controllers with their own layout
@@ -199,7 +198,7 @@ steps = { cc = 102 }              # 127 steps on, 0 off
 ### For companion apps
 
 **Show what Togeda shows.** The o11 app shows the plug-in, its knobs and
-the steps on its screen, as it does for Ableton Live and Bitwig, and its maps
+the steps on its screen, and its maps
 come back to Togeda. Togeda connects to the app on 127.0.0.1, port 47012,
 and sends one JSON object a line: `hello` (with `"daw": "Togeda"` and a
 proof of the key in `~/.config/o11-bridge/live.key`), `device` (the plug-in,

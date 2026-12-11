@@ -143,7 +143,6 @@ The user guide (togeda.app/docs), developer docs, specs, other DAWs’ manuals, 
 - **User guide**: docs/guide, published at togeda.app/docs by docs/site. `docs/guide/`, `docs/site/`
 - **Developer docs**: Setup, architecture, the native app, bridge, design system, deploy. `docs/dev/`, `README.md`
 - **Specs**: Requirement IDs (CD-54, ENG-87…) the code comments point to. `docs/specs/`
-- **Other DAWs’ manuals**: Ableton, Ardour, Bitwig, Logic and Pro Tools notes. `docs/reference/`, `docs/`
 - **CLAUDE.md and skills**: Leo’s rules and decisions, and the skills agents use (persona, break-it, design-judge…). `CLAUDE.md`, `.claude/`
 
 ## Where tests and benches are

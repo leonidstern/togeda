@@ -145,7 +145,7 @@ What the app does for you:
 
 ### Save your project
 
-**You decide when it's saved, as in Logic and Pro Tools.** Your edits go
+**You decide when it's saved.** Your edits go
 into the project's `.togeda` when you choose **File › Save** (**Cmd+S**).
 
 - **Edited until you save.** The window's close button shows a dot and the
@@ -172,7 +172,7 @@ into the project's `.togeda` when you choose **File › Save** (**Cmd+S**).
 
 **A new name, a new place, nothing left behind.** **File › Save As…** saves
 the project as you have it now, unsaved edits included, under a new name or
-in another folder, and goes on working there, as in Pro Tools and Live.
+in another folder, and goes on working there.
 
 To save a project under a new name or in a new place:
 
@@ -200,7 +200,7 @@ To save a project under a new name or in a new place:
 
 ### Your project in a folder
 
-**Like a Pro Tools session.** The app keeps a copy of the open project in
+**Everything in one folder.** The app keeps a copy of the open project in
 **Music › Togeda › (project name)**:
 
 - The project file, `.togeda`: the project with its whole history, its
@@ -269,7 +269,7 @@ backup or any saved version still uses.
   its name, so a renamed file is found too, copies each match into the
   project's **Audio Files** and says how many it found. Agents do the same
   with `togeda find-audio <project> <folder>`.
-- **Collect everything into the folder, as in Live.** Choose **File ›
+- **Collect everything into the folder.** Choose **File ›
   Collect All and Save** to copy in what the project uses from outside its
   folder, so the folder holds all of it. Togeda lists what it found by where
   it is, with sizes: files a plug-in's settings point to elsewhere on your Mac
@@ -350,7 +350,7 @@ browser.
 **Togeda's toolbar is the title bar.** The window's three buttons sit at its
 left. Drag its empty space to move the window, and double-click it to zoom.
 
-**Values drag, as in Live.** Press a number in the toolbar and drag up or
+**Values drag.** Press a number in the toolbar and drag up or
 down: up is more, down is less, and Shift moves it in fine steps. The
 pointer hides while you drag and comes back where you pressed. The part
 under your press moves on its own: on Tempo, the whole BPM or its
@@ -374,8 +374,8 @@ at its size, the number where it was. A value Togeda can't read (a tempo of
 info bar says what to type. In a panel's number fields, **Tab** keeps what
 you typed, as **Return** does, and goes to the next field.
 
-The Mac's menu bar has Togeda's menus, with things where Pro Tools keeps
-them. It stays short: keys that move, select or zoom (nudge, the next hit,
+The Mac's menu bar has Togeda's menus, with things where a DAW user looks
+for them. It stays short: keys that move, select or zoom (nudge, the next hit,
 the next section, track heights and the like) have no line of their own, and
 **Help › Keyboard Shortcuts** lists every one of them.
 
@@ -421,7 +421,7 @@ is busy opening a project or making a long edit. Stop leaves the playhead
 exactly where you heard it.
 
 **Your keys in plug-in windows.** With a plug-in's window in front, Space,
-Play and the rest of your key set still run Togeda, as in Logic and Live. The
+Play and the rest of your key set still run Togeda. The
 plug-in keeps the arrow keys, Tab, Esc and Delete, and every key while you
 type in one of its fields. Cut, Copy and Paste stay the plug-in's too.
 
@@ -664,8 +664,8 @@ soon as the load drops. The menu says how much it skipped.
 
 ### Find plug-ins and sounds
 
-**Find the sound before you add the plug-in.** The browser works like
-Bitwig's, in Live's small type. A row of icons on top switches between
+**Find the sound before you add the plug-in.** The browser is
+compact, in small type. A row of icons on top switches between
 **Projects**, **Sections**, **My Library** and **Plug-ins**, and your five
 **Collections** sit at its end as color squares. The info bar names the one
 under the pointer. The search is under the row, and a line over the list names
@@ -712,7 +712,7 @@ plug-in's first Collection, a section's color), blue while it's selected.
 ### Collections
 
 **Your go-to plug-ins, a key away.** Keep the plug-ins you reach for in
-**Collections**, as in Live. There are five, each with a color:
+**Collections**. There are five, each with a color:
 **Favorites**, **Orange**, **Yellow**, **Green** and **Blue**. A plug-in can
 be in more than one.
 
@@ -799,7 +799,7 @@ inputs and outputs, at 48 kHz.
 
 **Send it out, bring it back.** Hardware Insert sends a track's sound out of a
 pair of your interface's outputs to your gear, and brings it back in through
-a pair of its inputs, as Pro Tools' H/W Insert does.
+a pair of its inputs.
 
 To use your gear on a track:
 
@@ -815,7 +815,7 @@ To use your gear on a track:
 
 - **Send** and **Return** set the level out and back, **Mix** blends the
   gear with the dry track, and **Invert** flips the returning sound's phase.
-- The gear plays in your interface's own audio cycle, as in Pro Tools, so
+- The gear plays in your interface's own audio cycle, so
   its latency is just the round trip: about 7 ms at a 128-sample buffer and
   13 ms at 256.
 - Togeda opens the interface while a track has hardware on it. Pick the one

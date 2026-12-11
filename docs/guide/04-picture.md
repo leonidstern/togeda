@@ -84,8 +84,8 @@ boxes, where a track has its number, S, volume and pan:
   the picture is two frames behind the sound, or **+** when it runs ahead.
 
 **Know when sync slips.** If the picture dropped frames or fell out of sync
-during a play, the header's third line turns orange until the next play, as
-Pro Tools' dropped frames counter does: **4 frames dropped at
+during a play, the header's third line turns orange until the next play:
+**4 frames dropped at
 01:00:12:04**. The picture window says it in full on the picture, at the
 edge away from the timecode, so the picture never moves. Click either to go
 where it started. Closing other tabs and apps, a smaller picture window,
@@ -117,8 +117,8 @@ Under the header:
   at the clip's dragged edge, so you can line a sound up with what you see.
   It goes back to the playhead's frame when you let go.
   **Option+Shift+.** and **Option+Shift+,** move the playhead to the next
-  or previous cut mark, and to the picture's first and last frames, as Tab
-  does on a video track in Pro Tools. **Sections from Cut Marks** in **File** ›
+  or previous cut mark, and to the picture's first and last frames.
+  **Sections from Cut Marks** in **File** ›
   **Picture** adds a section at each cut, named **Shot 1**, **Shot 2**…
   With time selected, only the cuts in it. One **Cmd+Z** takes them out.
 - **Sync** in the picture window's title bar reads **In Sync**, **Out of
@@ -208,7 +208,7 @@ of its own, with its clips where the editor cut them.
 
 One **Cmd+Z** removes the whole import.
 
-To send your tracks back to the editor, or on to the mix stage's Pro Tools,
+To send your tracks back to the editor, or on to the mix stage,
 use **Export > AAF** (see [AAF](09-export.md#aaf)).
 
 ## Timecode
@@ -235,8 +235,7 @@ use **Export > AAF** (see [AAF](09-export.md#aaf)).
 
 ## Spot
 
-**Land every hit on the frame.** Spot puts a clip on an exact frame, as in
-Pro Tools.
+**Land every hit on the frame.** Spot puts a clip on an exact frame.
 
 1. Select a clip and press **Option+P** (or **Clip › Spot Clip…**).
 2. Type the **Start**: a bar position, a time, or the picture's timecode.
@@ -277,7 +276,7 @@ check again after a change.
 ## Start timecode and time stamps
 
 **Everything lands where it was recorded.** The project's **Start
-Timecode** is the timecode at bar 1, as Pro Tools' Session Start. With a
+Timecode** is the timecode at bar 1. With a
 picture, the picture sets it, and Spot Video moves it; the picture track's
 header shows it on its third line, and **Start Timecode…** in the track's
 menu changes it. Without one, set it and its frame rate with
@@ -288,11 +287,11 @@ Time stamps count from it:
 - WAVs with a time stamp land at their time when you add them. See [Files
   with a time stamp](01-getting-started.md#files-with-a-time-stamp).
 - **Spot to Original Time Stamp**, in the **Clip** menu, puts the selected
-  clips back at their files' time stamps, as in Pro Tools. Clips whose files have no time stamp stay where they are.
+  clips back at their files' time stamps. Clips whose files have no time stamp stay where they are.
 - Every WAV Togeda makes carries a time stamp at its first sample:
   [exports](09-export.md), Commit Track, Render with Plug-in and
-  Consolidate. In Pro Tools, **Spot to Original Time Stamp**,
-  or dragging them in with **Spot** mode, puts them in the same place.
+  Consolidate. Any DAW that spots files to their time stamps puts them in
+  the same place.
 
 ## The picture window
 

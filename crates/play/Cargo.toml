@@ -3,7 +3,7 @@ name = "togeda-play"
 version = "0.1.0"
 edition = "2021"
 description = "togeda-play: a project played live through the Togeda engine, with no window (togeda play, togeda tui)"
-license = "LicenseRef-Proprietary"
+license = "PolyForm-Small-Business-1.0.0"
 publish = false
 build = "build.rs"
 

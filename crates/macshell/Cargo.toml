@@ -3,7 +3,7 @@ name = "togeda-macshell"
 version = "0.1.0"
 edition = "2021"
 description = "The Togeda app's thin Mac shell: Swift/AppKit for what GPUI doesn't do, called from the GPUI editor"
-license = "LicenseRef-Proprietary"
+license = "PolyForm-Small-Business-1.0.0"
 publish = false
 build = "build.rs"
 

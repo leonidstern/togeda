@@ -26,7 +26,7 @@ the **Togeda** app for Mac. Windows is on hold until its build is back.
   history.
 - **Get feedback.** Review links for a mix or a whole album. No account
   needed, and it works on a phone.
-- **Edit like Pro Tools.** Clips, clip gain, takes and comping, fades,
+- **Edit audio closely.** Clips, clip gain, takes and comping, fades,
   sections, Strip Silence and Beat Detective.
 - **Jam with clips.** Session View, a clip grid with scenes, is also the
   mixer (Cmd+=).
@@ -48,8 +48,8 @@ Not yet: instruments. MIDI tracks and the piano roll play a test tone for now.
 
 ## For developers
 
-Private. Dependencies must be permissive (MIT, BSD, zlib, Apache); GPL and
-AGPL code is reading material only.
+Dependencies must be permissive (MIT, BSD, zlib, Apache); GPL, LGPL and AGPL
+code is never copied in.
 
 - [Run Togeda locally](docs/dev/setup.md)
 - [How the code is laid out](docs/dev/architecture.md)
@@ -61,3 +61,10 @@ The quickest start, against the staging servers (no Postgres or Rust):
 ```sh
 cd web && pnpm install && pnpm dev:staging   # http://localhost:5173/arrange
 ```
+
+## License
+
+Togeda is under the [PolyForm Small Business License 1.0.0](LICENSE). It is
+free for personal and noncommercial use, and for companies with fewer than 100
+people and under 1,000,000 USD (2019, adjusted for inflation) in revenue the
+year before. Larger companies need a separate license.

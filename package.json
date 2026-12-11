@@ -1,5 +1,6 @@
 {
   "name": "togeda",
+  "license": "PolyForm-Small-Business-1.0.0",
   "private": true,
   "description": "One pnpm workspace for the repo's JavaScript packages (pnpm-workspace.yaml): pnpm install once, here.",
   "scripts": {

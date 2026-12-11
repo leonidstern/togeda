@@ -913,7 +913,7 @@ togeda-cli + editor-core across a Cargo.lock change: 9.05 GB with plain cargo, 6
 times. It never goes under one clean build, so the weekly sweep is what clears idle worktrees.
 
 `deny.toml` allows permissive licenses only and bans Zed's GPL crates (`ui`, `theme`, `settings`, `editor`, `rope`,
-`text`, ...) coming from the zed repository. Our own crates are `LicenseRef-Proprietary` with `publish = false`.
+`text`, ...) coming from the zed repository. Our own crates are `PolyForm-Small-Business-1.0.0` (LICENSE at the repo root) with `publish = false`.
 
 ## Toolbar, grid and navigation
 

@@ -2485,13 +2485,13 @@ decisions above: where they disagree, this file and the code win.
 tests in `native/tests/engine/*_test.cpp` name its IDs and `engine_bench` its budgets; a change to engine behavior
 updates both.
 
-## Other DAWs' manuals
+## Other DAWs and licence
 
-`docs/reference/` maps the Pro Tools, Logic, Ableton Live and Bitwig manuals and
-Ardour's source (features to files; GPL, read only)
-(feature map with Togeda status, one-line-per-section indexes with page
-links). Use it before rereading a manual; the full text is in project files
-`browser-daw/reference/` (README there). The manuals' text is the vendors'
-copyright, so only indexes and the feature map go in the repo, and
-docs/reference stays private (only docs/guide is published to togeda.app).
-Update the Togeda status in TOPICS.md when a feature ships.
+Togeda is under PolyForm Small Business 1.0.0 (LICENSE at the root; `license = "PolyForm-Small-Business-1.0.0"` in every
+Cargo.toml and package.json). No GPL, LGPL or AGPL code is copied in or translated; GPL projects are never read for code.
+No other DAW is named in commits, PR titles or bodies, issues, release notes or new site copy (Leo 2026-12-11), except
+where a real feature needs the name (opening an .als, a key set, an AAF or DAWproject for another app). Notes mapping
+other DAWs' manuals or source are not kept in the repo.
+The website (docs/guide, the home and download pages) makes no comparisons to other DAWs ("as in X", "X's feature")
+(Leo 2026-12-11, "comparison from website remove"); it names another app only for a real feature: key sets, opening an
+.als, AAF and DAWproject in and out, marker files for other apps.

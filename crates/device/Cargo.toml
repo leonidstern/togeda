@@ -3,7 +3,7 @@ name = "togeda-device"
 version = "0.1.0"
 edition = "2021"
 publish = false
-license = "LicenseRef-Proprietary"
+license = "PolyForm-Small-Business-1.0.0"
 description = "User devices (issue #631): reads, checks and compiles a .togeda-device file into the program the engine's Togeda format runs"
 
 [dependencies]

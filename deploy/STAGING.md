@@ -51,7 +51,7 @@ Supabase Realtime is not used: a project's docs go over the api (no relay since 
 Variables (same page, Variables tab): `ADMIN_EMAILS`, the waitlist admins
 (comma-separated; services/api/src/waitlist.rs). Admins can always make
 projects and open https://studio.togeda.app/waitlist to let people in and read
-feedback. Without the variable the deploy uses `stern@hey.com`. Set it here,
+feedback. Without the variable nobody is an admin. Set it here,
 not in Railway: each deploy writes it again.
 
 Until `RAILWAY_TOKEN`, `CLOUDFLARE_API_TOKEN` and `DATABASE_URL` exist, the

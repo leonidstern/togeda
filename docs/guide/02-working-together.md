@@ -226,7 +226,7 @@ Every stems export also lists the open comments in `Session info.txt`.
 
 **Tell Claude what each section is for.** Type a note right in a section's
 name, after **@**: "Verse @dark, sparse, hats from bar 9". The section stays
-"Verse" everywhere, in exports and Pro Tools markers too, and the note sits
+"Verse" everywhere, in exports and marker files too, and the note sits
 under the ruler in full, in the **Togeda Notes** band. Claude reads every note before every ask and keeps to
 it.
 
@@ -396,7 +396,7 @@ the two.
 **Move tracks between projects.** Bring in the drums from last week's
 session, or hand someone just the tracks they need.
 
-**Import Tracks…** (**Option+Shift+I**, Pro Tools' Import Session Data key)
+**Import Tracks…** (**Option+Shift+I**)
 brings tracks in from another project on your Mac.
 
 1. Press **Option+Shift+I** (or **File › Import › Import Tracks…**) and pick
@@ -453,7 +453,7 @@ project sooner.
   and its clip is there at once.
 - Click a file to hear it, for you only. The preview bar at the foot of the
   browser shows its waveform once it has played. Click anywhere on the
-  waveform to jump there, or drag along it to scrub, as in Live's browser.
+  waveform to jump there, or drag along it to scrub.
   Clicking it before the file plays starts the file from that spot.
 - Files dragged in from the Finder are copied into the project, so everyone
   in the project can hear them. The file in your folder stays as it is.
