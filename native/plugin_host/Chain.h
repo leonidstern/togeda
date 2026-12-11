@@ -394,6 +394,7 @@ private:
     std::atomic<double> audioMs_{0};
     std::atomic<int> resets_{0};
     std::atomic<int> late_{0};
+    bool gapOut_ = false;  // chain thread: the next output block carries kGap
     std::atomic<int> stops_{0};
     std::atomic<bool> panic_{false};
     std::atomic<bool> letGoLive_{false};

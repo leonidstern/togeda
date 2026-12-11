@@ -95,7 +95,7 @@ struct BridgeLink {
     std::atomic<int32_t> playPos;         // [32] audio: stream position of the next quantum
     std::atomic<int32_t> sendPos;         // [36] audio: stream position of the next send block
     std::atomic<int32_t> minAhead;        // [40] audio: least returned-but-unplayed frames; worker resets
-    std::atomic<int32_t> resetReq;        // [44] worker: 1 = start a new epoch at the play position
+    std::atomic<int32_t> resetReq;        // [44] worker: 1 = start a new epoch at the play position, 2 = softly (chase)
     std::atomic<int64_t> ret;             // [48] worker: epoch << 32 | frames returned
     // Outboard gear (native/plugin_host/Hardware.h) runs in real time, not as
     // fast as it can: such a chain is only a little ahead of what it has
