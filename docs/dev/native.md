@@ -84,8 +84,33 @@ The other direct calls only start, feed and stop the engine: `togeda_engine_run_
 `crates/macshell/swift/*.swift` (`Shell.swift`, `System.swift`, `Updates.swift`) export functions with
 `@_cdecl("togeda_shell_*")`. `crates/macshell/build.rs` compiles them with `swiftc` (through `xcrun`) into a static
 library, `libTogetaShell.a`, and links it with the Swift runtime and AppKit. `crates/macshell/src/mac.rs` declares
-the C functions and wraps them in safe Rust; on any other OS the wrappers do nothing, so Linux builds and tests
-never need Swift. Sparkle is loaded at run time by `Updates.swift`.
+the C functions and wraps them in safe Rust. Sparkle is loaded at run time by `Updates.swift`.
+
+## The shell off a Mac
+
+On Linux the same `mac::` calls do the shell's work in Rust, so the editor calls them without cfg and Linux builds
+never need Swift (`crates/macshell/src/desktop.rs`). The parts a Windows app can take as they are:
+
+- **Questions and the open dialog** (`host.rs`): `confirm`, `ask_save` and `open_panel` queue an `Ask` and wake the
+  app (`Req::Shell`); `crates/app/src/app/desktop_shell.rs` answers them with GPUI's `Window::prompt` and
+  `prompt_for_paths` (the XDG portal), one at a time. `reveal` is GPUI's `reveal_path`.
+- **Quit**: the menu's Quit and the window's close button call `mac::request_quit()`, which asks the
+  `on_should_quit` hook (the save question, then what's still running); `reply_quit(true)` quits through GPUI. On a
+  Mac `request_quit` is false and NSApp asks the hook as before.
+- **Open Recent** (`recent.rs`): `recent-projects.txt` in the data folder (`$XDG_DATA_HOME/togeda`, or
+  `$DAW_BRIDGE_DATA`), newest first, 20 kept.
+- **Open at Login** (`autostart.rs`): `$XDG_CONFIG_HOME/autostart/togeda.desktop`, starting `$APPIMAGE` (else this
+  program) with `--at-login`, which `launched_at_login` reads.
+- **Files and togeda-bridge:// links** (`single.rs`): the packaging's `togeda.desktop` (`Exec=togeda %U`) starts a
+  new process; `mac::launch_args` hands its links over `$XDG_RUNTIME_DIR/togeda[-<port>].sock` to the running
+  Togeda (`serve_links` → native.rs `route`, the Mac's `on_open_urls` path) and that process ends. With no Togeda
+  running, the first project file is opened and the other links follow once the app runs.
+
+Without an app (tests, tools: no waker set) every call does what it did before: nothing, or the default answer.
+The engine's side is `native/capi/EngineLinux.cpp`: the sign-in session in the keyring through libsecret
+(`services/SecretService.cpp`, opened at run time; without it the 0600 file), uploads and link downloads through
+libcurl (`services/HttpCurl.cpp`), web addresses with `xdg-open` and Show in Folder through the file manager's
+FileManager1 interface. `native/tests/linux-shell-test.cpp` checks curl and the keyring.
 
 ## Picture
 

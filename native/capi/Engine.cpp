@@ -33,6 +33,12 @@ std::string macComputerName();
 void watchPluginWindows(bridge::Bridge& b, std::function<void(const std::string& combo, bool repeat)> key);
 void unwatchPluginWindows();
 }  // namespace togeda_embed
+#elif defined(__linux__)
+#include <unistd.h>  // gethostname
+namespace togeda_embed {
+// EngineLinux.cpp: Linux's own parts of the platform (the keyring, curl, the browser and the file manager).
+void fillLinuxPlatform(bridge::Platform& p);
+}  // namespace togeda_embed
 #else
 #include <unistd.h>  // gethostname
 #endif
@@ -261,6 +267,8 @@ extern "C" TogedaEngine* togeda_engine_start(const TogedaEngineConfig* c, char* 
     p.changed = [] {};
 #ifdef __APPLE__
     togeda_embed::fillMacPlatform(p);
+#elif defined(__linux__)
+    togeda_embed::fillLinuxPlatform(p);
 #endif
     TogedaEngine* self = e.get();
     p.songFolder = [self](const std::string& path) { self->say("songFolder", path); };  // Open Recent, the Dock menu

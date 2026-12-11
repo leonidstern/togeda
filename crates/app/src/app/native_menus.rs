@@ -96,7 +96,8 @@ pub fn install(cx: &mut App, open: Open) {
     cx.on_action(|_: &HideApp, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
-    cx.on_action(|_: &QuitApp, cx| cx.quit());
+    // On a Mac NSApp asks the Quit hook itself; elsewhere the hook is asked here (macshell `request_quit`).
+    cx.on_action(|_: &QuitApp, cx| if !mac::request_quit() { cx.quit() });
     cx.on_action(|_: &OpenProject, cx| {
         let open = cx.global::<Menus>().open.clone();
         mac::open_panel(move |path| {
