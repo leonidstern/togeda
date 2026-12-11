@@ -9,7 +9,7 @@ bring people in, **Share** puts the project online. Or open Togeda in any
 browser. Bring the plug-ins you already own (AU, VST3, CLAP): they run in
 the **Togeda** app for Mac and Linux (AU on a Mac only). Windows is on hold until its build is back.
 
-- Togeda for Mac: [Togeda-macos.zip](https://bridge.togeda.app/Togeda-macos.zip)
+- Togeda for Mac (Apple silicon): [Togeda-macos.zip](https://bridge.togeda.app/Togeda-macos.zip)
 - Togeda for Linux (x64): [Togeda-linux.AppImage](https://bridge.togeda.app/Togeda-linux.AppImage)
 - In a browser: https://studio.togeda.app
 - User guide: https://togeda.app/docs (source in [docs/guide](docs/guide/README.md))

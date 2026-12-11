@@ -20,7 +20,8 @@
 #           Its engine takes port 47810 (the installed one holds 47800; DAW_BRIDGE_PORT picks another).
 #   --edge  "Togeda Edge" (com.leonidstern.dawbridge.edge, no updates, port 47820): the latest main, which edge.yml
 #           builds and installs on the Mac Studio after each merge, beside the installed Togeda.app.
-#   --universal   arm64 and x86_64 in one app (the release: installed copies on Intel Macs update to it too).
+#   --universal   arm64 and x86_64 in one app (releases up to 2026-12-11; the release is Apple silicon only since,
+#           Leo "only apple silicon": bridge.yml builds on an arm64 runner without it).
 #           Builds the app, the engine and the helpers once per architecture and joins them with lipo.
 # Env: BUILD (bundle version, default 0), SIGN_ID (codesign identity for a release: hardened runtime and timestamp; else this Mac's Apple Development or Developer ID identity, else ad hoc),
 #      SIGN_KEYCHAIN (the keychain SIGN_ID is in, when it isn't on the user's search list), COMMIT (written as TogedaCommit),

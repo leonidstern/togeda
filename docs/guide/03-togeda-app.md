@@ -23,7 +23,7 @@ plug-ins, and says so; choose **Open in Togeda** to work on it in the app.
 
 | | Download | Needs |
 |---|---|---|
-| Mac | [Togeda-macos.zip](https://bridge.togeda.app/Togeda-macos.zip) | macOS 12 or later, Apple silicon or Intel |
+| Mac | [Togeda-macos.zip](https://bridge.togeda.app/Togeda-macos.zip) | Apple silicon (M1 or later), macOS 12 or later |
 | Linux | [Togeda-linux.AppImage](https://bridge.togeda.app/Togeda-linux.AppImage) | x64, Ubuntu 24.04, Fedora 43 or newer, a graphics driver with Vulkan |
 
 Unzip, move **Togeda** to Applications and open it. The app is signed and
