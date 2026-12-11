@@ -26,7 +26,7 @@ these change and everything else stays the same:
 | Action | Pro Tools keys | Live keys | Logic keys |
 |---|---|---|---|
 | Arrangement or Session View | Tab or Cmd+= | Tab | Option+V, X or Tab |
-| Clip View or Track View | click **Clip** or **Track** | Shift+Tab | Option+Shift+D |
+| Clip View or Track View | click **Clip** or **Track** | Shift+Tab or F12 | Option+Shift+D |
 | Show or Hide Detail View | Option+D | Option+D or Cmd+Option+L | E or Option+D |
 | Show or Hide Browser | none | Cmd+Option+B | B |
 | Play / Stop | Space or Keypad 0 | Space or Keypad 0 | Space, Keypad Enter or Keypad 0 |
@@ -39,64 +39,71 @@ these change and everything else stays the same:
 | Show or Hide Takes | U | U or Cmd+Option+U | Option+F |
 | Add Comment | C | C | Shift+C |
 | Go to Next or Previous Hit | Option+→ / Option+← or Option+Tab | none | Control+. / Control+, (Windows: Ctrl+. / Ctrl+,) |
-| Select to Next or Previous Hit | Shift+Tab / Shift+Option+Tab, or Shift+Option+→ / Shift+Option+← | Shift+Option+→ / Shift+Option+← | Shift+Option+→ / Shift+Option+← |
+| Select to Next or Previous Hit | Shift+Tab / Shift+Option+Tab, or Shift+Option+→ / Shift+Option+← | Shift+Option+→ / Shift+Option+← | Shift+→ / Shift+← |
 | Insert Line to Next or Previous Clip Edge | none | Option+→ / Option+← | none |
 | Nudge Left or Right (by the Nudge amount) | ← → or Keypad − + | ← → or Keypad − + | Option+← / Option+→ |
 | Select Previous or Next Clip | none | none | ← / → |
 | Crossfade | F | Cmd+Option+F or F | Control+Option+X or Cmd+Option+F (Windows: Ctrl+Alt+X) |
 | Fades… (the Fades dialog) | Cmd+F | Cmd+F | Cmd+F |
-| Split | Cmd+E or B | Cmd+E | Cmd+E or Cmd+T |
-| Repeat… / Render with Plug-in… | Option+R / Option+Shift+P | none / Option+R | Cmd+R / Option+R |
-| Find Track… | Cmd+Option+F | none | none |
+| Split | Cmd+E or B | Cmd+E | Cmd+T or Cmd+E |
+| Repeat… / Render with Plug-in… | Option+R / Option+Shift+P | none / Option+R | Cmd+R / Option+Shift+P |
+| Find Track… | Cmd+Option+F | none | Control+Cmd+T |
 | Strip Silence… | Cmd+U | none | Control+X (Windows: none) |
 | Mute or Unmute Clips | Control+M (Windows: Ctrl+M) | 0 | Control+M (Windows: Ctrl+M) |
 | Consolidate | Option+Shift+3 | Cmd+J | Option+Shift+3 |
 | Fade In / Fade Out to the insert line | D / G | D / G | none |
 | Insert Silence | Cmd+Shift+E or Cmd+I | Cmd+I | Control+Cmd+I or Cmd+I |
-| Delete Time | Cmd+Shift+Delete | Cmd+Shift+Delete | Control+Cmd+X or Cmd+Shift+Delete |
-| Cut Time | none | Cmd+Shift+X | none |
-| Paste Time | none | Cmd+Shift+V | none |
+| Delete Time | Cmd+Shift+Delete | Cmd+Shift+Delete | Cmd+Shift+Delete |
+| Cut Time | none | Cmd+Shift+X | Control+Cmd+X |
+| Paste Time | none | Cmd+Shift+V | Control+Cmd+V |
 | Duplicate Time | none | Cmd+Shift+D | Control+Cmd+R (Cmd+Shift+D stays Group Tracks) |
 | Delete | Delete or Cmd+B | Delete | Delete |
 | Solo Selected Track | Shift+S or S | S or Shift+S | S |
 | Mute Selected Track | Shift+M, M or 0 | M or Shift+M | M |
 | New Audio Track | Cmd+Option+T | Cmd+T | Cmd+Option+A |
-| New MIDI Track | Cmd+Option+Shift+T | Cmd+Shift+T | Cmd+Option+Shift+T or Cmd+Option+S |
+| New MIDI Track | Cmd+Option+Shift+T | Cmd+Shift+T | Cmd+Option+S or Cmd+Option+Shift+T |
 | Reopen Closed Tab | Cmd+Shift+T | Cmd+Option+Shift+T | Cmd+Shift+T |
-| New Return Track | Cmd+Option+R | Cmd+Option+T or Cmd+Option+R | Cmd+Option+R |
-| Quantize Audio… | none | Cmd+U | none |
+| New Return Track | Cmd+Option+R | Cmd+Option+T | Cmd+Option+R |
+| Quantize Audio… | none | Cmd+U | Q |
 | Duplicate Track | Option+Shift+D, or Cmd+D on a selected track | Option+Shift+D, or Cmd+D on a selected track | Cmd+Option+Shift+D, or Cmd+D on a selected track |
 | Narrow Grid / Widen Grid | Option+1 / Option+2 | Cmd+1 / Cmd+2, or Option+1 / Option+2 | Option+1 / Option+2 |
 | Triplet Grid On or Off | Option+3 | Cmd+3 or Option+3 | Option+3 |
 | Snap On or Off | Option+4 | Cmd+4 or Option+4 | Cmd+G or Option+4 |
 | Fixed or Adaptive Grid | Option+5 | Cmd+5 or Option+5 | Option+5 |
-| Double Loop / Halve Loop | none | Cmd+↑ / Cmd+↓ | none |
+| Double Loop / Halve Loop | none | Cmd+↑ / Cmd+↓ | Cmd+Option+Shift+. / Cmd+Option+Shift+, |
 | Lengthen Loop / Shorten Loop (by a grid step) | none | Cmd+→ / Cmd+← | none |
-| Select Loop Contents | none | Cmd+Shift+L | none |
+| Select Loop Contents | none | Cmd+Shift+L | Shift+L |
+| Select All After Insert Line | none | none | Shift+F |
+| Play Selection | Option+[ | Option+[ | Shift+Space or Option+[ |
 | Transpose the selected notes a semitone / an octave (in the piano roll) | ↑ ↓ / Shift+↑ ↓ or Cmd+Shift+↑ ↓ | ↑ ↓ / Shift+↑ ↓ or Cmd+Shift+↑ ↓ | Option+↑ ↓ or ↑ ↓ / Option+Shift+↑ ↓ or Cmd+Shift+↑ ↓ |
 | Select Highest Notes / Select Lowest Notes (in the piano roll: the top or bottom note of each chord, among the selected notes or all of them) | none | none | Shift+↑ / Shift+↓ |
-| Trim to Selection (Live's Crop) | Cmd+T | Cmd+Shift+J or Option+Shift+T | Option+Shift+T |
-| Rename Clip… | Option+Shift+N or Cmd+Option+Shift+R | Cmd+R or Option+Shift+N | Option+Shift+N or Shift+N |
+| Trim to Selection (Live's Crop) | Cmd+T | Cmd+Shift+J | Cmd+\ |
+| Rename Clip… | Option+Shift+N or Cmd+Option+Shift+R | Cmd+R or Option+Shift+N | Shift+N |
 | Taller / Shorter Tracks | Option+= / Option+- | Option+= / Option+- | Cmd+↓ / Cmd+↑, or Option+= / Option+- |
+| Taller / Shorter Selected Tracks | Cmd+Option+= / Cmd+Option+- | Cmd+Option+= / Cmd+Option+- | Cmd+Option+↓ / Cmd+Option+↑, or Cmd+Option+= / Cmd+Option+- |
+| Move Selected Tracks Up / Down | Cmd+Option+↑ / Cmd+Option+↓ | Cmd+Option+↑ / Cmd+Option+↓ | none |
+| Extend Selection to Track Above / Below | Control+Shift+P / Control+Shift+; | Control+Shift+P / Control+Shift+; | Shift+↑ / Shift+↓, or Control+Shift+P / Control+Shift+; |
 | Zoom In / Out (at the pointer when it is over the timeline, else at the playhead) | Cmd+] / Cmd+[, = / -, or Cmd+- (out) | Cmd+= / Cmd+-, or = / - | Cmd+→ / Cmd+←, or = / - |
 | Zoom to Selection | Control+Cmd+] or Z | Z | Z, and Z again zooms back |
 | Zoom Back | X | X | Option+Z |
 | Zoom Toggle (Mac) | Control+E | none | Z |
 | Fit Project in Window | Control+Cmd+[ or W | W | W |
-| Show or Hide Picture Window | Cmd+9 or Option+V | Cmd+9 or Option+V | Cmd+9 |
+| Show or Hide Picture Window | Cmd+9 or Option+V | Cmd+Option+V, Cmd+9 or Option+V | Cmd+9 |
+| Paste and Fill | Cmd+Option+V | none | Cmd+Option+V |
+| Save as MIDI File… | none | Cmd+Shift+E | Cmd+Option+E |
 | Export… | Cmd+Option+B | Cmd+Shift+R | Cmd+B |
 | Rename Track… | none | Cmd+R on a track picked by its header | Shift+Return |
 | Group Tracks / Ungroup Tracks | Cmd+G / Cmd+Shift+G | Cmd+G / Cmd+Shift+G | Cmd+Shift+D / Cmd+Shift+U |
-| Follow Playback On or Off | Cmd+Shift+F | Cmd+Shift+F or Option+Shift+F | Cmd+Shift+F or ` |
+| Follow Playback On or Off | Cmd+Shift+F | Cmd+Shift+F or Option+Shift+F | Control+` or ` |
 | Set Loop Start / Set Loop End | I / O | I / O, or Cmd+F10 / Cmd+F11 | I / O |
-| Trim Start / End to Insert Line | Option+Shift+[ / Option+Shift+], or Option+Shift+7 / Option+Shift+8 | Option+Shift+[ / Option+Shift+] | Option+Shift+[ / Option+Shift+] |
-| Move Clip Start / End to Playhead | none | none | Cmd+[ / Cmd+] |
+| Trim Start / End to Insert Line | Option+Shift+[ / Option+Shift+], or Option+Shift+7 / Option+Shift+8 | Option+Shift+[ / Option+Shift+] | Cmd+[ / Cmd+], or Option+Shift+[ / Option+Shift+] |
+| Move Clip Start to Playhead | none | none | ; |
 | Trim End to Next Clip | none | none | Shift+\ |
-| Waveform Zoom In / Out | Cmd+Option+] / Cmd+Option+[ | Cmd+Option+] / Cmd+Option+[ | Cmd+Option+] / Cmd+Option+[, or Cmd+= / Cmd+- |
-| Reverse Clips | Option+Shift+R | Option+Shift+R | Option+Shift+R or Control+Shift+R |
+| Waveform Zoom In / Out | Cmd+Option+] / Cmd+Option+[ | Cmd+Option+] / Cmd+Option+[ | Cmd+= / Cmd+-, or Cmd+Option+] / Cmd+Option+[ |
+| Reverse Clips | Option+Shift+R | Option+Shift+R | Control+Shift+R |
 | Normalize… | none | none | Control+Option+G |
-| Lock Clip | Control+Option+L | none | none |
-| Commit Track | Option+Shift+C | none | Control+Cmd+B |
+| Lock Clip | Control+Option+L | none | Cmd+Page Down |
+| Commit Track | Option+Shift+C | Cmd+B | Control+Cmd+B |
 | Make Inactive | none | none | Option+M |
 | Record | R, F9, F12 or Keypad 3 | R or F9 | R or F9 |
 | Punch In/Out | Cmd+Shift+P | Cmd+Shift+P | Cmd+Shift+P or Control+Option+Cmd+P |

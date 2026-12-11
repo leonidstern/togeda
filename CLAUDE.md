@@ -232,6 +232,17 @@ follow, add one line here in the same PR.
   Live: Export Cmd+Shift+R, Option+Shift+F, Cmd+Option+U takes, Cmd+F10/F11 loop, Cmd+R renames a picked track, no
   Cmd+B Delete. Logic: Cmd+G Snap, Cmd+Shift+D/U group, Cmd+T Split, Cmd+R Repeat, Option+M Make Inactive (MIDI Map keeps
   Cmd+M) and the rest in docs/guide/11-shortcuts.md's table.
+- Full map against the Live 12 manual (ch. 42) and Apple's Logic key command tables (Leo 2026-12-11, "map thoroughly
+  ... and update us after"): a set never keeps a key its DAW publishes for something else. Live: Cmd+Shift+E Save as
+  MIDI File, Cmd+B Commit Track, Cmd+Option+V the picture window (Paste and Fill has no Live key), F12 Clip or Track
+  View; Cmd+Option+R (returns) and Option+Shift+T (take lane) left its set. Logic: Control+Cmd+X / V Cut / Paste Time,
+  Cmd+\ Trim to Selection, Cmd+[ / ] trims to the insert line, ; moves a clip's start there, Option+Shift+P Render,
+  Control+Cmd+T Find Track, Cmd+Option+↓ / ↑ selected tracks taller / shorter (no key moves tracks), Shift+↑ / ↓ extend
+  the track pick (or the range), Shift+F all after, Shift+L loop contents, Shift+Space Play Selection,
+  Cmd+Option+Shift+. / , double / halve the loop, Control+` Follow, Q Quantize Audio, Cmd+Page Down Lock Clip,
+  Cmd+Option+E Save as MIDI File, Shift+→ / ← select to the next hit; Logic's own key first in its menus. Kept as
+  decided before though the DAW differs: R Record and C comment (Live: Reverse, Arm), I / O loop ends, Cmd+E Split
+  everywhere, Cmd+Shift+T Reopen Closed Tab and Cmd+M MIDI Map in Logic's set, Cmd+F Fades.
 - The native app's key set picker lists Live first and Live is the default until a person picks (Leo 2026-12-02,
   "live first, default"); the commands' key tables stay Pro Tools, Live, Logic.
 - Pro Tools key set clashes go the Pro Tools way (Leo 2026-10-29): Option+R

@@ -223,7 +223,7 @@ lanes play.
 ## Sends and returns
 
 **One reverb for the whole band.** **+ Return** after the last column in
-Session View, or **Cmd+Option+R** (Live keys: also **Cmd+Option+T**), adds a return track, up to four (A to D).
+Session View, or **Cmd+Option+R** (Live keys: **Cmd+Option+T**), adds a return track, up to four (A to D).
 Each track then has a send knob for each return, up to three to a row. The letter under a knob
 switches that send pre-fader (lit) or post-fader. Put a reverb or delay on the return through [the Togeda
 app](03-togeda-app.md). New projects start with no returns. With four, **+ Return** goes away.

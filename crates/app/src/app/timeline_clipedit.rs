@@ -82,6 +82,11 @@ impl Timeline {
             let t = next.track.clone();
             doc.update(cx, |d, cx| { d.set_insert(Some(next), cx); d.select_track(Some(t.clone()), cx); });
             self.show_track(&t);
+        } else if let Some(next) = extend.then(|| grow_tracks(&doc.read(cx).selected_tracks(), &rows, dir)).flatten() {
+            // Tracks picked and no time: the pick takes in the track above or below (Logic's Extend Track Selection).
+            let edge = if dir < 0 { next.first() } else { next.last() }.cloned();
+            doc.update(cx, |d, cx| d.select_tracks(next, cx));
+            if let Some(t) = edge { self.show_track(&t); }
         } else {
             return self.tell("Select time or click a track first: Control+P and Control+; move it to the track above or below.");
         }
@@ -189,5 +194,32 @@ impl Timeline {
         }
         self.tell(said.join(" · "));
         cx.notify();
+    }
+}
+
+/// The picked tracks and the next one above (dir < 0) or below them in `rows`, in row order; None with no pick or at
+/// the edge (Logic's Extend Track Selection Up / Down, Shift+↑ / ↓ with its keys).
+fn grow_tracks(picked: &[String], rows: &[String], dir: isize) -> Option<Vec<String>> {
+    let at: Vec<usize> = rows.iter().enumerate().filter(|(_, r)| picked.contains(r)).map(|(i, _)| i).collect();
+    let next = if dir < 0 { at.first()?.checked_sub(1)? } else { at.last()? + 1 };
+    if next >= rows.len() { return None; }
+    let mut out = at;
+    out.push(next);
+    out.sort_unstable();
+    Some(out.into_iter().map(|i| rows[i].clone()).collect())
+}
+
+#[cfg(test)]
+mod grow_tests {
+    use super::grow_tracks;
+    #[test]
+    fn a_track_pick_grows_by_one_row_and_stops_at_the_edges() {
+        let rows: Vec<String> = ["a", "b", "c", "d"].iter().map(|s| s.to_string()).collect();
+        let s = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(grow_tracks(&s(&["b"]), &rows, -1), Some(s(&["a", "b"])));
+        assert_eq!(grow_tracks(&s(&["b", "c"]), &rows, 1), Some(s(&["b", "c", "d"])));
+        assert_eq!(grow_tracks(&s(&["a"]), &rows, -1), None);
+        assert_eq!(grow_tracks(&s(&["d"]), &rows, 1), None);
+        assert_eq!(grow_tracks(&[], &rows, 1), None);
     }
 }
