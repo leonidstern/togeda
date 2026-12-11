@@ -7,10 +7,10 @@
 #
 # Layout inside:
 #   AppRun                                   puts Togeda in the app list and makes it the togeda-bridge:// opener
-#   app.togeda.Togeda.desktop, togeda.png, .DirIcon     what appimagetool and desktops read at the top
+#   togeda.desktop, togeda.png, .DirIcon     what appimagetool and desktops read at the top
 #   usr/bin/togeda                           the app (rpath $ORIGIN/../lib)
 #   usr/lib/libtogeda_engine.so              the engine
-#   usr/share/applications/app.togeda.Togeda.desktop  Exec=togeda %U (AppRun writes the AppImage's own path when it installs it)
+#   usr/share/applications/togeda.desktop    Exec=togeda %U (AppRun writes the AppImage's own path when it installs it)
 #   usr/share/mime/packages/togeda.xml       .togeda, .dawproject, .aaf, .als
 #   usr/share/icons/hicolor/{256,512}/apps   the Slab
 #   usr/share/togeda/version                 0.1.<build>
@@ -83,8 +83,8 @@ mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib" "$APPDIR/usr/share/applications" "$
 install -m 755 "$EXE" "$APPDIR/usr/bin/togeda"
 [ -z "$ENGINE" ] || install -m 755 "$ENGINE" "$APPDIR/usr/lib/libtogeda_engine.so"
 install -m 755 "$HERE/AppRun" "$APPDIR/AppRun"
-install -m 644 "$HERE/app.togeda.Togeda.desktop" "$APPDIR/app.togeda.Togeda.desktop"
-install -m 644 "$HERE/app.togeda.Togeda.desktop" "$APPDIR/usr/share/applications/app.togeda.Togeda.desktop"
+install -m 644 "$HERE/togeda.desktop" "$APPDIR/togeda.desktop"
+install -m 644 "$HERE/togeda.desktop" "$APPDIR/usr/share/applications/togeda.desktop"
 install -m 644 "$HERE/togeda-mime.xml" "$APPDIR/usr/share/mime/packages/togeda.xml"
 for s in 256 512; do
   install -D -m 644 "$HERE/icons/togeda-$s.png" "$APPDIR/usr/share/icons/hicolor/${s}x${s}/apps/togeda.png"

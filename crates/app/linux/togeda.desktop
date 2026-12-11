@@ -11,6 +11,6 @@ Categories=AudioVideo;Audio;Music;Midi;Sequencer;
 Keywords=music;audio;daw;midi;recording;mixing;post-production;
 MimeType=x-scheme-handler/togeda-bridge;application/x-togeda;application/x-dawproject;application/x-aaf;application/x-als;
 StartupNotify=true
-StartupWMClass=app.togeda.Togeda
+StartupWMClass=togeda
 SingleMainWindow=true
 X-AppImage-Name=Togeda

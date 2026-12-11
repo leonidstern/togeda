@@ -28,7 +28,7 @@ int main(int c, char **v) {
 C
 cc -O1 -o "$A/usr/bin/togeda" "$W/stub.c"
 install -m 755 "$HERE/AppRun" "$A/AppRun"
-cp "$HERE/app.togeda.Togeda.desktop" "$A/usr/share/applications/"
+cp "$HERE/togeda.desktop" "$A/usr/share/applications/"
 cp "$HERE/togeda-mime.xml" "$A/usr/share/mime/packages/togeda.xml"
 for s in 256 512; do install -D -m 644 "$HERE/icons/togeda-$s.png" "$A/usr/share/icons/hicolor/${s}x${s}/apps/togeda.png"; done
 printf '0.1.42' > "$A/usr/share/togeda/version"
@@ -40,14 +40,14 @@ IMG="$HOME/My Apps/Togeda-x86_64.AppImage"
 : > "$IMG"
 APPIMAGE=$IMG "$A/AppRun" --first
 grep -qx -- '--first ' "$RAN" || fail "the app didn't get its arguments"
-D=$HOME/.local/share/applications/app.togeda.Togeda.desktop
+D=$HOME/.local/share/applications/togeda.desktop
 [ -f "$D" ] || fail "no desktop entry"
 grep -qx "Exec=\"$IMG\" %U" "$D" || fail "Exec doesn't name the AppImage: $(grep ^Exec "$D")"
 grep -qx "TryExec=$IMG" "$D" || fail "TryExec doesn't name the AppImage"
 grep -q '^MimeType=x-scheme-handler/togeda-bridge;application/x-togeda;' "$D" || fail "no link or file types"
 [ -f "$HOME/.local/share/icons/hicolor/512x512/apps/togeda.png" ] || fail "no icon"
 [ -f "$HOME/.local/share/mime/packages/togeda.xml" ] || fail "no file types"
-if command -v desktop-file-validate >/dev/null; then desktop-file-validate "$HERE/app.togeda.Togeda.desktop" && desktop-file-validate "$D"; fi
+if command -v desktop-file-validate >/dev/null; then desktop-file-validate "$HERE/togeda.desktop" && desktop-file-validate "$D"; fi
 
 # A second start writes nothing.
 before=$(stat -c %Y "$D")
@@ -67,8 +67,8 @@ APPIMAGE=$IMG "$A/AppRun"
 grep -qx "Exec=\"$IMG\" %U" "$D" || fail "the entry didn't follow the moved AppImage"
 
 if command -v xdg-mime >/dev/null; then
-  [ "$(xdg-mime query default x-scheme-handler/togeda-bridge)" = app.togeda.Togeda.desktop ] || fail "togeda-bridge:// doesn't open Togeda"
-  [ "$(xdg-mime query default application/x-togeda)" = app.togeda.Togeda.desktop ] || fail ".togeda doesn't open Togeda"
+  [ "$(xdg-mime query default x-scheme-handler/togeda-bridge)" = togeda.desktop ] || fail "togeda-bridge:// doesn't open Togeda"
+  [ "$(xdg-mime query default application/x-togeda)" = togeda.desktop ] || fail ".togeda doesn't open Togeda"
   : > "$W/a.togeda"
   [ "$(xdg-mime query filetype "$W/a.togeda")" = application/x-togeda ] || fail ".togeda isn't application/x-togeda"
 fi

@@ -14,7 +14,7 @@ integrate() {
     apps="$data/applications"
     stamp="$apps/.togeda-integrated"
     want="$APPIMAGE $(cat "$here/usr/share/togeda/version" 2>/dev/null)"
-    [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$want" ] && [ -f "$apps/app.togeda.Togeda.desktop" ] && return 0
+    [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$want" ] && [ -f "$apps/togeda.desktop" ] && return 0
     mkdir -p "$apps" "$data/mime/packages" "$data/icons/hicolor/256x256/apps" "$data/icons/hicolor/512x512/apps" || return 0
     # Exec and TryExec name this AppImage wherever it is kept; quoted for paths with spaces.
     q=$(printf '%s' "$APPIMAGE" | sed 's/["`$\\]/\\&/g')
@@ -24,8 +24,8 @@ integrate() {
             "TryExec=togeda") printf 'TryExec=%s\n' "$APPIMAGE" ;;
             *) printf '%s\n' "$line" ;;
         esac
-    done < "$here/usr/share/applications/app.togeda.Togeda.desktop" > "$apps/app.togeda.Togeda.desktop.new" &&
-        mv "$apps/app.togeda.Togeda.desktop.new" "$apps/app.togeda.Togeda.desktop"
+    done < "$here/usr/share/applications/togeda.desktop" > "$apps/togeda.desktop.new" &&
+        mv "$apps/togeda.desktop.new" "$apps/togeda.desktop"
     cp "$here/usr/share/mime/packages/togeda.xml" "$data/mime/packages/togeda.xml"
     for s in 256 512; do
         cp "$here/usr/share/icons/hicolor/${s}x${s}/apps/togeda.png" "$data/icons/hicolor/${s}x${s}/apps/togeda.png"
@@ -33,7 +33,7 @@ integrate() {
     command -v update-mime-database >/dev/null 2>&1 && update-mime-database "$data/mime" >/dev/null 2>&1
     command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$apps" >/dev/null 2>&1
     if command -v xdg-mime >/dev/null 2>&1; then
-        xdg-mime default app.togeda.Togeda.desktop x-scheme-handler/togeda-bridge application/x-togeda >/dev/null 2>&1
+        xdg-mime default togeda.desktop x-scheme-handler/togeda-bridge application/x-togeda >/dev/null 2>&1
     fi
     printf '%s' "$want" > "$stamp"
 }

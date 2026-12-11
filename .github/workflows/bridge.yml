@@ -331,7 +331,7 @@ jobs:
           "$A" --appimage-extract >/dev/null
           test -x squashfs-root/usr/bin/togeda
           test "$(cat squashfs-root/usr/share/togeda/version)" = "0.1.${{ github.run_number }}"
-          desktop-file-validate squashfs-root/app.togeda.Togeda.desktop
+          desktop-file-validate squashfs-root/togeda.desktop
           ldd squashfs-root/usr/bin/togeda | grep -q 'libtogeda_engine.so => .*squashfs-root/usr/bin/../lib/'
           rm -rf squashfs-root
       - uses: actions/upload-artifact@v4
