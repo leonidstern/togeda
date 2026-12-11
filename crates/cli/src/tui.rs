@@ -573,7 +573,10 @@ impl Tui {
         let _ = std::fs::create_dir_all(&runs);
         let ask = editor_core::agent_ask::Ask { runner, dir: self.o.dir.clone(), thread: thread.to_string(), text: text.to_string(), resume: None, runs };
         let shell = ["/bin/zsh", "/bin/bash"].into_iter().find(|p| std::path::Path::new(p).exists()).unwrap_or("/bin/sh");
-        match std::process::Command::new(shell).args(ask.args()).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn() {
+        // This togeda answers the agent's togeda commands when no other is on its PATH (a checkout, CI).
+        let mut path = std::env::var("PATH").unwrap_or_default();
+        if let Some(d) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) { path = format!("{}:{path}", d.display()); }
+        match std::process::Command::new(shell).args(ask.args()).env("PATH", path).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn() {
             Ok(c) => { self.agent = Some(c); self.say(&format!("asked {}", runner.name())) }
             Err(e) => self.say(&format!("! {e}")),
         }
