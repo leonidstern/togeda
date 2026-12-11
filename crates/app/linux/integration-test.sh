@@ -72,7 +72,7 @@ if command -v xdg-mime >/dev/null; then
 fi
 # The file type by name, as file managers read it (shared-mime-info through GIO; xdg-mime may ask `file` instead).
 if command -v gio >/dev/null; then
-  : > "$W/a.togeda"
+  printf 'PK\003\004' > "$W/a.togeda"
   t=$(gio info -a standard::content-type "$W/a.togeda" | sed -n 's/.*standard::content-type: //p')
   [ "$t" = application/x-togeda ] || fail ".togeda is $t, not application/x-togeda"
 fi
