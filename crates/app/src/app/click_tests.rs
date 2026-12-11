@@ -507,6 +507,33 @@ fn cmd_shift_arrows_move_the_selected_notes_an_octave(cx: &mut TestAppContext) {
     assert_eq!(riff_pitches(&doc, &id, cx), top, "refused whole, not clamped");
 }
 
+/// Logic's Shift+↑ in the piano roll selects the highest note of each chord (Select Highest Notes), not an octave; with
+/// no notes selected it looks at all of them.
+#[gpui::test]
+fn logic_keys_shift_up_selects_each_chords_highest_note(cx: &mut TestAppContext) {
+    let (_t, doc, roll, id, cx, _dir) = open_riff(cx);
+    // A 55 under the first note (60 at tick 0) makes a chord.
+    doc.update(cx, |d, _| {
+        let n = project::types::Note { id: String::new(), p: 55, t: 0.0, d: 960.0, v: 100, lk: false, c: None, r: None, off: false, op: None };
+        d.edit.ed.tx("Add Note", |e| e.write_notes(&id, &[n], &[], true));
+        d.changed_quiet();
+    });
+    cx.run_until_parked();
+    let before = riff_pitches(&doc, &id, cx);
+    let was = commands::KeySet::saved();
+    commands::KeySet::Logic.save();
+    cx.update(|window, cx| { let f = roll.read(cx).focus_handle().clone(); window.focus(&f, cx) });
+    cx.simulate_keystrokes("shift-up");
+    let picked: Vec<i64> = doc.read_with(cx, |d, _| crate::roll::clip_data(&d.song, &id).unwrap().notes).iter().filter(|n| roll.read_with(cx, |r, _| r.selected().contains(&n.id))).map(|n| n.p).collect();
+    cx.simulate_keystrokes("escape shift-down");
+    let low: Vec<i64> = doc.read_with(cx, |d, _| crate::roll::clip_data(&d.song, &id).unwrap().notes).iter().filter(|n| roll.read_with(cx, |r, _| r.selected().contains(&n.id))).map(|n| n.p).collect();
+    was.save();
+    assert_eq!(riff_pitches(&doc, &id, cx), before, "nothing moved");
+    assert_eq!(picked.len(), 8, "one note a chord: {picked:?}");
+    assert!(picked.contains(&60) && !picked.contains(&55), "the chord's top note: {picked:?}");
+    assert!(low.len() == 8 && low.contains(&55) && !low.contains(&60), "Shift+↓: the chord's bottom note: {low:?}");
+}
+
 /// #837 and #838: the clip open in the piano roll is the one the timeline marks, and the notes selected in the roll are
 /// the ones its arrangement preview draws as selected.
 #[gpui::test]

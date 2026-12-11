@@ -750,16 +750,31 @@ impl HelpKey { pub fn keys_in(&self, set: KeySet) -> &'static [&'static str] { s
 
 /// The piano roll's transpose keys (the roll reads them itself, roll/mod.rs; docs/guide/11-shortcuts.md "in the piano
 /// roll"), per key set: Pro Tools, Live, Logic. Each set's published keys: Live's and Pro Tools' ↑/↓ a semitone and
-/// Shift+↑/↓ an octave, Logic's Option+↑/↓ and Option+Shift+↑/↓; Cmd+Shift+↑/↓ an octave in every set (#833, Leo
-/// 2026-12-10; Live's own Cmd+Shift+↑/↓ is velocity deviation, which Togeda has not). The plain arrows stay in Logic's set.
+/// Shift+↑/↓ an octave, Logic's Option+↑/↓ and Option+Shift+↑/↓ (its Shift+↑/↓ select, `ROLL_PICKS`); Cmd+Shift+↑/↓
+/// an octave in every set (#833, Leo 2026-12-10; Live's own Cmd+Shift+↑/↓ is velocity deviation, which Togeda has not).
+/// The plain arrows stay in Logic's set.
 pub struct RollKey { pub name: &'static str, pub semis: i64, pub keys: [&'static [&'static str]; 3] }
 pub static ROLL_KEYS: &[RollKey] = &[
     RollKey { name: "Transpose Up a Semitone", semis: 1, keys: [&["up"], &["up"], &["alt-up", "up"]] },
     RollKey { name: "Transpose Down a Semitone", semis: -1, keys: [&["down"], &["down"], &["alt-down", "down"]] },
-    RollKey { name: "Transpose Up an Octave", semis: 12, keys: [&["shift-up", "cmd-shift-up"], &["shift-up", "cmd-shift-up"], &["alt-shift-up", "shift-up", "cmd-shift-up"]] },
-    RollKey { name: "Transpose Down an Octave", semis: -12, keys: [&["shift-down", "cmd-shift-down"], &["shift-down", "cmd-shift-down"], &["alt-shift-down", "shift-down", "cmd-shift-down"]] },
+    RollKey { name: "Transpose Up an Octave", semis: 12, keys: [&["shift-up", "cmd-shift-up"], &["shift-up", "cmd-shift-up"], &["alt-shift-up", "cmd-shift-up"]] },
+    RollKey { name: "Transpose Down an Octave", semis: -12, keys: [&["shift-down", "cmd-shift-down"], &["shift-down", "cmd-shift-down"], &["alt-shift-down", "cmd-shift-down"]] },
 ];
 impl RollKey { pub fn keys_in(&self, set: KeySet) -> &'static [&'static str] { self.keys[set as usize] } }
+
+/// The piano roll's Select Highest Notes / Select Lowest Notes (Logic's Shift+↑ / Shift+↓, Leo 2026-12-10): the top or
+/// bottom note of each chord (notes starting together), among the selected notes, or all of them with none selected.
+/// Only Logic's set has them; the others' Shift+↑/↓ move an octave.
+pub struct RollPick { pub name: &'static str, pub highest: bool, pub keys: [&'static [&'static str]; 3] }
+pub static ROLL_PICKS: &[RollPick] = &[
+    RollPick { name: "Select Highest Notes", highest: true, keys: [&[], &[], &["shift-up"]] },
+    RollPick { name: "Select Lowest Notes", highest: false, keys: [&[], &[], &["shift-down"]] },
+];
+/// Whether a key typed in the piano roll selects the highest (true) or lowest (false) notes in this key set.
+pub fn roll_pick(set: KeySet, key: &str) -> Option<bool> {
+    let key = key.replace("ctrl-", "cmd-");
+    ROLL_PICKS.iter().find(|r| r.keys[set as usize].contains(&key.as_str())).map(|r| r.highest)
+}
 
 /// The semitones a key typed in the piano roll transposes the selected notes by in this key set, if it is one of
 /// `ROLL_KEYS` (`key` as GPUI writes a keystroke, "cmd-shift-up"; Control counts as Cmd, as the roll's other keys).
@@ -1539,16 +1554,24 @@ mod tests {
             assert_eq!(roll_transpose(set, "cmd-shift-down"), Some(-12), "{}", set.name());
             assert_eq!(roll_transpose(set, "ctrl-shift-up"), Some(12), "Control counts as Cmd in the roll");
             assert_eq!(roll_transpose(set, "up"), Some(1));
-            assert_eq!(roll_transpose(set, "shift-down"), Some(-12));
             assert_eq!(roll_transpose(set, "cmd-up"), None, "{}: Cmd+↑ is not a transpose", set.name());
         }
+        for set in [KeySet::ProTools, KeySet::Live] {
+            assert_eq!(roll_transpose(set, "shift-down"), Some(-12));
+            assert_eq!(roll_pick(set, "shift-up"), None);
+        }
+        // Logic's Shift+↑/↓ are Select Highest / Lowest Notes, not an octave.
+        assert_eq!(roll_transpose(KeySet::Logic, "shift-up"), None);
+        assert_eq!(roll_pick(KeySet::Logic, "shift-up"), Some(true));
+        assert_eq!(roll_pick(KeySet::Logic, "shift-down"), Some(false));
         assert_eq!(roll_transpose(KeySet::Logic, "alt-up"), Some(1));
         assert_eq!(roll_transpose(KeySet::Logic, "alt-shift-down"), Some(-12));
         assert_eq!(roll_transpose(KeySet::ProTools, "alt-up"), None, "Pro Tools' Option+↑ copies and transposes");
         assert_eq!(roll_transpose(KeySet::Live, "alt-up"), None, "Live's Option+↑ selects the next note");
         // No key is two transposes in one set.
         for set in KeySet::ALL {
-            let keys: Vec<&str> = ROLL_KEYS.iter().flat_map(|r| r.keys_in(set).iter().copied()).collect();
+            let mut keys: Vec<&str> = ROLL_KEYS.iter().flat_map(|r| r.keys_in(set).iter().copied()).collect();
+            keys.extend(ROLL_PICKS.iter().flat_map(|r| r.keys[set as usize].iter().copied()));
             let mut uniq = keys.clone();
             uniq.sort();
             uniq.dedup();

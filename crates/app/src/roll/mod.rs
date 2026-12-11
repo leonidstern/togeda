@@ -1116,6 +1116,16 @@ impl RollView {
             // so an octave stays an octave and the chord keeps its shape.
             "up" | "down" => {
                 let typed = format!("{}{}{}{}", if cmd { "cmd-" } else { "" }, if m.alt { "alt-" } else { "" }, if m.shift { "shift-" } else { "" }, ev.keystroke.key);
+                // Logic's Select Highest / Lowest Notes: among the selected notes, or all of them with none selected.
+                if let Some(highest) = crate::commands::roll_pick(crate::commands::KeySet::saved(), &typed) {
+                    let picked = self.selected_notes(&d);
+                    let from = if picked.is_empty() { &d.notes } else { &picked };
+                    self.sel = chord_edge(from, highest).into_iter().collect();
+                    self.info = if highest { "Select Highest Notes".into() } else { "Select Lowest Notes".into() };
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
                 let Some(dp) = crate::commands::roll_transpose(crate::commands::KeySet::saved(), &typed) else { return };
                 let picked = self.selected_notes(&d);
                 if !picked.is_empty() && !transpose_fits(&picked, dp) {

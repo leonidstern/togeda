@@ -967,7 +967,8 @@ In the piano roll:
 - **Drag on the empty grid** to select notes in a box, and **Shift** adds to
   the selection. **Delete** removes the selected notes, **↑ ↓** move them a
   semitone (with **Shift** or **Cmd+Shift**, an octave; with Logic keys
-  **Option** too), **← →** move them a grid step, and
+  **Option** and **Option+Shift**, while **Shift+↑ ↓** select the highest or
+  lowest note of each chord, as in Logic), **← →** move them a grid step, and
   **Cmd+A** selects every note. Notes stay between C-2 and G8: a move that
   would take one past them doesn't happen, so a chord keeps its shape.
 - **Drag a stem** in the velocity lane to set that note's velocity. With

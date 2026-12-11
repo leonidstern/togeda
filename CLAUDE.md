@@ -1288,8 +1288,9 @@ follow, add one line here in the same PR.
   notes on it (Leo 2026-12-10, #837 "highlight it like in live", #838; was its own color 2026-12-08, a step darker
   before, pick A and pin 75, and the name bar inside out before that).
   Transpose keys in the roll (Leo 2026-12-10, #833): Cmd+Shift+↑/↓ an octave in every key set (Live's own is velocity
-  deviation, which Togeda hasn't), ↑/↓ a semitone and Shift+↑/↓ an octave (Live, Pro Tools), Logic also Option+↑/↓ and
-  Option+Shift+↑/↓ (`commands::ROLL_KEYS`); a move past C-2..G8 is refused whole, one Undo step a press. In the roll the bar and beat lines run through the row lines, the C
+  deviation, which Togeda hasn't), ↑/↓ a semitone and Shift+↑/↓ an octave (Live, Pro Tools), Logic Option+↑/↓ and
+  Option+Shift+↑/↓ (`commands::ROLL_KEYS`), its Shift+↑/↓ Select Highest / Lowest Notes as Logic (each chord's top or
+  bottom note among the selected notes, all with none; `ROLL_PICKS`, Leo 2026-12-10); a move past C-2..G8 is refused whole, one Undo step a press. In the roll the bar and beat lines run through the row lines, the C
   rows' lines over them (pin 109: the stronger line wins a crossing). Audio Clip View: waveform full width, a task
   Choice (Gain and Fades · Warp · Clip FX; grabbing a fade/gain or a marker picks it), Warp's state always in the row.
   Drum tracks (`project::music::is_drum_track`) show pad names on 76 px keys and only their rows. With a picture Start is
