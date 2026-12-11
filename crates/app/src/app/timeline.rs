@@ -41,6 +41,8 @@ pub(crate) mod timeline_quantize;
 mod timeline_strip;
 #[path = "timeline_kit.rs"]
 mod timeline_kit;
+#[path = "timeline_tomidi.rs"]
+mod timeline_tomidi;
 // Crossfade, Trim Clip, Heal, Repeat, Normalize, Reverse, Mute and Lock Clip, Rename Clip.
 #[path = "timeline_verbs.rs"]
 mod timeline_verbs;
@@ -340,6 +342,8 @@ pub(super) struct Timeline {
     pub(super) strip: Option<timeline_strip::Strip>,
     /// Quantize Audio's open panel (timeline_quantize.rs).
     pub(super) quant: Option<timeline_quantize::Quant>,
+    /// Convert to MIDI's open panel (timeline_tomidi.rs).
+    pub(super) to_midi: Option<timeline_tomidi::ToMidi>,
     /// Render with Plug-in's open panel (timeline_process.rs).
     pub(super) process: Option<timeline_process::Process>,
     /// Commit Track or Consolidate running in the app: Esc sets it and the app stops the render (timeline_render.rs).
@@ -1797,7 +1801,7 @@ impl Render for Timeline {
         ov.picture = self.picture_ov(cx);
         self.picture_row_after(window);
         let pin_card = self.pin_card_element(cx);
-        let strip_panel = self.strip_panel((vw, vh), cx).or_else(|| self.quant_panel((vw, vh), cx)).or_else(|| self.process_panel((vw, vh), cx)).or_else(|| self.fades_panel((vw, vh), cx)).or_else(|| self.ask_panel((vw, vh), cx));
+        let strip_panel = self.strip_panel((vw, vh), cx).or_else(|| self.quant_panel((vw, vh), cx)).or_else(|| self.to_midi_panel((vw, vh), cx)).or_else(|| self.process_panel((vw, vh), cx)).or_else(|| self.fades_panel((vw, vh), cx)).or_else(|| self.ask_panel((vw, vh), cx));
         let view = self.view;
         let foot = (ov.tempo.clone(), self.data.project.bpm);
         // Alone in the window (a made-up project) the timeline draws its own toolbar; in the shell the shell puts it
@@ -1882,6 +1886,10 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::SliceAtTransients, _, cx| this.make_kit(timeline_kit::KitFrom::Transients, cx)))
             .on_action(cx.listener(|this, _: &commands::SliceOnGrid, _, cx| this.make_kit(timeline_kit::KitFrom::Grid, cx)))
             .on_action(cx.listener(|this, _: &commands::DrumKitFromClips, _, cx| this.make_kit(timeline_kit::KitFrom::Clips, cx)))
+            .on_action(cx.listener(|this, _: &commands::ConvertMelodyToMidi, _, cx| this.to_midi(project::edit::tomidi::Kind::Melody, cx)))
+            .on_action(cx.listener(|this, _: &commands::ConvertDrumsToMidi, _, cx| this.to_midi(project::edit::tomidi::Kind::Drums, cx)))
+            .on_action(cx.listener(|this, _: &commands::ConvertBeatboxToDrums, _, cx| this.to_midi(project::edit::tomidi::Kind::Beatbox, cx)))
+            .on_action(cx.listener(|this, _: &commands::ConvertChordsToMidi, _, cx| this.to_midi(project::edit::tomidi::Kind::Chords, cx)))
             .on_action(cx.listener(|this, _: &commands::GoToStart, _, cx| { this.relocate(0.0); this.show(0.0); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::SnapToggle, _, cx| this.snap_toggle(cx)))
             .on_action(cx.listener(|this, _: &commands::NarrowGrid, _, cx| this.grid_narrower(cx)))
@@ -2002,7 +2010,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::ShorterTracks, _, cx| { this.tracks_taller(0.8, false, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::TallerSelectedTracks, _, cx| { this.tracks_taller(1.25, true, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::ShorterSelectedTracks, _, cx| { this.tracks_taller(0.8, true, cx); cx.notify() }))
-            .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { if this.cancel_render() {} else if this.midi_map_escape(cx) {} else if this.cancel_pick(cx) {} else if this.ask.is_some() { this.ask_close(cx) } else if this.strip.is_some() { this.strip_close(cx) } else if this.quant.is_some() { this.quant_close(cx) } else if this.process_shown() { this.process_hide(cx) } else if this.fades.is_some() { this.fades_close(cx) } else if this.pin_open.is_some() { this.close_pin(cx) } else { this.deselect(cx) } cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { if this.cancel_render() {} else if this.midi_map_escape(cx) {} else if this.cancel_pick(cx) {} else if this.ask.is_some() { this.ask_close(cx) } else if this.strip.is_some() { this.strip_close(cx) } else if this.quant.is_some() { this.quant_close(cx) } else if this.to_midi.is_some() { this.to_midi_close(cx) } else if this.process_shown() { this.process_hide(cx) } else if this.fades.is_some() { this.fades_close(cx) } else if this.pin_open.is_some() { this.close_pin(cx) } else { this.deselect(cx) } cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Delete, _, cx| {
                 // Map mode: the Mapping Browser's selected row. Then selected automation points, then the selected clips;
                 // with none of those, a track picked by its header (Leo 2026-12-07, "delete track just delete key", Live).

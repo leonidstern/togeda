@@ -119,6 +119,11 @@ fn kit_menu(me: &WeakEntity<Timeline>) -> Vec<MenuItem> {
         MenuItem::new("New Drum Kit from Clips", act(me, |t, cx| t.make_kit(KitFrom::Clips, cx))),
     ])]
 }
+/// Convert to MIDI ▸ (the clip and range menus on audio): Melody, Drums, Beatbox to Drums, Chords, each opening the panel.
+fn to_midi_menu(me: &WeakEntity<Timeline>) -> MenuItem {
+    use project::edit::tomidi::Kind;
+    MenuItem::sub("Convert to MIDI", Kind::ALL.into_iter().map(|k| MenuItem::new(k.label(), act(me, move |t, cx| t.to_midi(k, cx)))).collect())
+}
 /// Quantize Audio… (the clip and range menus, as the web's).
 fn quantize_item(me: &WeakEntity<Timeline>) -> MenuItem { MenuItem::new("Quantize Audio…", act(me, |t, cx| t.quantize_audio(cx))) }
 /// Render with Plug-in… (the clip and range menus; audio clips only).
@@ -315,7 +320,7 @@ impl Timeline {
                 ];
                 // Pro Tools' Fades and Clip Gain (the page's clip menu): fades at the press, the gain nudges and reset.
                 let midi = c.notes.is_some();
-                if !midi { items.splice(1..1, [separate_menu(&me), quantize_item(&me)].into_iter().chain(kit_menu(&me))); }
+                if !midi { items.splice(1..1, [separate_menu(&me), quantize_item(&me)].into_iter().chain(kit_menu(&me)).chain([to_midi_menu(&me)])); }
                 if !midi {
                     let (f1, f2) = (id.clone(), id.clone());
                     items.push(MenuItem::sub("Fades", vec![
@@ -369,6 +374,7 @@ impl Timeline {
                     quantize_item(&me),
                 ]);
                 items.extend(kit_menu(&me));
+                items.push(to_midi_menu(&me));
                 items.extend([
                     MenuItem::Divider,
                     keyed(MenuItem::new("Cut", act(&me, |t, cx| t.cut(cx))), "Cut"),

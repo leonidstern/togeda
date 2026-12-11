@@ -144,6 +144,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             surface: Default::default(),
             strip: None,
             quant: None,
+            to_midi: None,
             process: None,
             render_cancel: None,
             fades: None,

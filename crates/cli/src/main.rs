@@ -23,6 +23,7 @@ mod edit_places;
 mod kit_tracks;
 mod kit_make;
 mod ops_kit;
+mod ops_tomidi;
 mod patterns;
 mod patterns_fetch;
 mod freesound;

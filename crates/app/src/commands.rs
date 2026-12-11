@@ -42,6 +42,14 @@ actions!(
         SliceOnGrid,
         /// ... › New Drum Kit from Clips: a pad a selected clip.
         DrumKitFromClips,
+        /// Convert to MIDI › Melody: the selection's audio heard as one voice's notes on a new MIDI track (the panel).
+        ConvertMelodyToMidi,
+        /// ... › Drums: each hit a note on its General MIDI key.
+        ConvertDrumsToMidi,
+        /// ... › Beatbox to Drums: mouth sounds as Kick, Snare and Hat.
+        ConvertBeatboxToDrums,
+        /// ... › Chords: a chord a beat, held.
+        ConvertChordsToMidi,
         Delete,
         /// The selected time's audio, or the selected clips, to the clipboard and out of the project.
         Cut,
@@ -522,6 +530,10 @@ table! { $;
     Command { name: "Slice to MIDI Track at Transients", menu: "Clip", place: Place::Timeline, keys: same(&[]), action: || Box::new(SliceAtTransients), line: false },
     Command { name: "Slice to MIDI Track on Grid", menu: "Clip", place: Place::Timeline, keys: same(&[]), action: || Box::new(SliceOnGrid), line: false },
     Command { name: "New Drum Kit from Clips", menu: "Clip", place: Place::Timeline, keys: same(&[]), action: || Box::new(DrumKitFromClips), line: false },
+    Command { name: "Convert Melody to MIDI", menu: "Clip", place: Place::Timeline, keys: same(&[]), action: || Box::new(ConvertMelodyToMidi), line: false },
+    Command { name: "Convert Drums to MIDI", menu: "Clip", place: Place::Timeline, keys: same(&[]), action: || Box::new(ConvertDrumsToMidi), line: false },
+    Command { name: "Convert Beatbox to Drums", menu: "Clip", place: Place::Timeline, keys: same(&[]), action: || Box::new(ConvertBeatboxToDrums), line: false },
+    Command { name: "Convert Chords to MIDI", menu: "Clip", place: Place::Timeline, keys: same(&[]), action: || Box::new(ConvertChordsToMidi), line: false },
     Command { name: "Delete", menu: "Edit", place: Place::Timeline, keys: [&["backspace", "delete", "cmd-b"], &["backspace", "delete"], &["backspace", "delete"]], action: || Box::new(Delete), line: false },
     Command { name: "Cut", menu: "Edit", place: Place::Timeline, keys: [&["cmd-x", "x"], &["cmd-x"], &["cmd-x"]], action: || Box::new(Cut), line: true },
     Command { name: "Copy", menu: "Edit", place: Place::Timeline, keys: [&["cmd-c", "c"], &["cmd-c"], &["cmd-c"]], action: || Box::new(Copy), line: false },
@@ -826,6 +838,7 @@ pub const SUBMENUS: &[(&str, &str, &[&str])] = &[
     ("Edit", "Time", &["Insert Silence on These Tracks", "Delete and Close Gap", "Close Gaps"]),
     ("Clip", "Separate Clip", &["Separate Clip at Transients", "Separate Clip on Grid"]),
     ("Clip", "Slice to MIDI Track", &["Slice to MIDI Track at Transients", "Slice to MIDI Track on Grid"]),
+    ("Clip", "Convert to MIDI", &["Convert Melody to MIDI", "Convert Drums to MIDI", "Convert Beatbox to Drums", "Convert Chords to MIDI"]),
     ("Clip", "Clip Gain", &["Clip Gain Up 1 dB", "Clip Gain Down 1 dB", "Reset Clip Gain"]),
     ("Clip", "Alias", &["Duplicate as Alias", "Link as Aliases", "Unlink Alias"]),
     ("Clip", "Spot", &["Spot Clip…", "Spot to Original Time Stamp"]),
@@ -874,7 +887,11 @@ pub fn sub_label(sub: &str, name: &str) -> String {
             let mut c = r.chars();
             c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
         }
-        _ => name.into(),
+        // "Convert to MIDI" › "Convert Melody to MIDI" is Melody, "Convert Beatbox to Drums" Beatbox to Drums.
+        _ => match sub.split_once(' ').and_then(|(first, rest)| Some((name.strip_prefix(first)?.strip_prefix(' ')?, rest))) {
+            Some((r, rest)) if rest.starts_with("to ") => r.strip_suffix(rest).map_or(r, str::trim_end).to_string(),
+            _ => name.into(),
+        },
     }
 }
 
@@ -1326,6 +1343,9 @@ mod tests {
     fn submenu_items_dont_repeat_the_submenus_name() {
         assert_eq!(sub_label("Separate Clip", "Separate Clip at Transients"), "At Transients");
         assert_eq!(sub_label("Slice to MIDI Track", "Slice to MIDI Track on Grid"), "On Grid");
+        assert_eq!(sub_label("Convert to MIDI", "Convert Melody to MIDI"), "Melody");
+        assert_eq!(sub_label("Convert to MIDI", "Convert Beatbox to Drums"), "Beatbox to Drums");
+        assert_eq!(sub_label("Clip Gain", "Clip Gain Up 1 dB"), "Clip Gain Up 1 dB");
         assert_eq!(sub_label("Spot", "Spot to Original Time Stamp"), "To Original Time Stamp");
         assert_eq!(sub_label("Spot", "Spot Clip…"), "Spot Clip…");
         let bar = menus_for(&MenuState::default());

@@ -1,0 +1,21 @@
+# Convert to MIDI (Leo 2026-12-11, "do recs" 1-6 of the audio and voice to MIDI page): the clip menu's Convert to MIDI ›
+# Melody, Drums, Beatbox to Drums, Chords open one floating panel on that kind; Esc closes it and nothing changed.
+# The hearing itself is checked by crates/project/tests/tomidi.rs (the made-up takes) and `togeda tomidi`.
+open: Demo Song
+size: 1440x900
+keep:song_sig
+keep:undo_steps
+right:@clip:Drums
+expect:menu_items~Convert to MIDI
+pick:Convert to MIDI › Drums
+expect:panel=convert to midi
+key:escape
+expect:panel=
+right:@clip:Drums
+pick:Convert to MIDI › Melody
+expect:panel=convert to midi
+do:QuantizeAudio
+expect:panel=quantize audio  # one floating panel at a time
+key:escape
+same:song_sig
+same:undo_steps

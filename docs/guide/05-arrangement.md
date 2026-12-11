@@ -1166,6 +1166,43 @@ Each pad is a WAV of its own in the project's Audio Files ("Loop Kick",
 those files have come down with the project. Until then its plug-in card
 says the sounds aren't on this computer yet.
 
+### Convert to MIDI
+
+**Hum it, get the notes.** Sing a line, play a riff, beatbox a groove or bring
+in a chord loop, then turn it into MIDI you can edit. Select audio clips, or
+time on audio tracks, right-click and choose **Convert to MIDI**:
+
+- **Melody**: one voice or instrument as notes. The pitch is read frame by
+  frame, so a slide belongs to the note it reaches and a held note with
+  vibrato stays one note.
+- **Drums**: each hit as a note on its General MIDI key (Kick on C1, Snare
+  on D1, Hat on F#1, Open Hat, Cymbal, Toms and Perc).
+- **Beatbox to Drums**: mouth sounds as drums. A low thump is a Kick, a
+  hiss a Hat, a crack a Snare.
+- **Chords**: a chord a beat, played as a bass note and a triad, named in
+  the info bar ("C Am F G").
+
+A new MIDI track goes under each source track, named after it ("Vox
+Melody", "Loop Drums"). The audio stays where it was and keeps playing, so
+you hear both. Put an instrument on the new track, or mute the audio. One
+Cmd+Z takes it all back.
+
+The panel sets how it listens:
+
+- **Sensitivity**: higher keeps quieter notes and splits on softer attacks.
+- **Shortest Note**: anything shorter joins its neighbor.
+- **Snap to Grid** and **Amount**: note starts move toward the grid, by
+  that much. Off keeps the timing you played.
+- **Pitch Bend**: a melody's slides and vibrato go in the clip's pitch bend
+  lane (±2 semitones), so the instrument sings them.
+- **Snap to Key**: notes a little off the project's scale (or the key the
+  notes say, when it's clear) move onto it. Far-off notes stay put.
+
+Velocities follow how loud each note was. The info bar says what was heard:
+the key, how far off concert pitch the take was, and how many notes Togeda
+was unsure of. Melody hears one voice at a time; for a full mix, convert the
+part you want from its own track.
+
 ### One kit from many one-shots
 
 **Twelve instruments for twelve clicks? One kit plays them all.** When a

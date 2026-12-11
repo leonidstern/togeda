@@ -31,6 +31,7 @@ pub mod smf;
 pub mod tempo;
 pub mod timecode;
 pub mod timefmt;
+pub mod transcribe;
 pub mod types;
 pub mod util;
 

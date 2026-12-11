@@ -1,9 +1,10 @@
 # MIDI commands: how they must behave
 
 Group "midi" of the `togeda` CLI (crates/cli): midi-track, midi, notes, cc, scale, transform, bars, grid, alias,
-copy-bars, harmony, midi-import, midi-export, role, score, plan, check, groove, vary, pattern, kit --tracks.
+copy-bars, harmony, midi-import, midi-export, role, score, plan, check, groove, vary, pattern, kit --tracks, tomidi.
 Code: src/ops_mix.rs (midi-track, midi, notes), src/ops_midi.rs and src/midi.rs (the rest of the note work),
-src/ops_music.rs and src/score_file.rs (score, plan, check, vary, groove, pattern), src/ops_kit.rs (kit --tracks).
+src/ops_music.rs and src/score_file.rs (score, plan, check, vary, groove, pattern), src/ops_kit.rs (kit --tracks),
+src/ops_tomidi.rs (tomidi, on crates/project edit/tomidi.rs and transcribe.rs).
 Judged as a long-time Pro Tools, Logic and Live user would; CLAUDE.md "MIDI tracks and the piano roll" and
 "MIDI and audio stay apart" are the decisions behind it.
 
@@ -379,6 +380,26 @@ Like: Live Drum Rack from slices / Logic Quick Sampler; Togeda's Combine N Track
 - KITT-4: an audio, group or VCA track in `--tracks` is refused (1); unknown is 3.
 - KITT-5: no togeda-render: not_found (3) naming how to build it; nothing saved.
 - KITT-6: `--dry-run` says what it would make and prints nothing to disk.
+
+## tomidi
+
+Like: Live's Convert Melody/Harmony/Drums to New MIDI Track, Logic's Flex Pitch to MIDI; Togeda's Convert to MIDI.
+
+- TOMIDI-1: `tomidi <p> <#clip|track…> --melody|--drums|--beatbox|--chords` makes one new MIDI track right after each
+  source track ("Vox Melody", "Loop Drums", "Mouth Beat", "Keys Chords"), its role set, one clip on whole bars; the
+  audio is untouched; one commit. Exactly one kind flag; none or two is a usage error (2).
+- TOMIDI-2: `--melody` notes come from one voice: tuning taken off (said in cents when 10 or more), velocities from
+  the level, a held note with vibrato or a trill is one note, a slide belongs to the note it reaches; `--bend` writes
+  the clip's pitch bend lane (±2 semitones); notes within 3/4 of a semitone of the project's scale (else a detected key
+  with correlation ≥ 0.6) move onto it unless `--no-key`.
+- TOMIDI-3: `--drums` puts hits on GM keys (Kick 36, Snare 38, Hat 42, Open Hat 46, Cymbal 49, Perc 39, toms by pitch
+  on 41/45/48/50); `--beatbox` on Kick, Snare, Hat, Open Hat; `--chords` a major or minor triad a beat (bass 40-51,
+  triad 55-67), the names in the line.
+- TOMIDI-4: `--snap` (default 1/16, `off`) and `--amount` (0-100, default 50) move starts only; melody notes never
+  overlap the next. `--sensitivity` 0-100 and `--shortest` 20-1000 ms; out of range is a usage error naming the range.
+- TOMIDI-5: `--from/--to` bars take only that part of the clips; nothing inside is refused (1).
+- TOMIDI-6: prints a line per new track (role, what was heard, note count, clip id, pitch bend points), the melody's
+  unsure notes (sure < 0.5) with their bars, and the first 16 notes.
 
 ## Gaps
 

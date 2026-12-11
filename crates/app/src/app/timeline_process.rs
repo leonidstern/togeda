@@ -83,6 +83,7 @@ impl Timeline {
         if edit.is_none() && let Err(e) = self.process_plan(cx) { *self.shared.status.lock().unwrap() = e; return; }
         if self.strip.is_some() { self.strip_close(cx); }
         if self.quant.is_some() { self.quant_close(cx); }
+        if self.to_midi.is_some() { self.to_midi_close(cx); }
         let query = cx.new(|cx| TextField::new("Search plug-ins", cx));
         let sub = cx.subscribe(&query, |t: &mut Self, _, ev: &FieldEvent, cx| {
             if let (FieldEvent::Changed(_), Some(p)) = (ev, t.process.as_mut()) { p.error = None; cx.notify(); }
