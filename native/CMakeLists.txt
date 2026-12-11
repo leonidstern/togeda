@@ -447,7 +447,8 @@ if(DAW_BRIDGE_EMBED)
   elseif(UNIX)
     # Linux's shell services (EngineLinux.cpp): the network through libcurl (libcurl4-openssl-dev to build; without
     # it uploads only reach http:// stacks). The keyring is the app's (togeda_engine.h secret_read, crates/engine).
-    target_sources(togeda_engine PRIVATE capi/EngineLinux.cpp)
+    # Picture and video run the person's own ffmpeg program (services/FfmpegLinux.h): nothing of FFmpeg is linked.
+    target_sources(togeda_engine PRIVATE capi/EngineLinux.cpp services/FfmpegLinux.cpp)
     find_package(CURL)
     if(CURL_FOUND)
       target_sources(togeda_engine PRIVATE services/HttpCurl.cpp)
@@ -534,6 +535,12 @@ if(TOGEDA_TESTS)
     set_tests_properties(${t} PROPERTIES LABELS bridge)
   endforeach()
   if(UNIX AND NOT APPLE)
+    # Picture and video through the person's ffmpeg (services/FfmpegLinux.h): cut marks, To Share with the burn-in, M4A.
+    # Skipped (77) where ffmpeg isn't installed.
+    add_executable(ffmpeg-linux-test tests/ffmpeg-linux-test.cpp services/FfmpegLinux.cpp)
+    target_link_libraries(ffmpeg-linux-test PRIVATE daw_bridge_core)
+    add_test(NAME ffmpeg-linux-test COMMAND ffmpeg-linux-test)
+    set_tests_properties(ffmpeg-linux-test PROPERTIES LABELS bridge TIMEOUT 120 SKIP_RETURN_CODE 77)
     # Linux's shell services (capi/EngineLinux.cpp): curl against a server on this computer.
     find_package(CURL)
     if(CURL_FOUND)

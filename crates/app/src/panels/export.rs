@@ -222,7 +222,7 @@ pub struct ExportSheet {
     /// Bars' first and last bar (1-based), typed.
     bar_fields: (Entity<TextField>, Entity<TextField>),
     bars: (i64, i64),
-    /// The Togeda app can write To Share (the Mac's AVFoundation); else the sheet says where it is made.
+    /// The Togeda app can write To Share (the Mac's AVFoundation, ffmpeg on Linux); else the sheet says where it is made.
     can_video: bool,
     /// The Range area's tallest height drawn: it keeps that room, so a shorter line (Bars' fields) doesn't make the
     /// sheet shorter and jump (Leo 2026-12-05, pick 5 of the monkey's real-project round).

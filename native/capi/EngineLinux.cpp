@@ -1,5 +1,5 @@
 // Linux's own parts of the engine inside the GPUI app (togeda_engine.h), as EngineMac.mm is the Mac's: the network,
-// web addresses in the person's browser and Show in Folder. The keyring is the app's own (togeda_engine.h
+// web addresses in the person's browser, Show in Folder, and picture and video through ffmpeg. The keyring is the app's own (togeda_engine.h
 // secret_read). The rest of the Platform stays unset (the
 // editor or the engine says what isn't offered).
 
@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "Bridge.h"
+#include "FfmpegLinux.h"
 #ifdef TOGEDA_CURL
 #include "HttpCurl.h"
 #endif
@@ -77,6 +78,11 @@ void fillLinuxPlatform(Platform& p) {
     p.http = curlHttp;
     p.download = curlDownload;
 #endif
+    // Picture and video through the person's own ffmpeg program (services/FfmpegLinux.h): cut marks and Conform's
+    // fingerprints, Export Video / To Share / Share Copy, and an export's M4A copy. Cut lists stay the Mac's.
+    p.pictureCells = ffPictureCells;
+    p.shareVideo = ffShareVideo;
+    p.m4a = ffM4a;
 }
 
 }  // namespace togeda_embed

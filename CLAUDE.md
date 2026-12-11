@@ -1287,6 +1287,9 @@ follow, add one line here in the same PR.
   builds it and opens the Demo Song on GitHub's Linux runner.
   The sign-in keyring is Rust's keyring-core with its zbus Secret Service store, not libsecret (Leo 2026-12-11,
   "switch": libsecret is LGPL, even loaded at run time).
+  Picture and video on Linux run the person's own `ffmpeg`/`ffprobe` as separate programs (Leo 2026-12-11, "yes" to
+  item 8, then "merge with all prs" on option 1): never linked, loaded or shipped (FFmpeg is LGPL/GPL); the AppImage
+  only asks for it; GPU decoding first (Vulkan, else VAAPI). Cut lists and .svg/.html pictures stay Mac-only.
 - Togeda for Windows (Leo 2026-11-10, Windows spec page 1xmZ2NTWVfCHM7XthLX9kn):
   no code signing and no ASIO, ever unless he asks ("dont want sign any";
   picks 9c, 4d, 5b). W1 ("go recs"): the window is WebView2 (1a), the

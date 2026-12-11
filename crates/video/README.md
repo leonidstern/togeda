@@ -35,6 +35,17 @@ file ──FrameSource──▶ decoder thread ──▶ ring of N decoded frame
   decoder errors at the top. The timeline mounts it under the toolbar (Picture in the info bar); docs/dev/native.md
   "Picture" lists what it does.
 
+### Linux: the person's ffmpeg
+
+`FfSource` (src/ffmpeg.rs) runs `ffprobe` once for size, rate, length and the timecode tag (`;` is drop frame), then one
+`ffmpeg` that decodes forward from frame `i` (`-ss` a quarter frame before it) as RGBA on a pipe: the next frame is one
+read, a jump back or more than 2 s ahead starts a new one. `thumb_at` is one ffmpeg run a tile (keyframes only when the
+tolerance allows), `write_jpeg` ffmpeg's MJPEG, `make_playable_copy` and `export_sound` one ffmpeg run each. Programs,
+not libraries: nothing of FFmpeg (LGPL or GPL) is linked or loaded, and the app doesn't ship it. Variable-rate files use
+their average rate. Decoding is on the GPU where ffmpeg can (`hwaccel`: Vulkan Video, else VAAPI, else the CPU).
+`tests/ffmpeg.rs` encodes the fake source's numbered frames and reads them back (skipped without
+ffmpeg).
+
 ### Why an Objective-C shim and not objc2
 
 The offline registry has no objc2 crates, and the calls needed are few: `AVAssetReader` + `AVAssetReaderTrackOutput`
@@ -97,4 +108,4 @@ there is no A/V drift to manage: the picture is always the follower of the engin
 - Rotation, VFR, 4K memory (a 4K ring of 24 frames is about 800 MB: lower `cap` by resolution, or keep frames as
   `CVPixelBuffer`/IOSurface and upload without a CPU copy; the spike copies through RGBA twice).
 - Animated .svg/.html pictures stay a web feature (sandboxed iframe) unless the editor gets a web view for them.
-- Windows: Media Foundation source behind the same trait.
+- Windows: Media Foundation source behind the same trait. Linux: done with the person's ffmpeg (above).

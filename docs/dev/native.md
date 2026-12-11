@@ -531,8 +531,19 @@ The app builds and runs on Linux (x64 and arm64) from the same code; it isn't of
   comes in), so the command table, bindings and modifier checks stay in the Mac's words, and menus show Linux's
   ("Ctrl+Shift+S", Alt, Super, Backspace, Enter; `commands::label`).
 - **Data folder**: `~/.local/share/togeda` (`$XDG_DATA_HOME/togeda`) in place of Application Support.
+- **Picture and video run the person's own `ffmpeg`** (`ffmpeg` and `ffprobe` on PATH, or `TOGEDA_FFMPEG` /
+  `TOGEDA_FFPROBE`), as separate programs over pipes, never linked or loaded: Togeda takes permissive licences only and
+  FFmpeg is LGPL or GPL, so the app doesn't ship it either. The picture track's frames, filmstrip tiles, timecode,
+  Make Playable Copy, Guide Audio and `togeda comments --frames` come from `crates/video/src/ffmpeg.rs` (`FfSource`:
+  one ffmpeg decoding forward, a new one on a jump back or more than 2 s ahead); cut marks and Conform's fingerprints,
+  Export Video / To Share / Share Copy (the burn-in through ffmpeg's `drawtext`, H.264 through the person's libx264, else
+  OpenH264) and an export's M4A copy from `native/services/FfmpegLinux.cpp`. Without ffmpeg each says to install it.
+  Decoding asks ffmpeg for the GPU first (`-hwaccel vulkan`, else `vaapi`, found once a run; `TOGEDA_HWACCEL` names
+  one or `none`); a codec the GPU can't decode falls back to the CPU inside ffmpeg. The window draws the frames through
+  Vulkan either way.
+  Still Mac-only here: cut lists and .svg/.html pictures, and `togeda-picture` (agents' stills, sheets, conform).
 - **What is still Mac-only**: everything behind `macshell::mac` does nothing on Linux (Open… panel, Open Recent, About,
-  updates, confirmations, Show in Finder), as do plug-in windows, MIDI and audio input, and the picture.
+  updates, confirmations, Show in Finder), as do plug-in windows, MIDI and audio input.
 
 To build and run it on a Mac, in Docker (colima) with the box in `tooling/linux/`:
 

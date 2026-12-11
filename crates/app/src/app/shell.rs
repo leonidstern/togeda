@@ -775,7 +775,7 @@ impl Shell {
         let Some(doc) = self.doc.clone() else { return };
         if self.export_cancel.is_some() { return; } // one at a time; its status shows
         let has_sel = doc.read(cx).range.is_some();
-        // To Share needs the app to have an encoder for it (the Mac's AVFoundation).
+        // To Share needs the app to have an encoder for it (the Mac's AVFoundation, ffmpeg on Linux).
         let can_video = self.timeline.read(cx).live().is_some_and(|l| l.can_share_video());
         // A cut list's video needs the app to draw it from its own text.
         let can_video = can_video && (editor_core::to_share::cut_of(&doc.read(cx).song).is_none()
