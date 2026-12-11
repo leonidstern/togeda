@@ -17,6 +17,10 @@
 #   usr/share/togeda/version                 0.1.<build>
 #   usr/share/fonts/togeda/Inter-*           for what the engine draws itself (the editor has its own copy built in)
 #
+# Not inside: FFmpeg. Picture and video run the person's own ffmpeg and ffprobe as separate programs (TOGEDA_FFMPEG,
+# TOGEDA_FFPROBE point elsewhere); FFmpeg is LGPL/GPL, so it is never bundled. Without it the app works and the picture
+# features say to install it (sudo apt install ffmpeg).
+#
 # Updates: with ED_KEY (the base64 public half of the update key, bridge.yml's `key` job) and BUILD the app checks
 # https://bridge.togeda.app/linux.json hourly and replaces this file (crates/updates). Without them it never updates,
 # like a Mac build without Sparkle.
