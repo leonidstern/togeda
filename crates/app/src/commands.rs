@@ -1233,6 +1233,14 @@ mod tests {
     }
 
     #[test]
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    fn key_labels_read_in_linuxs_words() {
+        assert_eq!(label("cmd-shift-backspace"), "Ctrl+Shift+Backspace");
+        assert_eq!((label("alt-left"), label("ctrl-n"), label("cmd-m"), label("enter")), ("Alt+←".into(), "Super+N".into(), "Ctrl+M".into(), "Enter".into()));
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")] // the Mac's key words (Cmd, Option, Delete), as the guide writes them
     fn key_labels_read_as_on_a_mac() {
         assert_eq!(label("cmd-shift-backspace"), "Cmd+Shift+Delete");
         assert_eq!(label("alt-left"), "Option+←");
@@ -1395,6 +1403,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")] // the Mac's key words (Cmd, Option, Delete), as the guide writes them
     fn lives_track_and_view_keys_work_in_the_mac_app() {
         // Leo 2026-12-07, "cmd+t to add a track": Live's keys the browser used to keep.
         let keys = |n: &str, set: KeySet| COMMANDS.iter().find(|c| c.name == n).unwrap().keys_in(set).to_vec();
@@ -1501,6 +1510,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")] // the Mac's key words (Cmd, Option, Delete), as the guide writes them
     fn the_shortcut_list_follows_the_key_set() {
         let rows = |set| shortcut_sections(set).into_iter().flat_map(|(_, r)| r).collect::<Vec<_>>();
         let find = |set, n: &str| rows(set).into_iter().find(|r| r.0 == n).map(|r| r.1);
@@ -1517,6 +1527,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")] // the Mac's key words (Cmd, Option, Delete), as the guide writes them
     fn cmd_m_is_midi_map_mode_only_in_lives_set() {
         let find = |set, n: &str| shortcut_sections(set).into_iter().flat_map(|(_, r)| r).find(|r| r.0 == n).map(|r| r.1);
         for set in KeySet::ALL {
@@ -1613,6 +1624,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")] // the Mac's key words (Cmd, Option, Delete), as the guide writes them
     fn the_guides_keys_are_the_bindings() {
         // Keys the timeline reads itself rather than through the table: A (automation), 1 to 9 (sections).
         const RAW: [&str; 1] = ["A"];
