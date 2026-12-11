@@ -69,8 +69,12 @@ grep -qx "Exec=\"$IMG\" %U" "$D" || fail "the entry didn't follow the moved AppI
 if command -v xdg-mime >/dev/null; then
   [ "$(xdg-mime query default x-scheme-handler/togeda-bridge)" = togeda.desktop ] || fail "togeda-bridge:// doesn't open Togeda"
   [ "$(xdg-mime query default application/x-togeda)" = togeda.desktop ] || fail ".togeda doesn't open Togeda"
+fi
+# The file type by name, as file managers read it (shared-mime-info through GIO; xdg-mime may ask `file` instead).
+if command -v gio >/dev/null; then
   : > "$W/a.togeda"
-  [ "$(xdg-mime query filetype "$W/a.togeda")" = application/x-togeda ] || fail ".togeda isn't application/x-togeda"
+  t=$(gio info -a standard::content-type "$W/a.togeda" | sed -n 's/.*standard::content-type: //p')
+  [ "$t" = application/x-togeda ] || fail ".togeda is $t, not application/x-togeda"
 fi
 
 # A link opened the way a browser opens it reaches the app (through the entry's Exec, here the stub via a wrapper
