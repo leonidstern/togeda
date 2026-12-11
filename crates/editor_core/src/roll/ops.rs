@@ -173,6 +173,10 @@ pub fn box_select(notes: &[Note], g: &Geom, ticks: (f64, f64), y0: f32, y1: f32)
 }
 
 /// The arrow keys: a step in time or `dp` semitones (an octave with Shift), in the scale's steps when Snap to Key is on.
+/// Whether every note of `moving` stays within MIDI 0..127 moved `dp` semitones (a key's transpose is refused whole
+/// when one would leave, #833).
+pub fn transpose_fits(moving: &[Note], dp: i64) -> bool { moving.iter().all(|n| (0..=127).contains(&(n.p + dp))) }
+
 pub fn nudge(moving: &[Note], dt: f64, dp: i64, scale: Option<&Scale>) -> Vec<Note> {
     let (lo, hi) = (moving.iter().map(|n| n.p).min().unwrap_or(0), moving.iter().map(|n| n.p).max().unwrap_or(0));
     let first = moving.iter().map(|n| n.t).fold(f64::INFINITY, f64::min);
@@ -224,6 +228,16 @@ mod tests {
     const BAR: f64 = 3840.0;
     fn note(id: &str, p: i64, t: f64, d: f64) -> Note { Note { id: id.into(), p, t, d, v: 100, lk: false, c: None, r: None, off: false, op: None } }
     fn geom() -> Geom { Geom { w: 444.0, h: 300.0, row: 10.0, v0: 0.0, ppt: 0.1, list: (0..=127u8).rev().collect(), top: 127 - 72, lane_h: 52.0, lanes: 1, shift: 0.0, keys: 0.0 } }
+
+    #[test]
+    fn an_octave_past_the_top_or_bottom_is_refused_whole() {
+        let chord = [note("a", 110, 0.0, 10.0), note("b", 118, 0.0, 10.0)];
+        assert!(transpose_fits(&chord, 9));
+        assert!(!transpose_fits(&chord, 12), "118 + 12 passes G8");
+        assert!(transpose_fits(&chord, -12));
+        assert!(!transpose_fits(&[note("c", 5, 0.0, 10.0)], -12));
+        assert!(transpose_fits(&[note("c", 0, 0.0, 10.0)], 0));
+    }
 
     #[test]
     fn grid_values() {

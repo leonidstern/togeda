@@ -748,6 +748,26 @@ pub static HELP_KEYS: &[HelpKey] = &[
 ];
 impl HelpKey { pub fn keys_in(&self, set: KeySet) -> &'static [&'static str] { self.keys[set as usize] } }
 
+/// The piano roll's transpose keys (the roll reads them itself, roll/mod.rs; docs/guide/11-shortcuts.md "in the piano
+/// roll"), per key set: Pro Tools, Live, Logic. Each set's published keys: Live's and Pro Tools' ↑/↓ a semitone and
+/// Shift+↑/↓ an octave, Logic's Option+↑/↓ and Option+Shift+↑/↓; Cmd+Shift+↑/↓ an octave in every set (#833, Leo
+/// 2026-12-10; Live's own Cmd+Shift+↑/↓ is velocity deviation, which Togeda has not). The plain arrows stay in Logic's set.
+pub struct RollKey { pub name: &'static str, pub semis: i64, pub keys: [&'static [&'static str]; 3] }
+pub static ROLL_KEYS: &[RollKey] = &[
+    RollKey { name: "Transpose Up a Semitone", semis: 1, keys: [&["up"], &["up"], &["alt-up", "up"]] },
+    RollKey { name: "Transpose Down a Semitone", semis: -1, keys: [&["down"], &["down"], &["alt-down", "down"]] },
+    RollKey { name: "Transpose Up an Octave", semis: 12, keys: [&["shift-up", "cmd-shift-up"], &["shift-up", "cmd-shift-up"], &["alt-shift-up", "shift-up", "cmd-shift-up"]] },
+    RollKey { name: "Transpose Down an Octave", semis: -12, keys: [&["shift-down", "cmd-shift-down"], &["shift-down", "cmd-shift-down"], &["alt-shift-down", "shift-down", "cmd-shift-down"]] },
+];
+impl RollKey { pub fn keys_in(&self, set: KeySet) -> &'static [&'static str] { self.keys[set as usize] } }
+
+/// The semitones a key typed in the piano roll transposes the selected notes by in this key set, if it is one of
+/// `ROLL_KEYS` (`key` as GPUI writes a keystroke, "cmd-shift-up"; Control counts as Cmd, as the roll's other keys).
+pub fn roll_transpose(set: KeySet, key: &str) -> Option<i64> {
+    let key = key.replace("ctrl-", "cmd-");
+    ROLL_KEYS.iter().find(|r| r.keys_in(set).contains(&key.as_str())).map(|r| r.semis)
+}
+
 /// The menus in the bar's order (the shell's own Togeda, Window and Help go around them).
 pub const MENUS: [&str; 7] = ["File", "Edit", "Clip", "Track", "View", "Transport", "Audio"];
 
@@ -1508,6 +1528,32 @@ mod tests {
             if !seen_pt.contains(&n) && !UNLISTED.iter().any(|u| norm(u) == n) { wrong.push(format!("{c}: {n} is not in docs/guide/11-shortcuts.md")); }
         }
         assert!(wrong.is_empty(), "the guide and the keys disagree:\n{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn the_piano_rolls_transpose_keys_follow_each_key_set() {
+        // #833: Cmd+Shift+↑/↓ an octave in every set; Live's and Pro Tools' published ↑/↓ and Shift+↑/↓; Logic's
+        // Option+↑/↓ and Option+Shift+↑/↓.
+        for set in KeySet::ALL {
+            assert_eq!(roll_transpose(set, "cmd-shift-up"), Some(12), "{}", set.name());
+            assert_eq!(roll_transpose(set, "cmd-shift-down"), Some(-12), "{}", set.name());
+            assert_eq!(roll_transpose(set, "ctrl-shift-up"), Some(12), "Control counts as Cmd in the roll");
+            assert_eq!(roll_transpose(set, "up"), Some(1));
+            assert_eq!(roll_transpose(set, "shift-down"), Some(-12));
+            assert_eq!(roll_transpose(set, "cmd-up"), None, "{}: Cmd+↑ is not a transpose", set.name());
+        }
+        assert_eq!(roll_transpose(KeySet::Logic, "alt-up"), Some(1));
+        assert_eq!(roll_transpose(KeySet::Logic, "alt-shift-down"), Some(-12));
+        assert_eq!(roll_transpose(KeySet::ProTools, "alt-up"), None, "Pro Tools' Option+↑ copies and transposes");
+        assert_eq!(roll_transpose(KeySet::Live, "alt-up"), None, "Live's Option+↑ selects the next note");
+        // No key is two transposes in one set.
+        for set in KeySet::ALL {
+            let keys: Vec<&str> = ROLL_KEYS.iter().flat_map(|r| r.keys_in(set).iter().copied()).collect();
+            let mut uniq = keys.clone();
+            uniq.sort();
+            uniq.dedup();
+            assert_eq!(uniq.len(), keys.len(), "{}: a roll key twice", set.name());
+        }
     }
 
     #[test]

@@ -8,7 +8,7 @@
 //! move it (Option copies), its right edge changes the length, its left edge the start; drag on the empty grid selects
 //! with a box (Shift adds); drag a stem in the lane for velocity or chance; a click on a key selects that pitch's notes;
 //! drag on the ruler: sideways scrolls, up/down zooms. Draw mode (B): click and drag lay one note per grid cell. Keys:
-//! Delete, arrows (Shift: octave), Cmd+A, Cmd+U Quantize, B, Cmd+Z / Cmd+Shift+Z. Each gesture is one named undo step
+//! Delete, arrows (Shift or Cmd+Shift: octave; the key set's, commands::ROLL_KEYS), Cmd+A, Cmd+U Quantize, B, Cmd+Z / Cmd+Shift+Z. Each gesture is one named undo step
 //! written through `Doc::write` (`Editor::write_notes`), so the timeline's snapshot resend and save follow by themselves.
 //!
 //! Pure parts: `layout` (geometry, hit tests, rows, Fold), `ops` (move, resize, lane value, box, nudge, Quantize),
@@ -1112,8 +1112,18 @@ impl RollView {
             }
             "delete" | "backspace" if !cmd => self.delete_selected(cx),
             "escape" => { self.sel.clear(); }
-            "up" if !cmd => nudge_sel(self, 0.0, if m.shift { 12 } else { 1 }, cx),
-            "down" if !cmd => nudge_sel(self, 0.0, if m.shift { -12 } else { -1 }, cx),
+            // Transpose (#833): the key set's own keys (commands::ROLL_KEYS); a move past C-2..G8 is refused whole,
+            // so an octave stays an octave and the chord keeps its shape.
+            "up" | "down" => {
+                let typed = format!("{}{}{}{}", if cmd { "cmd-" } else { "" }, if m.alt { "alt-" } else { "" }, if m.shift { "shift-" } else { "" }, ev.keystroke.key);
+                let Some(dp) = crate::commands::roll_transpose(crate::commands::KeySet::saved(), &typed) else { return };
+                let picked = self.selected_notes(&d);
+                if !picked.is_empty() && !transpose_fits(&picked, dp) {
+                    self.info = "The notes stay within C-2 to G8".into();
+                } else {
+                    nudge_sel(self, 0.0, dp, cx);
+                }
+            }
             "left" if !cmd => nudge_sel(self, -step, 0, cx),
             "right" if !cmd => nudge_sel(self, step, 0, cx),
             _ => return,
