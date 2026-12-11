@@ -19,8 +19,11 @@ no waiting.
 - **Works offline.** Versions, Trash and presets work with no internet.
 - **Your plug-ins, ready to go.** Each runs in its own process, so a crash
   never takes your project down.
-- **Native playback.** The project plays through Core Audio on a Mac, or
-  WASAPI on Windows, right from the app.
+- **Native playback.** The project plays through Core Audio, right from
+  the app.
+- **Save when you mean it.** **Cmd+S** saves, **Save As…** makes a copy,
+  and **Collect All and Save** brings every file the project uses into its
+  folder. Backups keep the versions before a crash.
 
 [Togeda on your Mac](03-togeda-app.md#togeda-on-your-mac)
 
@@ -28,22 +31,22 @@ no waiting.
 
 Choose **Share › Put Online and Share**, sign in with Google, and your
 project is online as it is now, with the audio it plays. Its whole history
-stays on your Mac unless you send it too. Open it on any computer. Lose the
-connection, and keep working: your changes catch up when you're back.
+stays on your Mac unless you send it too. After that, each save goes
+online, so the people with the link always hear your newest version. Lose
+the connection, and keep working: your saves catch up when you're back.
 
 [On your computer first, online when you share](01-getting-started.md#on-your-computer-first-online-when-you-share)
 
-## Work together, live
+## You make it, they hear it
 
-Everyone works in the same project at the same time. No files to send back
-and forth, no "final_v7".
+You work on the project, with agents beside you. The others listen,
+comment and review. No files to send back and forth, no "final_v7".
 
-- **See who's here.** Each person's name rides on their cursor and
-  playhead.
 - **Talk on the timeline.** Pin a comment to a moment and a track, reply,
-  and resolve it when it's done.
+  and resolve it when it's done. Their comments land in your **Chat**
+  within seconds.
 - **Go back in time.** Save a version when a moment matters. **Restore This
-  Version** brings one back for everyone.
+  Version** brings one back.
 
 [Working together](02-working-together.md)
 
@@ -73,6 +76,22 @@ A whole project, one mix, an album, or just the drums.
 
 ![Anna saves the Drums and Bass as a new project of their own, and it opens with only those two tracks](videos/tracks.mp4)
 
+## Agents beside you
+
+**Ask in plain words.** Type in the **Chat**, or choose **Ask Agent** on a
+comment, a clip or a plug-in. Claude listens to the bars, makes the edit and
+answers with **Listen**, **Before** and **After**, and **Revert**. Every
+agent's run is one named step you can take back.
+[Agents in your project](03-togeda-app.md#agents-in-your-project)
+
+## The togeda command line
+
+**Make music from a terminal.** `togeda` edits, mixes, bounces and listens
+to your projects with no window, and your open window brings each edit in
+within a second. It comes with the app, and on npm for Linux and CI
+machines. Claude Code, Codex or any agent can use it like any other
+command. [The togeda command line](12-command-line.md)
+
 ## Bring your plug-ins
 
 Use the **Audio Units**, **VST3** and **CLAP** plug-ins you already own.
@@ -99,7 +118,8 @@ timecode, frame by frame.
 ## Any file in, the right file out
 
 Bring in WAV, AIFF, FLAC, MP3, M4A and CAF, video, DAWproject, AAF and Ableton
-Live Sets.
+Live Sets, which open as new projects with their tracks, MIDI, plug-ins and
+Session View.
 Time-stamped WAVs land right where they belong.
 
 Deliver stems that line up from the same start, a mix in 24-bit, 16-bit or
@@ -117,13 +137,17 @@ an AAF. Every WAV carries a BWF time stamp.
 - **Render with Plug-in** onto a clip, with every earlier version kept.
 - **Check your loudness.** Measure LUFS, true peak and loudness range of a
   range, a clip or the whole project.
+- **Move time, not just clips.** Right-click the loop brace to Cut, Paste,
+  Duplicate or Delete Time, and click the bar numbers to jump while playing.
+- **Fast MIDI.** A piano roll with octave keys, Capture MIDI and
+  Consolidate.
 - **Stay in control.** Make Inactive, Find Track and Center Playhead.
 
 ## In this guide
 
 1. [Getting started](01-getting-started.md): getting Togeda, projects on your Mac and online, signing in, the project window, updates, adding audio, sharing
-2. [Working together](02-working-together.md): live editing, roles, comments, sending for review, albums, versions, tracks between projects, uploading audio, Session app jams
-3. [The Togeda app](03-togeda-app.md): Togeda on your Mac, the app on Windows, your plug-ins
+2. [Working together](02-working-together.md): sharing, who can do what, comments, sending for review, albums, versions, tracks between projects, uploading audio
+3. [The Togeda app](03-togeda-app.md): Togeda on your Mac, saving, agents, settings, your plug-ins, outboard gear
 4. [Working to picture](04-picture.md): a video on a picture track, timecode, cut marks, cuts, guide audio, the editor's AAF, Spot
 5. [Arrangement View](05-arrangement.md): clips, ranges, crossfades, clip gain, tracks, inserts, takes
 6. [Session View](06-session-view.md): the clip grid, scenes and launching
@@ -132,6 +156,6 @@ an AAF. Every WAV carries a BWF time stamp.
 9. [Export](09-export.md): stems, a mix, a video, a project for another DAW, or an AAF for Pro Tools
 10. [MIDI controllers](10-midi-controllers.md): map knobs, faders and buttons on your controller
 11. [Keyboard shortcuts](11-shortcuts.md)
+12. [The togeda command line](12-command-line.md): editing, mixing and listening from a terminal, for you and your agents
 
-Shortcuts are written for Mac. On Windows, read **Ctrl** for **Cmd** and
-**Alt** for **Option**.
+Togeda is for Mac. Togeda for Windows is on hold for now.

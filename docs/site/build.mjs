@@ -1,7 +1,7 @@
 // Builds the user guide (docs/guide/*.md) into a static site for
 // https://togeda.app/docs: one page per file, the screenshots, our own
 // stylesheet. No dependencies: the guide sticks to the Markdown below
-// (headings, paragraphs, lists, tables, images, links, bold, code).
+// (headings, paragraphs, lists, tables, images, links, bold, code, fenced code blocks).
 //
 //   node docs/site/build.mjs [out]      # default out: docs/site/dist
 //
@@ -85,6 +85,13 @@ function render(md) {
       html.push(n === 1 ? `<h1>${text}</h1>` : `<h${n} id="${anchor(h[2])}">${text}</h${n}>`);
       i++; continue;
     }
+    if (line.startsWith("```")) {
+      const code = [];
+      for (i++; i < lines.length && !lines[i].startsWith("```"); ) code.push(lines[i++]);
+      i++;
+      html.push(`<pre><code>${esc(code.join("\n"))}</code></pre>`);
+      continue;
+    }
     if (line.startsWith("|")) {
       const rows = [];
       while (i < lines.length && lines[i].startsWith("|")) rows.push(lines[i++]);
@@ -107,7 +114,7 @@ function render(md) {
     }
     let para = line;
     i++;
-    while (i < lines.length && lines[i].trim() && !/^(#{1,3} |\||(\d+\.|-) )/.test(lines[i])) para += " " + lines[i++].trim();
+    while (i < lines.length && lines[i].trim() && !/^(#{1,3} |\||(\d+\.|-) |```)/.test(lines[i])) para += " " + lines[i++].trim();
     const one = inline(para);
     // A picture opens full size when tapped: on a phone the app's screenshots are too small to read in the page.
     const pic = one.match(/^<img src="([^"]+)" alt="([^"]*)"[^>]*>$/);

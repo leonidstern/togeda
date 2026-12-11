@@ -620,11 +620,3 @@ project sooner. You always know which one you hear:
 The **Projects** section at the top of the browser lists your projects, the
 ones shared with you, and the Trash. See [Your
 projects](01-getting-started.md#your-projects).
-
-## Jams from the Session app
-
-**Jam on your phone, finish in Togeda.** The host of a jam room in the
-**Session** app on iPhone or iPad can choose **Connect with Togeda** and
-pick a Togeda project. The jam is recorded with one clip per player and
-lands in the project. Everyone in the room gets a
-link to view and export it.
