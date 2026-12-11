@@ -4,8 +4,6 @@
 //
 // TOGEDA_OUT_DEVICE: the ALSA device ("default" unless set, or "pulse", "hw:1", ...); "none" keeps the null clock even
 // with a sound card.
-#include <dlfcn.h>
-
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -17,6 +15,7 @@
 #include <type_traits>
 #include <vector>
 
+#include "AlsaLib.h"
 #include "AudioPriority.h"
 #include "NativeOut.h"
 #include "Realtime.h"
@@ -25,47 +24,8 @@ namespace bridge {
 
 namespace {
 
-void quiet(const char*, int, const char*, int, const char*, ...) {}
-
-// The few libasound calls this needs, with its own values for the enums (alsa/pcm.h).
-struct Alsa {
-    using Pcm = void;
-    int (*open)(Pcm**, const char*, int, int) = nullptr;
-    int (*close)(Pcm*) = nullptr;
-    int (*setParams)(Pcm*, int, int, unsigned, unsigned, int, unsigned) = nullptr;
-    int (*getParams)(Pcm*, unsigned long*, unsigned long*) = nullptr;
-    long (*writei)(Pcm*, const void*, unsigned long) = nullptr;
-    int (*recover)(Pcm*, int, int) = nullptr;
-    int (*delay)(Pcm*, long*) = nullptr;
-    int (*drop)(Pcm*) = nullptr;
-    const char* (*strerror)(int) = nullptr;
-    using ErrorHandler = void (*)(const char*, int, const char*, int, const char*, ...);
-    int (*setErrorHandler)(ErrorHandler) = nullptr;
-    static constexpr int kPlayback = 0, kFloatLE = 14, kInterleaved = 3;
-
-    static const Alsa* get() {
-        static const Alsa* alsa = [] () -> const Alsa* {
-            void* lib = dlopen("libasound.so.2", RTLD_NOW | RTLD_LOCAL);
-            if (!lib) return nullptr;
-            static Alsa a;
-            const auto sym = [&](auto& f, const char* name) {
-                f = reinterpret_cast<std::remove_reference_t<decltype(f)>>(dlsym(lib, name));
-                return f != nullptr;
-            };
-            const bool ok = sym(a.open, "snd_pcm_open") && sym(a.close, "snd_pcm_close") &&
-                            sym(a.setParams, "snd_pcm_set_params") && sym(a.getParams, "snd_pcm_get_params") &&
-                            sym(a.writei, "snd_pcm_writei") && sym(a.recover, "snd_pcm_recover") &&
-                            sym(a.delay, "snd_pcm_delay") && sym(a.drop, "snd_pcm_drop") &&
-                            sym(a.strerror, "snd_strerror");
-            // ALSA's own lines on stderr ("cannot find card '0'", eight of them on a computer with no sound card):
-            // make() says it once in its own words.
-            if (ok && sym(a.setErrorHandler, "snd_lib_error_set_handler"))
-                a.setErrorHandler(quiet);
-            return ok ? &a : nullptr;
-        }();
-        return alsa;
-    }
-};
+using alsa::Lib;
+using Alsa = alsa::Lib;
 
 // Interleaved float at the engine's rate (ALSA resamples when the device can't run at it), two periods of the
 // Buffer Size. The thread writes a period at a time and ALSA's blocking write keeps it on the device's clock.
@@ -77,16 +37,16 @@ public:
     // Whether the device opens now (make() falls back to the null clock when it doesn't), and how many channels it
     // takes (8, 4 or 2: Cue Out's pairs).
     bool probe(std::string& error) {
-        Alsa::Pcm* pcm = nullptr;
-        if (int e = a_.open(&pcm, device_.c_str(), Alsa::kPlayback, 0); e < 0) {
+        alsa::Pcm* pcm = nullptr;
+        if (int e = a_.pcmOpen(&pcm, device_.c_str(), Alsa::kPlayback, 0); e < 0) {
             error = device_ + ": " + a_.strerror(e);
             return false;
         }
-        a_.close(pcm);
+        a_.pcmClose(pcm);
         for (int ch : {8, 4}) {
-            if (a_.open(&pcm, device_.c_str(), Alsa::kPlayback, 0) < 0) break;
-            const bool ok = a_.setParams(pcm, Alsa::kFloatLE, Alsa::kInterleaved, unsigned(ch), unsigned(rate_), 1, 50000) >= 0;
-            a_.close(pcm);
+            if (a_.pcmOpen(&pcm, device_.c_str(), Alsa::kPlayback, 0) < 0) break;
+            const bool ok = a_.pcmSetParams(pcm, Alsa::kFloatLE, Alsa::kInterleaved, unsigned(ch), unsigned(rate_), 1, 50000) >= 0;
+            a_.pcmClose(pcm);
             if (ok) {
                 channels_ = ch;
                 break;
@@ -104,7 +64,7 @@ public:
     bool start(Render render, std::string& error) override {
         stop();
         overloads_ = 0;
-        Alsa::Pcm* pcm = nullptr;
+        alsa::Pcm* pcm = nullptr;
         if (!open(pcm, error)) return false;
         run_ = true;
         thread_ = std::thread([this, pcm, render = std::move(render)]() mutable { loop(pcm, render); });
@@ -115,13 +75,40 @@ public:
         if (thread_.joinable()) thread_.join();
     }
     void setBuffer(int frames) override { buffer_ = std::clamp(frames, kMin, kMax); }  // the thread reopens at it
+    // Output Device: an ALSA device name from info().devices, or "" for the system's (TOGEDA_OUT_DEVICE, else
+    // "default"). The thread moves to it; a picked device that won't open plays the system's until it does.
+    bool setDevice(const std::string& uid) override {
+        const bool ok = (!uid.empty() && opens(uid, true)) || opens(device_, true);
+        {
+            std::lock_guard<std::mutex> lock(infoMutex_);
+            if (picked_ == uid) return ok;
+            picked_ = uid;
+            listedAt_ = {};  // list again: a device may have come or gone
+        }
+        deviceGen_.fetch_add(1);
+        infoVersion_.fetch_add(1);
+        return ok;
+    }
     Info info() const override {
         std::lock_guard<std::mutex> lock(infoMutex_);
         Info i = info_;
         i.min = kMin, i.max = kMax;
         i.rate = rate_;
-        i.device = i.uid = device_;
-        i.devices = {{device_, device_}};
+        i.uid = playing_.empty() ? device_ : playing_;
+        i.picked = picked_;
+        // The list opens each card to see it's there: at most every 3 s.
+        const auto now = std::chrono::steady_clock::now();
+        if (listedAt_ == std::chrono::steady_clock::time_point{} || now - listedAt_ > std::chrono::seconds(3)) {
+            listed_.clear();
+            for (const auto& d : alsa::pcmDevices(a_, false)) listed_.push_back({d.id, d.name});
+            if (std::none_of(listed_.begin(), listed_.end(), [&](const Device& d) { return d.uid == device_; }))
+                listed_.insert(listed_.begin(), {device_, device_});
+            listedAt_ = now;
+        }
+        i.devices = listed_;
+        i.device = i.uid;
+        for (const auto& d : listed_)
+            if (d.uid == i.uid) i.device = d.name;
         i.channels = channels_;
         if (!i.buffer) i.buffer = buffer_.load();
         return i;
@@ -137,29 +124,50 @@ public:
 private:
     static constexpr int kMin = 32, kMax = 4096;
 
-    bool open(Alsa::Pcm*& pcm, std::string& error) {
+    // busyOk: a device another program (or this output) holds counts as there.
+    bool opens(const std::string& id, bool busyOk = false) const {
+        alsa::Pcm* pcm = nullptr;
+        if (const int e = a_.pcmOpen(&pcm, id.c_str(), Alsa::kPlayback, Alsa::kNonblock); e < 0) return busyOk && e == -EBUSY;
+        a_.pcmClose(pcm);
+        return true;
+    }
+
+    // The picked device, else the system's.
+    bool open(alsa::Pcm*& pcm, std::string& error) {
+        std::string picked;
+        {
+            std::lock_guard<std::mutex> lock(infoMutex_);
+            picked = picked_;
+        }
+        openedGen_ = deviceGen_.load();
+        if (!picked.empty() && picked != device_ && openOn(picked, pcm, error)) return true;
+        return openOn(device_, pcm, error);
+    }
+
+    bool openOn(const std::string& device, alsa::Pcm*& pcm, std::string& error) {
         const int frames = buffer_.load();
         const int pair = cue_ ? cueWant_.load() : 0;
         const unsigned channels = pair > 0 ? unsigned(2 * pair + 2) : 2;
-        if (int e = a_.open(&pcm, device_.c_str(), Alsa::kPlayback, 0); e < 0) {
-            error = device_ + ": " + a_.strerror(e);
+        if (int e = a_.pcmOpen(&pcm, device.c_str(), Alsa::kPlayback, 0); e < 0) {
+            error = device + ": " + a_.strerror(e);
             return false;
         }
         const unsigned latencyUs = unsigned(2.0 * frames * 1e6 / rate_);
-        if (int e = a_.setParams(pcm, Alsa::kFloatLE, Alsa::kInterleaved, channels, unsigned(rate_), 1, latencyUs); e < 0) {
-            error = device_ + ": " + a_.strerror(e);
-            a_.close(pcm);
+        if (int e = a_.pcmSetParams(pcm, Alsa::kFloatLE, Alsa::kInterleaved, channels, unsigned(rate_), 1, latencyUs); e < 0) {
+            error = device + ": " + a_.strerror(e);
+            a_.pcmClose(pcm);
             pcm = nullptr;
             return false;
         }
         unsigned long size = 0, period = 0;
-        a_.getParams(pcm, &size, &period);
+        a_.pcmGetParams(pcm, &size, &period);
         if (!period) period = static_cast<unsigned long>(frames);
         {
             std::lock_guard<std::mutex> lock(infoMutex_);
             info_.buffer = int(period);
             info_.deviceMs = size > period ? 1000.0 * double(size - period) / rate_ : 0;
             info_.cuePair = pair;
+            playing_ = device;
         }
         opened_ = frames;
         openedPair_ = pair;
@@ -172,7 +180,7 @@ private:
         if (events_) events_(e);
     }
 
-    void loop(Alsa::Pcm* pcm, Render& render) {
+    void loop(alsa::Pcm* pcm, Render& render) {
         RealtimeThread rt(rate_);
         int period = info().buffer;
         rt.begin(period);
@@ -180,9 +188,23 @@ private:
         audio_priority::setDevice(rt.workgroup(), double(period) / rate_);
         std::vector<float> l(kMax), r(kMax), cl(kMax), cr(kMax), lr(32 * kMax);
         bool lost = false;
+        const int checkEvery = std::max(1, int(2.0 * rate_ / std::max(1, period)));  // about every 2 s
+        int sinceCheck = 0;
         while (run_) {
-            if (!pcm || buffer_.load() != opened_ || (cue_ && cueWant_.load() != openedPair_)) {  // gone, a new Buffer Size or Cue Out pair: (re)open
-                if (pcm) a_.drop(pcm), a_.close(pcm), pcm = nullptr;
+            // A picked device that wasn't there when the output opened: back on it as soon as it opens.
+            if (pcm && ++sinceCheck >= checkEvery) {
+                sinceCheck = 0;
+                std::string picked, playing;
+                {
+                    std::lock_guard<std::mutex> lock(infoMutex_);
+                    picked = picked_, playing = playing_;
+                }
+                if (!picked.empty() && picked != playing && opens(picked)) deviceGen_.fetch_add(1);
+            }
+            if (!pcm || buffer_.load() != opened_ || (cue_ && cueWant_.load() != openedPair_) ||
+                deviceGen_.load() != openedGen_) {  // gone, a new Buffer Size, Cue Out pair or device: (re)open
+                // What's queued plays out first (a Buffer Size's worth at most), so a move skips nothing.
+                if (pcm) a_.pcmDrain(pcm), a_.pcmClose(pcm), pcm = nullptr;
                 std::string error;
                 if (!open(pcm, error)) {
                     if (!lost) lost = true, tell(Event::Lost);
@@ -195,7 +217,7 @@ private:
             }
             const int n = std::min(period, kMax);
             long delay = 0;
-            if (a_.delay(pcm, &delay) < 0) delay = 0;
+            if (a_.pcmDelay(pcm, &delay) < 0) delay = 0;
             const auto now = std::chrono::steady_clock::now().time_since_epoch();
             const uint64_t host = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(now).count()) +
                                   uint64_t(std::max(0L, delay)) * 1000000000ull / uint64_t(rate_);
@@ -213,20 +235,20 @@ private:
                 if (ch > 2) lr[size_t(ch) * i + ch - 2] = cl[i], lr[size_t(ch) * i + ch - 1] = cr[i];
             }
             for (int done = 0; done < n && run_;) {
-                const long w = a_.writei(pcm, lr.data() + size_t(ch) * done, static_cast<unsigned long>(n - done));
+                const long w = a_.pcmWritei(pcm, lr.data() + size_t(ch) * done, static_cast<unsigned long>(n - done));
                 if (w >= 0) {
                     done += int(w);
                     continue;
                 }
                 if (w == -EPIPE) overloads_.fetch_add(1, std::memory_order_relaxed);  // ran dry: the engine was late
-                if (a_.recover(pcm, int(w), 1) < 0) {  // unplugged, or the server went away
-                    a_.close(pcm);
+                if (a_.pcmRecover(pcm, int(w), 1) < 0) {  // unplugged, or the server went away
+                    a_.pcmClose(pcm);
                     pcm = nullptr;
                     break;
                 }
             }
         }
-        if (pcm) a_.drop(pcm), a_.close(pcm);
+        if (pcm) a_.pcmDrop(pcm), a_.pcmClose(pcm);
         audio_priority::clearDevice();
     }
 
@@ -239,6 +261,11 @@ private:
     int channels_ = 2;    // what probe() found it takes
     Cue cue_;
     std::atomic<int> cueWant_{0};
+    std::atomic<int> deviceGen_{0};  // bumped by setDevice and when a picked device comes back
+    int openedGen_ = 0;
+    std::string picked_, playing_;   // under infoMutex_
+    mutable std::vector<Device> listed_;
+    mutable std::chrono::steady_clock::time_point listedAt_;
     std::atomic<long> overloads_{0};
     std::atomic<int> infoVersion_{0};
     std::atomic<bool> run_{false};
@@ -259,7 +286,7 @@ std::unique_ptr<NativeOut> makeAlsaOut(int rate, std::string& why) {
         why = "TOGEDA_OUT_DEVICE=none";
         return nullptr;
     }
-    const Alsa* alsa = Alsa::get();
+    const Alsa* alsa = alsa::lib();
     if (!alsa) {
         why = "no libasound.so.2";
         return nullptr;

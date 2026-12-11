@@ -1332,7 +1332,7 @@ LoopGear makeLoopGear(int delay) {
 
 std::unique_ptr<Host> makeHardwareHost(std::shared_ptr<HardwareHub> hub) { return std::make_unique<HardwareHost>(std::move(hub)); }
 
-#ifndef __APPLE__
+#if !defined(__APPLE__) && !defined(__linux__)  // HardwareMac.cpp, HardwareAlsa.cpp
 std::unique_ptr<AudioDuplex> makeSystemDuplex() { return nullptr; }
 std::unique_ptr<AudioDuplex> makeSystemMic() { return nullptr; }
 #endif

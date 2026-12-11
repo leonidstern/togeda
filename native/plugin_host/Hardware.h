@@ -99,10 +99,10 @@ protected:
     std::atomic<int> rate_{48000};
 };
 
-// Core Audio on a Mac (HardwareMac.cpp); null elsewhere.
+// Core Audio on a Mac (HardwareMac.cpp), ALSA on Linux (HardwareAlsa.cpp); null elsewhere.
 std::unique_ptr<AudioDuplex> makeSystemDuplex();
 // The Mac's microphone (rec 18): its default input device, inputs only, for the microphone in Native (a hub of its
-// own, Bridge::setMic). The cycle's host time is when its first frame was recorded. Null elsewhere.
+// own, Bridge::setMic). The cycle's host time is when its first frame was recorded. ALSA's input on Linux; null elsewhere.
 std::unique_ptr<AudioDuplex> makeSystemMic();
 
 // MIDI to the gear, timed: `when` is the AudioDuplex's host clock (0: now).

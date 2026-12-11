@@ -145,7 +145,7 @@ private:
 
 std::unique_ptr<MidiPorts> makeTestMidi() { return std::make_unique<TestMidi>(); }
 
-#if !defined(__APPLE__)
+#if !defined(__APPLE__) && !defined(__linux__)  // MidiMac.mm, MidiAlsa.cpp
 std::unique_ptr<MidiPorts> makeSystemMidi() { return nullptr; }
 #endif
 
