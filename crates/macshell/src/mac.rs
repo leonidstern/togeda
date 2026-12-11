@@ -112,6 +112,8 @@ pub fn launched_at_login() -> bool {
     unsafe {
         return sys::togeda_shell_launched_at_login() != 0;
     }
+    #[cfg(not(target_os = "macos"))]
+    return crate::desktop::launched_at_login();
     #[allow(unreachable_code)]
     false
 }
@@ -128,7 +130,7 @@ pub fn on_should_quit(ask: impl FnMut() + 'static) {
         unsafe { sys::togeda_shell_on_should_quit(Box::into_raw(boxed) as *mut c_void, Some(tramp)) }
     }
     #[cfg(not(target_os = "macos"))]
-    drop(ask);
+    crate::desktop::on_should_quit(Box::new(ask));
 }
 
 /// The Mac's memory is short: `f(true)` when critical, `f(false)` on a warning. Never called without a Mac.
@@ -168,7 +170,36 @@ pub fn reply_quit(go: bool) {
         sys::togeda_shell_reply_quit(go as i32)
     }
     #[cfg(not(target_os = "macos"))]
-    let _ = go;
+    crate::desktop::reply_quit(go);
+}
+
+/// Quit from the app's own menu or the window's close button. On a Mac false: the caller quits (`cx.quit()`), and
+/// NSApp asks the `on_should_quit` hook itself. Elsewhere the hook is asked now and true comes back; it ends with
+/// `reply_quit`.
+pub fn request_quit() -> bool {
+    #[cfg(not(target_os = "macos"))]
+    return crate::desktop::request_quit();
+    #[allow(unreachable_code)]
+    false
+}
+
+/// A launch's arguments before the app reads them. On a Mac they stay as they are (Launch Services hands files and
+/// links to the running app). Elsewhere a second launch hands its files and togeda-bridge:// links to the running
+/// Togeda and gets None (it ends); the first gets its arguments with the first project link made a path, and the
+/// other links for `open_urls` once the app runs (crate::single).
+pub fn launch_args(args: Vec<String>) -> Option<(Vec<String>, Vec<String>)> {
+    #[cfg(not(target_os = "macos"))]
+    return crate::desktop::launch_args(args);
+    #[allow(unreachable_code)]
+    Some((args, Vec::new()))
+}
+
+/// What later launches hand over, from now on (another thread). Never on a Mac.
+pub fn serve_links(got: impl Fn(Vec<String>) + Send + 'static) {
+    #[cfg(not(target_os = "macos"))]
+    crate::desktop::serve_links(got);
+    #[cfg(target_os = "macos")]
+    drop(got);
 }
 
 /// An alert with Cancel and `ok`; `done(true)` for `ok`. Without a Mac: `done(true)`.
@@ -186,10 +217,7 @@ pub fn confirm(title: &str, text: &str, ok: &str, cancel: &str, done: impl FnOnc
         }
     }
     #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (title, text, ok, cancel);
-        done(true)
-    }
+    crate::desktop::confirm(title, text, ok, cancel, Box::new(done))
 }
 
 /// What to do with unsaved changes before a project closes.
@@ -217,10 +245,7 @@ pub fn ask_save(name: &str, done: impl FnOnce(SaveAnswer) + 'static) {
         unsafe { sys::togeda_shell_ask_save(n.as_ptr(), Box::into_raw(boxed) as *mut c_void, Some(tramp)) }
     }
     #[cfg(not(target_os = "macos"))]
-    {
-        let _ = name;
-        done(SaveAnswer::Save)
-    }
+    crate::desktop::ask_save(name, Box::new(done))
 }
 
 /// Before Quit or an update's restart: nothing running goes ahead at once, else the question
@@ -239,7 +264,7 @@ pub fn note_recent(path: &Path) {
         sys::togeda_shell_note_recent(cpath(path).as_ptr())
     }
     #[cfg(not(target_os = "macos"))]
-    let _ = path;
+    crate::desktop::note_recent(path);
 }
 
 /// The open project's folder (the engine's songFolder event): its .togeda goes into the recents once written.
@@ -249,7 +274,7 @@ pub fn note_song_folder(folder: &Path) {
         sys::togeda_shell_note_song_folder(cpath(folder).as_ptr())
     }
     #[cfg(not(target_os = "macos"))]
-    let _ = folder;
+    crate::desktop::note_song_folder(folder);
 }
 
 /// Recent projects still on disk, newest first.
@@ -265,6 +290,8 @@ pub fn recent() -> Vec<PathBuf> {
         }
         unsafe { sys::togeda_shell_recent(&mut out as *mut Vec<PathBuf> as *mut c_void, Some(each)) }
     }
+    #[cfg(not(target_os = "macos"))]
+    out.extend(crate::desktop::recent());
     out
 }
 
@@ -273,9 +300,12 @@ pub fn clear_recent() {
     unsafe {
         sys::togeda_shell_clear_recent()
     }
+    #[cfg(not(target_os = "macos"))]
+    crate::desktop::clear_recent();
 }
 
-/// File › Open…: `done(Some(path))`, or `None` when canceled (always None without a Mac).
+/// File › Open…: `done(Some(path))`, or `None` when canceled (off a Mac GPUI's dialog, through `host`; None
+/// without an app).
 pub fn open_panel(done: impl FnOnce(Option<PathBuf>) + 'static) {
     #[cfg(target_os = "macos")]
     {
@@ -287,17 +317,17 @@ pub fn open_panel(done: impl FnOnce(Option<PathBuf>) + 'static) {
         unsafe { sys::togeda_shell_open_panel(Box::into_raw(boxed) as *mut c_void, Some(tramp)) }
     }
     #[cfg(not(target_os = "macos"))]
-    done(None)
+    crate::desktop::open_panel(Box::new(done))
 }
 
-/// Show in Finder.
+/// Show in Finder (off a Mac, the file manager through GPUI).
 pub fn reveal(path: &Path) {
     #[cfg(target_os = "macos")]
     unsafe {
         sys::togeda_shell_reveal(cpath(path).as_ptr())
     }
     #[cfg(not(target_os = "macos"))]
-    let _ = path;
+    crate::desktop::reveal(path);
 }
 
 /// The key the window's place is kept under: one per screen setup.
@@ -322,6 +352,8 @@ pub fn about() {
     unsafe {
         sys::togeda_shell_about()
     }
+    #[cfg(not(target_os = "macos"))]
+    crate::desktop::about();
 }
 
 /// Main thread silent for more than `seconds`: a line in <data_dir>/hangs.log.
@@ -409,13 +441,16 @@ pub fn keep_on_top(title: &str) {
     let _ = title;
 }
 
-/// Open at Login (the system's login items): Some(on), or None where the Mac can't (before macOS 13, or no Mac).
+/// Open at Login (the system's login items; on Linux an XDG autostart entry): Some(on), or None where it can't
+/// (before macOS 13, or neither).
 pub fn open_at_login() -> Option<bool> {
     #[cfg(target_os = "macos")]
     unsafe {
         let v = sys::togeda_shell_open_at_login();
         return (v >= 0).then_some(v == 1);
     }
+    #[cfg(not(target_os = "macos"))]
+    return crate::desktop::open_at_login();
     #[allow(unreachable_code)]
     None
 }
@@ -426,6 +461,8 @@ pub fn set_open_at_login(on: bool) -> bool {
     unsafe {
         return sys::togeda_shell_set_open_at_login(on as i32) != 0;
     }
+    #[cfg(not(target_os = "macos"))]
+    return crate::desktop::set_open_at_login(on);
     #[allow(unreachable_code)]
     {
         let _ = on;

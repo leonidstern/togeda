@@ -15,6 +15,8 @@ pub(crate) mod linux_bar;
 mod native;
 #[cfg(feature = "native")]
 pub(crate) mod native_menus;
+#[cfg(all(feature = "native", not(target_os = "macos")))]
+mod desktop_shell;
 pub(crate) mod draw;
 mod draw_keep;
 mod picture_view;

@@ -731,7 +731,7 @@ impl Render for ExportStatus {
             Status::Done { line, token } => div().flex().flex_col().gap(theme::sp(2.5))
                 .child(div().child(line))
                 .child(foot
-                    .when_some(token, |d, t| d.child(Push::new("reveal", "Show in Finder").on_click(cx.listener(move |_, _, _, cx| cx.emit(StatusEvent::Reveal(t.clone()))))))
+                    .when_some(token, |d, t| d.child(Push::new("reveal", crate::kit::menu::os_words("Show in Finder".into())).on_click(cx.listener(move |_, _, _, cx| cx.emit(StatusEvent::Reveal(t.clone()))))))
                     .child(Push::new("done", "Done").tone(Tone::Main).on_click(cx.listener(|_, _, _, cx| cx.emit(StatusEvent::Close))))),
             Status::Clipped { title, lines, note, float } => div().flex().flex_col().gap(theme::sp(2.5))
                 .child(div().flex().flex_col().gap(theme::sp(1.)).text_color(theme::c(theme::WARNING))
@@ -753,7 +753,7 @@ impl Render for ExportStatus {
                 .when_some(verdict, |d, v| d.child(div().text_color(theme::c(if over.is_some() { theme::WARNING } else { theme::FG_2 })).child(v)))
                 .child(foot.flex_wrap()
                     .when_some(over, |d, x| d.child(Push::new("target", format!("Turn Down {x:.1} dB and Export Again")).on_click(cx.listener(|_, _, _, cx| cx.emit(StatusEvent::TurnDown)))))
-                    .when_some(token, |d, t| d.child(Push::new("reveal", "Show in Finder").on_click(cx.listener(move |_, _, _, cx| cx.emit(StatusEvent::Reveal(t.clone()))))))
+                    .when_some(token, |d, t| d.child(Push::new("reveal", crate::kit::menu::os_words("Show in Finder".into())).on_click(cx.listener(move |_, _, _, cx| cx.emit(StatusEvent::Reveal(t.clone()))))))
                     .child(Push::new("done", "Done").tone(Tone::Main).on_click(cx.listener(|_, _, _, cx| cx.emit(StatusEvent::Close))))),
             Status::Failed(why) => div().flex().flex_col().gap(theme::sp(2.5))
                 .child(div().text_color(theme::c(theme::WARNING)).child(why))

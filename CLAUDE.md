@@ -1283,6 +1283,8 @@ follow, add one line here in the same PR.
   and Minimize/Maximize/Close (app/linux_bar.rs, undecorated); Ctrl is the command key and Super the Mac's Control
   (app/zoom.rs `os_keys`), so keys stay written in the Mac's words; data in ~/.local/share/togeda. CI's `linux-app` job
   builds it and opens the Demo Song on GitHub's Linux runner.
+  The sign-in keyring is Rust's keyring-core with its zbus Secret Service store, not libsecret (Leo 2026-12-11,
+  "switch": libsecret is LGPL, even loaded at run time).
 - Togeda for Windows (Leo 2026-11-10, Windows spec page 1xmZ2NTWVfCHM7XthLX9kn):
   no code signing and no ASIO, ever unless he asks ("dont want sign any";
   picks 9c, 4d, 5b). W1 ("go recs"): the window is WebView2 (1a), the

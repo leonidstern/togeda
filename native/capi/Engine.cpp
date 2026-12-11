@@ -13,6 +13,7 @@
 #include <future>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -36,6 +37,12 @@ void fillMacPlatform(bridge::Platform& p);
 std::string macComputerName();
 void watchPluginWindows(bridge::Bridge& b, std::function<void(const std::string& combo, bool repeat)> key);
 void unwatchPluginWindows();
+}  // namespace togeda_embed
+#elif defined(__linux__)
+#include <unistd.h>  // gethostname
+namespace togeda_embed {
+// EngineLinux.cpp: Linux's own parts of the platform (curl, the browser and the file manager).
+void fillLinuxPlatform(bridge::Platform& p);
 }  // namespace togeda_embed
 #else
 #include <unistd.h>  // gethostname
@@ -285,7 +292,27 @@ extern "C" TogedaEngine* togeda_engine_start(const TogedaEngineConfig* c, char* 
     p.changed = [] {};
 #ifdef __APPLE__
     togeda_embed::fillMacPlatform(p);
+#elif defined(__linux__)
+    togeda_embed::fillLinuxPlatform(p);
 #endif
+    // The app's own keyring (Linux: the Secret Service through crates/engine) over the platform's.
+    if (c->secret_read && c->secret_write) {
+        const auto read = c->secret_read;
+        const auto write = c->secret_write;
+        void* ctx = c->secret_ctx;
+        p.secrets.read = [read, ctx](const std::string& key) -> std::optional<std::string> {
+            std::string out;
+            const auto put = [](void* to, const unsigned char* data, size_t len) {
+                static_cast<std::string*>(to)->assign(reinterpret_cast<const char*>(data), len);
+            };
+            if (read(ctx, key.c_str(), put, &out) != 1) return std::nullopt;
+            return out;
+        };
+        p.secrets.write = [write, ctx](const std::string& key, const std::string* value) {
+            return write(ctx, key.c_str(), value ? reinterpret_cast<const unsigned char*>(value->data()) : nullptr,
+                         value ? value->size() : 0) == 1;
+        };
+    }
     TogedaEngine* self = e.get();
     p.songFolder = [self](const std::string& path) { self->say("songFolder", path); };  // Open Recent, the Dock menu
     e->bridge = std::make_unique<Bridge>(o, p);

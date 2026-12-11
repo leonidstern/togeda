@@ -15,6 +15,8 @@
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 #[cfg(target_os = "macos")]
 pub mod cut;
+#[cfg(target_os = "linux")]
+pub mod keyring;
 use std::path::{Path, PathBuf};
 
 mod ffi {
@@ -44,6 +46,9 @@ mod ffi {
         pub event: EventFn,
         pub event_ctx: *mut c_void,
         pub own_thread: c_int,
+        pub secret_read: Option<unsafe extern "C" fn(*mut c_void, *const c_char, Option<unsafe extern "C" fn(*mut c_void, *const u8, usize)>, *mut c_void) -> c_int>,
+        pub secret_write: Option<unsafe extern "C" fn(*mut c_void, *const c_char, *const u8, usize) -> c_int>,
+        pub secret_ctx: *mut c_void,
     }
     extern "C" {
         pub fn togeda_engine_run_helper(argc: c_int, argv: *const *const c_char) -> c_int;
@@ -92,6 +97,9 @@ pub struct Config {
     /// The engine's main-thread work on a thread of its own even on a Mac: tests, where nothing runs the Mac's
     /// main queue. The app leaves it off (Audio Unit views need the real main thread).
     pub own_thread: bool,
+    /// The sign-in session's keyring service on Linux ("Togeda"; [`keyring`]); None, or no keyring answering: the
+    /// 0600 file. A Mac keeps it in its Keychain (native/services/Keychain.mm) whatever this says.
+    pub keyring: Option<String>,
 }
 
 impl Config {
@@ -116,6 +124,7 @@ impl Config {
             plugin_helper: bundled_plugin_helper(),
             null_out: false,
             own_thread: false,
+            keyring: Some("Togeda".into()),
         }
     }
 
@@ -131,6 +140,7 @@ impl Config {
             plugin_helper: None,
             null_out: true,
             own_thread: true,
+            keyring: None,
         }
     }
 }
@@ -225,6 +235,8 @@ unsafe extern "C" fn on_frame(ctx: *mut c_void, kind: c_int, data: *const u8, le
 pub struct Engine {
     raw: *mut ffi::TogedaEngine,
     _events: Box<Option<EventSink>>,
+    #[cfg(target_os = "linux")]
+    _keyring: Option<Box<keyring::Keyring>>,
 }
 
 // The C++ side guards its own state; the handle only crosses threads to be read (port) or handed a file.
@@ -270,6 +282,15 @@ impl Engine {
         let formats = CString::new(config.formats.clone()).unwrap_or_default();
         let helper = config.plugin_helper.as_deref().map(cpath);
         let events: Box<Option<EventSink>> = Box::new(events);
+        #[cfg(target_os = "linux")]
+        let keyring = config.keyring.as_deref().and_then(keyring::Keyring::open).map(Box::new);
+        #[cfg(target_os = "linux")]
+        let (secret_read, secret_write, secret_ctx): (_, _, *mut c_void) = match &keyring {
+            Some(k) => (Some(keyring::read as _), Some(keyring::write as _), &**k as *const keyring::Keyring as *mut c_void),
+            None => (None, None, std::ptr::null_mut()),
+        };
+        #[cfg(not(target_os = "linux"))]
+        let (secret_read, secret_write, secret_ctx) = (None, None, std::ptr::null_mut());
         let raw_cfg = ffi::Config {
             data_dir: data.as_ptr(),
             port: config.port as c_int,
@@ -283,6 +304,9 @@ impl Engine {
             event: Some(on_event),
             event_ctx: &*events as *const Option<EventSink> as *mut c_void,
             own_thread: config.own_thread as c_int,
+            secret_read,
+            secret_write,
+            secret_ctx,
         };
         let mut err = [0 as c_char; 512];
         let raw = unsafe { ffi::togeda_engine_start(&raw_cfg, err.as_mut_ptr(), err.len()) };
@@ -290,7 +314,12 @@ impl Engine {
             let why = unsafe { CStr::from_ptr(err.as_ptr()) }.to_string_lossy().into_owned();
             return Err(Error(if why.is_empty() { "unknown".into() } else { why }));
         }
-        Ok(Engine { raw, _events: events })
+        Ok(Engine {
+            raw,
+            _events: events,
+            #[cfg(target_os = "linux")]
+            _keyring: keyring,
+        })
     }
 
     /// The loopback port the editor's applink connects to (also in app-link.json).

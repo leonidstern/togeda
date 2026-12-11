@@ -12,6 +12,13 @@ pub fn run() -> anyhow::Result<()> {
     // The app's own pointer: a value drag hides it and puts it back (never in shots or tests).
     crate::kit::value::use_real_pointer();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Off a Mac a second Togeda hands its files and links to the running one and ends; the first takes its project
+    // file as a path and the other links once it runs (macshell::single). On a Mac the arguments stay as they are.
+    #[cfg(feature = "native")]
+    let (args, mut launch_links) = match macshell::mac::launch_args(args) {
+        Some(a) => a,
+        None => return Ok(()),
+    };
     let mut spec = "synthetic:100x50".to_string();
     let mut app_data = session::default_data_dir();
     let mut no_app = false;
@@ -120,6 +127,7 @@ pub fn run() -> anyhow::Result<()> {
         #[cfg(feature = "native")]
         if let Some(n) = &native {
             native::in_app(n, cx);
+            native::open_later(n, std::mem::take(&mut launch_links));
             if let Some(p) = &opened_path {
                 native::opened(p, cx); // Open Recent and the next launch's project
             }
@@ -164,6 +172,11 @@ pub fn run() -> anyhow::Result<()> {
                 }
                 #[cfg(feature = "native")]
                 native::set_open(opened_path.clone(), shell.read(cx).doc(), cx); // the save question and Open know it
+                // Off a Mac the window's close button is Quit, with its questions: closed, nothing would show Togeda.
+                #[cfg(all(feature = "native", not(target_os = "macos")))]
+                if native.is_some() {
+                    window.on_window_should_close(cx, |_, _| !macshell::mac::request_quit());
+                }
                 #[cfg(feature = "native")]
                 if let Some(dir) = places {
                     // GPUI on a Mac opens a window at a content size but reports its frame (title bar included):

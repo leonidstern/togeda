@@ -43,6 +43,12 @@ enum Req {
     Saved(mac::SaveAnswer, Then),
     /// Sparkle downloaded an update: the editor's bar says so, with Restart.
     UpdateReady,
+    /// Off a Mac: macshell queued a question, the open dialog, Show in Folder or the quit for GPUI (desktop_shell.rs).
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    Shell,
+    /// Off a Mac: a second launch with nothing to open brings the window forward (macshell::single::WAKE).
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    Show,
     /// The update bar's Restart: the save question, what's still running, then Sparkle installs and reopens Togeda.
     Restart,
 }
@@ -251,6 +257,16 @@ pub fn in_app(native: &Native, cx: &mut App) {
     mac::on_update_ready(move |_version| {
         let _ = up.send(Req::UpdateReady);
     });
+    // Off a Mac GPUI is the shell (Linux app, Leo 2026-12-11): what macshell asks comes here, and files and links a
+    // later launch hands over (`togeda <file>` from the desktop) go where the Mac's Launch Services sends them.
+    #[cfg(not(target_os = "macos"))]
+    {
+        super::desktop_shell::install(cx);
+        let wake = native.tx.clone();
+        macshell::host::set_waker(move || { let _ = wake.send(Req::Shell); });
+        let links = native.tx.clone();
+        mac::serve_links(move |urls| route(&links, urls));
+    }
     mac::on_should_quit(move || {
         if tx.send(Req::Quit).is_err() {
             editor_core::crash::clean_quit();
@@ -274,6 +290,9 @@ fn handle(r: Req, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, c
             }
         }
         Req::Open(path) => {
+            // Off a Mac files from the desktop and later launches come here first (route), not from GPUI's thread.
+            #[cfg(not(target_os = "macos"))]
+            mac::note_recent(&path);
             // A .dawproject, an Ableton Live Set (its samples found on this Mac and copied in) or an .aaf (Premiere,
             // Media Composer, Resolve, Pro Tools) opens as a new local project. The import reads and copies off the
             // window's thread; the project it made then opens as any file does, and the status line says what was left out.
@@ -335,6 +354,12 @@ fn handle(r: Req, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, c
             cx.refresh_windows();
         }
         Req::Restart => close_then(Then::Restart, tx, engine, cx),
+        #[cfg(not(target_os = "macos"))]
+        Req::Shell => super::desktop_shell::serve(cx),
+        #[cfg(not(target_os = "macos"))]
+        Req::Show => super::native_menus::show_togeda(cx),
+        #[cfg(target_os = "macos")]
+        Req::Shell | Req::Show => {}
         // Sparkle quits Togeda to install the update the person chose to restart for: already asked.
         Req::Quit if INSTALLING.load(Ordering::Relaxed) => { editor_core::crash::clean_quit(); reply_quit(true) }
         Req::Quit => {
@@ -485,7 +510,8 @@ fn finish(then: Then, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, cx: &m
 
 /// Starts this app again on `path` once this process has ended (the engine's port is free then).
 fn reopen_on(path: &Path) {
-    let Ok(exe) = std::env::current_exe() else { return };
+    // The AppImage itself on Linux ($APPIMAGE): the program inside it goes away with this process.
+    let Some(exe) = macshell::autostart::program() else { return };
     let app = exe.ancestors().nth(3).filter(|a| a.extension().is_some_and(|x| x == "app")).map(Path::to_path_buf);
     let mut open = match &app {
         Some(app) => {
@@ -514,22 +540,40 @@ fn reopen_on(path: &Path) {
 /// Files from the Finder and togeda-bridge:// links (GPUI's `Application::on_open_urls`, set before `run`).
 pub fn open_urls(native: &Native) -> impl FnMut(Vec<String>) + 'static {
     let tx = native.tx.clone();
-    move |urls: Vec<String>| {
-        for url in urls {
-            match macshell::parse_link(&url) {
-                Link::File(path) => {
-                    mac::note_recent(&path);
-                    let _ = tx.send(Req::Open(path));
-                }
-                // A project by id: its folder here, else the online project fetched into a new one (tabs.rs).
-                Link::Project(id) => {
-                    let _ = tx.send(Req::OpenOnline(id));
-                }
-                Link::SignIn(url) => {
-                    let _ = tx.send(Req::SignInBack(url));
-                }
-                Link::Wake | Link::Other(_) => {}
+    move |urls: Vec<String>| route(&tx, urls)
+}
+
+/// Links that came with this launch (off a Mac: `mac::launch_args`), taken as if handed over once the app runs.
+pub fn open_later(native: &Native, urls: Vec<String>) {
+    if !urls.is_empty() {
+        route(&native.tx, urls);
+    }
+}
+
+/// Sorts files and links for the app's thread: from GPUI on a Mac, from later launches and the command line elsewhere
+/// (any thread; File's note in Open Recent is the app thread's, at Req::Open).
+fn route(tx: &Tx, urls: Vec<String>) {
+    for url in urls {
+        match macshell::parse_link(&url) {
+            Link::File(path) => {
+                #[cfg(target_os = "macos")]
+                mac::note_recent(&path);
+                let _ = tx.send(Req::Open(path));
             }
+            // A project by id: its folder here, else the online project fetched into a new one (tabs.rs).
+            Link::Project(id) => {
+                let _ = tx.send(Req::OpenOnline(id));
+            }
+            Link::SignIn(url) => {
+                let _ = tx.send(Req::SignInBack(url));
+            }
+            // A browser wanted the app running; off a Mac also a second launch with nothing to open: to the front.
+            Link::Wake => {
+                if cfg!(not(target_os = "macos")) {
+                    let _ = tx.send(Req::Show);
+                }
+            }
+            Link::Other(_) => {}
         }
     }
 }
