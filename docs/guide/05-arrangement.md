@@ -124,7 +124,8 @@ signature show the values at the playhead. A change there edits the tempo or
 signature in force at that point.
 
 **Set the loop where you are.** Press **I** to start the loop at the insert
-line and **O** to end it there, like in and out points in a picture editor.
+line and **O** to end it there, like in and out points in a picture editor (Live keys: **Cmd+F10** and
+**Cmd+F11**; Logic keys have none).
 While playing, they set it at the playhead. Right-click the loop fields for
 **Set Loop Start**, **Set Loop End** and **Loop Playback**.
 

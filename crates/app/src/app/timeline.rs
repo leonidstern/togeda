@@ -1850,6 +1850,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::LinkAsAliases, _, cx| { this.link_as_aliases(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::UnlinkAlias, _, cx| { this.unlink_alias(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::MuteTrack, _, cx| { this.mute_menu_track(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::RecordEnableTrack, _, cx| { this.arm_selected(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::SoloTrack, _, cx| { this.solo_menu_track(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::SoloSafe, _, cx| { this.solo_safe_menu_track(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::FindTrack, window, cx| this.find_track_open(window, cx)))

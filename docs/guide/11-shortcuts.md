@@ -34,23 +34,25 @@ these change and everything else stays the same:
 | Go to Section 1 to 9 | 1 to 9 | 1 to 9 | 1 to 9 or Keypad 1 to 9 |
 | Add Section at Playhead | Keypad Enter | Keypad Enter | Option+' |
 | Loop Selection / Loop On or Off | Cmd+Shift+L, L or Keypad 4 | Cmd+L, L or Keypad 4 | C, U or Cmd+U |
-| Click On or Off | Keypad 7 | Keypad 7 | K |
+| Click On or Off | Keypad 7 | O or Keypad 7 | K |
 | Countoff On or Off | Keypad 8 | Keypad 8 | Shift+K |
 | Show or Hide Takes | U | U or Cmd+Option+U | Option+F |
-| Add Comment | C | C | Shift+C |
+| Add Comment | C | none | none |
+| Record Enable Track (the selected track) | none | C | Control+R |
+| Search in Browser | none | Cmd+F | Cmd+F |
 | Go to Next or Previous Hit | Option+→ / Option+← or Option+Tab | none | Control+. / Control+, (Windows: Ctrl+. / Ctrl+,) |
 | Select to Next or Previous Hit | Shift+Tab / Shift+Option+Tab, or Shift+Option+→ / Shift+Option+← | Shift+Option+→ / Shift+Option+← | Shift+→ / Shift+← |
 | Insert Line to Next or Previous Clip Edge | none | Option+→ / Option+← | none |
 | Nudge Left or Right (by the Nudge amount) | ← → or Keypad − + | ← → or Keypad − + | Option+← / Option+→ |
 | Select Previous or Next Clip | none | none | ← / → |
 | Crossfade | F | Cmd+Option+F or F | Control+Option+X or Cmd+Option+F (Windows: Ctrl+Alt+X) |
-| Fades… (the Fades dialog) | Cmd+F | Cmd+F | Cmd+F |
-| Split | Cmd+E or B | Cmd+E | Cmd+T or Cmd+E |
+| Fades… (the Fades dialog) | Cmd+F | none | none |
+| Split | Cmd+E or B | Cmd+E | Cmd+T |
 | Repeat… / Render with Plug-in… | Option+R / Option+Shift+P | none / Option+R | Cmd+R / Option+Shift+P |
 | Find Track… | Cmd+Option+F | none | Control+Cmd+T |
 | Strip Silence… | Cmd+U | none | Control+X (Windows: none) |
 | Mute or Unmute Clips | Control+M (Windows: Ctrl+M) | 0 | Control+M (Windows: Ctrl+M) |
-| Consolidate | Option+Shift+3 | Cmd+J | Option+Shift+3 |
+| Consolidate | Option+Shift+3 | Cmd+J | none |
 | Fade In / Fade Out to the insert line | D / G | D / G | none |
 | Insert Silence | Cmd+Shift+E or Cmd+I | Cmd+I | Control+Cmd+I or Cmd+I |
 | Delete Time | Cmd+Shift+Delete | Cmd+Shift+Delete | Cmd+Shift+Delete |
@@ -59,10 +61,12 @@ these change and everything else stays the same:
 | Duplicate Time | none | Cmd+Shift+D | Control+Cmd+R (Cmd+Shift+D stays Group Tracks) |
 | Delete | Delete or Cmd+B | Delete | Delete |
 | Solo Selected Track | Shift+S or S | S or Shift+S | S |
-| Mute Selected Track | Shift+M, M or 0 | M or Shift+M | M |
+| Mute Selected Track | Shift+M, M or 0 | none (0 with no clips selected) | M |
+| Computer MIDI Keyboard | Cmd+K | M | Cmd+K |
 | New Audio Track | Cmd+Option+T | Cmd+T | Cmd+Option+A |
 | New MIDI Track | Cmd+Option+Shift+T | Cmd+Shift+T | Cmd+Option+S or Cmd+Option+Shift+T |
-| Reopen Closed Tab | Cmd+Shift+T | Cmd+Option+Shift+T | Cmd+Shift+T |
+| Reopen Closed Tab | Cmd+Shift+T | Cmd+Option+Shift+T | none |
+| Show or Hide Song Tempo | none | none | Cmd+Shift+T |
 | New Return Track | Cmd+Option+R | Cmd+Option+T | Cmd+Option+R |
 | Quantize Audio… | none | Cmd+U | Q |
 | Duplicate Track | Option+Shift+D, or Cmd+D on a selected track | Option+Shift+D, or Cmd+D on a selected track | Cmd+Option+Shift+D, or Cmd+D on a selected track |
@@ -79,8 +83,10 @@ these change and everything else stays the same:
 | Select Highest Notes / Select Lowest Notes (in the piano roll: the top or bottom note of each chord, among the selected notes or all of them) | none | none | Shift+↑ / Shift+↓ |
 | Trim to Selection (Live's Crop) | Cmd+T | Cmd+Shift+J | Cmd+\ |
 | Rename Clip… | Option+Shift+N or Cmd+Option+Shift+R | Cmd+R or Option+Shift+N | Shift+N |
-| Taller / Shorter Tracks | Option+= / Option+- | Option+= / Option+- | Cmd+↓ / Cmd+↑, or Option+= / Option+- |
-| Taller / Shorter Selected Tracks | Cmd+Option+= / Cmd+Option+- | Cmd+Option+= / Cmd+Option+- | Cmd+Option+↓ / Cmd+Option+↑, or Cmd+Option+= / Cmd+Option+- |
+| Fit Tracks in Window | H | H | none |
+| Center Playhead | Option+C | Option+C | none |
+| Taller / Shorter Tracks | Option+= / Option+- | none | Cmd+↓ / Cmd+↑, or Option+= / Option+- |
+| Taller / Shorter Selected Tracks | Cmd+Option+= / Cmd+Option+- | Option+= / Option+-, or Cmd+Option+= / Cmd+Option+- | Cmd+Option+↓ / Cmd+Option+↑, or Cmd+Option+= / Cmd+Option+- |
 | Move Selected Tracks Up / Down | Cmd+Option+↑ / Cmd+Option+↓ | Cmd+Option+↑ / Cmd+Option+↓ | none |
 | Extend Selection to Track Above / Below | Control+Shift+P / Control+Shift+; | Control+Shift+P / Control+Shift+; | Shift+↑ / Shift+↓, or Control+Shift+P / Control+Shift+; |
 | Zoom In / Out (at the pointer when it is over the timeline, else at the playhead) | Cmd+] / Cmd+[, = / -, or Cmd+- (out) | Cmd+= / Cmd+-, or = / - | Cmd+→ / Cmd+←, or = / - |
@@ -95,22 +101,22 @@ these change and everything else stays the same:
 | Rename Track… | none | Cmd+R on a track picked by its header | Shift+Return |
 | Group Tracks / Ungroup Tracks | Cmd+G / Cmd+Shift+G | Cmd+G / Cmd+Shift+G | Cmd+Shift+D / Cmd+Shift+U |
 | Follow Playback On or Off | Cmd+Shift+F | Cmd+Shift+F or Option+Shift+F | Control+` or ` |
-| Set Loop Start / Set Loop End | I / O | I / O, or Cmd+F10 / Cmd+F11 | I / O |
+| Set Loop Start / Set Loop End | I / O | Cmd+F10 / Cmd+F11 | none |
 | Trim Start / End to Insert Line | Option+Shift+[ / Option+Shift+], or Option+Shift+7 / Option+Shift+8 | Option+Shift+[ / Option+Shift+] | Cmd+[ / Cmd+], or Option+Shift+[ / Option+Shift+] |
 | Move Clip Start to Playhead | none | none | ; |
 | Trim End to Next Clip | none | none | Shift+\ |
 | Waveform Zoom In / Out | Cmd+Option+] / Cmd+Option+[ | Cmd+Option+] / Cmd+Option+[ | Cmd+= / Cmd+-, or Cmd+Option+] / Cmd+Option+[ |
-| Reverse Clips | Option+Shift+R | Option+Shift+R | Control+Shift+R |
+| Reverse Clips | Option+Shift+R | R | Control+Shift+R |
 | Normalize… | none | none | Control+Option+G |
 | Lock Clip | Control+Option+L | none | Cmd+Page Down |
 | Commit Track | Option+Shift+C | Cmd+B | Control+Cmd+B |
 | Make Inactive | none | none | Option+M |
-| Record | R, F9, F12 or Keypad 3 | R or F9 | R or F9 |
+| Record | R, F9, F12 or Keypad 3 | F9 | R or F9 |
 | Punch In/Out | Cmd+Shift+P | Cmd+Shift+P | Cmd+Shift+P or Control+Option+Cmd+P |
 | Capture MIDI | Cmd+Shift+C | Cmd+Shift+C | Cmd+Shift+C or Shift+R |
 | Deselect | Esc | Esc | Esc or Shift+D |
 | Show Undo History | Option+H | Option+H | Option+H or Control+Option+Cmd+Z |
-| MIDI Map Mode | Cmd+M or Option+M | Cmd+M or Option+M | Cmd+M |
+| MIDI Map Mode | Cmd+M or Option+M | Cmd+M or Option+M | none (Cmd+M minimizes the window) |
 | Keyboard Shortcuts | Cmd+/ | Cmd+/ | Cmd+/ or Option+K |
 
 In the piano roll Cmd+Shift+↑ / ↓ moves notes an octave in every key set; in Live itself that key changes velocity

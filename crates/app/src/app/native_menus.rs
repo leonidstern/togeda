@@ -3,7 +3,7 @@
 //! File's Open… ⌘O and Open Recent (with Clear Menu), the Window menu (Minimize, Zoom, Enter Full Screen ⌃⌘F,
 //! Bring All to Front) and Help, plus the Dock menu (recent projects). The editor's own menus (Edit, Clip, Track,
 //! View, Transport...) go between File and Window: `set_editor_menus`. Togeda's commands never take ⌘Q, ⌘H, ⌥⌘H,
-//! ⌘, or ⌃⌘F. ⌘M is MIDI Map Mode, as in Live (Leo 2026-12-02, MP6): Minimize has no key.
+//! ⌘, or ⌃⌘F. ⌘M is MIDI Map Mode, as in Live (Leo 2026-12-02, MP6), except with Logic keys, where it is Minimize (2026-12-11).
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -78,6 +78,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-0", ShowTogeda, None),
         KeyBinding::new("ctrl-cmd-f", ToggleFullScreen, None),
     ]);
+    // Logic's Cmd+M is Minimize Window; the other key sets give Cmd+M to MIDI Map Mode.
+    if crate::commands::KeySet::saved() == crate::commands::KeySet::Logic { cx.bind_keys([KeyBinding::new("cmd-m", Minimize, None)]); }
 }
 
 /// Once, inside `application().run`: keys, handlers, the menu bar and the Dock menu.

@@ -238,9 +238,12 @@ follow, add one line here in the same PR.
   Control+Cmd+T Find Track, Cmd+Option+↓ / ↑ selected tracks taller / shorter (no key moves tracks), Shift+↑ / ↓ extend
   the track pick (or the range), Shift+F all after, Shift+L loop contents, Shift+Space Play Selection,
   Cmd+Option+Shift+. / , double / halve the loop, Control+` Follow, Q Quantize Audio, Cmd+Page Down Lock Clip,
-  Cmd+Option+E Save as MIDI File, Shift+→ / ← select to the next hit; Logic's own key first in its menus. Kept as
-  decided before though the DAW differs: R Record and C comment (Live: Reverse, Arm), I / O loop ends, Cmd+E Split
-  everywhere, Cmd+Shift+T Reopen Closed Tab and Cmd+M MIDI Map in Logic's set, Cmd+F Fades.
+  Cmd+Option+E Save as MIDI File, Shift+→ / ← select to the next hit; Logic's own key first in its menus. Nothing kept
+  against the DAW (Leo 2026-12-11, "dont keep decided do it as them"): Live R Reverse, F9 Record, C Record Enable Track,
+  M Computer MIDI Keyboard, O Click, 0 mutes the track when no clip is picked, Option+= / - selected tracks, Cmd+F
+  Search in Browser, no I / O, comment, Fades or Taller Tracks key; Logic Cmd+T Split only, Cmd+Shift+T Song Tempo
+  (tabs reopen from the menu), Cmd+M Minimize, Control+R Record Enable, Cmd+F Search in Browser, no Consolidate, H,
+  Option+C, Fades, MIDI Map, comment (Shift+C selects same-colored clips) or I / O key (O is Project Files).
 - The native app's key set picker lists Live first and Live is the default until a person picks (Leo 2026-12-02,
   "live first, default"); the commands' key tables stay Pro Tools, Live, Logic.
 - Pro Tools key set clashes go the Pro Tools way (Leo 2026-10-29): Option+R

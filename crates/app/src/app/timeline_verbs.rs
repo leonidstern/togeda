@@ -183,7 +183,13 @@ impl Timeline {
     /// Mute Clip (Control+M): the picked clips mute, or unmute when they all are.
     pub(super) fn mute_clips(&mut self, cx: &mut Context<Self>) {
         let clips = self.verb_clips(cx);
-        if clips.is_empty() { return self.tell("Select clips first: Mute Clip silences them"); }
+        if clips.is_empty() {
+            // Live's 0 deactivates what is selected: with no clips, the selected track.
+            if crate::commands::KeySet::saved() == crate::commands::KeySet::Live && self.doc.as_ref().is_some_and(|d| d.read(cx).selected_track.is_some()) {
+                return self.mute_menu_track(cx);
+            }
+            return self.tell("Select clips first: Mute Clip silences them");
+        }
         let on = !clips.iter().all(|c| c.mute);
         let ids: Vec<String> = clips.iter().map(|c| c.id.clone()).collect();
         self.write(if on { "Mute Clip" } else { "Unmute Clip" }, cx, |e| e.set_clip_look(&ids, Some(on), None, None));
