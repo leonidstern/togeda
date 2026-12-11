@@ -557,6 +557,16 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   then plays silence for that slot and its late answer is dropped before the
   next block goes; MIDI and automation wait in `RemotePlugin` and go with the
   next block sent.
+  Stop's tails (#850, Leo 2026-12-11): at Stop the audio thread calls
+  `Chain::stopTail` on every wired chain (`tailOf_`): the blocks still
+  queued from playing are dropped (`dropBefore_`), the next live block keeps
+  the plug-ins' state (no reset, held notes let go) and live blocks run until
+  the output is quiet, at most `kTailMs` (10 s). A tail goes to the output at
+  its track's fader and pan (Main's at Main's), past groups, returns and Main's
+  plug-ins. Chains render up to the horizon ahead, so a tail can come up to
+  that much early and carry effect of music past the stop point (never its
+  dry sound). Play cuts tails (a new start resets the chains); unwired chains
+  stay alive two blocks (`tailKept_`).
 - Tests (Linux CI): `tests/native-engine-test.cpp` renders a song through
   NativeEngine in a sound card's odd buffer sizes against `daw::Player` in
   its own blocks (every sample equal) and, paced in real time, a track
@@ -577,6 +587,7 @@ summary); each also runs alone (`build-bridge/<name>`). They live in `native/tes
 | Test | What it checks | Time |
 |---|---|---|
 | `native-stuck-notes-test [--seed N] [--steps N]` | two MIDI tracks into recording instruments in chains, random note edits, new and deleted clips, loops, jumps, tempo changes, mutes, stop/play and the controllers' track while playing: no pitch stacked, nothing held once every note is deleted, nothing heard after Stop, a live key while stopped sounds alone | 17 s |
+| `native-stop-tail-test` | a note into a 1 s echo, stopped before the echo: the echo is heard after Stop and ends, a note held at Stop is let go and its echo rings on, Play cuts a tail | 10 s |
 | `native-dropout-test [seconds] [buffer]` | 17 tracks (Test Delay chains, a synth, Main through Test Gain, a file streamed from disk) at 64 frames on the null clock while clips move and come, faders, knobs and the focus change every 20-60 ms: 0 overloads, late returns and disk misses; each cycle's render time | 12 s |
 | `native-loop-pages-test [seconds] [tracks]` | 32 tracks over 8 files played from disk at 64 frames: loops of 0.25-8 s (off page lines, ending where a clip ends) with edits every 250 ms, then loops moved and played from while playing: no page late at a wrap (the fade past the loop's end) or at a Play while playing (the old place's fade-out); each loop sounds | 40 s |
 | `native-rates-test` | at 44.1, 48, 88.2 and 96 kHz: playback equals the export sample for sample, files at other rates resampled to their pitch, a volume step lands on its block, a note's first sample on its frame (playback and print) | 8 s |

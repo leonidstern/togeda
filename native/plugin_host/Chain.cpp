@@ -356,6 +356,7 @@ void Chain::run() {
             if (!cycled_.load() || !attachedTo_->running()) stopCycling(true);
         }
         if (!got) continue;
+        if (q->at <= dropBefore_.load(std::memory_order_relaxed)) continue;  // played before a Stop: its tail goes live (#850)
         if (cycled_.load() && live_) {
             handleCycled(block);
             continue;
@@ -585,6 +586,11 @@ void Chain::dropLetGo() {
     std::fill(&letGoNotes_[0][0], &letGoNotes_[0][0] + sizeof letGoNotes_, uint8_t(0));
 }
 
+void Chain::stopTail() DAW_NONBLOCKING {
+    dropBefore_.store(nowMs(), std::memory_order_relaxed);
+    tailStart_.store(true, std::memory_order_release);
+}
+
 bool Chain::playLive(float* left, float* right, int frames, int64_t deadlineNs) DAW_NONBLOCKING {
     // Run in the interface's own cycle, live notes never come here: a let-go asked for has nothing to send, and would
     // keep the engine feeding this chain for it (CodeRabbit on #730).
@@ -606,8 +612,16 @@ bool Chain::playLive(float* left, float* right, int frames, int64_t deadlineNs) 
     // A let-go asked for or still being sent runs too: its last block (Sustain off, All Notes Off) can come after the
     // note offs took every held note (CodeRabbit on #730).
     const bool letGoing = letGoPending_ || letGoLive_.load(std::memory_order_acquire);
-    if (now - liveMidiAt_.load(std::memory_order_relaxed) > kLiveIdleMs && !liveHeld_ && !letGoing && liveQuiet_ >= kLiveQuietFrames)
+    const bool tailing = tailStart_.load(std::memory_order_acquire);
+    const bool unplayed = now - liveMidiAt_.load(std::memory_order_relaxed) > kLiveIdleMs && !liveHeld_ && !letGoing && !tailing;
+    // A Stop's tail past kTailMs: cut, as if quiet (a key played wakes it again).
+    if (now - liveMidiAt_.load(std::memory_order_relaxed) <= kLiveIdleMs) tailUntil_ = 0;  // played live: no cap
+    if (unplayed && (liveQuiet_ >= kLiveQuietFrames || (tailUntil_ > 0 && now > tailUntil_))) {
+        tailUntil_ = 0;
+        liveIdle_ = true;
         return false;
+    }
+    liveIdle_ = false;
     // A try that never waits, and the unlock at the end in the trusted span too (RealtimeSanitizer, 2026-12-04: the
     // unlock ran unmarked): unlocking never waits either, it only wakes a waiter.
     struct TryHold {
@@ -634,6 +648,11 @@ bool Chain::playLive(float* left, float* right, int frames, int64_t deadlineNs) 
         liveHeld_ = false;
     }
     if (!lock.owns_lock() || slots_.empty() || outTail_.load(std::memory_order_acquire)) return false;
+    if (tailStart_.exchange(false, std::memory_order_acq_rel)) {  // the first block after a Stop (#850)
+        liveGap_ = true;
+        liveQuiet_ = 0;
+        tailUntil_ = now + kTailMs;
+    }
     BlockHeader h{};
     h.type = kAudioIn;
     h.channels = 2;
@@ -818,10 +837,12 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
             // on, but lets go of the notes held, whose offs may have been in the blocks dropped; the output says so
             // (kGap) and the stream chases the notes again (#842, #854: after a long hiccup a pad stopped, or a
             // track stayed silent until Play was pressed again).
-            const bool gap = h.epoch == epoch_;
+            // Stopped (#850): the first live block after playback goes on the same way, so the tail rings on.
+            const bool gap = h.epoch == epoch_ || (monitor && liveGap_);
+            if (monitor) liveGap_ = false;
             const bool soft = ((h.flags & kSoft) != 0 && h.epoch != epoch_ && h.pos == 0) || gap;
             const bool letGoAll = !soft || gap;
-            if (gap) gapOut_ = true;
+            if (gap && !monitor) gapOut_ = true;  // a live block sends nothing: the stream needn't chase
             epoch_ = h.epoch;
             base_ = h.pos;
             nextIn_ = h.pos;

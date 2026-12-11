@@ -273,6 +273,14 @@ public:
      *  longer played live gets live blocks until it isn't (NativeEngine's going_). */
     bool lettingGo() const { return letGoPending_ || letGoLive_.load(std::memory_order_acquire); }
     static constexpr double kLiveIdleMs = 3000;
+    /** Stop (#850, Leo 2026-12-11 "do recs" 1 and 5): what playback left in the plug-ins rings on. The blocks still
+     *  queued from playing are dropped, and the next live block (playLive) carries on from the plug-ins' state
+     *  instead of resetting them: a reverb's or delay's tail is heard, the notes held are let go (their release
+     *  sounds). Live blocks then run until the output is quiet, at most kTailMs. Any thread. */
+    void stopTail() DAW_NONBLOCKING;
+    /** Audio thread: the last playLive found nothing to do (idle), not merely busy. */
+    bool liveIdle() const { return liveIdle_; }
+    static constexpr double kTailMs = 10000;
 
 private:
     void run();
@@ -433,6 +441,11 @@ private:
     // playLive's idle check (audio thread): a note still held after its last block, and how long it's been silent.
     static constexpr int kLiveQuietFrames = 24000;  // 0.5 s at 48 kHz
     bool liveHeld_ = false;
+    std::atomic<bool> tailStart_{false};    // stopTail: the next live block goes on from playback's state
+    std::atomic<double> dropBefore_{-1e12}; // stopTail: queued blocks that arrived before this (nowMs) are dropped
+    bool liveGap_ = false;                  // under the slot lock: the next live block's epoch change keeps the plug-ins
+    double tailUntil_ = 0;                  // audio thread: a Stop's tail runs until then at most
+    bool liveIdle_ = false;                 // audio thread: playLive's last answer was idle
     int liveQuiet_ = kLiveQuietFrames;
     std::atomic<double> liveMidiAt_{-1e12};  // nowMs() of the last controller event (liveMidi)
     std::atomic<double> liveTick_{0};        // nowMs() of the last playLive call, run or idle

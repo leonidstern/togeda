@@ -1382,6 +1382,9 @@ follow, add one line here in the same PR.
   Trash's own menu has Empty Trash…, a trashed one's Restore and Delete
   Immediately… (PATCH `deleted`: past its 30 days, so cleanup deletes it).
   A local project's Empty Trash drops its storage, not its Music folder.
+- Tails after Stop (Leo 2026-12-11, "do recs" 1 and 5 on #850): plug-ins ring on after Stop, notes let go, until quiet
+  or 10 s (`Chain::stopTail`), Play cuts them; plug-ins keep running ahead (no 10 ms lead, 2), no feed past the stop
+  point (3), no setting (4). Test `native-stop-tail-test`.
 - Clip FX Preview (Leo 2026-10-31, picks 1-4 and "playhead on clip"): as
   Pro Tools' AudioSuite Preview, it never moves the playhead (it stops the
   song only if it plays), Play, Space and Stop end it, turning it off always

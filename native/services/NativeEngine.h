@@ -319,6 +319,14 @@ private:
     std::unique_ptr<daw::BridgeStreams> streams_;
     std::mutex wiresMutex_;
     std::map<int, Wire> wires_;  // by link
+    // Stop's tails (#850): each link's chain for the audio thread (tailOf_, set with wires_), the chains it plays live
+    // after a Stop until they are quiet (tailing_, audio thread only), and chains unwired while the audio thread may
+    // still hold them, kept until two blocks have finished since (tailKept_, under wiresMutex_; thruBlocks_ counts).
+    std::atomic<Chain*> tailOf_[daw::kBridgeLinks] = {};
+    Chain* tailing_[daw::kBridgeLinks] = {};
+    bool tailPlayed_ = false;  // audio thread: the last block played
+    std::vector<std::pair<std::shared_ptr<Chain>, uint64_t>> tailKept_;
+    void keepForTail(const std::shared_ptr<Chain>& c);  // wiresMutex_ held
     std::thread linkThread_;
     std::atomic<bool> linkQuit_{false};
     // The link thread sleeps on linkBell_ until the output's thread has written send blocks (render rings it while
