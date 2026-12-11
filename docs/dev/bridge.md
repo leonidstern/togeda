@@ -728,6 +728,25 @@ wraps each format's Host: listing and scanning stay as they were, but
   --pipe <in> <out>` (`runPluginsHere` in `src/win/App.cpp`: no window of its
   own, a message-only window for posted work, plug-in editors as usual), in
   a job object that ends every helper with Togeda.
+  Linux: `togeda-plugins` (`helpers/PluginHelperLinux.cpp`) beside the app or
+  in `../lib/togeda` (`crates/engine` `bundled_plugin_helper`), else the app
+  itself (`togeda_engine_run_helper`, the same loop); scans run in
+  `togeda-helper` (`helpers/Helper.cpp`, `Scan.h` `scanHelperPath`). Their
+  main thread is a poll() run loop (`plugin_host/RunLoopLinux.h`: posted work,
+  file descriptors, timers), the one VST3's `Linux::IRunLoop` (on the
+  editor's frame, `Vst3EditorX11.cpp`) and CLAP's timer and posix-fd support
+  (`ClapHost.cpp`) hang a Linux editor's X connection and redraws on.
+  Editors embed into top-level X11 windows (`plugin_host/WindowX11.cpp`,
+  `kPlatformTypeX11EmbedWindowID` / `CLAP_WINDOW_API_X11`; XWayland under
+  Wayland), libX11 opened at run time so a computer without a screen needs
+  nothing (built only where its headers are: `libx11-dev`). They follow
+  `front` (`_NET_WM_STATE_ABOVE`) and `shown` (hidden while Togeda isn't in
+  front); a window's place isn't remembered yet, and Togeda's keys don't
+  come back from a plug-in window (its own X window has the keyboard). Plug-in
+  folders: `~/.vst3`, `/usr/lib/vst3`, `/usr/local/lib/vst3` (and lib64);
+  `~/.clap`, `/usr/lib/clap`, `/usr/local/lib/clap`, `$CLAP_PATH`. Local test,
+  under Xvfb with plug-ins installed: `linux-plugin-window-test` (every
+  editor opens, draws, closes as a person would and by Togeda, reopens).
 - Grouping (`DAW_BRIDGE_PLUGIN_PROCESS`): `plugin` (default: one helper per
   plug-in, all its instances in it, as Logic does), `instance`, `together`
   (one for all) or `off` (in the bridge's process, as before). There's no

@@ -22,6 +22,10 @@
 #include "HostFor.h"
 #include "RemoteHost.h"
 #include "Scan.h"
+#ifdef DAW_BRIDGE_X11
+#include "RunLoopLinux.h"
+#include "WindowX11.h"
+#endif
 
 #ifdef __APPLE__
 #include <CoreFoundation/CoreFoundation.h>
@@ -207,6 +211,26 @@ struct TogedaEngine {
 extern "C" int togeda_engine_run_helper(int argc, const char* const* argv) {
     int rc = 0;
     if (runScanHelper(argc, const_cast<const char**>(argv), rc)) return rc;
+#ifdef DAW_BRIDGE_X11
+    // Linux: the plug-in helper's main thread is the run loop plug-in windows need (RunLoopLinux.h), as
+    // helpers/PluginHelperLinux.cpp's is.
+    if (argc >= 2 && std::strcmp(argv[1], "--plugins") == 0) {
+        x11::prepare();
+        HelperHooks hooks;
+        hooks.makeHost = [](const std::string& format, const fs::path& dataDir) { return makeHostFor(format, dataDir, runloop::post); };
+        hooks.post = runloop::post;
+        hooks.onMain = runloop::onLoopThread;
+        hooks.runMain = [](const std::function<void(std::function<void()>)>& setQuit) {
+            setQuit([] { std::exit(0); });
+            runloop::run();
+        };
+        hooks.setting = [](const std::string& name, bool on) {
+            if (name == "shown") x11::setShown(on);
+            if (name == "front") x11::setAbove(on);
+        };
+        if (runPluginHelper(argc, argv, rc, hooks)) return rc;
+    }
+#endif
     gHelperPost = postFor(nullptr, nullptr, gHelperLoop);
     HelperHooks hooks;
     hooks.makeHost = [](const std::string& format, const fs::path& dataDir) { return makeHostFor(format, dataDir, gHelperPost); };

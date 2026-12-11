@@ -61,6 +61,8 @@ fs::path sharedCachePath(const std::string& name);
 // Helper.app), otherwise this executable: scans and plug-ins in their own
 // process (RemoteHost.h) run in it.
 std::string helperPath();
+// The program plug-in scans run in: helperPath(), or on Linux togeda-helper when it's installed beside this one.
+std::string scanHelperPath();
 
 // For main(): runs `--scan <format> <list> <out>` here, before anything else
 // starts: each path in the list file (NUL-separated: a path may hold a

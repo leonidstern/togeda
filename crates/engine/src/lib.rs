@@ -143,11 +143,22 @@ pub fn side_port(exe: &std::path::Path) -> u16 {
     if name.ends_with(" Dev") { 47810 } else if name.ends_with(" Edge") { 47820 } else { 0 }
 }
 
+#[cfg(not(target_os = "linux"))]
 pub fn bundled_plugin_helper() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let contents = exe.parent()?.parent()?;
     let p = contents.join("Helpers/Togeda Plug-ins.app/Contents/MacOS/Togeda Plug-ins");
     p.is_file().then_some(p)
+}
+
+/// Linux: togeda-plugins (native/helpers/PluginHelperLinux.cpp, plug-ins with their X11 windows) beside this program,
+/// or in ../lib/togeda for a system install. Without it the app runs plug-ins in itself again
+/// (`run_helper_if_asked`), with their windows too.
+#[cfg(target_os = "linux")]
+pub fn bundled_plugin_helper() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    [dir.join("togeda-plugins"), dir.parent()?.join("lib/togeda/togeda-plugins")].into_iter().find(|p| p.is_file())
 }
 
 /// Call first in `main`: when this process was started as one of the engine's helpers, runs it and exits.
