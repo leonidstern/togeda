@@ -1,8 +1,7 @@
 # Keyboard shortcuts
 
 **Keep your hands on the keys.** Every shortcut in Togeda, by area. Press **Cmd+/** in a project to see this
-list in the app, written for your computer. On Windows, read **Ctrl** for
-**Cmd** and **Alt** for **Option**. **Control** means the Control key on a Mac,
+list in the app, written for your computer. **Control** means the Control key on a Mac,
 which is its own key, as in Pro Tools.
 
 Togeda's keys follow **Pro Tools** first: **Tab** to the next hit,
@@ -19,8 +18,7 @@ System Settings (see [Keys that answer at once](03-togeda-app.md#keys-that-answe
 
 **Bring your muscle memory.** Coming from another DAW? Open the shortcut
 list (**Cmd+/**) and pick your DAW next to **Key set**: **Live** to start, **Pro Tools** or **Logic**. The keyboard and the
-menus switch at once. Togeda remembers the choice on your Mac and, when you're
-signed in, in your account, so it follows you to your other Macs.
+menus switch at once. Togeda remembers the choice on your Mac.
 
 The tables further down are the Pro Tools keys. With Live or Logic keys,
 these change and everything else stays the same:
@@ -42,19 +40,19 @@ these change and everything else stays the same:
 | Add Comment | none | none | none |
 | Record Enable Track (the selected track) | Shift+R | C | Control+R |
 | Search in Browser | none | Cmd+F | Cmd+F |
-| Go to Next or Previous Hit | Tab / Option+Tab | none | Control+. / Control+, (Windows: Ctrl+. / Ctrl+,) |
+| Go to Next or Previous Hit | Tab / Option+Tab | none | Control+. / Control+, |
 | Select to Next or Previous Hit | Shift+Tab / Shift+Option+Tab | Shift+Option+→ / Shift+Option+← | Shift+→ / Shift+← |
 | Insert Line to Next or Previous Clip Edge | ' / L | Option+→ / Option+← | none |
 | Nudge Left or Right (by the Nudge amount) | Keypad − / Keypad + | ← → or Keypad − + | Option+← / Option+→ |
 | Nudge Left / Right (Pro Tools' Commands Keyboard Focus) | , / . | none | none |
 | Select Previous or Next Clip | Control+Cmd+L / Control+Cmd+', or Control+Option+Tab / Control+Tab | none | ← / → |
-| Crossfade | F or Control+Cmd+F | Cmd+Option+F or F | Control+Option+X or Cmd+Option+F (Windows: Ctrl+Alt+X) |
+| Crossfade | F or Control+Cmd+F | Cmd+Option+F or F | Control+Option+X or Cmd+Option+F |
 | Fades… (the Fades dialog) | Cmd+F | none | none |
 | Split | Cmd+E or B | Cmd+E | Cmd+T |
 | Repeat… / Render with Plug-in… | Option+R / none | none / Option+R | Cmd+R / Option+Shift+P |
 | Find Track… | Cmd+Option+F | none | Control+Cmd+T |
-| Strip Silence… | Cmd+U | none | Control+X (Windows: none) |
-| Mute or Unmute Clips | Cmd+M or Control+M | 0 | Control+M (Windows: Ctrl+M) |
+| Strip Silence… | Cmd+U | none | Control+X |
+| Mute or Unmute Clips | Cmd+M or Control+M | 0 | Control+M |
 | Consolidate | Option+Shift+3 | Cmd+J | none |
 | Fade In / Fade Out to the insert line | D / G, or Control+D / Control+G | D / G | none |
 | Insert Silence | Cmd+Shift+E | Cmd+I | Control+Cmd+I or Cmd+I |
@@ -136,7 +134,6 @@ reopens a closed project tab. With Pro Tools keys Cmd+T is Trim to Selection, as
 Cmd+Shift+N (Pro Tools' New Track). With Logic keys Cmd+G is Snap, as in Logic, and tracks group with Cmd+Shift+D (Logic's Track Stack),
 so Duplicate Time is Logic's Repeat Section key, Control+Cmd+R, there. Pro Tools has no keys for Cut Time, Paste Time
 and Duplicate Time: use the menus (Edit, or right-click selected time or the loop brace).
-On Windows Ctrl+Page Up / Page Down switch tabs.
 
 ## Transport
 
@@ -144,7 +141,7 @@ On Windows Ctrl+Page Up / Page Down switch tabs.
 |---|---|
 | Play / Stop (play starts at the insert line or the selected time, else the playhead) | Space or Keypad 0 |
 | Go to Start | Return or Home, or click Stop twice |
-| Go to End | Option+Return or End (Windows: Ctrl+Enter or End) |
+| Go to End | Option+Return or End |
 | Back One Bar | Keypad 1 |
 | Forward One Bar | Keypad 2 |
 | Play Selection | Option+[ or [ |
@@ -174,7 +171,7 @@ On Windows Ctrl+Page Up / Page Down switch tabs.
 | Action | Keys |
 |---|---|
 | Undo | Cmd+Z or Z |
-| Redo | Cmd+Shift+Z or Shift+Z (Windows: also Ctrl+Y) |
+| Redo | Cmd+Shift+Z or Shift+Z |
 | Cut, Copy, Paste at Insert Line (onto the track under the mouse; also pastes audio files copied in Finder or Explorer) | Cmd+X, Cmd+C, Cmd+V, or X, C, V |
 | Paste to Fill Selection | Cmd+Option+V |
 | Repeat… (repeat the clips or selection N times) | Option+R |
@@ -193,7 +190,7 @@ On Windows Ctrl+Page Up / Page Down switch tabs.
 | Fade Out from the insert line to the clip's end | G or Control+G |
 | Delete Fades | Cmd+Option+Delete |
 | Copy Selection to Main (from a take lane) | Shift+Option+↑ |
-| Clip Gain Up or Down 1 dB | Control+Shift+↑ / ↓ (Windows: Ctrl+Shift+↑ / ↓) |
+| Clip Gain Up or Down 1 dB | Control+Shift+↑ / ↓ |
 | Delete Time (whole project) | Cmd+Shift+Delete |
 | Cut Time, Paste Time, Duplicate Time (whole project) | Edit menu or right-click (Live keys: Cmd+Shift+X, Cmd+Shift+V, Cmd+Shift+D) |
 | Delete and Close Gap (only on the selected tracks) | Shift+Delete |
@@ -233,7 +230,7 @@ On Windows Ctrl+Page Up / Page Down switch tabs.
 | New MIDI Track | Cmd+Option+Shift+T |
 | Duplicate Track | Option+Shift+D, or Cmd+D on a track picked by its header |
 | Import Audio… (files from the Finder on new tracks at the insert line) | Cmd+Shift+I, every key set |
-| Import Tracks… (from another project, Pro Tools' Import Session Data) | Option+Shift+I (Windows: Alt+Shift+I), every key set |
+| Import Tracks… (from another project, Pro Tools' Import Session Data) | Option+Shift+I, every key set |
 | New Return Track | Track menu |
 | Delete Selected Tracks (a project always keeps one track) | Cmd+Delete |
 | Find Track… (scroll to it by name) | Cmd+Option+F |
@@ -259,7 +256,7 @@ On Windows Ctrl+Page Up / Page Down switch tabs.
 | Show or Hide Automation | A |
 | Show or Hide Picture Window | Cmd+9 |
 | Zoom In / Out (at the pointer when it is over the timeline, else at the playhead) | Cmd+] / Cmd+[, T / R, = (in) or Cmd+- (out) |
-| Zoom to Selection | Control+Cmd+] or Option+F (Windows: Alt+F) |
+| Zoom to Selection | Control+Cmd+] or Option+F |
 | Zoom Back (one step back through earlier zooms) | Cmd+Option+E |
 | Zoom Toggle (Mac) | Control+E or E |
 | Waveform Zoom In / Out | Cmd+Option+] / Cmd+Option+[ |
@@ -316,8 +313,8 @@ to the sound from before.
 | Snap while Snap is off | Cmd+drag |
 | Select time over a clip's name bar (Live keys) | Shift+Option+drag the name bar |
 | Roll the edit where two clips meet | Option+drag the edge |
-| Slide the audio or notes inside a clip | Control+Cmd+drag in the clip (Windows: Ctrl+Shift+drag); Live keys also Shift+Option+drag |
-| Stretch a clip (TCE Trim) | Control+Cmd+drag its edge (Windows: Ctrl+Shift+drag); Live keys also Shift+drag the edge |
+| Slide the audio or notes inside a clip | Control+Cmd+drag in the clip; Live keys also Shift+Option+drag |
+| Stretch a clip (TCE Trim) | Control+Cmd+drag its edge; Live keys also Shift+drag the edge |
 | Pick the loop brace, then move it | Live keys: click the brace (it selects the loop's time), then ← → and ↑ ↓ move it |
 | Zoom | Cmd+scroll, Option+scroll or pinch (Live keys: Option+scroll makes the track under the pointer taller or shorter) |
 | Zoom in Clip View | Cmd+scroll or pinch over the waveform; drag down or up on its bar numbers; double-click them for the whole clip |

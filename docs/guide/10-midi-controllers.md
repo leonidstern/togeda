@@ -24,8 +24,6 @@ is which. Each controller has two switches there:
   match the screen. For example, the Play button lights while playing.
 
 Turn **Use** off for a controller you play instruments with in another app.
-On Windows, a controller another app already has open says **In use by
-another app**. Close that app, or turn the controller off there.
 
 ![The MIDI menu's Controllers tab](images/midi-menu.png)
 
@@ -59,13 +57,11 @@ saved in that project.
 
 ## Your mappings are yours
 
-**Your controller, your setup.** Mappings belong to you, not to the project.
-A collaborator with their own controller makes their own, and your
-controller never moves theirs. Your mappings follow you to another computer
-when you sign in.
+**Your controller, your setup.** Mappings belong to you, not to the project, so
+a project you share never carries them.
 
 Moving a control on your controller is the same as moving it with the mouse.
-Everyone in the project sees it, and in **Touch** or **Latch** it writes
+It changes the project, and in **Touch** or **Latch** it writes
 automation. Undo takes back
 the moves, not the mappings.
 
@@ -159,7 +155,7 @@ Left and right go to the plug-in before or after on the track.
 **Your map, everywhere.** A map you make for a plug-in (in the o11 app, say)
 is kept for you and used for that plug-in in every project and on every
 track. Other plug-ins get AutoMap's. Your maps stay on your Mac and never go
-into the project, so a collaborator's controller is theirs.
+into the project.
 
 **Steps in the clip.** With steps on (Fn+S on the o11), the keys are the
 16 steps of one bar of the MIDI clip you select, or the one under the

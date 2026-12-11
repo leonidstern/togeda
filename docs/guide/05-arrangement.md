@@ -17,7 +17,7 @@ line, so every track still shows.
 - The **box** is what you see below. Drag it to scroll; it keeps its size. Drag one of its ends to set the zoom.
 - **Click** anywhere outside it to go there. **Double-click** zooms the
   window, as a double-click on the toolbar does.
-- **Cmd+Option+O** (Windows: **Ctrl+Alt+O**) hides or shows it.
+- **Cmd+Option+O** hides or shows it.
 
 ![The overview](images/overview.png)
 
@@ -159,7 +159,7 @@ Tempo Change at…** and **Add Time Signature Change at Bar…**.
   right-click it to delete it. Bars after a change count in the new
   signature, and the grid and bar numbers follow.
 
-Every change is shared with everyone and undoes in one step.
+Every change is saved in the project and undoes in one step.
 Tracks set to **Bars** (below) follow the tempo: their clips stay on their
 bars, and warped clips speed up and slow down with it. Tracks set to **Time**,
 spotted clips and locked sections stay where they are heard. Exports
@@ -196,12 +196,12 @@ signature changes along.
   info bar says so, such as "the file starts here: it can only get
   shorter".
 - **Slide the audio** (Pro Tools' slip inside a clip): **Control+Cmd**-drag
-  anywhere in a clip (**Ctrl+Shift**-drag on Windows). The audio moves under
+  anywhere in a clip. The audio moves under
   the clip while its place, length and fades stay, so you can pick a
   different take of a loop or line up a hit without trimming. It stops at
   the file's start and end, and the info bar says how far it went.
-- **Stretch** (Pro Tools' TCE Trim): **Control+Cmd**-drag a clip's edge
-  (**Ctrl+Shift**-drag on Windows). The other edge stays and the same audio
+- **Stretch** (Pro Tools' TCE Trim): **Control+Cmd**-drag a clip's edge.
+  The other edge stays and the same audio
   plays faster or slower to fill the new length, so a music cue fits a
   picture hit in one drag. It works by [warping](07-warping.md): a clip that
   wasn't warped turns Warp on in Complex, which keeps the pitch, and its
@@ -245,7 +245,7 @@ signature changes along.
 - **Lock**: **Lock Clip** in the right-click menu keeps the selected clips
   where they are (Pro Tools' Time Lock). They can't be moved, nudged or
   trimmed until **Unlock Clip**, and a note says so if you try. A locked clip
-  says **Locked** before its name. The lock is for everyone in the project.
+  says **Locked** before its name. The lock is saved in the project.
   An **Option**-drag still copies a locked clip.
 - **Normalize…**, under **Process** in the right-click menu, sets clip gain
   so each selected clip peaks at the level you type (−1 dBFS to start with).
@@ -255,7 +255,7 @@ signature changes along.
   meet their neighbor on the track, as far as their audio reaches.
 - **Close Gaps** makes each selected clip reach the next selected one on its
   track and puts a 10 ms crossfade where they meet.
-- **Mute**: **Control+M** (Windows: **Ctrl+M**) mutes the selected clips, or
+- **Mute**: **Control+M** mutes the selected clips, or
   use **Mute** in Clip View or the right-click menu. A muted clip is grey,
   says **Muted** before its name, and is silent. The track stays on.
 - **Color**: right-click a clip and choose a color under **Clip Color**.
@@ -421,7 +421,7 @@ The edit keys on a range:
   for example after an unwanted split. It works on the selected clips or the
   clips in the range.
 - **L** loops it, **Z** zooms to it, and **Export** can export just it
-  (**Range: Selection**).
+  (**Range** › **Selection**).
 
 ### Deleting or adding time in the whole project
 
@@ -517,9 +517,8 @@ the selected clips or the range, as in Pro Tools:
   crossfade covers the range.
 
 An end that is a crossfade keeps it, and each fade reaches only as far as the
-clip has audio. **Apply** makes all of it one undo step. **Save as Preset…**
-keeps the settings under a name in your account, in any browser. Click a
-preset to load it.
+clip has audio. **Apply** makes all of it one undo step. **Save Preset**
+keeps the settings under a name on this Mac. Click a preset to load it.
 
 ![The Fades dialog](images/fades-dialog.png)
 
@@ -618,12 +617,11 @@ example.
   first and last points' levels before and after them.
 - **Double-click** a point, or **Option**-click it, to remove it. Right-click
   for **Add Gain Point** and **Clear Gain Points**.
-- **Control+Shift+↑** and **Control+Shift+↓** (Windows: **Ctrl+Shift+↑** and
-  **↓**) raise or lower the selected clips' gain by 1 dB, as in Pro Tools.
+- **Control+Shift+↑** and **Control+Shift+↓** raise or lower the selected clips' gain by 1 dB, as in Pro Tools.
 
 A clip with points shows its line on the timeline too, and its waveform
 follows it. The points stay on the same sound when you trim, split or copy the
-clip. **Save to Computer…** includes the line.
+clip.
 
 ## Tracks
 
@@ -679,8 +677,8 @@ track. A MIDI track's header says **MIDI**.
 - **Option**-click a track's number or **S** to mute or solo every track.
   **Cmd**-click **S** makes a track **Solo Safe** (also in the header's
   menu). Soloing other tracks never mutes it, handy for a reverb return or a
-  click. Its **S** gets an outline. Solo Safe is shared with everyone in the
-  project. Soloing stays yours.
+  click. Its **S** gets an outline. Solo Safe is saved in the project.
+  Soloing stays yours.
 - **Cmd+Option+Up** and **Cmd+Option+Down** move the selected tracks up or
   down one place, each press one undo step. It's also in the header's menu.
 - **Make Inactive** in the header's menu (Pro Tools' wording) turns a track
@@ -697,9 +695,6 @@ track. A MIDI track's header says **MIDI**.
   selected tracks, in one undo step. With clips selected, Delete takes the clips first.
   A project always keeps one track, as in Live, so the last one stays.
 - **Cmd+Option+F** (**Find Track…**) finds a track by name and scrolls to it.
-- **Hide Track** in the header's menu hides it for you only. Other people
-  still see it. **N Hidden · Show All** above the headers shows them all
-  again. Hidden tracks still play.
 - **Main** is the last row. When there are more tracks than fit, Main stays
   at the bottom of the view, and the tracks scroll behind it. Scrolled all
   the way down, it sits under the last track again. As in Live, its header
@@ -724,8 +719,7 @@ and sample-based tracks do. Right-click a header and pick **Timebase**:
 **Set All Tracks to Bars** and **Set All Tracks to Time** change every
 track at once. Tracks are Bars until you choose, except in a project with a
 picture. There, audio tracks are Time and sections are locked to their time,
-until you choose otherwise. The timebase is shared with everyone in the
-project.
+until you choose otherwise. The timebase is saved in the project.
 
 ![Timebase menu, a Time track and a locked section](images/timebase.png)
 
@@ -801,8 +795,7 @@ and your Mac doesn't go to sleep while you record.
 
 **Loop it, pass after pass.** With Loop Playback on, recording keeps
 looping, as in Pro Tools and Logic. Each pass lands as a take of its own,
-on its own lane, and the last whole pass plays on the track. The track
-shows **Recording · Pass 2**, **Pass 3** as you go. Ride the synth's knobs
+on its own lane, and the last whole pass plays on the track. Ride the synth's knobs
 or sing the line again, then comp the best bars (see [Takes](#takes)). A
 last pass shorter than a second is dropped.
 
@@ -1047,7 +1040,7 @@ white. Right-click the roll for the rest:
 - **Fold**: the word in the corner above the keys. Click it to step through
   **All**, **Notes** (only the rows that have notes) and **Scale** (only the
   scale's rows).
-- **Draw (B)**: drag across the grid to draw a note in every grid step, click
+- **Draw** (**B**): drag across the grid to draw a note in every grid step, click
   a note to delete it, and drag across the velocity lane to paint velocities.
 - **Set Clip Start to Playhead**, **Set Clip End to Playhead** and **Lock
   Clip for Agents**.
@@ -1068,10 +1061,6 @@ and how hard it hits. Agents keep a reference's groove in the project
 (`togeda music <file> --groove-to <project>`), then pick it in **Tools ›
 Groove**. **Feel** sets how far the velocities follow the
 groove's accents.
-
-**Pitch and Time** buttons under the tools work on the same notes in one
-click: **Fit to Scale**, **Humanize**, **Reverse**, **Invert**, **×2**, **÷2**
-and **Set Length** (every note the length you pick).
 
 **Keep your hands on the keys.** In the piano roll, **Shift+← →** makes the
 selected notes a grid step shorter or longer (with **Option**, a fine step),

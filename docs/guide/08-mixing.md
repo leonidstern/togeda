@@ -138,9 +138,9 @@ Main's on Main, as in Live and Logic. No track changes height and nothing
 moves.
 
 The first pop-up under the track's name picks **Volume** or **Pan**. To see
-both at once, right-click the line and pick **Show Pan in Own Lane** (or
-Volume). That lane opens under the track. **Hide This Lane**, in its own
-right-click menu, closes it again, and its points stay.
+both at once, right-click the line and pick **Show in Own Lane › Pan** (or
+Volume). That lane opens under the track. Pick it again to close it, and
+its points stay.
 
 **Automate any plug-in.** Every parameter of a track's plug-ins can have
 its own lane, as in Pro Tools. Right-click the line and pick **Show Plug-in
@@ -207,10 +207,7 @@ go of it, as in Pro Tools. A plug-in parameter records once it has a lane,
 shown or with points.
 
 Touch and Latch write where you hear the music, after your speakers' delay.
-If someone else draws points in the same stretch while you record a pass,
-your pass wins there.
-
-Touch and Latch are yours alone. Others see the points you write. While a
+Touch and Latch are yours alone. The points you write go into the project. While a
 lane plays, the track's volume and pan boxes follow it in blue.
 
 The mix and **As Heard** stems include automation. **For Mixing** stems leave
@@ -371,7 +368,7 @@ to right. The track's header lists the same plug-ins by name. See
 
 **Your best sounds, in every project.** Save a rack or a single plug-in with its settings as a **preset**, and load it
 on any track in any of your projects, as in Pro Tools and Logic. Presets are
-saved to your account, so they follow you to any computer.
+kept on your Mac, and a loaded one is copied into the project.
 
 ![A rack's preset in its title bar](images/presets-line.png)
 
@@ -560,8 +557,8 @@ knobs turn the device right there; to change its blocks, ask Claude.
 **Share the sound, not the plug-ins.** **Commit Track** in a track's
 right-click menu prints the track through its
 plug-ins to a new audio track right under it, called "*name* Committed", as
-in Pro Tools. Use it to share a sound with collaborators who don't have the
-same plug-ins, or to save CPU.
+in Pro Tools. Use it to play the sound on a Mac without the same plug-ins,
+or to save CPU.
 
 ![Commit Track in the track menu](images/commit-track.png)
 
@@ -570,19 +567,18 @@ same plug-ins, or to save CPU.
 - The original stays, muted and with its plug-ins off, so you can go back.
 - **Cmd+Z** undoes the whole Commit in one step.
 - To commit several tracks at once, select them and choose **Commit N
-  Tracks**. In the Togeda app they print side by side, four at a time, and
+  Tracks**. They print side by side, four at a time, and
   **Cmd+Z** undoes them all in one step.
-- It needs the Togeda app connected. A track that other tracks play into
+- A track that other tracks play into
   through their Output can't be committed. Commit those tracks first.
 - Commit Track and Export take turns: while one runs, the other asks you to
-  try again when it's done. Reload asks first while a Commit runs.
+  try again when it's done.
 - A file still playing from its [quick
   copy](02-working-together.md#quick-copies) makes Commit Track ask first:
   **Commit When Ready** waits for the original.
-- If someone edits the track while it commits, the Commit stops and asks you
+- If an agent edits the track while it commits, the Commit stops and asks you
   to commit it again, so the new track always sounds like the track now.
-- In the Togeda app, Commit Track, Render with Plug-in and Consolidate are
-  made by the app itself, straight into the project's **Audio Files**, the
+- Commit Track, Render with Plug-in and Consolidate are made by the app, straight into the project's **Audio Files**, the
   same sample for sample. Outboard gear still prints in real
   time.
 
@@ -592,8 +588,8 @@ same plug-ins, or to save CPU.
 **Process** in a clip's right-click menu, works like AudioSuite in Pro
 Tools. Press **Option+Shift+P**, or **Option+R** with the other key sets. It
 opens the plug-in list in the **Clip FX** column of the Clip View. The
-plug-in is rendered onto the clip's audio, so everyone hears it, with or
-without the plug-in or the Togeda app. Use it for dialogue cleanup, such as
+plug-in is rendered onto the clip's audio, so it plays with or without the
+plug-in. Use it for dialogue cleanup, such as
 a de-noiser or de-esser, or any plug-in you want on one clip and not the
 whole track.
 
@@ -710,8 +706,7 @@ its card is on screen:
 
 ![Device meters while playing](images/device-meters.png)
 
-Plug-ins need the Togeda app on each listener's computer. Without it, a track
-plays dry.
+A Mac without the plug-in plays the track dry.
 
 ### Card looks
 
@@ -1015,20 +1010,6 @@ and any take you're recording are kept. Togeda moves on to the Mac's output
 (or back to the device you picked) as soon as there is one and says what it plays through ("Now playing
 through MacBook Pro Speakers"). After the Mac sleeps, playback picks up where
 it stopped. Exports don't use the output, so they finish either way.
-
-**Low Latency on Windows.** Windows shares your output with every other app
-by default, and so does Togeda. Turn on **Low Latency (Exclusive)** in the
-Audio menu to give the output to Togeda alone, as a DAW's exclusive mode
-does:
-
-- Smaller Buffer Sizes open up, down to what your output allows.
-- Other apps go quiet while Togeda has the output. Turn it off to hear them
-  again.
-- When the output can't do it, Togeda plays shared and says why: another
-  app has it to itself, Windows' Sound settings don't allow it (the
-  output's **Advanced** tab, **Exclusive Mode**), or the output can't run
-  at 48 kHz.
-- Togeda remembers it on this PC. It starts off.
 
 ### Record from your interface
 

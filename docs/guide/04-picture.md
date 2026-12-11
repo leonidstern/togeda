@@ -5,10 +5,9 @@ the project. The picture plays in sync with the sound, the ruler and toolbar
 show timecode, and the editor's cuts show as yellow marks your edits snap
 to.
 
-The whole team works to the same picture. Spot clips to timecode, move by a
-single frame, keep every cut the editor sends, and pull guide audio from the
-video. The video file stays on your computer. Share a smaller copy, and
-collaborators see the picture too.
+Spot clips to timecode, move by a single frame, keep every cut the editor
+sends, and pull guide audio from the video. The video file stays on your
+Mac. Share a smaller copy, and reviewers and listeners see the picture too.
 
 ## Add a video
 
@@ -22,81 +21,44 @@ picture](#animation-and-code-as-the-picture).
 
 The video file stays on your computer. Only its name, size, frame rate,
 start timecode and cut marks go into the project, so a 4 GB cut costs the
-project nothing. To let your collaborators see it too, share a smaller copy
-from the track's menu. See [Sharing the picture](#sharing-the-picture).
+project nothing. To let others see it too, share a smaller copy from the
+track's menu. See [Sharing the picture](#sharing-the-picture).
 Nothing uploads unless you choose **Share Copy**.
 
-The picture has to be in a format your browser plays. H.264 plays
-everywhere, and VP9 and AV1 in .webm and .mkv files too. ProRes plays only in Safari on a Mac. When
-a file won't play, Togeda names its codec and says what to do. In the Togeda app for Mac, choose
-**Make Playable Copy…**: Togeda makes an H.264 copy with the same frames and timecode in the
-project's **Picture** folder and uses it. Elsewhere, ask the editor for an H.264 review export.
+The picture plays when your Mac plays it: H.264, HEVC and ProRes. When a
+file won't play, Togeda names its codec and says what to do. Choose **Make
+Playable Copy…**: Togeda makes an H.264 copy with the same frames and
+timecode in the project's **Picture** folder and uses it.
 
 ### Video from a link
 
 **No download folder in between.** To use a cut the editor posted online, choose **File** ›
 **Import** › **Video from Link…** (or **New Cut from Link…** in the track's menu) and paste the
-address of the video file. Togeda downloads it once, and everyone in the project can download it
-from the same link: Togeda asks each of them first, naming who added it and the site. In the Togeda
-app the link is in **File** › **Import** and **File** › **Picture**.
+address of the video file. Togeda downloads it once, from any https link, into the project's
+**Picture** folder. It's in **File** › **Picture** too.
 
-- The Togeda app for Mac downloads from any https link into the project's **Picture** folder.
-- A browser downloads only from sites that let other sites read their files. When a site
-  doesn't, Togeda says so: download the file and choose **+ Video**.
-- The link has to be the file itself (it ends in .mp4, .mov or .m4v in the Togeda app, and
-  .webm or .mkv too in a browser). YouTube and Vimeo
-  play videos but don't hand out the file, so Togeda says so instead. A Dropbox share link works.
+- The link has to be the file itself (it ends in .mp4, .mov or .m4v). YouTube and Vimeo play
+  videos but don't hand out the file, so Togeda says so instead. A Dropbox share link works.
 
 ## Sharing the picture
 
-**Everyone sees the same picture.** Adding a video uploads nothing. To let collaborators see the picture, choose
-**Share Picture Copy…** in the track's menu (in the Togeda app, **File** › **Picture**). The project
-has to be online first: **Share** › **Put Online and Share**.
+**Everyone sees the same picture.** Adding a video uploads nothing. To let others see the picture,
+choose **Share Picture Copy…** in the track's menu or **File** › **Picture**. The project has to be
+online first: **Share** › **Put Online and Share**.
 
-![Share the Picture with Collaborators?](images/share-picture.png)
+![Share the Picture Copy?](images/share-picture.png)
 
 **Share Copy** makes a copy of the picture at up to 720 lines on your
-computer and uploads it. That's about 180 MB for 20 minutes. Everyone in the
-project then sees the picture without hunting for the file. The copy keeps every frame,
-the frame rate and the start timecode, so spotting and sync stay
-frame-accurate. Your original stays on your computer. In the Togeda app on
-a Mac, the app makes the copy with the Mac's own video encoder, so it's
+Mac and uploads it. That's about 180 MB for 20 minutes. People with the
+link then see the picture. The copy keeps every frame, the frame rate and
+the start timecode, so sync stays frame-accurate. Your original stays on
+your Mac. The app makes the copy with the Mac's own video encoder, so it's
 quick and works for any picture the Mac plays.
 
 - **Not Now** uploads nothing. Stop sharing later with **Stop Sharing the
   Picture…** in the track's menu.
-- A collaborator downloads the copy once. The browser keeps it, so the next
-  time the project opens the picture is there at once. The track says who
-  shared it, such as **720p copy from Ana**.
-- **Link Your Original…** swaps the copy for your own file, at full quality.
-- Making the copy needs a browser that can read the file's picture. H.264
-  works in every current browser. ProRes can't be shared this way yet.
 
-![A collaborator playing the shared copy](images/picture-copy.png)
-
-## Linking your own file
-
-**Full quality, from your own drive.** Each person can also link the same file on their own computer:
-
-- A video an agent attached to a project on your Mac is linked already: the
-  agent puts it in the project's folder, in **Picture**, and Togeda plays it
-  from there.
-- In the Togeda app on a Mac, the video you pick with **Link Video…** or **Add
-  Video…** stays where it is. The app remembers it, so it can make **To Share**
-  and read the picture without a copy in the project's folder.
-- The picture track says **Link Video…** until you do. Choose your copy of
-  the file. If its name or size differs from the project's video, Togeda asks
-  before using it, since frames may not line up.
-- In Chrome and Edge, Togeda remembers the file. After a restart it may ask
-  you to **Allow** it again with one click.
-- Safari and Firefox can't keep a link to a file, so Togeda keeps a copy of
-  the video in the browser's own storage, and it is there the next time you
-  open the project. The copy takes as much disk space as the video. If there
-  isn't room, Togeda says so, and you link the file again next time.
-
-**Unlink on This Computer** forgets your copy, and the copy kept in Safari or
-Firefox, without changing the project.
-**Delete Picture Track** deletes the picture for everyone.
+**Delete Picture Track…** deletes the picture from the project.
 
 ## The picture track
 
@@ -111,7 +73,7 @@ boxes, where a track has its number, S, volume and pan:
 ![The picture track's header](images/picture-header.png)
 
 - **Show** shows or hides the picture window (**Option+V**).
-- **Lock** holds the picture for everyone. **Spot Video**, the frame rate,
+- **Lock** holds the picture. **Spot Video**, the frame rate,
   new cuts, removing the track and an **Undo** that would move the picture
   all wait until someone presses **Lock** again. Lock the picture once it's
   spotted, so a stray click can't move it.
@@ -149,7 +111,7 @@ Under the header:
 - **Filmstrip**: frames from the video along the timeline, edge to edge,
   over the bar lines. Click the row to move the playhead there.
 - **Cut marks**: short yellow ticks at the top and bottom of the picture track where the picture cuts. Togeda finds them once,
-  on the computer of the first editor who links the file, and shares them.
+  when you add the video.
   With Snap on, clips you drag snap to a cut when they come within a few
   pixels of it. While you drag a clip, the picture window shows the frame
   at the clip's dragged edge, so you can line a sound up with what you see.
@@ -170,15 +132,13 @@ Under the header:
 ## Cuts of the picture
 
 **Keep up with every recut.** Editors send new cuts: v12, then v13. Click the cut next to **Picture**
-(**v12**) and choose **Add New Cut…** to link the new file. It plays for
-everyone from then on. The previous cut stays in the list with its own cut
+(**v12**) and choose **Add New Cut…** to pick the new file. It plays from
+then on. The previous cut stays in the list with its own cut
 marks and shared copy, so you can go back to it to compare. The list names
 each cut from its file name (**v13** from Ep3_v13.mp4), or **Cut 1**, **Cut
 2** when the name has no version.
 
-Your audio stays where it is when you switch cuts. Togeda remembers which
-file you linked for each cut, so in Chrome and Edge switching back needs no
-linking.
+Your audio stays where it is when you switch cuts.
 
 ### Conform to a new cut
 
@@ -201,8 +161,8 @@ One **Cmd+Z** puts everything back. **Not Now** leaves the session as it is.
 **Compare with Earlier Cut and Conform…** in the track's menu opens the list
 again later. When nothing changed, Togeda just says so.
 
-Togeda needs both cuts' frames on your computer. The cut before was read when
-its cut marks were found, and the new one is read when you link it. Comparing a long film
+Togeda needs both cuts' frames on your Mac. The cut before was read when
+its cut marks were found, and the new one is read when you add it. Comparing a long film
 takes about as long as finding its cut marks.
 
 ## Guide audio
@@ -214,16 +174,11 @@ ordinary track: mute it, lower it or delete it when you're done with it. **Spot 
 it with the picture, and it stays on the picture when the tempo changes,
 also after you switch to a new cut.
 
-The sound comes from your linked file. Shared copies have no sound, so link
-your original first. AAC, Opus and the uncompressed
-sound in an editor's .mov (16, 24 and 32-bit, and float) all work, however
-long the film.
-
-**Any file your Mac plays.** In the Togeda app on a Mac, the app reads the
-picture itself with the Mac's own decoders: cut marks, the frames Add New Cut
-compares, and the guide audio. So an editor's ProRes .mov, HEVC and any sound
-the Mac plays work too, and a long film is read in a fraction of the time. The
-guide audio goes straight into the project's **Audio Files**.
+The sound comes from your own video file. **Any file your Mac plays.** The
+app reads the picture with the Mac's own decoders: cut marks, the frames Add
+New Cut compares, and the guide audio. So an editor's ProRes .mov, HEVC and
+any sound the Mac plays work, and a long film is read in a fraction of the
+time. The guide audio goes straight into the project's **Audio Files**.
 
 ## The editor's tracks (AAF)
 
@@ -263,15 +218,14 @@ use **Export > AAF** (see [AAF](09-export.md#aaf)).
 - The middle of the toolbar shows the playhead's timecode in yellow. The
   frame rate is the rate line of the picture track's header: click it and
   pick another rate if the file's rate is wrong (or **Frame Rate** in the
-  track's menu). It changes for everyone. The rates are 23.976, 24, 25, 29.97, 29.97 Drop, 30, 50, 59.94,
+  track's menu). The rates are 23.976, 24, 25, 29.97, 29.97 Drop, 30, 50, 59.94,
   59.94 Drop and 60 fps. Drop-frame rates count with semicolons.
 - The ruler marks each whole minute of the picture's timecode with a thin
   tick; the toolbar reads the timecode itself.
 - **Go to Position…** (**Option+G**) moves the playhead to the timecode you
   type.
 - **Set Picture Timecode…**, in **File** › **Picture**, fixes a video with
-  no timecode track (it reads 00:00:00:00) or the wrong one, as Pro Tools'
-  **Current Timecode Position** does. Put the playhead on a frame, read its
+  no timecode track (it reads 00:00:00:00) or the wrong one. Put the playhead on a frame, read its
   timecode off the burn-in and type it. Every frame is labeled from it.
   Nothing moves, and the ruler, the toolbar and exports follow.
 - **Shift+,** and **Shift+.** (the **<** and **>** keys, next to the
@@ -284,13 +238,9 @@ use **Export > AAF** (see [AAF](09-export.md#aaf)).
 **Land every hit on the frame.** Spot puts a clip on an exact frame, as in
 Pro Tools.
 
-1. Select a clip and press **Option+P** (or **Spot Clip…**).
-2. Type the **Start** timecode, or press **Use Playhead**.
-3. Optionally set a **Sync point**: the moment in the clip that should land
-   on the start, such as a door's impact rather than the clip's first
-   sample. Put the playhead on that moment and press the sync point's **Use
-   Playhead** to set it to the sample. Or type frames with hundredths
-   (**00:00:00:12.40**) or milliseconds (**520 ms**).
+1. Select a clip and press **Option+P** (or **Clip › Spot Clip…**).
+2. Type the **Start**: a bar position, a time, or the picture's timecode.
+3. Choose **Spot**.
 
 A spotted clip stays on its frame when the tempo changes, as the picture
 does, even on a track that follows the bars. So you can try another tempo
@@ -331,8 +281,7 @@ Timecode** is the timecode at bar 1, as Pro Tools' Session Start. With a
 picture, the picture sets it, and Spot Video moves it; the picture track's
 header shows it on its third line, and **Start Timecode…** in the track's
 menu changes it. Without one, set it and its frame rate with
-**File** › **Set Start Timecode…**. Until then it's 00:00:00:00. It's the
-same for everyone in the project.
+**File** › **Set Start Timecode…**. Until then it's 00:00:00:00.
 
 Time stamps count from it:
 
@@ -341,8 +290,8 @@ Time stamps count from it:
 - **Spot to Original Time Stamp**, in the **Clip** menu, puts the selected
   clips back at their files' time stamps, as in Pro Tools. Clips whose files have no time stamp stay where they are.
 - Every WAV Togeda makes carries a time stamp at its first sample:
-  [exports](09-export.md), Commit Track, Render with Plug-in, Consolidate
-  and **Save to Computer…**. In Pro Tools, **Spot to Original Time Stamp**,
+  [exports](09-export.md), Commit Track, Render with Plug-in and
+  Consolidate. In Pro Tools, **Spot to Original Time Stamp**,
   or dragging them in with **Spot** mode, puts them in the same place.
 
 ## The picture window
@@ -359,10 +308,8 @@ title bar:
   - **Quarter Size**, **Half Size**, **Actual Size** and **Double Size** of
     the video's own pixels.
   - **Enter Full Screen** fills this screen. **Esc** goes back.
-  - **Add Comment Here…** on a right-click starts a comment on that spot of the frame, and
-    **Ask Agent Here…** asks an agent about it. **Pin a Spot** is the same as **Pin**.
-  - **Timecode Overlay** turns the timecode over the picture on or off, and
-    **Overlay Style** sets how it looks (below).
+  - **Pin a Spot** is the same as **Pin**.
+  - **Timecode Overlay** turns the timecode over the picture on or off.
   - **Keep Picture on Top** keeps the window over other apps' windows too.
   - **Set Offset…** sets your offset (below).
   - **Dock in Detail View** or **Float Picture Window**, and **Hide Picture
@@ -396,20 +343,17 @@ your comment as usual. It goes on that frame and that spot.
 
 ### Timecode overlay
 
-**Timecode on the picture, the way you like it.** The overlay is yours to
-set, only for you: on or off, at the top or the bottom, small, medium or
-large (it grows with the window), on no box or a light, dark or black box,
-and with the bar position under it if you like. It reads the project's
-picture timecode, the same as the toolbar (01:00:00:00 at the picture's first
-frame), not the file's own count. The pop-out window uses the same, and so does **Burn in timecode**
-when you export a video to share.
+**Timecode on the picture.** The overlay is only for you. It reads the
+project's picture timecode, the same as the toolbar (01:00:00:00 at the
+picture's first frame), not the file's own count. **Burn in timecode** uses
+it when you export a video to share.
 
 ## Animation and code as the picture
 
 **Score the motion graphics while they're made.** An animated **.svg** or an **.html** page can be
 the picture: title sequences, lyric videos, UI animations, generative visuals. Choose it with
-**+ Video** (or **Import Video…** in the Togeda app) like a video file. In the Togeda app it plays
-in a web page of its own, out of sight, that Togeda sets to each frame.
+**+ Video** or **File › Import › Import Video…**, like a video file. It plays in a web page of its
+own, out of sight, that Togeda sets to each frame.
 
 ![An animated SVG as the picture](images/picture-code.png)
 
@@ -422,12 +366,10 @@ in a web page of its own, out of sight, that Togeda sets to each frame.
   content="12">`, `togeda:size` (1920x1080), `togeda:fps` and `togeda:cuts` (seconds), or
   `data-duration`, `data-cuts` and the like on the `<svg>` or `<html>` element. A script can set
   `togeda.cuts` and `togeda.duration`. Cuts become cut marks.
-- The animation is in the project, so everyone sees it without sharing a copy. It can be up to 2 MB
+- The animation is in the project, so it travels with it without sharing a copy. It can be up to 2 MB
   of text, with pictures and fonts inside it as data: URLs.
-- Save the file and the picture updates on the same frame (Chrome and Edge). An edit that reaches the
-  project (an agent's, a collaborator's) shows on the same frame everywhere. An
-  agent updates it with `togeda picture title.svg --attach`. **Update from File…** in the track's
-  menu reads it again.
+- An agent updates it with `togeda picture title.svg --attach`, and the picture updates on the
+  same frame.
 - It plays in a sealed frame: it can't reach Togeda, your account or the internet.
 - Pop-out windows and the filmstrip show videos only.
 
@@ -435,8 +377,8 @@ in a web page of its own, out of sight, that Togeda sets to each frame.
 
 **Edit picture as fast as you edit code.** A **.cut** file is the picture as a list: shots from the
 videos in the project's Picture folder, and titles, shapes, logos and effects over them. Togeda plays
-it live from the files, so a change shows on the same frame, with no render. In the Togeda app on a
-Mac the picture window draws it with the Mac's own player and graphics. It's made for agents:
+it live from the files, so a change shows on the same frame, with no render. The picture window draws
+it with the Mac's own player and graphics. It's made for agents:
 Claude cuts the picture while it scores it, and you watch it play.
 
 - **Shots:** a file's in and out, crossfades, fit or fill, a slow zoom, speed. A small copy of each
@@ -456,7 +398,7 @@ Claude cuts the picture while it scores it, and you watch it play.
 - **Raw footage:** Claude finds the shots in long videos (where each starts, a still, how bright and
   how much moves) and picks from them.
 
-To export one: **Export › Video**, **To Share**, in the Togeda app on a Mac. Each stretch it draws is
+To export one: **Export › Video**, **To Share**. Each stretch it draws is
 kept in Picture/Render Cache, so exporting again after a small change takes seconds.
 
 To make one: ask Claude, or run `togeda video <project> add film.mov` and the commands in
@@ -465,12 +407,12 @@ To make one: ask Claude, or run `togeda video <project> add film.mov` and the co
 ## Offset for you
 
 **Match your screen.** Some screens and TVs show the picture slightly late.
-Move the picture by a number of frames, on your computer only, with the
+Move the picture by a number of frames, on your Mac only, with the
 **+0 f** box on the picture track, **Set Offset…** in the picture window's
 **Window** menu, **Offset** in the picture's Track View, or
 **Offset for You…** in **File** › **Picture**. Positive shows it later,
 negative earlier. Only the picture you see moves. The filmstrip, cut marks,
-timecode and your edits stay on the same frames as everyone else's.
+timecode and your edits stay where they are.
 
 ## The track's menu
 
@@ -486,11 +428,10 @@ Conform…**, **Spot Video…**, **Lock Picture**, **Start Timecode…**, **Add 
 (or the guide's name once it's there), **Share Picture Copy…** and
 **Delete Picture Track**.
 
-The setup you do once is in **File** › **Picture** in the menu bar: **Set Picture Timecode…**, **Offset for You…**, **Frame
-Rate**, **Sections from Cut Marks**, **Add Head and Tail Pops…**, **Check
-2-Pop Sync**, **Add Guide Audio from Video**, **Replace with New Cut…** (**Update from File…**
-for an animation), **New Cut from Link…**, **Make Playable Copy…** (the Togeda app for Mac) and
-**Unlink on This Computer**.
+The setup you do once is in **File** › **Picture** in the menu bar: **Set Picture Timecode…**, **Offset for You…**,
+**Sections from Cut Marks**, **Add Head and Tail Pops…**, **Check
+2-Pop Sync**, **Add Guide Audio from Video**, **Add New Cut…**, **New Cut from Link…**, **Make
+Playable Copy…**, **Share Picture Copy…** and **Stop Sharing the Picture…**.
 
 To send the picture and the mix to a director or client, see [Sending for
 review](02-working-together.md#sending-for-review). To give the editor the

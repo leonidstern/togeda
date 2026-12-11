@@ -28,23 +28,15 @@ its [quick copy](02-working-together.md#quick-copies), the window says so.
 
 ![Export waits for the originals](images/export-quick-copies.png)
 
-### In the Togeda app
+### Straight into your project
 
-**Straight into your project.** In the Togeda app a mix and stems (and on a
-Mac a video, **For the Editor** or **To Share**) are made by the app itself, with its own copies of your
-plug-ins, and saved in the project's **Bounced Files** folder. Nothing to
-download, nothing to save. Stems get a folder of their own with
-`Session info.txt` beside them, and a new export never replaces an old one
-(it adds " 2"). **Show in Finder** (**Show in File Explorer** on Windows)
-opens the folder. The files are the same,
-sample for sample, whichever way they're made.
+**Nothing to download, nothing to save.** Every export (a mix, stems, a
+video, an AAF, an M4A copy) is made by the app with your plug-ins and saved
+in the project's **Bounced Files** folder. Stems get a folder of their own
+with `Session info.txt` beside them, and a new export never replaces an old
+one (it adds " 2"). **Show in Finder** opens the folder.
 
-What the window still makes itself, such as an AAF, an M4A
-copy or a print through outboard gear, goes into **Bounced Files** too, with
-**Show in Finder**, instead of a download. A **To Share** video works with any
-picture you linked in the app, wherever the file is.
-
-![An export made in the Togeda app](images/export-in-app.png)
+![A finished export](images/export-in-app.png)
 
 **Export**, at the top left, gives these choices. **Video** shows only when
 the project has a picture.
@@ -121,13 +113,11 @@ and the format. Type your own name to use that instead.
 
 ![Plug-ins: Printed or Left Out](images/export-plugins.png)
 
-- **Printed**: the Togeda app runs every plug-in offline, faster than real
+- **Printed**: Togeda runs every plug-in offline, faster than real
   time, and prints them into the files. Each stem has its own track's
   plug-ins, and a return's stem has the return's; only the reference mix and
   a Mix export have Main's. Plug-in latency is compensated, so every file
-  still lines up from the same start. Printed needs the Togeda app connected
-  with the same plug-ins installed; without it the choice is grayed out and
-  the window says so. Togeda keeps each print, so the next export, Commit
+  still lines up from the same start. Togeda keeps each print, so the next export, Commit
   Track or Render with Plug-in reprints only the tracks you changed. A
   track whose audio, plug-ins and settings are the same comes back at
   once, the same to the bit.
@@ -183,8 +173,8 @@ back to the editor, as an AAF. Choose **AAF** under **Export** and press **Expor
 **Your mix, married to the picture.** Export the picture with your mix in
 it. **For** picks who it's for:
 
-- **For the Editor**: a .mov they drop into their timeline, as Pro Tools'
-  Bounce with **Same as Source** video.
+- **For the Editor**: a .mov they drop into their timeline, the picture
+  copied as it is.
 - **To Share**: a smaller .mp4 that plays anywhere, for a director or client.
 
 ### For the Editor
@@ -203,8 +193,7 @@ it. **For** picks who it's for:
   export.
 - **The whole picture**: a copied picture can only be cut on a keyframe. So
   the file is always the whole cut, wherever it starts in the project.
-- It needs your original: in the Togeda app for Mac, the file in the
-  project's **Picture** folder (**Import Video…**, **Video from Link…** and
+- It needs your original: the file in the project's **Picture** folder (**Import Video…**, **Video from Link…** and
   agents put it there). The shared 720p copy isn't enough, and the window
   says so. The .mov is saved in **Bounced Files**, named after the project
   and the picture.
@@ -221,11 +210,10 @@ it. **For** picks who it's for:
 
 ![Export Video To Share](images/export-video-share.png)
 
-- **The picture is made on your computer**: H.264 at **1080p** or **720p**,
+- **The picture is made on your Mac**: H.264 at **1080p** or **720p**,
   never bigger than the picture you have. That's about 8 Mbps at 1080p and 4
   Mbps at 720p, or less when your picture uses less, so the copy is never
-  much bigger than the file it comes from. It works from your linked original or the shared 720p copy,
-  so collaborators without the original can make it too. A 20-minute cut
+  much bigger than the file it comes from. It works from your original or the shared 720p copy. A 20-minute cut
   takes several minutes. The bar shows how far along it is, and **Cancel**
   stops it.
 - **The sound is the Main mix** as AAC at 256 kbps. The video's own sound is
@@ -237,9 +225,7 @@ it. **For** picks who it's for:
   set your picture window's [timecode
   overlay](04-picture.md#timecode-overlay).
 - **Loudness** works as for the editor.
-- Firefox can't make AAC, so it offers **For the Editor** only. Chrome, Edge
-  and Safari make both.
-- **In the Mac app**, when the original is in the project folder's
+- When the original is in the project folder's
   **Picture** (Import Video…, Video from Link…, Make Playable Copy… and
   agents put it there), the Mac's own video encoder makes it and saves it in
   **Bounced Files**.

@@ -22,9 +22,9 @@ open it can do. Set it in **Share**. See [Share](01-getting-started.md#share).
 
 | Who | Can |
 |---|---|
-| **Can listen** | Play the project, solo tracks, export, and map the **In every project** list to a MIDI controller |
+| **Can listen** | Play the newest mix, and read the comments and Notes |
 | **Can comment** | All of the above, plus comment, reply and resolve |
-| **Owner** | Edit the project, set the project link, **Make New Link** and **Stop Sharing** |
+| **Owner** | Edit the project, set the project link and **Stop Sharing** |
 
 People who comment see the edit commands greyed, and the info bar says **View only: you can comment on this project**.
 
@@ -43,8 +43,8 @@ audition on their own:
 - Your **picture offset** on a picture track.
 - Your **MIDI mappings**. They follow you, not the project.
 
-Plug-ins play on the listener's own computer, through their own Togeda
-app. See [The Togeda app](03-togeda-app.md#use-plug-ins).
+Plug-ins play on the Mac that plays the project. See [The Togeda
+app](03-togeda-app.md#use-plug-ins).
 
 ### Undo
 
@@ -86,7 +86,7 @@ The Comments panel has two tabs:
   its foot and choose the arrow inside it (or press Return; Shift+Return starts
   a new line, and the box grows up to six lines). Right-click the box for **Cut**,
   **Copy**, **Paste**, **Delete** and **Select All**, as in any text field in
-  Togeda. In the Togeda app the arrow asks the agent. Yours sit on the right, everyone else's on
+  Togeda. The arrow asks the agent. Yours sit on the right, everyone else's on
   the left, each person's in their own light color; a message on a track has
   that track's color down its edge. An answer quotes the message it answers
   (click the quote to go there), and your message gets a ✓ once someone
@@ -127,18 +127,14 @@ notes follows the notes when you move them.
 
 - **Ask Agent…** makes **Ask Agent** the box's main button in the Togeda
   app, so Return sends it to the agent (see [Ask an agent from a
-  comment](03-togeda-app.md#togeda-on-your-mac)). In a browser it starts the
-  comment with **@Claude**, for an agent that reads the project's comments.
+  comment](03-togeda-app.md#togeda-on-your-mac)).
 - An agent reads what the comment points at, works on that piece and leaves
   the rest alone. It also sees what has changed since you wrote it, so it
   knows what you heard.
 
-To put a comment straight on the timeline, press **C**, or choose **Pick a
-Spot on the Timeline…** in the pop-up. With
-[Live or Logic keys](11-shortcuts.md#key-sets-pro-tools-live-or-logic)
-C is taken (Record Enable, Cycle), so use the pop-up. Then click a moment, or drag
-across a range such as bars 12 to 15. A range shows as a band on the ruler.
-**Comment on Whole Project** is there too.
+To put a comment straight on the timeline, choose **Pick a Spot on the
+Timeline…** in the pop-up. Then click a moment, or drag across a range such
+as bars 12 to 15. A range shows as a band on the ruler.
 
 Everyone who can comment can also:
 
@@ -152,8 +148,7 @@ Everyone who can comment can also:
 **Never miss a comment.** **Chat** at the right of the info bar says how many
 messages are new ("Chat · 2 new"), and a **New** line in the Chat sits over the first message
 you haven't read. Opening the Chat reads them. **Mark All Read** in the panel's **⋯** menu clears them all.
-Togeda remembers this for your account, on any computer. Togeda doesn't
-send emails about comments yet.
+Togeda doesn't send emails about comments yet.
 
 **See the whole conversation.** The Chat shows everything, from everyone,
 reviewers included. Resolved comments stay in the Chat, marked
@@ -178,8 +173,7 @@ see the whole project again.
 
 **Work through the notes one by one.** An open comment has **‹ Previous**
 and **Next ›**, and shows where it is in the list ("2/14"). From
-anywhere, press **Control+Option+.** and **Control+Option+,** (on Windows,
-Ctrl+Alt+. and Ctrl+Alt+,). **Go to Next Comment** and **Go to Previous
+anywhere, with Live or Logic keys, press **Control+Option+.** and **Control+Option+,**. **Go to Next Comment** and **Go to Previous
 Comment** in the panel's **···** menu do the same.
 
 Each one goes to the comment, selects its bars on its track or its clip, and
@@ -199,74 +193,29 @@ list, delivery specs, to-dos.
 
 ![The Notes tab in the Comments panel](images/notes-tab.png)
 
-### On a phone
-
-**Catch up from anywhere.** On a phone, or any window under 700 pixels
-wide, the project opens with a lighter bar: Play, the position,
-**Comments**, **History** and **More** (Share, Export and Import).
-
-- The timeline shows the track names.
-- Comments and History open over it at full width. **✕** closes them.
-- People who can listen or comment see positions in minutes and seconds.
-  Click the position to switch to bars.
-
-Reviewers outside the project get a review link with its own phone layout.
-See [What a reviewer sees](#what-a-reviewer-sees).
-
-![Comments on a phone](images/phone-comments.png)
-
 ### Voice notes
 
-**Hum it, don't type it.** Sometimes it's quicker to hum the line or say
-"more like this". The microphone, in the New Comment box and next to
-**Reply**, records a voice note of up to a minute.
+**Hum it, don't type it.** Listeners and reviewers in a browser can record a
+voice note of up to a minute on a comment or a reply. The Togeda app shows
+the comment's text; play the note on the project's page in a browser.
 
-The project keeps playing while you record, so you can talk or hum along.
-In the Togeda app, the app records the note and macOS asks once; use
-headphones, as there is no echo cancellation. In a browser, the browser's
-echo cancellation keeps the speakers out of the note as well as it can, and
-it asks to use the microphone the first time.
-
-To record a voice note:
-
-1. Choose the microphone beside the comment's buttons and speak.
-2. Choose **Stop**. A minute ends it on its own.
-3. Play it back, choose the microphone again to record again, or remove it with **✕**.
-
-A line of text is optional.
-
-If you click away while a note is recording, Togeda asks first:
-
-- **Stop Recording** keeps the note in the comment, ready to send.
-- **Throw Away** drops it and goes where you clicked.
-- **Keep Recording**, or Esc, goes back to it.
-
-A reviewer's phone asks the same.
-
-![Clicking away while a voice note records](images/voice-leave.png)
-
-![A voice note before it's sent](images/voice-take.png)
-
-In the comment, the note shows under the text with its length. Playing it
-stops the project, and the line fills in blue as it plays. The exports
-and `Session info.txt` show a note as "(voice note 0:12)", or "Voice note,
-0:12" when it has no text. The spreadsheet has a **Voice Note** column.
-
-![A voice note in a comment and a reply](images/voice-notes.png)
+The exports and `Session info.txt` show a note as "(voice note 0:12)", or
+"Voice note, 0:12" when it has no text. The spreadsheet has a **Voice Note**
+column.
 
 ### Export comments
 
-**Take the notes into your DAW.** The panel's **⋯** menu exports the
-open comments:
+**Take the notes into your DAW.** **Export the Open Comments** in the
+panel's **⋯** menu (or **File › Export Comments as…**) exports them:
 
-- **Markers for Pro Tools, Cubase or Logic (.mid):** a MIDI file with one
+- **As Markers for Pro Tools, Cubase or Logic (.mid):** a MIDI file with one
   marker per comment, at the project's tempo, starting at bar 1. Import it
   at the start of your session, and the markers land on its marker track.
   In Pro Tools they become memory locations. With a picture, the file also
   carries the project's start timecode, such as 00:59:58:00. Logic and
   Cubase place it there. In Pro Tools, import it with **Spot** at that
   timecode. The message after the export shows which.
-- **Spreadsheet (.csv):** every comment with its bars, time, track, author,
+- **As a Spreadsheet (.csv):** every comment with its bars, time, track, author,
   voice note length and replies. With a picture, it has each
   comment's start and end timecode too, and a pin's box on the picture
   (**Picture X**, **Y**, **Width**, **Height**).
@@ -311,61 +260,34 @@ everyone, so show Claude what it means to you.
   the words you asked with, so "more energy" learns from what you kept and
   what you reverted.
 
-**Get feedback from anyone.** A director, a client or an artist hears one
-version and tells you what to change. They don't join the project and need
-no account. Each reviewer gets their own link, with the picture and the
-mix, and nothing else.
+## Sending for review
 
-![The Review tab in the Share window](images/review-invite.png)
+**Get feedback from anyone.** A director, a client or an artist hears one
+version and tells you what to change. They need no account. Each reviewer
+gets their own link to the mix, and nothing else.
+
+![Send for Review](images/review-invite.png)
 
 To send a mix for review:
 
-1. Choose **Share**, then **Review**.
-2. Under **Mix**, choose **New Mix** to bounce Main as you hear it now. Or
-   choose **One Already Sent** to add people to an earlier version, so they
-   hear the same mix.
-3. For a new mix, type a **Version name**, such as Final Mix.
-4. Under **Reviewers**, type a name for each person, and an email if you
-   like. **+ Add Reviewer** adds another. Togeda doesn't send mail yet, so
-   you send the link yourself.
-5. For a new mix, add a **Cover** if you like. **Choose Picture…** takes a
-   JPEG or PNG and keeps its middle square. It shows on the reviewer's page
-   and in the link's preview.
-6. For a new mix, choose the **Comment times** (bars, minutes, or the
-   picture's timecode) and how long the link works.
-7. Choose **Make Mix and Send**, or **Add to v1**.
+1. Choose **File › Send for Review…**.
+2. Type a **Name** for the review, such as Final Mix.
+3. Under **To**, type the reviewers' email addresses, separated by commas.
+   Tick **Also make a link for anyone** for a link you can pass around.
+4. Add a **Cover** if you like. **Choose Picture…** takes a JPEG or PNG and
+   keeps its middle square. It shows on the review page.
+5. Choose how long the **Links work for**.
+6. Choose **Send for Review**.
 
-Togeda makes the mix with your plug-ins in the Togeda app, so send it from
-there if tracks use plug-ins. It uploads a small AAC copy and saves the
-project as a named version in History, such as "Review v1 · Final Mix".
+Togeda makes the mix with your plug-ins, uploads it with the project's
+section names, and saves the project as a named version in History, such as
+"Review Final Mix". A project that's only on your Mac stays there: only the
+mix and its cover go up.
 
-- **Cancel** stops the mix, and nothing is sent.
-- **Keep Working** closes the window. The toolbar shows the progress next
-  to **Share**. Click it to open the Review tab.
-- A new version keeps the last cover until you change it or choose
-  **Remove**.
-- Reviewers of the same version see each other's names and comments, and
-  can reply to them.
+![A review sent, with each reviewer's link](images/review-sent.png)
 
-If the project has a picture that isn't shared yet, the Review tab says so.
-**Share Picture Copy…** shares it first. **Send Without Picture** sends the
-mix alone.
-
-![A version sent, with each reviewer's link](images/review-sent.png)
-
-When the mix is ready, the people you just added are marked **New**, each
-with **Copy Link**. Send each link yourself.
-
-- The link names the project and version, such as
-  `/r/night-drive-v2/<code>`. Pasted in a chat, it shows the mix's waveform
-  with "For review", the length and the picture's start timecode.
-- Each version sent is listed with its reviewers: whether and when they
-  opened it, and how many comments they left.
-- **Add Reviewer to v1** adds someone to that version.
-- The **On/Off** switch ends one person's link, or brings it back. A page
-  they have open stops within a minute and asks them to get a new link.
-  Sound they already loaded can play for up to an hour.
-- **Send New Version…** opens the form again.
+When it's ready, the window lists each person with **Copy Link**. Togeda
+doesn't email reviewers yet, so send each link yourself.
 
 ### What a reviewer sees
 
@@ -406,81 +328,29 @@ open its thread.
 ### Their comments in your project
 
 **Feedback lands where you work.** Reviewer comments show in your
-**Comments** panel with the others. Each is marked with the version and the
+**Chat** with the others. Each is marked with the version and the
 section, such as "Review v1 · Chorus", and pinned at its time.
 
-- When you reply, the reviewer sees your reply. A reply can be a voice
-  note, and theirs play in the panel like your team's.
+- When you reply, the reviewer sees your reply.
 - **Resolve** marks it done for them too.
-- Your team's own comments never show to reviewers.
+- Your own comments on the project never show to reviewers.
 - Reviewers of one version don't see comments on another.
 
 ![Reviewer comments in the Comments panel](images/review-team.png)
 
-## Sending an album for review
-
-**Send the whole record on one link.** An album plays the mixes of several
-projects in order, as songs. The artist or label comments on each song and
-on the whole album.
-
-To send an album for review:
-
-1. In the browser panel's **Projects**, choose **New Album…** under
-   **Albums**. The open project goes in first.
-2. Add the other projects from each project's menu, such as **Add to Night
-   Drive EP**. Open the album to see its projects. Each one's menu has
-   **Move Up**, **Move Down** and **Remove from Album**. A project can be
-   on more than one album.
-3. In the album's menu, choose **Send Album for Review…**. In a project on
-   an album, **Share › Review** (or **File › Send for Review…**) offers it
-   too, beside **This Project**. Each project plays the newest mix sent
-   from it. Pick another in its menu. Nothing bounces again. In the Togeda
-   app, a project that's only on your Mac can go on an album too. Only its
-   mixes go up. See [Togeda on your Mac](03-togeda-app.md#togeda-on-your-mac).
-4. A project with no mix yet shows **Send Mix…**. It opens that project's
-   **Share › Review** to make one for the album, with no reviewers of its
-   own. When it's made, **‹ Back to Night Drive EP** brings you back.
-5. Set the gap after each song (no gap runs one song into the next), a
-   cover, the reviewers and how long the links work.
-6. Choose **Send Album**. While a project still has no mix, the button says
-   **Send 3 of 4**, and that project is left out.
-
-![Send Album for Review](images/album-send.png)
-
-Each reviewer gets one link, such as `/a/night-drive-ep/<code>`. On a
-computer, it opens with the songs on the left and the song page beside
-them. The album plays straight through, with the gaps you set.
-
-- **Comments on a moment** go on the song. They land in that song's project,
-  like any reviewer comment, marked with the album's name.
-- **Album Comments** are about the whole album: the running order, or one
-  song quieter than the rest. They come back to the album's **Send Album
-  for Review…** window, where you reply or choose **Mark Done**.
-
-![An album on a computer](images/album-page.png)
-
-On a phone, the link opens the list of songs. A song opens full screen, with
-**‹ Night Drive EP** to go back.
-
-![An album on a phone](images/album-phone.png)
-
-The **Send Album for Review…** window lists every album sent, with each
-person's **Copy Link**, opens and **On/Off** switch, as for a project's
-review.
-
 ## Version history
 
 **Go back to any point you named.** **Option+H** opens the History panel,
-and its **Versions** tab lists the project's versions, with who saved each
-and when. People who can only listen or comment see just this list.
+and its **Versions** tab lists the project's versions, newest on top, with
+when each was saved.
 
-- **Save Version…** saves the project with a named version now. In the Togeda app it also
-  makes the version's mix and uploads it, so everyone can listen to it in a
-  browser. The toolbar shows how far it is.
-- **Preview** opens an older version read-only, at the spot that was
-  playing, so you can compare two versions at the same moment. **Back to
-  Current** returns.
-- **Restore This Version** brings it back for everyone.
+- **Save Version…** (File menu, or the tab's top button) saves the project
+  with a named version now. In an online project it also makes the
+  version's mix and uploads it, so people with the link can listen to it.
+- **Preview** opens an older version read-only, so you can compare it with
+  now. **Back** returns. A version with a mix has **Listen**, which plays
+  that mix.
+- **Restore Version** brings it back, as one step you can undo.
 
 Versions are kept as long as the project exists. Togeda doesn't make
 versions by itself: you save one when a moment matters, and Restore,
@@ -488,8 +358,8 @@ Bring In and Use as Main save one of the project as it was first.
 Automatic versions saved online before December 2026 stay too: from the
 last 30 days all of them, before that the last one of each day.
 
-A version's **···** menu has **Rename…** and **Delete Version…**, for
-the project's owner. A deleted version is gone for everyone, and the
+A version's **···** menu has **Bring Back Tracks…**, **Rename Version…** and
+**Delete Version…**. Deleting can't be undone, and the
 project itself doesn't change. A version a review was sent from can't be
 deleted, because reviewers listen to it.
 
@@ -502,16 +372,14 @@ copy on another Mac sees the same list
 ### Bring back tracks from a version
 
 **Get back just what you lost.** Say someone deleted the Keys yesterday, and
-you've worked all day since. **Restore This Version** would bring back the
+you've worked all day since. **Restore Version** would bring back the
 Keys, but throw away the day's work. **Bring Back Tracks…** brings back only
 the tracks you pick.
 
 To bring back tracks:
 
-1. Choose **Bring Back Tracks…** in a version's **···** menu, or in the
-   **Preview** banner. It lists the version's tracks and what happened to
-   each since: **deleted since**, **changed since** or **same as now**. The
-   deleted ones are ticked.
+1. Choose **Bring Back Tracks…** in a version's **···** menu. It lists the
+   version's tracks.
 2. Tick the tracks you want.
 3. Choose **Bring Back**.
 
@@ -529,80 +397,66 @@ the two.
 session, or hand someone just the tracks they need.
 
 **Import Tracks…** (**Option+Shift+I**, Pro Tools' Import Session Data key)
-brings tracks in from another project you're in.
+brings tracks in from another project on your Mac.
 
-1. Press **Option+Shift+I** and pick the project. Or right-click a project
-   in **Projects** and choose **Import Tracks…**.
+1. Press **Option+Shift+I** (or **File › Import › Import Tracks…**) and pick
+   the project. Or right-click a project in **Projects** and choose **Import
+   Tracks…**.
 2. Tick the tracks you want.
 3. Choose where they go: **At Their Time** (where they are in the other
    project) or **At the Insert Line**.
 
 They come in as new tracks with their clips, takes, fades, clip gain,
-plug-ins and settings, and automation, as one **Cmd+Z**. Nothing uploads
-again: the audio is already on Togeda. A send goes to the return with the
+plug-ins and settings, and automation, as one **Cmd+Z**. Their audio is
+copied into this project's folder. A send goes to the return with the
 same name here. If there's none, Togeda copies the return from the other
 project, while there's room (4 at most).
 
 ![Import Tracks from “Night Drive”, at their time](images/import-tracks.png)
 
-**Save as New Project…**, in a track header's right-click menu, makes a new
-project from the selected tracks, with the returns they send to.
+**Save as New Project…**, in the **File** menu or a track header's
+right-click menu, makes a new project from the selected tracks (every track
+when none is selected), with the returns they send to.
 
 - With a range selected, **Only bars 33 to 49 (the selection)** keeps only
   that time.
-- Comments stay behind unless you tick **Bring their comments**.
-- The new project is yours and opens right away, with the same tempo,
-  signature and markers. Invite who you like.
+- The new project gets its own folder in your Togeda folder, with its own
+  copy of the audio, and the same tempo, signature and markers.
 
 ![New Project from 2 Tracks](images/save-as-project.png)
 
-**In the Togeda app,** both are in the **File** menu. **Import Tracks…** asks
-for a project folder or `.togeda` on your Mac, and copies the audio into this
-project's folder. **Save as New Project…** takes the selected tracks (every
-track when none is selected) and makes a new project folder in your Togeda
-folder, with its own copy of the audio. Open it with **File › Open…**.
-
 ## Uploading audio
 
-**Everyone hears what you add.** While audio you added is uploading, the info bar says so, such as
-**Uploading 2 files, 40%**. People with the link can't hear those files yet, and
-closing the tab asks first. While the project's audio is still coming in,
-the info bar says how much has arrived and who the rest waits for, such as
-**Loading audio: 12 of 40 files, 3 waiting for Anna**.
+**Everyone hears what you add.** While audio you added to a shared project
+is uploading, the info bar says so, such as **Uploading 2 files, 40%**.
+People with the link can't hear those files yet. While the project's audio
+is still coming in, the info bar counts it, such as **Loading audio: 12 of
+40 files**.
 
 ### Quick copies
 
 **Hear it now, in full quality soon.** In a shared project, a small quick
 copy of each file often arrives before its original, so you can play the
-project sooner. You always know which one you hear:
+project sooner.
 
-- A clip that plays a quick copy says **Quick copy** at the right end of
-  its name bar. The words go away when the original is in.
-- The info bar counts them, such as **Quick copies: 3 files**, with an
-  amber dot.
 - Exports and prints wait for the originals. **Export**, **Commit Track**,
-  **Render with Plug-in**, **Consolidate** and **Save to Computer** say when
+  **Render with Plug-in** and **Consolidate** say when
   a file is still a quick copy. **When Ready** (the default) waits for the
   originals, then runs by itself. **With Quick Copies** goes ahead now, and
   `Session info.txt` names the files that were quick copies.
-
-![A clip playing its quick copy, and the count in the info bar](images/quick-copy.png)
 
 ## My Library
 
 **Your sounds, in every project.**
 
-- **My Library** holds audio from all your projects. A file from there needs
-  no upload. Its clip is on the track the moment you drop it, and fills in
-  as the audio arrives.
+- **My Library** holds audio from all your projects. Drop a file on a track
+  and its clip is there at once.
 - Click a file to hear it, for you only. The preview bar at the foot of the
   browser shows its waveform once it has played. Click anywhere on the
   waveform to jump there, or drag along it to scrub, as in Live's browser.
   Clicking it before the file plays starts the file from that spot.
 - Files dragged in from the Finder are copied into the project, so everyone
   in the project can hear them. The file in your folder stays as it is.
-- **Save to Computer…** on a file or clip saves it as a WAV. In the Togeda
-  app it goes into the project's **Bounced Files**, and the Finder shows it.
 
 ## Projects
 
