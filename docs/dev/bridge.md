@@ -412,8 +412,10 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   sound card: alsa-midi-test (the test is the controller and the synth on the real sequencer; a container needs
   `--device /dev/snd/seq`, else it skips; timed sends are held to what a thread of the test's own manages on the same
   computer, since a virtual machine's timer is loose) and alsa-io-test (ALSA's file plug-in as microphone, interface
-  and outputs: every frame recorded, played and moved exactly once). No JACK or PipeWire code of our own: both
-  reach Togeda through ALSA.
+  and outputs: every frame recorded, played and moved exactly once); `native/tests/alsa-loop.sh build/alsa-io-test`
+  adds a real-time round trip through a silent PipeWire node whose input hears its output (clicks come back where
+  the host clock says they played: 0.07 ms spread, no dropouts, in a container on the Mac Studio). No JACK or PipeWire
+  code of our own: both reach Togeda through ALSA.
 - Messages (only from the window's own connection): `nativeOn {project, buffer}`,
   `nativeBuffer {frames}` (answered by `nativeOut {out}`), `nativeOff`, `nativeSong {snap, sources}`, `nativePlay {from}`,
   `nativeStop`, `nativeLoop {on, start, end}`, `nativeLive {i, what, v}`;

@@ -300,8 +300,8 @@ int main() {
         expect(out->start([&](float* l, float* r, int frames, uint64_t host) {
             for (int i = 0; i < frames; ++i, ++frame) {
                 const long k = frame % kEvery;
-                l[i] = r[i] = frame > kRate && k < 8 ? 0.5f : 0.0f;  // a second of quiet, then clicks
-                if (frame > kRate && k == 0) {
+                l[i] = r[i] = frame >= kRate && k < 8 ? 0.5f : 0.0f;  // a second of quiet, then clicks
+                if (frame >= kRate && k == 0) {
                     std::lock_guard<std::mutex> lock(m);
                     played.push_back(host + uint64_t(i) * 1000000000ull / kRate);
                 }
