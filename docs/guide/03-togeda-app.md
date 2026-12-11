@@ -6,8 +6,7 @@ their windows open on your desktop as usual.
 
 It all comes in one free app, **Togeda**, for Mac. Open it and your plug-ins
 are ready, with no pairing code, even offline. See
-[Togeda on your Mac](#togeda-on-your-mac). Togeda for Windows is on hold until
-its build is back; until then, use Togeda in a browser on Windows.
+[Togeda on your Mac](#togeda-on-your-mac). Togeda for Windows is on hold.
 
 It also brings in your [MIDI controllers](10-midi-controllers.md) and your
 [outboard gear](#outboard-gear), and prints plug-ins into
@@ -41,7 +40,7 @@ Google only when you share a project (**Share › Put Online and Share**).
 Sign-in opens in your web browser, where you're usually signed in to Google
 already. Then you're back in Togeda, and the app stays signed in.
 
-Everything works as on studio.togeda.app, and more:
+What the app does for you:
 
 - **Plug-ins, ready at once.** No pairing and no code. The info bar says
   **Plug-ins · 214**. The Audio menu shows how many were found, the CPU
@@ -71,24 +70,17 @@ Everything works as on studio.togeda.app, and more:
 - **Record the microphone in Native.** The Mac's own input records in the
   app. Togeda never opens a Bluetooth microphone by itself, because that
   would drop your headphones to call quality. It takes the first wired input.
-- **Voice notes without the browser.** The app records your voice notes,
-  with Apple's AAC encoder. The first time, macOS asks to use the
-  microphone.
-- **Keep working offline.** Your edits are saved on this Mac first, and go
-  out to everyone when you're back online.
-- **Versions, Trash and presets work offline too.** A version saved offline
-  shows **Waiting to upload** at the top of History, and keeps the project
-  exactly as it was. A project moved to Trash moves at once. A preset you
-  save loads straight away. They all go up by themselves when you're back
-  online. Restoring an old version of an online project still needs the
+- **Keep working offline.** Your saves stay on this Mac first, and go
+  online when you're back.
+- **Versions, Trash and presets work offline too.** A project moved to Trash
+  moves at once, and a preset you save loads straight away. Restoring an old version of an online project still needs the
   internet; a project only on this Mac restores any time
   ([Versions and ideas](#versions-and-ideas)).
 - **New projects stay on your Mac until you share them.** A new project says
   **Only on this computer** under its name and in Projects. Nothing about
   it goes to Togeda, not its audio, comments or versions, until you choose
   **Share › Put Online and Share**. Until then, its folder in
-  ~/Music/Togeda is its copy on disk. Voice notes on its comments stay on
-  this Mac too, and go up with the project.
+  ~/Music/Togeda is its copy on disk.
 - **Open a folder, edit that folder.** Double-click a project's .togeda in
   any folder in ~/Music/Togeda, and your edits go into that folder. When
   it's a copy of a project you already have (an agent's take, say), the
@@ -102,28 +94,26 @@ Everything works as on studio.togeda.app, and more:
   plays stays here, and **Choose Files…** ticks any of it back in. Your
   project keeps its whole history on your Mac, as **(project name) (before
   sharing)**, and the online copy opens. Want every version online too?
-  Tick **Include history**. From then on every change goes online.
+  Tick **Include history**. From then on each save goes online.
 
   ![The Share window for a project that's only on this Mac](images/share-put-online.png)
 - **Listeners play it within moments.** When a project goes online
   from the Togeda app, a small quick copy of each file goes first, in the
   order the project plays them. The full-quality files follow. Listeners
-  hear the quick copies until the originals arrive, and each clip says
-  **Quick copy** while it plays one ([Quick
+  hear the quick copies until the originals arrive ([Quick
   copies](02-working-together.md#quick-copies)). A quick copy stays with
   that project only.
 - **Uploads keep going.** The full-quality files go from the project's
   folder in the background, even with the window closed. They pick up where
   they stopped after a restart, or when the network comes back. While you
-  export, they wait. In Low Data Mode, only the quick copies go. Quitting
+  export, they wait. Quitting
   Togeda tells you how many files are still going up. They go on when you
   open it again.
-- **Send for review, keep the project here.** The **Review** tab in
-  **Share** works for a project that's only on this Mac. Only the mix, its
-  cover and the project's section names go up. Reviewers' comments come
-  back into **Comments**. The project, its audio and its history stay
-  here, with the version you sent. The links work with your Mac off. Such a
-  project can go on an album too. Put it online later with **Include
+- **Send for review, keep the project here.** **File › Send for Review…**
+  works for a project that's only on this Mac. Only the mix, its cover and
+  the project's section names go up. Reviewers' comments come back into the
+  **Chat**. The project, its audio and its history stay here, with the
+  version you sent. The links work with your Mac off. Put it online later with **Include
   history**, and its reviews stay with it. With a clean copy, they stay
   with **(project name) (before sharing)**.
 
@@ -141,7 +131,8 @@ Everything works as on studio.togeda.app, and more:
   **Projects**, a project that's only on this Mac has **Lock to This Mac…**
   in its menu. A locked project can't go online, its tracks can't go into a
   shared project, and the app uploads none of its audio. **Send for Review**
-  still works, and sends only the mix. **Unlock…** takes the lock off.
+  still works, and sends only the mix. **File › Unlock from This Mac**
+  takes the lock off.
   Copies of its files you make in the Finder aren't covered.
 - **Big projects ask first.** When more than 2 GB of a shared project's
   original audio isn't on your Mac yet, a bar asks before downloading it.
@@ -216,8 +207,7 @@ To save a project under a new name or in a new place:
   comments and every plug-in setting.
 - **Audio Files:** every sound the project uses that's on this Mac.
 - **Bounced Files:** your exports. A mix, stems and **To Share** are made by
-  the app and saved straight here ([Export](09-export.md#in-the-togeda-app)).
-  **Save to Computer…** saves here too and shows the file in the Finder.
+  the app and saved straight here ([Export](09-export.md#straight-into-your-project)).
 - **Backups:** a copy of the saved project at most every 5 minutes, the
   newest 10. Plug-in
   settings are kept once for all of them, in **Backups › plugins**, so ten
@@ -352,8 +342,8 @@ Dock icon, or choose **File › Open…** (**Cmd+O**).
   opens the same ways, as a new project. See
   [Ableton Live Sets](01-getting-started.md#ableton-live-sets).
 
-Links you share still point to studio.togeda.app, so anyone can open them in
-a browser.
+Links you share point to studio.togeda.app, so anyone can listen in a
+browser.
 
 ### The window and the menu bar
 
@@ -447,8 +437,8 @@ The new key shows in the menu and in **Keyboard Shortcuts** (**Cmd+/**), works
 in the window and in plug-in windows, and takes over from the key set's key
 for that item. A key without Cmd never stops you typing in a text field.
 
-**Cmd+Shift+W** closes the window, and Togeda keeps running, so plug-ins
-keep working in your browser. The Dock icon or **Window › Togeda**
+**Cmd+Shift+W** closes the window, and Togeda keeps running, so uploads
+and agents keep going. The Dock icon or **Window › Togeda**
 (**Cmd+0**) opens it again, with your tabs. **Cmd+Q** quits. With **Open at
 login** on, Togeda starts in the background without opening its window.
 
@@ -742,24 +732,22 @@ be in more than one.
   empty, the **Add plug-in** list shows them first, under **In
   Collections**.
 - A plug-in stays in its collections in every format (AU, VST3 and CLAP),
-  and after a rescan or an update. Collections follow your account to any
-  computer. They hold up to 100 plug-ins in all.
+  and after a rescan or an update. Collections are kept on this Mac. They hold up to 100 plug-ins in all.
 
 ![The Favorites collection in the browser](images/collections-browser.png)
 ![The Add plug-in list with collected plug-ins first](images/collections-add.png)
 
 ### Shared projects
 
-**Everyone hears your chain.** Plug-ins run on the computer of the person
-listening. Collaborators need the same plug-ins and their own Togeda app to hear
-them. To share the sound itself, use [Commit
+**Everyone hears your chain.** Plug-ins run on the Mac that plays the project.
+Another Mac needs the same plug-ins to hear them. To share the sound itself, use [Commit
 Track](08-mixing.md#commit-track).
 
-- A card says **Not installed on this Mac** (or **PC**) when a plug-in is
+- A card says **Not installed on this Mac** when a plug-in is
   missing. The track plays without it.
 - When a project uses plug-ins you don't have, a bar under the toolbar names
   them and their tracks, such as "Pro-Q 4 on Vocals and Bass". **Show List**
-  lists each one with who added it. Click a line to open that track in Track
+  lists each one. Click a line to open that track in Track
   View. The **Audio** menu in the info bar keeps the same list. Without
   the app running, the Audio menu says how many plug-ins the project uses.
   It's only for you, and nothing in the project changes.
@@ -779,7 +767,7 @@ Track](08-mixing.md#commit-track).
   happens when it reports an error, or when Apple's service for AU plug-ins
   quits. The track plays on without it, still in time. **Reload** loads it
   again with the project's settings.
-- An export with **Plug-ins: Printed**, a Commit Track or a Render with
+- An export with plug-ins **Printed**, a Commit Track or a Render with
   Plug-in that needs a stopped plug-in stops and names it. No file goes out
   without it.
 
@@ -794,10 +782,6 @@ Track](08-mixing.md#commit-track).
   The Plug-ins line says how many didn't load, and **Show** lists them with
   the reason. Once you've fixed them, with an update or a license for
   example, press **Try Again** or Rescan.
-- Togeda sends each plug-in's name and the names of its controls once, to
-  draw better pictures on plug-in cards. It never sends audio, settings or
-  who you are. To stop it, turn off **Share plug-in control names** under
-  the **Togeda App** button in Track View.
 
 See [Mixing](08-mixing.md#plug-ins-and-racks) for racks and macros.
 
@@ -806,7 +790,7 @@ See [Mixing](08-mixing.md#plug-ins-and-racks) for racks and macros.
 **Your hardware, in the mix.** Put the compressor, EQ or reverb in your rack
 on a track, as a plug-in, and let your synth or drum machine play in the
 project's tempo. Togeda lines them up to the sample, prints them with Commit
-Track and exports, and your collaborators hear the result.
+Track and exports, and anyone you share with hears the result.
 
 Outboard gear needs the Togeda app on a Mac and an audio interface with
 inputs and outputs, at 48 kHz.

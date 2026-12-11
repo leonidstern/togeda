@@ -1,4 +1,3 @@
-review-mode.png: no longer referenced; delete. Picture reviews now use the light review page.
 review-song.png: re-shoot the wide review page (waveform, pins, comments beside it) with the new layout.
 review-phone.png: re-shoot the phone review page; check it matches the current stacked layout.
 (new) review-picture.png: shoot a picture review on a computer: video, Pin on a point/box, others' pins on their frame, waveform, comments. Add it to 02-working-together.md "What a reviewer sees".

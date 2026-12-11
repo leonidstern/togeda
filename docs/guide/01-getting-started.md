@@ -5,8 +5,7 @@ no account and no internet. Your projects stay on your Mac until you choose
 to share them. Then **Share** puts a project online, so others can listen,
 comment and review.
 
-Prefer a browser? Open **https://studio.togeda.app** and sign in. There,
-your projects are online from the start.
+In a browser, you listen to and comment on projects shared with you.
 
 This chapter gets you set up, then shows you how to add audio and share a
 project.
@@ -51,8 +50,6 @@ comments, versions and audio. After that:
 An online project keeps working when the internet drops. Your changes wait
 on your computer and go online when you are back.
 
-In a browser at studio.togeda.app, every project is online from the start.
-
 ## Listen in a browser
 
 **Hear the latest mix anywhere.** Open a project's link in a browser, on a
@@ -92,25 +89,14 @@ Notes work as usual. The Togeda app always opens the editor.
 others share with you. **Share** opens sign-in in your web browser, then brings
 you back to Togeda. The app stays signed in.
 
-In a browser, Togeda is in private beta:
-
-1. Open **https://studio.togeda.app**.
-2. Choose **Continue with Google**.
-
-Your Google address goes on the waitlist, and we write to you when it's your
-turn. If you've been let in already, your projects open at once. Google is
-the only way to sign in.
-
-![The waitlist on studio.togeda.app](images/waitlist.png)
-
-While you are on the waitlist:
+Togeda is in private beta. Google is the only way to sign in, and a new
+account goes on the waitlist until it's your turn. While you wait:
 
 - You can listen to and comment on any project someone shares with you.
 - You can't put projects of your own online yet.
-- In the Togeda app, your projects keep working on your Mac.
+- Your projects keep working on your Mac.
 
-The first time you sign in in a browser, Togeda opens a project called
-**Demo Song**. After that, it opens the project you had open last.
+![The waitlist on studio.togeda.app](images/waitlist.png)
 
 ## Your projects
 
@@ -123,10 +109,9 @@ you have open, else how long ago it was last edited (**2 h**, **3 d**).
 ![The Projects section](images/projects.png)
 
 - **Open a project:** click it. It opens in the same window, and the browser
-  on the left stays as it was. The browser's Back and Forward buttons step
-  between the projects you opened.
-- **New Project** starts an empty project with one track, **Audio 1**. In
-  the Togeda app, a new project starts on your Mac.
+  on the left stays as it was.
+- **New Project** starts an empty project on your Mac with one track,
+  **Audio 1**.
 - **Start from your own setup.** **File › Save as Template…** keeps the open
   project's tracks, groups and returns with their plug-ins and settings,
   sends, routing and faders, Main's plug-ins, tempo and signature. Clips stay
@@ -166,18 +151,14 @@ you have open, else how long ago it was last edited (**2 h**, **3 d**).
 **Everything in one window.** The project window has five parts.
 
 - **Toolbar** (top):
-  - On the left: the project name, **Snap** and **Nudge**.
-  - In the middle: Play, Stop, the loop, then the tempo, the time signature
-    and the position as small fields, as in Live. A film project also shows
-    the timecode.
-  - On the right: the
-    icons for **Version History**, **Share**, **Export** and
-    **Import**. Point at an icon, and the info bar names it. The Chat opens
+  - On the left: the browser button and the project name.
+  - In the middle: Play, Stop and Record, then one display with the
+    position, tempo and time signature, and the loop's position, button and
+    length. A film project also shows the timecode.
+  - On the right: **Snap** and **Nudge**, then the icons for **Version
+    History**, **Share**, **Export** and **Import**. Point at an icon, and the info bar names it. The Chat opens
     from **Chat** in the info bar, ready for you to type. Click it again to
     close it.
-  - In a narrow window, the icons on the right move into a **More** menu. In
-    a browser, **More** also holds the menus that the Mac app has in its
-    menu bar.
 - **Browser** (left): the search on top, then a column of names, Projects,
   Sections, My Library and Plug-ins, and your five plug-in Collections, with
   the list beside it. Drag a file or a plug-in from here onto a track. Drag its right edge to make it wider or
@@ -196,7 +177,7 @@ you have open, else how long ago it was last edited (**2 h**, **3 d**).
   does, and whether your changes are saved (**Edited** until you choose
   **File › Save**, **Cmd+S**). Press **?** to hide or show it.
   - With a time selection or selected clips, it shows their start, end,
-    length and duration, as Live does. With a picture track, it also shows
+    length and duration. With a picture track, it also shows
     the timecode.
   - On its right: **Audio** opens the Audio menu, the socket icon opens the
     **MIDI** menu (your controllers, and **Map Mode**, also **Cmd+M**), the bug icon sends us
@@ -211,40 +192,19 @@ When you open a project again, Togeda brings back your view of it: the same zoom
 
 ### Send feedback
 
-**Tell us what you think.** While Togeda is in beta, the bug icon at the right of the info bar opens
-**Send Feedback**. Tell us what should work better, or which features you'd
-like, and choose **Send**. Your name and email go with it, so we can write
-back.
+**Tell us what you think.** The bug icon at the right of the info bar, or
+**Help › Send Feedback…**, opens **Send Feedback**. Write what should work
+better, or what you'd like, and choose **Send**. You need to be signed in,
+so we can write back.
 
-You can also record a voice note of up to a minute:
+With your words goes what you did in this project, as text: commands, keys,
+clicks and the window's layout. No audio and no screen pictures. Tracks and
+clips show as ids, not names. **Options** has two more ticks:
 
-1. Choose the microphone under the box and speak.
-2. Choose **Stop**.
-3. Play the note back if you like, or remove it with the ✕.
+- **Include an earlier session**: what you did in this project before.
+- **Include names of tracks, clips and the project**: names instead of ids.
 
-A voice note can go on its own, without typed words.
-
-**What's sent with it** sets what else goes along:
-
-- **Where you are and what you just did** (on by default): your view, what's
-  selected, and what you did in this project since you opened it, summed up
-  (the buttons and lists you clicked included, what each key, click or
-  drag changed, and any that took long to show or stuttered), plus where
-  menus opened and what they offered, and how the window was laid out,
-  written as text (the boxes of panels and buttons, anything cut off, drawn
-  over something else, pushed onto another line, too faint to read or
-  covered, from when it first showed, and what the timeline drew: its
-  shapes, colors and numbers, and any it drew in its background's color or
-  painted over), and what started or stopped playback. This helps us find the problem without asking
-  you for steps. Tracks and clips show as ids, not names. No audio, screen
-  pictures or typed text go with it.
-- **Include an earlier session**: if the problem came before a reload, a
-  summary of what you did in this project then. Pick the session from the
-  list. Sessions stay in your browser for 7 days.
-- **Include names of tracks, clips and people**: sends names instead of
-  ids.
-
-**Show What's Sent** shows exactly what goes with your words.
+**Show What's Sent** shows exactly what goes.
 
 ![Send Feedback](images/feedback.png)
 
@@ -273,7 +233,7 @@ Togeda › Check for Updates… to get the new version.
 - Drag audio files from the desktop onto a track, or onto empty space below
   the tracks. Togeda reads WAV, AIFF, FLAC, MP3, M4A and CAF.
 - Choose **Import** in the toolbar.
-- Copy files in Finder or Explorer and press **Cmd+V** in Togeda. See
+- Copy files in the Finder and press **Cmd+V** in Togeda. See
   [Paste audio files](#paste-audio-files).
 - Drag from **My Library** in the browser on the left (audio from all your
   projects), or drag files from the Finder.
@@ -289,7 +249,7 @@ to the project tempo. See [Warping](07-warping.md).
 
 To paste audio files:
 
-1. Copy the files in Finder or Explorer.
+1. Copy the files in the Finder.
 2. In Togeda, point at a track.
 3. Press **Cmd+V**.
 
@@ -311,8 +271,6 @@ If there is none, it goes on the selected track, or else on a new track.
   file copied earlier in Finder no longer pastes.
 - If you come back with **Cmd+Tab** and don't move the mouse, Togeda ignores
   the mouse. It uses the insert line's track or the selected track.
-- Some browsers paste only a file's icon. The message at the bottom says so.
-  Drag the file in instead.
 
 ### Files with a time stamp
 
@@ -332,11 +290,10 @@ would place them.
 
 ### Audio that is still loading
 
-**Start before everything's in.** When you open a project in a new browser, or one shared with you, its audio
-still has to download. Each clip shows in its track color, faded, and fills
-up from left to right as its audio comes in. The name bar says **Loading**
-and how far along it is ("Loading 42%"). If the audio is still on the
-owner's computer, it says **Waiting for audio from** and their name.
+**Start before everything's in.** When you open an online project on another
+Mac, its audio still has to download. Each clip shows in its track color, faded, and fills
+up from left to right as its audio comes in. The info bar counts what's left
+("Loading audio: 3 of 12 files").
 
 ![A clip filling up as its audio loads](images/loading-clip.png)
 
@@ -414,13 +371,13 @@ you can share it.
 To put a project online:
 
 1. Choose **Share** in the toolbar.
-2. Choose **Put Online and Share**. If you aren't signed in, Apple's sign-in
-   sheet asks for your Google account.
+2. Choose **Put Online and Share**. If you aren't signed in, sign-in opens
+   in your web browser first.
 
 A clean copy goes online: the project as it is now, its comments, and only
 the audio it plays. The project with its whole history stays on your Mac.
-Tick **Include history** to send every version too. From then on, every
-change goes online. See [Togeda on your Mac](03-togeda-app.md#togeda-on-your-mac).
+Tick **Include history** to send every version too. From then on, each save
+(**Cmd+S**) goes online. See [Togeda on your Mac](03-togeda-app.md#togeda-on-your-mac).
 
 - With no internet, the project goes online once there is a connection.
   Then **Share** opens.
@@ -444,14 +401,8 @@ off, or let people listen or comment.
 - The link names the project, such as
   `studio.togeda.app/p/night-drive/K7mQ2xP9vR4tW8nZ`. Only the code at the
   end counts, so renaming the project doesn't break the link.
-- **Make New Link** stops the old link from working. Whoever opens it is
-  told to ask for a new one.
-
-Pasted into Messages, Slack, WhatsApp or an email, the link shows a
-preview: the project's name, who shared it, its length, tracks and tempo,
-and a picture of the arrangement.
-
-![A project link's preview picture](images/share-card.png)
+- **Stop Sharing…** takes the project offline again, and the link stops
+  working.
 
 See [Working together](02-working-together.md) for what each link lets people do.
 

@@ -46,7 +46,7 @@ headphones while the speakers keep the mix (see [Cue](08-mixing.md#cue)).
   column to put it at the end of that track's chain (Main's column too).
   **Option** copies a card instead of moving it.
 - Drag a clip to another slot to move it. Drop it on another clip and the two
-  swap places. Hold Option (Alt on Windows) to copy it there instead, which
+  swap places. Hold Option to copy it there instead, which
   replaces the clip in that slot.
 
 ## Launch
@@ -95,11 +95,10 @@ against the song and keep the one you like.
   **Undo** takes it back.
 - **Copy Scene to Arrangement at Playhead**, in a scene's right-click menu,
   does the same without dragging.
-- **View › Hide Clip Launcher** hides it again. Both are yours alone.
+- **View › Show Clip Launcher** again hides it. Both are yours alone.
 
-**Jam on your own, in a shared project.** What you launch plays only for
-you, so each person can jam on their own. Changes to the clips and scenes themselves are
-shared like everything else.
+**Jam without changing the project.** What you launch plays only for you.
+Changes to the clips and scenes themselves are saved like everything else.
 
 A **DAWproject** or Live Set import adds the other DAW's clip launcher scenes and their
 clips after yours.
