@@ -23,10 +23,11 @@ npm i -g @leonidstern/togeda
 ## Use it
 
 ```sh
-togeda info ~/Music/Togeda/Night\ Drive
-togeda tempo ~/Music/Togeda/Night\ Drive 98
-togeda mix ~/Music/Togeda/Night\ Drive Bass --volume -3
-togeda bounce ~/Music/Togeda/Night\ Drive
+cd ~/Music/Togeda/Night\ Drive
+togeda info .
+togeda tempo . 98
+togeda mix . Bass --volume -3
+togeda bounce .
 ```
 
 `togeda help` lists every command.
