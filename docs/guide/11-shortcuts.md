@@ -3,7 +3,8 @@
 **Keep your hands on the keys.** Every shortcut in Togeda, by area. Press **Cmd+/** in a project to see this
 list in the app, written for your computer. **Control** means the Control key on a Mac,
 which is its own key. On Linux, press **Ctrl** for **Cmd** and **Super** for
-**Control**.
+**Control**, and **F10** opens the menu bar: **←** and **→** move between menus, **↑**, **↓** and **Return** pick a
+command, **Esc** closes it.
 
 In the Togeda app on a Mac, Play and Stop answer at once, your keys work in
 plug-in windows too, and you can give any menu item a key of your own in

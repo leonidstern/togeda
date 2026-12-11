@@ -170,7 +170,26 @@ pub fn wrap(root: gpui::AnyElement, bar: &gpui::Entity<MenuBar>, window: &mut Wi
             if let (Some(hit), Some(e)) = (hit, edge_at(window.mouse_position(), size)) { window.set_cursor_style(cursor(e), &hit); }
         },
     ).absolute().size_full();
+    let keys = bar.clone();
     div().size_full().flex().flex_col()
+        // The menus from the keyboard, as on GNOME and KDE: F10 opens the first (then ↑/↓, Return, Esc in it), ←/→
+        // step to the menu beside while one is open, F10 again closes it. Alt+letter isn't used: the key sets bind
+        // Alt+F and others to commands. Captured, so it works wherever the keyboard is.
+        .capture_key_down(move |ev, _, cx| {
+            let k = &ev.keystroke;
+            let m = &k.modifiers;
+            if m.platform || m.control || m.alt || m.shift { return; }
+            let n = cx.get_menus().map_or(0, |v| v.len());
+            let open = keys.read(cx).open;
+            let to = match (k.key.as_str(), open) {
+                ("f10", None) if n > 0 => Some(Some(0)),
+                ("f10", Some(_)) => Some(None),
+                ("left", Some(i)) if n > 0 => Some(Some((i + n - 1) % n)),
+                ("right", Some(i)) if n > 0 => Some(Some((i + 1) % n)),
+                _ => None,
+            };
+            if let Some(to) = to { keys.update(cx, |b, cx| b.open(to, cx)); cx.stop_propagation(); }
+        })
         .child(bar.clone())
         .child(div().flex_1().min_h_0().child(root))
         .child(edges)
