@@ -511,14 +511,16 @@ they happen.
 
 **Send a project to any agent.** Choose **Copy Link for Agent** (a project's menu in **Projects**, or the
 Share window's **For agents** line)
-and paste it into Claude Code, the Claude app or any agent on this Mac. It
-copies the project's link and one line on what to run, so the agent finds
-that exact project and works on it with `togeda`. The link opens nothing
+and paste it into Claude Code, Codex, OpenCode, Cursor, Gemini CLI or any agent on this Mac that can run
+commands. It copies the project's link and one line on what to run, so the agent finds
+that exact project and works on it with `togeda`. It also puts an **AGENTS.md** in the
+project's folder: an agent you start in that folder reads it first and knows to use `togeda`. The link opens nothing
 anywhere else: it gives no one access. An online project works the same way
 once you've opened it in the Togeda app on this Mac: the window asks once
 before it brings the agent's edits in, and then they go online like yours.
 
-**Ask an agent from a comment.** With Claude Code installed on your Mac,
+**Ask an agent from a comment.** With Claude Code installed on your Mac (or Codex,
+OpenCode or Cursor's agent: pick it in **Settings › General › Agent**; the Chat then names it),
 type in the Comments panel's **Chat** and press Return or the arrow in the box (the
 Chat is your chat with agents; **Cmd+Shift+K** opens it on the selected track), or write a comment on bars or a clip and choose **Ask Agent** instead
 of **Comment**. Togeda starts Claude on that project: it
@@ -586,7 +588,8 @@ choose **Quit Togeda**.
 **Set it up your way.** On a Mac, choose **Togeda › Settings…** (**Cmd+,**).
 One window, three tabs:
 
-- **General:** **Open at Login**, **Zoom**, the version and **Check for Updates…**.
+- **General:** **Open at Login**, **Zoom**, **Agent** (who the Chat asks: Claude Code, Codex,
+  OpenCode or Cursor Agent; it changes only this project), the version and **Check for Updates…**.
 - **Theme:** **Paper**, or **Custom**: your own theme, tuned right there.
 - **Plug-ins:** which formats the browser's **Plug-ins** list shows (AU, VST3, CLAP),
   **Keep plug-in windows in front** (on by default), and how many were found,

@@ -71,6 +71,7 @@ impl Shell {
     /// Copy Link for Agent on a project of the list (its .togeda on this Mac).
     fn copy_link_of(&mut self, f: &Path, cx: &mut Context<Self>) {
         let Some(id) = project::read_parts(f).ok().and_then(|p| p.project) else { return self.say(cx, "This project has no link for agents yet.") };
+        if let Some(folder) = f.parent() { editor_core::agentlink::write_agents_md(folder); }
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(editor_core::agentlink::text(&id, &name_of(f), true)));
         self.say(cx, "Copied the link for agents.");
     }

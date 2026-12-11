@@ -199,6 +199,7 @@ fn new_project(a: &Args, agent: &str, as_json: bool, wrap: &dyn Fn(J, Option<&Ve
         if frames::DRY.load(Ordering::Relaxed) { return Ok(format!("would open {f} as the project \"{name}\" in {}", dir.display())); }
         let parent = dir.parent().map(std::path::Path::to_path_buf).unwrap_or_else(|| ".".into());
         let r = editor_core::als::import_as(&resolve(f), &parent, Some(&name))?;
+        if let Some(folder) = r.file.parent() { editor_core::agentlink::write_agents_md(folder); }
         if as_json { return Ok(wrap(obj(vec![("file", s(r.file.display().to_string())), ("name", s(&r.name)), ("tracks", n(r.tracks as f64)), ("clips", n(r.clips as f64)), ("plugins", n(r.plugins as f64)), ("changed", arr(r.changed.iter().map(s).collect())), ("skipped", arr(r.skipped.iter().map(s).collect()))]), None)); }
         return Ok(format!("{} ({})", r.line(), r.file.display()));
     }
@@ -206,6 +207,7 @@ fn new_project(a: &Args, agent: &str, as_json: bool, wrap: &dyn Fn(J, Option<&Ve
     let from_src = match a.flags.get("from") { Some(from) => Some(open(&from.clone().unwrap_or_else(|| "true".into()))?), None => None };
     if frames::DRY.load(Ordering::Relaxed) { return Ok(format!("would make the project \"{name}\" in {}", dir.display())); }
     for sub in ["Audio Files", "Bounced Files", "Backups"] { std::fs::create_dir_all(dir.join(sub))?; }
+    editor_core::agentlink::write_agents_md(&dir);
     let doc = loro::LoroDoc::new();
     togeda_project::edit::genesis(&doc, &name, true)?;
     let file = dir.join(format!("{}.togeda", basename(&dir)));

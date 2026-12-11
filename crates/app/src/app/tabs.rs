@@ -598,6 +598,7 @@ impl Tabs {
         let Some(id) = id else { return self.say(cx, "This project has no link for agents yet.") };
         let name = doc.map_or_else(|| name_of(file), |d| d.read(cx).edit.name.clone());
         let here = editor_core::mac_lock::has_folder(&editor_core::session::default_data_dir(), &id);
+        if let Some(folder) = file.parent() { editor_core::agentlink::write_agents_md(folder); }
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(editor_core::agentlink::text(&id, &name, here)));
         self.say(cx, "Copied the link for agents.");
     }

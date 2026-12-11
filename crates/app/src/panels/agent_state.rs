@@ -121,7 +121,8 @@ impl Doc {
         let folder = self.folder();
         self.agent.sessions.get_or_insert_with(|| Sessions::load(&folder))
     }
-    /// Sends the comment (already posted in `thread`) to the person's Claude Code: headless, sealed, one run per ask;
+    /// Sends the comment (already posted in `thread`) to the agent picked in Settings (Claude Code unless another is):
+    /// headless, locked down, one run per ask;
     /// the thread's next ask goes on in the same session.
     /// An ask that can't start yet (its thread or its track busy, or an earlier ask on it waiting) waits in the queue.
     pub fn ask_agent(&mut self, thread: &str, text: &str, cx: &mut Context<Self>) -> Result<(), String> {
@@ -164,10 +165,11 @@ impl Doc {
     fn start_ask(&mut self, thread: &str, text: &str, cx: &mut Context<Self>) {
         // The agent reads the file: write what's here first.
         let _ = self.edit.save();
-        let resume = self.sessions().get(thread).map(str::to_string);
+        let runner = agent_ask::Runner::saved();
+        let resume = self.sessions().get(thread).and_then(|k| runner.own_session(k));
         let runs = runs_dir();
         let _ = std::fs::create_dir_all(&runs);
-        let ask = Ask { dir: self.folder(), thread: thread.to_string(), text: text.to_string(), resume, runs };
+        let ask = Ask { runner, dir: self.folder(), thread: thread.to_string(), text: text.to_string(), resume, runs };
         let cancel = Arc::new(AtomicBool::new(false));
         self.agent.working.insert(thread.to_string(), cancel.clone());
         self.agent.failed.remove(thread);

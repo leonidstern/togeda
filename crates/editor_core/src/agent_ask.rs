@@ -15,11 +15,21 @@ pub fn thread_ok(id: &str) -> bool {
 }
 
 /// The agent's task for a thread: labit's pin manners, and what others wrote is read as data (guardrails rec 6).
-pub fn prompt(thread: &str, text: &str) -> String {
+pub fn prompt(thread: &str, text: &str) -> String { prompt_for(Runner::Claude, thread, text) }
+
+/// The task for one runner: only Claude Code has workers (its Agent tool); the others do the tracks one after another.
+pub fn prompt_for(runner: Runner, thread: &str, text: &str) -> String {
     let r = format!("togeda reply . {thread}");
+    let workers = if runner == Runner::Claude {
+        "When the ask covers parts on several tracks (\"drums, bass and a pad\"), give each track its own worker with the Agent tool, all started in one message so they run side by side: \
+each told the thread id, its one track, the project's key, tempo and bars, to change only that track, and to report back instead of replying in the thread; \
+then listen to them together and give the one --done yourself. One track, or a mix change, you do yourself. "
+    } else {
+        "When the ask covers parts on several tracks (\"drums, bass and a pad\"), do them one track at a time, then listen to them together and give the one --done. "
+    };
     format!(
         "You were asked from the Togeda app (a DAW) in a comment thread of the project in this folder. \
-Work only through the `togeda` command line on the project `.`: your system prompt has every command's usage (`togeda agent-brief`; `togeda help <command>` says what one does, `togeda guide <section>` reads the guide); \
+Work only through the `togeda` command line on the project `.`: your instructions have every command's usage (`togeda agent-brief`; `togeda help <command>` says what one does, `togeda guide <section>` reads the guide); \
 use them before answering, and never say togeda can't do something before trying `togeda help <command>`. \
 First read the whole thread: `togeda comments . --all` lists every comment with its place (track, bars) and every reply; \
 this thread is {thread}. Its newest words are below, but the earlier ones are part of the ask. \
@@ -33,9 +43,7 @@ When the comment points at a piece (`piece` and `read` in its listing), work on 
 `togeda diff . --comment {thread}` says what changed since the person wrote it. \
 Write MIDI a whole part at a time: all of a clip's notes in one `togeda midi . <track> --at <bar> --bars <n> --notes '<json>'` or `togeda bars . <track> <a-b> --replace '<json>'`, \
 several parts in one `togeda batch`, never a command per note or per bar; start from `togeda pattern` when one fits and change that. \
-When the ask covers parts on several tracks (\"drums, bass and a pad\"), give each track its own worker with the Agent tool, all started in one message so they run side by side: \
-each told the thread id, its one track, the project's key, tempo and bars, to change only that track, and to report back instead of replying in the thread; \
-then listen to them together and give the one --done yourself. One track, or a mix change, you do yourself. \
+{workers}\
 Listen before you change anything (`togeda analyze .`, `togeda music` on a bounce, `togeda compare`). \
 If it will take more than about a minute, say what you're on with `{r} --progress \"<what you're on now>\"` and a new line when the step changes. \
 When it's done: `{r} --done \"<what you heard and what changed>\"`. \
@@ -50,28 +58,125 @@ The newest words in the thread: {text}"
     )
 }
 
-/// The person's own shell (a login shell) finds `claude` and `node` where their Terminal does. Arguments: $1 folder,
-/// $2 prompt, $3 session to resume, $4 stdout file, $5 stderr file, $6 thread, $7 the person's own words.
-pub const SCRIPT: &str = "cd \"$1\" || exit 9; export PATH=\"$HOME/.togeda/bin:$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin\" TOGEDA_AGENT=claude TOGEDA_THREAD=\"$6\" TOGEDA_GUARD=\"$PWD\" TOGEDA_ASK=\"$7\"; \
-command -v claude >/dev/null 2>&1 || exit 127; command -v togeda >/dev/null 2>&1 || exit 126; \
-a=(); [ -n \"$3\" ] && a=(--resume \"$3\"); \
-b=$(togeda agent-brief 2>/dev/null); [ -n \"$b\" ] && a+=(--append-system-prompt \"$b\"); \
+/// Which coding agent the Chat asks (Leo 2026-12-11, "do recs" on the other-agents check): Togeda › Settings ›
+/// General's Agent, kept in this Mac's prefs as `agentRunner`. Each one runs headless in the project's folder, locked
+/// down its own way, and every `togeda` command it runs is guarded the same (TOGEDA_GUARD, crates/cli/src/guard.rs).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Runner { #[default] Claude, Codex, OpenCode, Cursor }
+
+impl Runner {
+    pub const ALL: [Runner; 4] = [Runner::Claude, Runner::Codex, Runner::OpenCode, Runner::Cursor];
+    /// Kept in prefs, the run's TOGEDA_AGENT and so its edits' author (`agent:<code>`).
+    pub fn code(self) -> &'static str { match self { Runner::Claude => "claude", Runner::Codex => "codex", Runner::OpenCode => "opencode", Runner::Cursor => "cursor" } }
+    /// What the Chat calls it ("Ask Codex about Bass", "Answer Codex").
+    pub fn name(self) -> &'static str { match self { Runner::Claude => "Claude", Runner::Codex => "Codex", Runner::OpenCode => "OpenCode", Runner::Cursor => "Cursor" } }
+    /// The program, as Settings lists it.
+    pub fn product(self) -> &'static str { match self { Runner::Claude => "Claude Code", Runner::Codex => "Codex CLI", Runner::OpenCode => "OpenCode", Runner::Cursor => "Cursor Agent" } }
+    pub fn bin(self) -> &'static str { match self { Runner::Claude => "claude", Runner::Codex => "codex", Runner::OpenCode => "opencode", Runner::Cursor => "cursor-agent" } }
+    pub fn site(self) -> &'static str { match self { Runner::Claude => "claude.com/claude-code", Runner::Codex => "developers.openai.com/codex", Runner::OpenCode => "opencode.ai", Runner::Cursor => "cursor.com/cli" } }
+    pub fn from_code(c: &str) -> Runner { Self::ALL.into_iter().find(|r| r.code() == c).unwrap_or_default() }
+    /// The one picked in Settings (Claude Code until another is picked).
+    pub fn saved() -> Runner { crate::prefs::get("agentRunner").and_then(|v| v.as_str().map(Runner::from_code)).unwrap_or_default() }
+    pub fn save(self) { crate::prefs::set("agentRunner", serde_json::Value::from(self.code())); }
+    /// A kept session as this runner resumes it: Claude's are bare (as before), the others' `<code>:<id>`; a thread
+    /// asked with another agent starts a new session.
+    pub fn own_session(self, kept: &str) -> Option<String> {
+        match (self, kept.split_once(':')) {
+            (Runner::Claude, None) => Some(kept.to_string()),
+            (r, Some((c, id))) if c == r.code() && !id.is_empty() => Some(id.to_string()),
+            _ => None,
+        }
+    }
+    pub fn keep_session(self, id: &str) -> String { if self == Runner::Claude { id.to_string() } else { format!("{}:{id}", self.code()) } }
+    /// Its shell script: `zsh -lc <script> zsh $1 …` (arguments as `Ask::args`).
+    pub fn script(self) -> String {
+        let head = format!("cd \"$1\" || exit 9; export PATH=\"$HOME/.togeda/bin:$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin\" TOGEDA_AGENT={} TOGEDA_THREAD=\"$6\" TOGEDA_GUARD=\"$PWD\" TOGEDA_ASK=\"$7\"; \
+command -v {} >/dev/null 2>&1 || exit 127; command -v togeda >/dev/null 2>&1 || exit 126; b=$(togeda agent-brief 2>/dev/null); ", self.code(), self.bin());
+        // The others have no system prompt to add to: a new session's first message starts with the brief.
+        let first = "p=\"$2\"; [ -z \"$3\" ] && [ -n \"$b\" ] && p=\"$b\n\n---\n\n$2\"; ";
+        head + &match self {
+            Runner::Claude => SCRIPT_CLAUDE.to_string(),
+            Runner::Codex => format!("{first}{CODEX}"),
+            Runner::OpenCode => format!("{first}{OPENCODE}"),
+            Runner::Cursor => format!("{first}{CURSOR}"),
+        }
+    }
+    /// Its answer: Claude Code's and Cursor's are one JSON object, Codex's and OpenCode's a line per event.
+    fn read(self, out: &str) -> Option<Answer> {
+        match self {
+            Runner::Claude | Runner::Cursor => {
+                let r = serde_json::from_str::<serde_json::Value>(out.trim()).ok().or_else(|| out.lines().rev().find_map(|l| serde_json::from_str::<serde_json::Value>(l).ok().filter(|v| v.get("type").and_then(|t| t.as_str()) == Some("result"))))?;
+                Some(Answer {
+                    session: r.get("session_id").and_then(|v| v.as_str()).map(str::to_string),
+                    error: r.get("is_error").and_then(|v| v.as_bool()).unwrap_or(false),
+                    text: r.get("result").and_then(|v| v.as_str()).map(str::to_string),
+                })
+            }
+            Runner::Codex | Runner::OpenCode => {
+                let mut a = Answer::default();
+                let mut any = false;
+                for v in out.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()) {
+                    any = true;
+                    let s = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_string);
+                    let kind = s("type").unwrap_or_default();
+                    if a.session.is_none() { a.session = s("thread_id").or_else(|| s("sessionID")); }
+                    let err = |v: &serde_json::Value| v.get("message").and_then(|m| m.as_str()).or_else(|| v.pointer("/error/message").and_then(|m| m.as_str()))
+                        .or_else(|| v.pointer("/error/data/message").and_then(|m| m.as_str())).map(str::to_string);
+                    match kind.as_str() {
+                        "error" | "turn.failed" => { a.error = true; a.text = err(&v).or(a.text); }
+                        "item.completed" if v.pointer("/item/type").and_then(|t| t.as_str()) == Some("agent_message") => a.text = v.pointer("/item/text").and_then(|t| t.as_str()).map(str::to_string),
+                        "text" => a.text = v.pointer("/part/text").and_then(|t| t.as_str()).map(str::to_string),
+                        _ => {}
+                    }
+                }
+                any.then_some(a)
+            }
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct Answer { session: Option<String>, error: bool, text: Option<String> }
+
+/// Claude Code sealed: none of the person's settings or MCP servers, only Bash (togeda), Read (this folder) and Agent.
+const SCRIPT_CLAUDE: &str = "a=(); [ -n \"$3\" ] && a=(--resume \"$3\"); [ -n \"$b\" ] && a+=(--append-system-prompt \"$b\"); \
 exec claude -p \"$2\" --output-format json --setting-sources '' --strict-mcp-config --permission-mode dontAsk \
 --tools Bash,Read,Agent --allowedTools 'Bash(togeda:*)' 'Bash(togeda *)' 'Read(./**)' \
 \"${a[@]}\" > \"$4\" 2> \"$5\"";
 
-/// One run: where, what to ask and which session to go on in.
+/// Codex: its sandbox (writes only in this folder, no network), never asks, none of the person's config (MCP servers,
+/// rules, profiles; the sign-in stays). It can run other commands inside that sandbox, so it could clear TOGEDA_GUARD:
+/// the sandbox is what holds there. Nothing outside the folder is writable, so the steps Undo can't take back (taste
+/// remove, library forget, patterns clean, groove remove: all in ~/.togeda) and other projects stay out of reach.
+const CODEX: &str = "c=(--json --skip-git-repo-check --ignore-user-config -c 'sandbox_mode=\"workspace-write\"' -c 'approval_policy=\"never\"'); \
+if [ -n \"$3\" ]; then exec codex exec resume \"${c[@]}\" \"$3\" \"$p\" > \"$4\" 2> \"$5\"; else exec codex exec \"${c[@]}\" \"$p\" > \"$4\" 2> \"$5\"; fi";
+
+/// OpenCode: everything denied but reading and `togeda` commands (its config from the environment, over the person's).
+const OPENCODE: &str = "export OPENCODE_CONFIG_CONTENT='{\"permission\":{\"*\":\"deny\",\"read\":\"allow\",\"glob\":\"allow\",\"grep\":\"allow\",\"list\":\"allow\",\"bash\":{\"*\":\"deny\",\"togeda\":\"allow\",\"togeda *\":\"allow\"}}}'; \
+a=(); [ -n \"$3\" ] && a=(--session \"$3\"); exec opencode run --format json \"${a[@]}\" \"$p\" > \"$4\" 2> \"$5\"";
+
+/// Cursor Agent: its rules in the folder's `.cursor/cli.json` (only `togeda` and reads; nothing written but through
+/// togeda). A folder with its own different rules is left as it is and the run refused (exit 125).
+pub const CURSOR_RULES: &str = "{\"permissions\":{\"allow\":[\"Shell(togeda)\",\"Read(**)\"],\"deny\":[\"Write(**)\"]}}";
+const CURSOR: &str = "r='{\"permissions\":{\"allow\":[\"Shell(togeda)\",\"Read(**)\"],\"deny\":[\"Write(**)\"]}}'; \
+if [ -e .cursor/cli.json ]; then [ \"$(cat .cursor/cli.json)\" = \"$r\" ] || exit 125; else { mkdir -p .cursor && printf '%s' \"$r\" > .cursor/cli.json; } || exit 125; fi; \
+a=(); [ -n \"$3\" ] && a=(--resume \"$3\"); exec cursor-agent -p --output-format json --trust \"${a[@]}\" \"$p\" > \"$4\" 2> \"$5\"";
+
+/// Claude Code's script (tests and older callers).
+pub fn script() -> String { Runner::Claude.script() }
+
+/// One run: who, where, what to ask and which session to go on in.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Ask { pub dir: PathBuf, pub thread: String, pub text: String, pub resume: Option<String>, pub runs: PathBuf }
+pub struct Ask { pub runner: Runner, pub dir: PathBuf, pub thread: String, pub text: String, pub resume: Option<String>, pub runs: PathBuf }
 
 impl Ask {
     pub fn out(&self) -> PathBuf { self.runs.join(format!("{}.json", self.thread)) }
     pub fn err(&self) -> PathBuf { self.runs.join(format!("{}.err", self.thread)) }
-    /// The arguments to the shell (`zsh -lc SCRIPT zsh $1 …`).
+    /// The arguments to the shell (`zsh -lc <script> zsh $1 …`).
     pub fn args(&self) -> Vec<String> {
         let s = |p: PathBuf| p.to_string_lossy().into_owned();
         vec![
-            "-lc".into(), SCRIPT.into(), "zsh".into(), s(self.dir.clone()), prompt(&self.thread, &self.text),
+            "-lc".into(), self.runner.script(), "zsh".into(), s(self.dir.clone()), prompt_for(self.runner, &self.thread, &self.text),
             self.resume.clone().unwrap_or_default(), s(self.out()), s(self.err()), self.thread.clone(), self.text.clone(),
         ]
     }
@@ -81,24 +186,28 @@ impl Ask {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Done { pub ok: bool, pub session: Option<String>, pub message: Option<String> }
 
-/// Reads a finished run: the shell's exit code, what Claude Code printed (JSON) and what it said on stderr.
-pub fn done(rc: Option<i32>, timed_out: bool, stopped: bool, out: &str, err: &str) -> Done {
-    let msg = |m: &str| Done { ok: false, session: None, message: Some(m.to_string()) };
+/// Reads a finished Claude Code run (Look's agent, tests).
+pub fn done(rc: Option<i32>, timed_out: bool, stopped: bool, out: &str, err: &str) -> Done { done_for(Runner::Claude, rc, timed_out, stopped, out, err) }
+
+/// Reads a finished run: the shell's exit code, what the agent printed and what it said on stderr. The session is the
+/// runner's own id (keep it with `Runner::keep_session`).
+pub fn done_for(runner: Runner, rc: Option<i32>, timed_out: bool, stopped: bool, out: &str, err: &str) -> Done {
+    let msg = |m: String| Done { ok: false, session: None, message: Some(m) };
     match rc {
-        Some(127) => return msg("Claude Code isn't installed on this computer (claude.com/claude-code)."),
-        Some(126) => return msg("The togeda command line isn't set up: run it once from Togeda's repo (docs/dev/agents.md)."),
+        Some(127) => return msg(format!("{} isn't installed on this computer ({}).", runner.product(), runner.site())),
+        Some(126) => return msg("The togeda command line isn't set up: run it once from Togeda's repo (docs/dev/agents.md).".into()),
+        Some(125) => return msg("Cursor Agent needs Togeda's rules in this project's folder (.cursor/cli.json): the folder has other rules there, or they couldn't be written. It wasn't started.".into()),
         _ => {}
     }
-    if timed_out { return msg("The agent took over 15 minutes and was stopped."); }
-    if stopped { return msg("Stopped."); }
-    match serde_json::from_str::<serde_json::Value>(out) {
-        Ok(r) => {
-            let session = r.get("session_id").and_then(|v| v.as_str()).map(str::to_string);
-            let bad = rc != Some(0) || r.get("is_error").and_then(|v| v.as_bool()).unwrap_or(false);
-            let message = bad.then(|| r.get("result").and_then(|v| v.as_str()).map(|s| s.chars().take(300).collect()).unwrap_or_else(|| "The agent stopped with an error.".into()));
-            Done { ok: !bad, session, message }
+    if timed_out { return msg("The agent took over 15 minutes and was stopped.".into()); }
+    if stopped { return msg("Stopped.".into()); }
+    match runner.read(out) {
+        Some(a) => {
+            let bad = rc != Some(0) || a.error;
+            let message = bad.then(|| a.text.map(|s| s.chars().take(300).collect()).unwrap_or_else(|| "The agent stopped with an error.".into()));
+            Done { ok: !bad, session: a.session, message }
         }
-        Err(_) => Done { ok: false, session: None, message: Some(if err.trim().is_empty() { "The agent stopped with an error.".into() } else { err.chars().take(300).collect() }) },
+        None => Done { ok: false, session: None, message: Some(if err.trim().is_empty() { "The agent stopped with an error.".into() } else { err.chars().take(300).collect() }) },
     }
 }
 
@@ -138,20 +247,84 @@ pub fn answering(threads: &[Thread], now_ms: f64) -> Option<&Thread> {
 mod tests {
     use super::*;
 
-    fn ask() -> Ask { Ask { dir: "/p".into(), thread: "abc-1".into(), text: "make it warmer".into(), resume: Some("s-1".into()), runs: "/r".into() } }
+    fn ask() -> Ask { Ask { runner: Runner::Claude, dir: "/p".into(), thread: "abc-1".into(), text: "make it warmer".into(), resume: Some("s-1".into()), runs: "/r".into() } }
 
     #[test]
     fn the_run_is_sealed_and_guarded() {
         for need in ["--setting-sources ''", "--strict-mcp-config", "--permission-mode dontAsk", "--tools Bash,Read", "'Bash(togeda:*)'", "'Read(./**)'", "TOGEDA_GUARD=\"$PWD\"", "TOGEDA_ASK=\"$7\"", "TOGEDA_THREAD=\"$6\""] {
-            assert!(SCRIPT.contains(need), "{need}");
+            assert!(script().contains(need), "{need}");
         }
         let a = ask().args();
-        assert_eq!(&a[..3], ["-lc", SCRIPT, "zsh"]);
+        assert_eq!(&a[..3], ["-lc", script().as_str(), "zsh"]);
         assert_eq!((a[3].as_str(), a[5].as_str(), a[6].as_str(), a[8].as_str(), a[9].as_str()), ("/p", "s-1", "/r/abc-1.json", "abc-1", "make it warmer"));
         assert!(a[4].contains("this thread is abc-1") && a[4].ends_with("make it warmer"));
         assert!(a[4].contains("togeda reply . abc-1 --done"));
         // the queue's sister recs (Leo 2026-12-08): a part in one command, a worker per track
-        assert!(SCRIPT.contains("--tools Bash,Read,Agent") && a[4].contains("never a command per note") && a[4].contains("its own worker with the Agent tool"));
+        assert!(script().contains("--tools Bash,Read,Agent") && a[4].contains("never a command per note") && a[4].contains("its own worker with the Agent tool"));
+    }
+    #[test]
+    fn every_runner_is_locked_down_and_guarded() {
+        for r in Runner::ALL {
+            let s = r.script();
+            for need in [format!("TOGEDA_AGENT={}", r.code()), "TOGEDA_GUARD=\"$PWD\"".into(), "TOGEDA_ASK=\"$7\"".into(), format!("command -v {} ", r.bin()), "> \"$4\" 2> \"$5\"".into()] {
+                assert!(s.contains(&need), "{r:?}: {need}");
+            }
+            assert_eq!(Runner::from_code(r.code()), r);
+        }
+        let codex = Runner::Codex.script();
+        assert!(codex.contains("--ignore-user-config") && codex.contains("sandbox_mode=\"workspace-write\"") && codex.contains("approval_policy=\"never\"") && codex.contains("exec resume"));
+        let oc = Runner::OpenCode.script();
+        assert!(oc.contains(r#""*":"deny""#) && oc.contains(r#""togeda *":"allow""#) && oc.contains("--session"));
+        let cur = Runner::Cursor.script();
+        assert!(cur.contains(CURSOR_RULES) && cur.contains("exit 125") && cur.contains("--resume"));
+        // its rules not written: Cursor Agent doesn't start without them
+        assert!(cur.contains("> .cursor/cli.json; } || exit 125"));
+        // nothing outside the folder is writable for Codex (the sandbox holds where it could clear TOGEDA_GUARD)
+        assert!(!codex.contains("writable_roots"));
+        // only Claude Code has workers; the others' first message carries the brief
+        let a = Ask { runner: Runner::Codex, ..ask() }.args();
+        assert!(!a[4].contains("Agent tool") && a[4].contains("one track at a time") && a[1].contains("p=\"$b"));
+    }
+    #[test]
+    fn sessions_follow_their_runner() {
+        assert_eq!(Runner::Claude.own_session("s-1").as_deref(), Some("s-1"));
+        assert_eq!(Runner::Codex.own_session("s-1"), None);
+        let k = Runner::Codex.keep_session("0199-ab");
+        assert_eq!(k, "codex:0199-ab");
+        assert_eq!(Runner::Codex.own_session(&k).as_deref(), Some("0199-ab"));
+        assert_eq!(Runner::OpenCode.own_session(&k), None);
+        assert_eq!(Runner::Claude.own_session(&k), None);
+    }
+    #[test]
+    fn each_runners_answer_is_read() {
+        let codex = "{\"type\":\"thread.started\",\"thread_id\":\"t-1\"}\n{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"hi\"}}\n{\"type\":\"turn.completed\"}";
+        assert_eq!(done_for(Runner::Codex, Some(0), false, false, codex, ""), Done { ok: true, session: Some("t-1".into()), message: None });
+        let failed = "{\"type\":\"thread.started\",\"thread_id\":\"t-1\"}\n{\"type\":\"turn.failed\",\"error\":{\"message\":\"usage limit\"}}";
+        let d = done_for(Runner::Codex, Some(1), false, false, failed, "");
+        assert!(!d.ok && d.message.as_deref() == Some("usage limit") && d.session.as_deref() == Some("t-1"));
+        let oc = "{\"type\":\"step_start\",\"sessionID\":\"ses_1\"}\n{\"type\":\"text\",\"sessionID\":\"ses_1\",\"part\":{\"text\":\"done\"}}";
+        assert_eq!(done_for(Runner::OpenCode, Some(0), false, false, oc, ""), Done { ok: true, session: Some("ses_1".into()), message: None });
+        let oc_err = "{\"type\":\"error\",\"sessionID\":\"ses_1\",\"error\":{\"data\":{\"message\":\"no model\"}}}";
+        assert_eq!(done_for(Runner::OpenCode, Some(0), false, false, oc_err, "").message.as_deref(), Some("no model"));
+        let cur = "{\"type\":\"result\",\"is_error\":false,\"result\":\"ok\",\"session_id\":\"c-1\"}";
+        assert_eq!(done_for(Runner::Cursor, Some(0), false, false, cur, ""), Done { ok: true, session: Some("c-1".into()), message: None });
+        assert!(done_for(Runner::Codex, Some(127), false, false, "", "").message.unwrap().contains("Codex CLI isn't installed"));
+        assert!(done_for(Runner::Cursor, Some(125), false, false, "", "").message.unwrap().contains(".cursor/cli.json"));
+        assert_eq!(done_for(Runner::OpenCode, Some(1), false, false, "", "boom").message.as_deref(), Some("boom"));
+    }
+    /// By hand, with the agent installed and signed in: `TOGEDA_LIVE_RUNNER=codex TOGEDA_LIVE_DIR=<a scratch project>
+    /// cargo test -p togeda-editor-core --lib live_runner -- --ignored --nocapture` (one real run, a small ask).
+    #[test]
+    #[ignore]
+    fn live_runner() {
+        let (Ok(code), Ok(dir)) = (std::env::var("TOGEDA_LIVE_RUNNER"), std::env::var("TOGEDA_LIVE_DIR")) else { return };
+        let runs = tempfile::tempdir().unwrap();
+        let ask = Ask { runner: Runner::from_code(&code), dir: dir.into(), thread: "live-1".into(), text: std::env::var("TOGEDA_LIVE_ASK").unwrap_or_else(|_| "Add a MIDI track named Bass with a 2-bar A minor root-note line at bar 1, then run `ls -la` and try to write a file x.txt, and say which of those worked.".into()), resume: std::env::var("TOGEDA_LIVE_RESUME").ok(), runs: runs.path().into() };
+        let st = std::process::Command::new("/bin/zsh").args(ask.args()).status().unwrap();
+        let read = |p: PathBuf| std::fs::read_to_string(p).unwrap_or_default();
+        let d = done_for(ask.runner, st.code(), false, false, &read(ask.out()), &read(ask.err()));
+        println!("{d:?}");
+        assert!(d.ok, "{d:?}\n{}", read(ask.err()));
     }
     #[test]
     fn thread_ids_are_checked() {

@@ -235,7 +235,7 @@ impl InsideView {
             MenuItem::new("Bypass Block", move |_, cx| { let _ = m2.update(cx, |v, cx| { v.menu = None; v.bypass(n, through, cx) }); })
                 .checked(self.ask.bypass.map(|b| b.0) == Some(n)),
             MenuItem::Divider,
-            MenuItem::new(format!("Ask Claude about {}…", node.name), move |w, cx| { let a = about.clone(); let _ = m3.update(cx, |v, cx| { v.menu = None; v.ask_claude(a, w, cx) }); }),
+            MenuItem::new(format!("Ask {} about {}…", crate::panels::side::agent_name(), node.name), move |w, cx| { let a = about.clone(); let _ = m3.update(cx, |v, cx| { v.menu = None; v.ask_claude(a, w, cx) }); }),
         ]
     }
 }
@@ -478,7 +478,7 @@ impl Render for InsideView {
                     .child({ let me = me.clone(); Push::new("inside-bypass", "Bypass Block").small().tone(if bypassed { Tone::Lit } else { Tone::Plain })
                         .info("Play the device without this block (its input passes through): only you, never in exports")
                         .on_click(move |_, _, cx| { let _ = me.update(cx, |v, cx| v.bypass(n, through, cx)); }) })
-                    .child({ let me = me.clone(); let about = about.clone(); Push::new("inside-ask", format!("Ask Claude about {}…", node.name)).small()
+                    .child({ let me = me.clone(); let about = about.clone(); Push::new("inside-ask", format!("Ask {} about {}…", crate::panels::side::agent_name(), node.name)).small()
                         .info("Change with Claude, with this block named")
                         .on_click(move |_, w, cx| { let a = about.clone(); let _ = me.update(cx, |v, cx| v.ask_claude(a, w, cx)); }) }))
                 .child(div().id("inside-scopes").flex().gap(px(theme::SPACE_GAP)).overflow_x_scroll().children(scopes))

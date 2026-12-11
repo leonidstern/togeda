@@ -1,6 +1,6 @@
 //! Togeda › Settings… (Cmd+,): the app's one "Togeda Settings" window (web guide 03-togeda-app.md "Settings", the old
 //! app's App.mm showSettings), its own window beside the projects with two tabs as a row of buttons, the chosen one
-//! blue. General: Open at Login, Zoom, the version and Check for Updates…. Theme: Paper or Custom, and Custom's tuner (a theme
+//! blue. General: Open at Login, Zoom, Agent (who the Chat asks), the version and Check for Updates…. Theme: Paper or Custom, and Custom's tuner (a theme
 //! to start from, its mode, its seeds and track colors as drag values; panels::theme_tuner, Leo 2026-12-08). Plug-ins: the
 //! formats the picker lists, Keep plug-in windows in front, how many were found with Rescan. No Places tab (the browser's Places
 //! went, Leo 2026-12-02). MIDI controllers are the MIDI menu's (Leo 2026-12-02). Short settings
@@ -103,6 +103,18 @@ impl AppSettings {
         body = body.child(div().flex().items_center().gap(theme::sp(3.)).child("Zoom").child(zoom.on_change(|p: &SharedString, _, cx| {
             if let Ok(p) = p.parse() { crate::app::zoom::set(p, cx); }
         })));
+        // Agent (Leo 2026-12-11, "do recs" on the other-agents check): who the Chat's Ask starts, headless and locked
+        // down to this project's togeda commands (editor_core::agent_ask::Runner).
+        use editor_core::agent_ask::Runner;
+        let mut agent = Select::new("agent-runner", SharedString::from(Runner::saved().code())).width(160.);
+        for r in Runner::ALL { agent = agent.option(SharedString::from(r.code()), SharedString::from(r.product())); }
+        body = body.child(div().flex().flex_col().gap(theme::sp(1.))
+            .child(div().flex().items_center().gap(theme::sp(3.)).child("Agent").child(agent.on_change(cx.listener(|_, c: &SharedString, _, cx| {
+                Runner::from_code(c).save();
+                cx.refresh_windows();
+                cx.notify();
+            }))))
+            .child(grey("Ask in the Chat starts it on the project's folder. It changes only this project.")));
         let mut row = div().flex().items_center().gap(theme::sp(3.))
             .child(match version { Some(v) if !v.is_empty() => format!("Version {v}"), _ => format!("Version {}", env!("CARGO_PKG_VERSION")) });
         if let Some(check) = self.system.check_updates.clone() {

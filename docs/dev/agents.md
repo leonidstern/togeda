@@ -1336,6 +1336,30 @@ Mac now take comments without signing in (sync client role 0 until they go
 up). The agent hears what is in Audio Files: sounds not yet copied there
 (a Demo Song's) are silent to it.
 
+**Other agents in the Chat** (Leo 2026-12-11, "do recs" on the other-agents check): Togeda › Settings › General's
+Agent picks who Ask starts: Claude Code (default), Codex CLI, OpenCode or Cursor Agent (`agent_ask::Runner`, prefs
+`agentRunner`). Each runs through the same login-shell script with the same arguments, `TOGEDA_AGENT=<code>` (claude,
+codex, opencode, cursor: the Chat names them Claude, Codex, OpenCode, Cursor), `TOGEDA_GUARD` and `TOGEDA_ASK`, so
+guard.rs checks every `togeda` command of any of them (Codex's: see below). Each is locked down its own way:
+- Codex: `codex exec --json --ignore-user-config` with `sandbox_mode="workspace-write"` (writes only in the folder, no
+  network), `approval_policy="never"`; resumes with `codex exec resume <id>`. It can run other commands inside that
+  sandbox, so it could clear `TOGEDA_GUARD` (`env -u`): for Codex the sandbox is what holds. Nothing outside the
+  folder is writable, so other projects and the steps Undo can't take back (taste remove, library forget, patterns
+  clean, groove remove, all in ~/.togeda) are refused by the sandbox, and links and Freesound by its no network.
+- OpenCode: `opencode run --format json`, `OPENCODE_CONFIG_CONTENT` denies everything but reads and `togeda`
+  (`bash: {"*": "deny", "togeda *": "allow"}`); resumes with `--session`. The person's MCP servers still load.
+- Cursor Agent: `cursor-agent -p --output-format json --trust`, rules in the folder's `.cursor/cli.json` (allow
+  `Shell(togeda)` and reads, deny writes), written if missing; a folder with other rules there is refused (exit 125).
+These three have no system prompt to add to: a new session's first message starts with `togeda agent-brief`. Only
+Claude Code has workers per track; the others do the tracks one after another. Sessions are kept per thread as
+`<code>:<id>` (Claude's bare, as before), so a thread asked with another agent starts a new session. `togeda tui`'s
+`a` runs the same script. Looks (a device's look) still run Claude Code. Checked by hand on 2026-12-11 with Codex
+0.166, OpenCode 2.3.2 and Cursor Agent 2026.11.22: each ran `togeda` and was refused `ls` and file writes.
+
+**AGENTS.md**: Copy Link for Agent (all three places) and `togeda new` write `AGENTS.md` into the project's folder
+(what any agent started there reads first: use only `togeda`, `togeda guide`, `--agent <name>`, edits show live in an
+open window) and a `CLAUDE.md` holding `@AGENTS.md`, never over a file of those names (`agentlink::write_agents_md`).
+
 **Agent guardrails** (Leo 2026-11-30, "do recs" 1-6 on the agent access
 audit; MCP was not taken, the CLI stays). Ask Agent and `togeda tui`'s `a`
 start Claude Code sealed: `--setting-sources ''` (none of the person's

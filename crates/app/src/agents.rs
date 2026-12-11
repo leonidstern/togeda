@@ -198,7 +198,7 @@ pub fn attach(doc: &Entity<Doc>, cx: &mut App, hooks: Hooks) {
     .detach();
 }
 
-/// Runs one Ask Agent (editor_core::agent_ask: sealed Claude Code through the person's login shell), waiting for it:
+/// Runs one Ask Agent (editor_core::agent_ask: the picked agent, locked down, through the person's login shell), waiting for it:
 /// its end, 15 minutes at most, or `cancel`.
 pub fn run_ask(ask: &editor_core::agent_ask::Ask, cancel: &std::sync::atomic::AtomicBool) -> editor_core::agent_ask::Done {
     let shell = ["/bin/zsh", "/bin/bash"].into_iter().find(|p| Path::new(p).exists()).unwrap_or("/bin/sh");
@@ -206,7 +206,10 @@ pub fn run_ask(ask: &editor_core::agent_ask::Ask, cancel: &std::sync::atomic::At
     cmd.args(ask.args()).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     let r = run_command(cmd, cancel, Duration::from_secs(15 * 60));
     let read = |p: PathBuf| fs::read_to_string(p).unwrap_or_default();
-    editor_core::agent_ask::done(r.code, r.timed_out, r.stopped, &read(ask.out()), &read(ask.err()))
+    let mut d = editor_core::agent_ask::done_for(ask.runner, r.code, r.timed_out, r.stopped, &read(ask.out()), &read(ask.err()));
+    // kept as this runner's, so another agent picked later starts its own session
+    d.session = d.session.map(|s| ask.runner.keep_session(&s));
+    d
 }
 
 /// Runs one Ask Agent for a Look (editor_core::look: sealed Claude Code in the look's desk, only `togeda look`), waiting

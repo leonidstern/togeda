@@ -37,6 +37,7 @@ impl Shell {
         let (Some(id), Some(doc)) = (self.project_id(cx), self.doc.clone()) else { return self.say(cx, "This project has no link for agents yet.") };
         let name = doc.read(cx).name().to_string();
         let here = mac_lock::has_folder(&editor_core::session::default_data_dir(), &id);
+        if let Some(folder) = doc.read(cx).path().parent() { agentlink::write_agents_md(folder); }
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(agentlink::text(&id, &name, here)));
         self.say(cx, "Copied the link for agents.");
     }

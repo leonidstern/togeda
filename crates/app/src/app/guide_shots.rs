@@ -287,6 +287,7 @@ pub fn guide_shots() -> Result<()> {
     if list {
         for s in &shots { println!("{}.png  {}", s.name, s.what); }
         println!("togeda-settings.png  Togeda Settings on its Plug-ins tab (its own window)");
+        println!("togeda-settings-general.png  Togeda Settings on its General tab: Zoom, Agent, the version");
         println!("togeda-settings-theme.png  Togeda Settings on its Theme tab, Custom picked");
         return Ok(());
     }
@@ -339,7 +340,27 @@ fn settings_picture(out: &Path) -> Result<()> {
     let img = cx.capture_screenshot(any)?;
     save_png(&img, &out.join("togeda-settings.png"))?;
     println!("togeda-settings.png {}x{} {} ms", img.width(), img.height(), t0.elapsed().as_millis());
+    settings_general_picture(out)?;
     settings_theme_picture(out)
+}
+
+/// Togeda › Settings… on its General tab: Zoom, Agent (who the Chat asks) and the version.
+fn settings_general_picture(out: &Path) -> Result<()> {
+    use crate::panels::app_settings::{AppSettings, Tab};
+    let t0 = Instant::now();
+    let text = gpui_platform::current_platform(true).text_system();
+    let mut cx = gpui::HeadlessAppContext::with_platform(text, std::sync::Arc::new(crate::kit::icon::Assets), gpui_platform::current_headless_renderer);
+    let win = cx.open_window(gpui::size(gpui::px(460.), gpui::px(400.)), move |_, cx| { // ds-ok: the Settings window's size (shell.rs)
+        crate::kit::init(cx);
+        cx.new(|cx| AppSettings::picture(mac_status(), Tab::General, cx))
+    })?;
+    cx.run_until_parked();
+    let any: gpui::AnyWindowHandle = win.into();
+    cx.update_window(any, |_, window, cx| { window.refresh(); window.draw(cx).clear(cx); })?;
+    let img = cx.capture_screenshot(any)?;
+    save_png(&img, &out.join("togeda-settings-general.png"))?;
+    println!("togeda-settings-general.png {}x{} {} ms", img.width(), img.height(), t0.elapsed().as_millis());
+    Ok(())
 }
 
 /// Togeda › Settings… on its Theme tab with Custom picked (a custom theme from Paper, in a file of the picture's own).
