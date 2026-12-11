@@ -34,8 +34,10 @@ impl Render for ShortcutsSheet {
             view.update(cx, |m, cx| { m.set = k; cx.emit(ShortcutsEvent::Keys(k)); cx.notify(); }).ok();
         });
         let row = |name: &str, keys: String| div().flex().items_start().gap(theme::sp(3.))
+            // Keys up to KEYS_ONE_LINE characters stay on one line; longer ones (Linux's "Ctrl+Shift+F or Alt+Shift+F")
+            // put each "or" on a line of its own, every key whole (never "Backspac e"); the name wraps between words.
             .child(div().flex_1().min_w_0().child(name.to_string()))
-            .child(div().flex_none().max_w(theme::sp(48.)).text_color(theme::c(theme::FG_2)).text_right().child(keys));
+            .child(div().flex_none().flex().flex_col().items_end().text_color(theme::c(theme::FG_2)).children(key_lines(&keys).into_iter().map(|l| div().whitespace_nowrap().child(l))));
         let group = |title: &str, rows: Vec<gpui::Div>| div().flex().flex_col().gap(theme::sp(1.))
             .child(div().pb(theme::sp(1.)).mb(theme::sp(1.)).border_b_1().border_color(crate::kit::line::edge_color()).font_weight(gpui::FontWeight::NORMAL).child(title.to_string()))
             .children(rows);
@@ -60,7 +62,7 @@ impl Render for ShortcutsSheet {
                 .child(div().text_color(theme::c(theme::FG_3)).text_size(px(theme::T_XS)).child(format!("Your keys follow {}.", self.set.name()))))
             .child(div().text_color(theme::c(theme::FG_2)).child(mac_symbols(editor_core::shortcuts::set_note(self.set.code()))))
             .child(div().id("shortcuts-list").max_h(theme::sp(150.)).overflow_y_scroll().flex().flex_col().gap(theme::sp(5.))
-                .child(div().flex().gap(theme::sp(8.)).children(cols.into_iter().map(|c| div().flex().flex_col().flex_1().min_w_0().gap(theme::sp(5.)).children(c))))
+                .child(div().flex().gap(theme::sp(8.)).pr(theme::sp(2.)).children(cols.into_iter().map(|c| div().flex().flex_col().flex_1().min_w_0().gap(theme::sp(5.)).children(c))))
                 .child(mouse).scroll_bar(format!("shortcuts-list-{}", cx.entity_id())))
             .child(div().flex().justify_end().child(Push::new("shortcuts-done", "Done").tone(Tone::Main).on_click(cx.listener(|_, _, _, cx| cx.emit(ShortcutsEvent::Close)))));
         div().size_full().track_focus(&self.focus)
@@ -76,15 +78,40 @@ fn keys_line(keys: &[impl AsRef<str>]) -> String {
 }
 
 /// Control, Option, Shift and Cmd as the Mac's symbols (Leo 2026-12-02, "control, option cmd as icons pls", "shift too").
+/// Off a Mac the keys stay words, as Linux's menus show them ("Ctrl+Shift+P", not "Ctrl+⇧P"), and the mouse
+/// gestures' Mac words become Linux's (Cmd is Ctrl, Option Alt, Control Super: commands::label).
+/// Longest keys line that stays one line on the sheet.
+const KEYS_ONE_LINE: usize = 20;
+/// A row's keys as lines: one, or one an "or" when they run past KEYS_ONE_LINE characters.
+fn key_lines(keys: &str) -> Vec<String> {
+    if keys.chars().count() <= KEYS_ONE_LINE { return vec![keys.to_string()]; }
+    keys.split(" or\u{a0}").enumerate().map(|(i, k)| if i == 0 { k.to_string() } else { format!("or {k}") }).collect()
+}
 fn mac_symbols(keys: &str) -> String {
-    keys.replace("Control-click", "⌃-click").replace("Option+click", "⌥-click").replace("Control+", "⌃").replace("Option+", "⌥").replace("Shift+", "⇧").replace("Cmd+", "⌘")
+    if cfg!(target_os = "macos") {
+        keys.replace("Control-click", "⌃-click").replace("Option+click", "⌥-click").replace("Control+", "⌃").replace("Option+", "⌥").replace("Shift+", "⇧").replace("Cmd+", "⌘")
+    } else {
+        keys.replace("Control-click", "Super-click").replace("Control+", "Super+").replace("Option", "Alt").replace("Cmd", "Ctrl")
+    }
 }
 
 #[cfg(test)]
 mod symbol_tests {
     #[test]
+    #[cfg(target_os = "macos")]
     fn modifier_words_become_the_macs_symbols() {
         assert_eq!(super::mac_symbols("Cmd+Shift+Z or Control+Option+."), "⌘⇧Z or ⌃⌥.");
+    }
+    #[test]
+    fn long_keys_take_a_line_an_or() {
+        assert_eq!(super::key_lines("Backspace or\u{a0}Delete"), vec!["Backspace or\u{a0}Delete"]);
+        assert_eq!(super::key_lines("Ctrl+Shift+F or\u{a0}Alt+Shift+F"), vec!["Ctrl+Shift+F", "or Alt+Shift+F"]);
+    }
+    #[test]
+    #[cfg(not(target_os = "macos"))]
+    fn off_a_mac_keys_stay_words_in_linuxs_names() {
+        assert_eq!(super::mac_symbols("Ctrl+Shift+Z or Super+Alt+."), "Ctrl+Shift+Z or Super+Alt+.");
+        assert_eq!(super::mac_symbols("Option-drag to copy, Cmd off the grid, Control-click"), "Alt-drag to copy, Ctrl off the grid, Super-click");
     }
     #[test]
     fn a_wrapped_key_line_keeps_or_with_the_key_after_it() {

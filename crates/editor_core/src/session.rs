@@ -204,6 +204,9 @@ pub use project::alt::is_test_binary;
 pub fn use_scratch_data(tool: &str) {
     if AppLink::data_dir_from_env().is_some() { return; }
     let dir = std::env::temp_dir().join(format!("togeda-{tool}-data-{}", std::process::id()));
+    // Emptied first: the folders stay behind, and a later run that gets the same process id (the Mac's temp folder
+    // held thousands) read that run's prefs: another Snap, the Chat open, the time display.
+    let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::create_dir_all(&dir);
     // SAFETY: called first thing in main, before other threads.
     unsafe { std::env::set_var("DAW_BRIDGE_DATA", &dir) };
