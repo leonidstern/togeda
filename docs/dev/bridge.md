@@ -445,7 +445,10 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   other programs' PipeWire ports together). JACK plays at JACK's rate (another Engine Rate says so).
   `native/tests/pipewire-loop.sh build/pipewire-io-test` runs its own silent PipeWire with a loop node: clicks back
   exactly, Buffer Size reaching the graph, the interface's round trip the same on every start, JACK, moves between
-  systems and MIDI notes back in order; pipewire-abi-test holds our declarations to PipeWire's headers where they're
+  systems and MIDI notes back in order; `TOGEDA_INSERT_DEVICE=pw:togeda-loop native/tests/pipewire-loop.sh
+  build/alsa-io-test` runs the Hardware Insert check on PipeWire's own duplex (the estimate equal to Ping, every click
+  on its frame after the 150 ms stall: 12 runs of 12, where ALSA's PipeWire plug-in can come back a cycle apart);
+  pipewire-abi-test holds our declarations to PipeWire's headers where they're
   installed.
 - Messages (only from the window's own connection): `nativeOn {project, buffer}`,
   `nativeBuffer {frames}` (answered by `nativeOut {out}`), `nativeOff`, `nativeSong {snap, sources}`, `nativePlay {from}`,

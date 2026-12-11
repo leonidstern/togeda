@@ -162,7 +162,7 @@ void hardwareInsert(const std::string& device, const fs::path& dir) {
     for (int p : pings) std::printf(" %d", p);
     std::printf(" frames\n");
     const bool steady = pings.size() == 3 && *std::max_element(pings.begin(), pings.end()) - *std::min_element(pings.begin(), pings.end()) <= 1;
-    expect(steady, "Ping measures the round trip through ALSA, the same each time");
+    expect(steady, "Ping measures the round trip through " + device + ", the same each time");
     expect(!pings.empty() && std::abs(estimate - pings[0]) <= 48,
            "before a Ping the estimate is what the device's queues say, within a millisecond of the real round trip");
     if (pings.empty()) return;
@@ -465,6 +465,9 @@ int main() {
         expect(out->overloads() == 0, "no dropouts");
         hardwareInsert(loop, dir);
     }
+    // The same insert on another system's loop (TOGEDA_INSERT_DEVICE, e.g. pw:togeda-loop under pipewire-loop.sh:
+    // PipeWire's own duplex, whose two sides are one graph cycle, so a dropout can't set them a cycle apart).
+    if (const char* gear = std::getenv("TOGEDA_INSERT_DEVICE"); gear && *gear) hardwareInsert(gear, dir);
 
     unsetenv("TOGEDA_OUT_DEVICE");
     unsetenv("TOGEDA_IN_DEVICE");
