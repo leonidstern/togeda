@@ -42,6 +42,11 @@ Claude Code or any agent calls `togeda` like any other command. No setup.
 - Sections you lock refuse changes.
 - `--json` on every command, `--dry-run` to preview an edit. `togeda guide`
   teaches an agent the rest.
+- Agents report bugs and missing commands as issues: the app's at
+  [github.com/leonidstern/togeda](https://github.com/leonidstern/togeda/issues),
+  the command line's at
+  [github.com/leonidstern/togeda-cli](https://github.com/leonidstern/togeda-cli/issues).
+  Each project's AGENTS.md says so too.
 
 ## Your data
 

@@ -450,3 +450,11 @@ repeat = 2
 - A protected track refuses edits ("nothing changed"): don't work around it.
 - Don't edit a project someone shared online without asking: its window asks
   the person before taking edits it can't send as theirs.
+
+## Report a problem
+
+A bug, a wrong result or a command you needed and didn't have: open an issue
+(search for one first). The Togeda app: https://github.com/leonidstern/togeda/issues. The `togeda`
+command line: https://github.com/leonidstern/togeda-cli/issues. Say the command, what you
+expected and what came back (`--json` output helps); never attach the
+person's audio or project without asking.
