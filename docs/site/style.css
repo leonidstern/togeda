@@ -56,15 +56,12 @@ ol { margin: 0 0 14px; padding-left: 22px; display: flex; flex-direction: column
 ol > li::marker { color: var(--text2); }
 strong { font-weight: 500; }
 code { font: 13px ui-monospace, "SF Mono", Menlo, Consolas, monospace; background: var(--code); padding: 1px 5px; }
+pre { background: var(--code); padding: 10px 12px; overflow-x: auto; margin: 0 0 14px; }
+pre code { background: none; padding: 0; }
 figure { margin: 20px 0 26px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 figure a { display: block; max-width: 100%; cursor: zoom-in; }
 figure img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); }
 figcaption { color: var(--text2); font-size: 13px; }
-figure video { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); background: #000; cursor: pointer; }
-/* No browser video controls anywhere, not even iPhone Safari's big play button when it won't autoplay. */
-figure video::-webkit-media-controls, figure video::-webkit-media-controls-start-playback-button, figure video::-webkit-media-controls-overlay-play-button { display: none !important; -webkit-appearance: none; }
-/* Pause/Play: a word in the caption line, like the page's links. */
-.pause { font: inherit; color: var(--text); background: none; border: 0; padding: 0; margin-right: 8px; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; cursor: pointer; }
 .table { overflow-x: auto; margin: 0 0 18px; }
 table { border-collapse: collapse; width: 100%; font-size: 14px; }
 th, td { text-align: left; padding: 6px 14px 6px 0; border-bottom: 1px solid var(--line); vertical-align: top; }

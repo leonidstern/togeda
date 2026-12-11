@@ -10,8 +10,6 @@ single frame, keep every cut the editor sends, and pull guide audio from the
 video. The video file stays on your computer. Share a smaller copy, and
 collaborators see the picture too.
 
-![Reel 1 plays: the picture window, the picture track and the timecode move together](videos/picture.mp4)
-
 ## Add a video
 
 **Drop in the cut and start.** Click **+ Video** above the track headers and choose an **.mp4**, **.mov**,
@@ -178,8 +176,6 @@ marks and shared copy, so you can go back to it to compare. The list names
 each cut from its file name (**v13** from Ep3_v13.mp4), or **Cut 1**, **Cut
 2** when the name has no version.
 
-![Reel 1 v4 from the editor: Add New Cut…, Conform, and v3 stays in the list](videos/cut.mp4)
-
 Your audio stays where it is when you switch cuts. Togeda remembers which
 file you linked for each cut, so in Chrome and Edge switching back needs no
 linking.
@@ -236,8 +232,6 @@ the `.aaf` onto the timeline or choose it with **Import…**. Premiere Pro
 (**Embed Audio**), Media Composer (**Embed Media**), DaVinci Resolve and Pro
 Tools all write one. Each of the editor's audio tracks comes in as a track
 of its own, with its clips where the editor cut them.
-
-![The editor's AAF comes in: dialog, music and effects under the picture](videos/aaf.mp4)
 
 - **Lined up by timecode.** With a picture track, the sequence lands on the
   picture's frames: a sequence starting at 01:00:01:00 starts on the picture's
@@ -298,8 +292,6 @@ Pro Tools.
    Playhead** to set it to the sample. Or type frames with hundredths
    (**00:00:00:12.40**) or milliseconds (**520 ms**).
 
-![The door slam spotted to 01:00:02:12](videos/spot.mp4)
-
 A spotted clip stays on its frame when the tempo changes, as the picture
 does, even on a track that follows the bars. So you can try another tempo
 for the score without moving the effects you spotted.
@@ -352,8 +344,6 @@ Time stamps count from it:
   [exports](09-export.md), Commit Track, Render with Plug-in, Consolidate
   and **Save to Computer…**. In Pro Tools, **Spot to Original Time Stamp**,
   or dragging them in with **Spot** mode, puts them in the same place.
-
-![The boom and lav WAVs from the shoot land at their time stamps under the picture](videos/stamps.mp4)
 
 ## The picture window
 

@@ -77,8 +77,6 @@ the project is. The grayed steps above it are the ones Redo can put back.
 **Talk right on the timeline.** Pin a comment to a moment, a range or a
 clip, and everyone sees exactly what you mean.
 
-![Ben comments on two bars of the Bass and names Anna](videos/comment.mp4)
-
 The Comments panel has two tabs:
 
 - **Chat** is every comment in the project, newest at the bottom, as in a
@@ -313,13 +311,10 @@ everyone, so show Claude what it means to you.
   the words you asked with, so "more energy" learns from what you kept and
   what you reverted.
 
-
 **Get feedback from anyone.** A director, a client or an artist hears one
 version and tells you what to change. They don't join the project and need
 no account. Each reviewer gets their own link, with the picture and the
 mix, and nothing else.
-
-![Tom records a voice note on his phone; it arrives in Anna's Chat](videos/review.mp4)
 
 ![The Review tab in the Share window](images/review-invite.png)
 
@@ -452,8 +447,6 @@ To send an album for review:
 
 ![Send Album for Review](images/album-send.png)
 
-![Anna sends the Night Drive EP album to Priya: one link for both projects' mixes, in order](videos/album.mp4)
-
 Each reviewer gets one link, such as `/a/night-drive-ep/<code>`. On a
 computer, it opens with the songs on the left and the song page beside
 them. The album plays straight through, with the gaps you set.
@@ -488,8 +481,6 @@ and when. People who can only listen or comment see just this list.
   playing, so you can compare two versions at the same moment. **Back to
   Current** returns.
 - **Restore This Version** brings it back for everyone.
-
-![Ben deleted the Keys; Anna restores the version saved before](videos/history.mp4)
 
 Versions are kept as long as the project exists. Togeda doesn't make
 versions by itself: you save one when a moment matters, and Restore,
@@ -563,8 +554,6 @@ project from the selected tracks, with the returns they send to.
 - The new project is yours and opens right away, with the same tempo,
   signature and markers. Invite who you like.
 
-![Anna saves the Drums and Bass as a new project of their own, and it opens with only those two tracks](videos/tracks.mp4)
-
 ![New Project from 2 Tracks](images/save-as-project.png)
 
 **In the Togeda app,** both are in the **File** menu. **Import Tracks…** asks
@@ -620,11 +609,3 @@ project sooner. You always know which one you hear:
 The **Projects** section at the top of the browser lists your projects, the
 ones shared with you, and the Trash. See [Your
 projects](01-getting-started.md#your-projects).
-
-## Jams from the Session app
-
-**Jam on your phone, finish in Togeda.** The host of a jam room in the
-**Session** app on iPhone or iPad can choose **Connect with Togeda** and
-pick a Togeda project. The jam is recorded with one clip per player and
-lands in the project. Everyone in the room gets a
-link to view and export it.

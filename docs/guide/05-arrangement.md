@@ -916,8 +916,6 @@ set fades, and Clip View works on it too. The comp keeps sounding the same:
 whatever it played from the take before the edit stays on the track as the
 track's own clip, as Pro Tools' main playlist keeps copies.
 
-![Two bars of Take 3 copied to the Vocals with Shift+Option+↑](videos/comping.mp4)
-
 ## MIDI clips and the piano roll
 
 **Write notes right on the track.** A MIDI track holds MIDI clips: notes, not
