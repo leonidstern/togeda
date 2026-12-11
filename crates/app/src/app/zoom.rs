@@ -114,6 +114,27 @@ fn zoom_input(e: PlatformInput, z: f32) -> PlatformInput {
     }
 }
 
+/// Linux's keys as the Mac's: Ctrl is the command key (Togeda's "cmd-" keys, Ctrl+S, Ctrl+Z, Ctrl-click) and the
+/// Super key stands for the Mac's Control, so every key table, binding and modifier check is written once, in the
+/// Mac's words, and the menus show them in Linux's ("Ctrl+S", commands::label). A no-op on a Mac.
+fn os_mods(m: &mut Modifiers) {
+    if cfg!(any(target_os = "linux", target_os = "freebsd")) { std::mem::swap(&mut m.control, &mut m.platform); }
+}
+fn os_keys(e: PlatformInput) -> PlatformInput {
+    use PlatformInput as P;
+    match e {
+        P::KeyDown(mut k) => { os_mods(&mut k.keystroke.modifiers); P::KeyDown(k) }
+        P::KeyUp(mut k) => { os_mods(&mut k.keystroke.modifiers); P::KeyUp(k) }
+        P::ModifiersChanged(mut m) => { os_mods(&mut m.modifiers); P::ModifiersChanged(m) }
+        P::MouseDown(mut m) => { os_mods(&mut m.modifiers); P::MouseDown(m) }
+        P::MouseUp(mut m) => { os_mods(&mut m.modifiers); P::MouseUp(m) }
+        P::MouseMove(mut m) => { os_mods(&mut m.modifiers); P::MouseMove(m) }
+        P::MouseExited(mut m) => { os_mods(&mut m.modifiers); P::MouseExited(m) }
+        P::Scroll(mut s) => { os_mods(&mut s.modifiers); P::Scroll(s) }
+        other => other,
+    }
+}
+
 /// The Mac's platform with every window it opens zoomed.
 pub struct ZoomPlatform(pub Rc<dyn Platform>);
 
@@ -251,7 +272,7 @@ impl PlatformWindow for ZoomWindow {
     fn prepare_frame(&self) -> bool { self.0.prepare_frame() }
     fn appearance(&self) -> WindowAppearance { self.0.appearance() }
     fn display(&self) -> Option<Rc<dyn PlatformDisplay>> { self.0.display() }
-    fn modifiers(&self) -> Modifiers { self.0.modifiers() }
+    fn modifiers(&self) -> Modifiers { let mut m = self.0.modifiers(); os_mods(&mut m); m }
     fn capslock(&self) -> Capslock { self.0.capslock() }
     // TODO(zoom): AppKit places the IME candidate window from the handler's bounds_for_range, in layout units, so at a zoom
     // other than 100 % it sits off by the zoom. GPUI's PlatformInputHandler keeps its handler private, so it can't be
@@ -372,7 +393,7 @@ impl PlatformWindow for ZoomWindow {
     fn mouse_position(&self) -> Point<Pixels> { div_pt(self.0.mouse_position(), zoom()) }
     fn resize(&mut self, s: Size<Pixels>) { let z = zoom(); self.0.resize(size(s.width * z, s.height * z)) }
     fn on_input(&self, mut callback: Box<dyn FnMut(PlatformInput) -> DispatchEventResult>) {
-        self.0.on_input(Box::new(move |e| callback(zoom_input(e, zoom()))))
+        self.0.on_input(Box::new(move |e| callback(zoom_input(os_keys(e), zoom()))))
     }
     fn on_resize(&self, callback: Box<dyn FnMut(Size<Pixels>, f32)>) {
         *self.1.cb.borrow_mut() = Some(callback);

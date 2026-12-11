@@ -896,7 +896,7 @@ pub fn keys_said<E: gpui::StatefulInteractiveElement>(el: E, name: &str) -> E {
 pub fn aria_keys(shown: &str) -> String {
     let (mods, key) = match shown.strip_suffix("++") { Some(m) => (m, "+"), None => shown.rsplit_once('+').unwrap_or(("", shown)) };
     let mut out: Vec<&str> = mods.split('+').filter(|m| !m.is_empty())
-        .map(|m| match m { "Cmd" => "Meta", "Option" => "Alt", x => x }).collect();
+        .map(|m| match m { "Cmd" | "Super" => "Meta", "Option" => "Alt", "Ctrl" => "Control", x => x }).collect();
     out.push(key);
     out.join("+")
 }
@@ -904,12 +904,21 @@ pub fn label(k: &str) -> String {
     // The minus key itself ("alt--") is the last part, not a separator.
     let (mods, key) = if k == "-" { ("", "-") } else if let Some(m) = k.strip_suffix("--") { (m, "-") } else { k.rsplit_once('-').unwrap_or(("", k)) };
     let parts: Vec<&str> = mods.split('-').filter(|m| !m.is_empty()).collect();
-    let mut out: Vec<String> = parts.iter().map(|m| match *m { "cmd" => "Cmd", "shift" => "Shift", "alt" => "Option", "ctrl" => "Control", x => x }.to_string()).collect();
+    // Linux's words for the same keys: Ctrl is the command key there, Super the Mac's Control (app/zoom.rs os_keys).
+    let linux = cfg!(any(target_os = "linux", target_os = "freebsd"));
+    let mut out: Vec<String> = parts.iter().map(|m| match (*m, linux) {
+        ("cmd", false) => "Cmd", ("cmd", true) => "Ctrl", ("alt", false) => "Option", ("alt", true) => "Alt",
+        ("ctrl", false) => "Control", ("ctrl", true) => "Super", ("shift", _) => "Shift", (x, _) => x,
+    }.to_string()).collect();
     if let Some(n) = key.strip_prefix("num") {
         out.push(format!("Keypad {}", match n { "enter" => "Enter", "sub" => "−", "add" => "+", "mul" => "*", "eq" => "=", "div" => "/", "dec" => ".", d => d }));
         return out.join("+");
     }
     out.push(match key {
+        // Linux keyboards name these keys Backspace, Delete and Enter.
+        "backspace" if linux => "Backspace".into(),
+        "delete" if linux => "Delete".into(),
+        "enter" if linux => "Enter".into(),
         "backspace" => "Delete".into(),
         "delete" => "Forward Delete".into(),
         "escape" => "Esc".into(),

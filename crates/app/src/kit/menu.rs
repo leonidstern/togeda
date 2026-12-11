@@ -552,6 +552,8 @@ fn trace_popup(b: Bounds<Pixels>, items: Vec<String>, window: &Window) {
 /// Mac's order (⌃⌥⇧⌘) with no plus signs, then the key ("⌥⇧N", "⌘⌫"). Leo 2026-12-05, "use icons for cmd/opt/shift".
 /// VoiceOver keeps the words (`aria_keys`). A label that isn't a key in those words is shown as it is.
 pub fn glyphs(shown: &str) -> String {
+    // Linux menus write keys in words ("Ctrl+Shift+S"), as its own apps do.
+    if cfg!(any(target_os = "linux", target_os = "freebsd")) { return shown.to_string(); }
     let (mods, key) = match shown.strip_suffix("++") { Some(m) => (m, "+"), None => shown.rsplit_once('+').unwrap_or(("", shown)) };
     let mut on = [false; 4];
     for m in mods.split('+').filter(|m| !m.is_empty()) {
@@ -565,6 +567,7 @@ pub fn glyphs(shown: &str) -> String {
 #[cfg(test)]
 mod tests {
     #[test]
+    #[cfg(target_os = "macos")]
     fn keys_beside_a_row_are_mac_glyphs() {
         use super::glyphs;
         assert_eq!(glyphs("Option+Shift+N"), "⌥⇧N");

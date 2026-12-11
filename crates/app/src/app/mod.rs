@@ -10,6 +10,7 @@
 //! launches (`Mix`) go into every snapshot sent.
 //! Usage: gpui-timeline [project folder | file.togeda | synthetic:TxC] [--app-data DIR] [--no-app]
 pub mod zoom;
+pub(crate) mod linux_bar;
 #[cfg(feature = "native")]
 mod native;
 #[cfg(feature = "native")]
