@@ -60,7 +60,7 @@ impl Render for ShortcutsSheet {
                 .child(div().text_color(theme::c(theme::FG_3)).text_size(px(theme::T_XS)).child(format!("Your keys follow {}.", self.set.name()))))
             .child(div().text_color(theme::c(theme::FG_2)).child(mac_symbols(editor_core::shortcuts::set_note(self.set.code()))))
             .child(div().id("shortcuts-list").max_h(theme::sp(150.)).overflow_y_scroll().flex().flex_col().gap(theme::sp(5.))
-                .child(div().flex().gap(theme::sp(8.)).children(cols.into_iter().map(|c| div().flex().flex_col().flex_1().min_w_0().gap(theme::sp(5.)).children(c))))
+                .child(div().flex().gap(theme::sp(8.)).pr(theme::sp(2.)).children(cols.into_iter().map(|c| div().flex().flex_col().flex_1().min_w_0().gap(theme::sp(5.)).children(c))))
                 .child(mouse).scroll_bar(format!("shortcuts-list-{}", cx.entity_id())))
             .child(div().flex().justify_end().child(Push::new("shortcuts-done", "Done").tone(Tone::Main).on_click(cx.listener(|_, _, _, cx| cx.emit(ShortcutsEvent::Close)))));
         div().size_full().track_focus(&self.focus)

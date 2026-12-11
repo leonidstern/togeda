@@ -18,7 +18,7 @@
 //! `frame.quads`, `frame.paths`, `frame.glyphs`, `frame.images`, `frame.shadows`, and `frame.allocs`/`frame.alloc_kb`
 //! in the shots binary, whose allocator counts), and `expect:key=value` checks one
 //! of them (`=` equal, `~` contains, `<` and `>` numbers; `expect:selected_clips=2`, `expect:info~Split`,
-//! `expect:frame.quads<4000`); `expect:pixel@x,y=rrggbb` checks the color drawn at a point. A failed expect stops the run with its step and what the window showed.
+//! `expect:frame.quads<4000`); `expect:pixel@x,y=rrggbb` checks the color drawn at a point (within 2 a channel). A failed expect stops the run with its step and what the window showed.
 //! `shots --test a.test [b.test …]` runs saved scripts: one step a line, `#` comments, `open: <project>` and
 //! `size: WxH` lines first (`resize:WxH` changes it mid-script); every script opens its own window, the run fails (exit 1) when any expect fails.
 use super::*;
@@ -828,7 +828,12 @@ impl Shooter {
             let k = img.width() as f32 / w;
             let [r, g, b, _] = img.get_pixel((x * k) as u32, (y * k) as u32).0;
             let got = format!("{r:02x}{g:02x}{b:02x}");
-            return if op == "=" && got == want.to_lowercase() { Ok(()) } else { Err(check_failed(check, format!("the pixel is {got}"))) };
+            // Within 2 a channel: Metal and wgpu (software Vulkan on Linux) round blends a step apart (cdcdcd is
+            // cccccc on Linux), and no check tells colors that close apart.
+            let near = want.len() == 6 && u32::from_str_radix(want, 16).is_ok_and(|w| {
+                [r, g, b].iter().enumerate().all(|(i, &c)| (c as i32 - ((w >> (16 - 8 * i)) & 0xff) as i32).abs() <= 2)
+            });
+            return if op == "=" && near { Ok(()) } else { Err(check_failed(check, format!("the pixel is {got}"))) };
         }
         // What a named control measures on the screen, at the UI zoom (app/zoom.rs): `w@Bass volume`, `h@…` in screen
         // points, `x@`, `y@`, `cx@`, `cy@` where it is, `dy@a..b` how far below a b is, `gap@a..b` the room from a's right to b's left; `overlaps` the controls drawn over each other (neither holding the other); `fits@Bass volume=yes` its
