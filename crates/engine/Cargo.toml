@@ -11,6 +11,11 @@ links = "togeda_engine"
 [dependencies]
 applink = { path = "../applink", package = "togeda-applink" }
 
+# The sign-in session in the desktop's keyring (src/keyring.rs): the Secret Service over D-Bus, all Rust.
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring-core = "1"
+zbus-secret-service-keyring-store = { version = "1", features = ["rt-async-io-crypto-rust"] }
+
 [build-dependencies]
 cmake = "0.1"
 

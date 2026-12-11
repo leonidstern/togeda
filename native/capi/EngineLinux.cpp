@@ -1,5 +1,6 @@
-// Linux's own parts of the engine inside the GPUI app (togeda_engine.h), as EngineMac.mm is the Mac's: the keyring,
-// the network, web addresses in the person's browser and Show in Folder. The rest of the Platform stays unset (the
+// Linux's own parts of the engine inside the GPUI app (togeda_engine.h), as EngineMac.mm is the Mac's: the network,
+// web addresses in the person's browser and Show in Folder. The keyring is the app's own (togeda_engine.h
+// secret_read). The rest of the Platform stays unset (the
 // editor or the engine says what isn't offered).
 
 #include <spawn.h>
@@ -16,7 +17,6 @@
 #ifdef TOGEDA_CURL
 #include "HttpCurl.h"
 #endif
-#include "SecretService.h"
 
 extern char** environ;
 
@@ -72,8 +72,7 @@ void fillLinuxPlatform(Platform& p) {
             run({"xdg-open", slash == std::string::npos || slash == 0 ? std::string("/") : path.substr(0, slash)});
         }).detach();
     };
-    // The keyring when there is one (else the 0600 file), and the network through curl.
-    if (SecretStore s = secretService(); s.read && s.write) p.secrets = std::move(s);
+    // The network through curl.
 #ifdef TOGEDA_CURL
     p.http = curlHttp;
     p.download = curlDownload;

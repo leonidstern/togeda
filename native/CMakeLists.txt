@@ -423,10 +423,9 @@ if(DAW_BRIDGE_EMBED)
     target_link_options(togeda_engine PRIVATE "-Wl,-exported_symbol,_togeda_engine_*" -Wl,-dead_strip
       "-Wl,-install_name,@rpath/libtogeda_engine.dylib")
   elseif(UNIX)
-    # Linux's shell services (EngineLinux.cpp): the keyring through libsecret, opened at run time (dl), and the
-    # network through libcurl (libcurl4-openssl-dev to build; without it uploads only reach http:// stacks).
-    target_sources(togeda_engine PRIVATE capi/EngineLinux.cpp services/SecretService.cpp)
-    target_link_libraries(togeda_engine PRIVATE ${CMAKE_DL_LIBS})
+    # Linux's shell services (EngineLinux.cpp): the network through libcurl (libcurl4-openssl-dev to build; without
+    # it uploads only reach http:// stacks). The keyring is the app's (togeda_engine.h secret_read, crates/engine).
+    target_sources(togeda_engine PRIVATE capi/EngineLinux.cpp)
     find_package(CURL)
     if(CURL_FOUND)
       target_sources(togeda_engine PRIVATE services/HttpCurl.cpp)
@@ -513,12 +512,11 @@ if(TOGEDA_TESTS)
     set_tests_properties(${t} PROPERTIES LABELS bridge)
   endforeach()
   if(UNIX AND NOT APPLE)
-    # Linux's shell services (capi/EngineLinux.cpp): curl against a server on this computer, the keyring (skipped
-    # without one).
+    # Linux's shell services (capi/EngineLinux.cpp): curl against a server on this computer.
     find_package(CURL)
     if(CURL_FOUND)
-      add_executable(linux-shell-test tests/linux-shell-test.cpp services/HttpCurl.cpp services/SecretService.cpp)
-      target_link_libraries(linux-shell-test PRIVATE daw_bridge_core CURL::libcurl ${CMAKE_DL_LIBS})
+      add_executable(linux-shell-test tests/linux-shell-test.cpp services/HttpCurl.cpp)
+      target_link_libraries(linux-shell-test PRIVATE daw_bridge_core CURL::libcurl)
       add_test(NAME linux-shell-test COMMAND linux-shell-test)
       set_tests_properties(linux-shell-test PROPERTIES LABELS bridge TIMEOUT 60)
     endif()

@@ -36,6 +36,13 @@ typedef struct TogedaEngineConfig {
     void* event_ctx;
     // 1: the engine's own thread even on a Mac (tests, where nothing runs the main queue; no Audio Unit views).
     int own_thread;
+    // The sign-in session's keyring when the app keeps one (Linux); both NULL: the platform's own (the Mac's
+    // Keychain), else the 0600 file. Any thread, while the engine runs. read hands a key's value to put(to, …) and
+    // returns 1, else 0 (missing, or the keyring didn't answer). write stores a value (NULL: deletes the key) and
+    // returns 1, else 0 (it stays in the file).
+    int (*secret_read)(void* ctx, const char* key, void (*put)(void* to, const unsigned char* data, size_t len), void* to);
+    int (*secret_write)(void* ctx, const char* key, const unsigned char* value, size_t len);
+    void* secret_ctx;
 } TogedaEngineConfig;
 
 // Call first thing in main(): when this process was started as one of the bridge's helpers (a plug-in scan, plug-ins

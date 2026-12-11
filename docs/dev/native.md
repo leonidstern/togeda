@@ -109,10 +109,12 @@ never need Swift (`crates/macshell/src/desktop.rs`). The parts a Windows app can
   running, the first project file is opened and the other links follow once the app runs.
 
 Without an app (tests, tools: no waker set) every call does what it did before: nothing, or the default answer.
-The engine's side is `native/capi/EngineLinux.cpp`: the sign-in session in the keyring through libsecret
-(`services/SecretService.cpp`, opened at run time; without it the 0600 file), uploads and link downloads through
-libcurl (`services/HttpCurl.cpp`), web addresses with `xdg-open` and Show in Folder through the file manager's
-FileManager1 interface. `native/tests/linux-shell-test.cpp` checks curl and the keyring.
+The sign-in session goes in the desktop's keyring (GNOME Keyring, KWallet: the Secret Service) through
+`crates/engine/src/keyring.rs`, keyring-core and its zbus store, all Rust (no libsecret: it is LGPL), handed to the
+engine as `togeda_engine.h`'s `secret_read`/`secret_write`; with no keyring answering, the 0600 file. The rest of the
+engine's side is `native/capi/EngineLinux.cpp`: uploads and link downloads through libcurl (`services/HttpCurl.cpp`),
+web addresses with `xdg-open` and Show in Folder through the file manager's FileManager1 interface.
+`native/tests/linux-shell-test.cpp` checks curl, the keyring test is in crates/engine.
 
 ## Picture
 

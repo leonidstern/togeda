@@ -1,6 +1,6 @@
 // Linux's shell services (capi/EngineLinux.cpp): HTTP through curl against a small server on this computer (a PUT
 // with a body and with a file's part, its progress, a GET, the caller's cancel, nobody listening, downloads only
-// over https) and the keyring through libsecret (write, read, overwrite, delete; skipped without a keyring).
+// over https). The keyring is the app's own, tested in crates/engine.
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -14,7 +14,6 @@
 #include <thread>
 
 #include "HttpCurl.h"
-#include "SecretService.h"
 
 using namespace bridge;
 
@@ -153,25 +152,10 @@ void http() {
     check(curlDownload(base + "/file", "/tmp/never") == "not an https address", "downloads only over https");
 }
 
-void keyring() {
-    SecretStore s = secretService("Togeda Test");
-    if (!s.read || !s.write) return void(std::printf("skip keyring: no libsecret\n"));
-    const std::string key = "sb-test-auth-token-" + std::to_string(getpid());
-    const std::string v1 = R"({"access_token":"a.b.c","user":"Zoë"})";
-    if (!s.write(key, &v1)) return void(std::printf("skip keyring: no keyring answers (no Secret Service)\n"));
-    check(s.read(key) == v1, "keyring: read back");
-    const std::string v2 = "second";
-    check(s.write(key, &v2) && s.read(key) == v2, "keyring: overwrite");
-    const std::string bad("a\0b", 3);
-    check(!s.write(key, &bad) && s.read(key) == v2, "keyring: a value with a NUL byte stays in the file");
-    check(s.write(key, nullptr) && !s.read(key), "keyring: delete");
-    check(s.write(key, nullptr), "keyring: delete what isn't there");
-}
 }  // namespace
 
 int main() {
     http();
-    keyring();
     std::printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;
 }
