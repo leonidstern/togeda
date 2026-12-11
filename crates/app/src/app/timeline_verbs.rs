@@ -305,6 +305,7 @@ impl Timeline {
         if self.ask.is_some() { self.ask_close(cx); }
         if self.strip.is_some() { self.strip_close(cx); }
         if self.quant.is_some() { self.quant_close(cx); }
+        if self.to_midi.is_some() { self.to_midi_close(cx); }
         if self.process_shown() { self.process_hide(cx); }
         let field = cx.new(|cx| { let mut f = TextField::new(empty, cx); f.set_text(text, cx); f.select_whole(cx); f });
         let sub = cx.subscribe(&field, |t: &mut Self, _, ev: &FieldEvent, cx| match ev {

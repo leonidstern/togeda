@@ -390,9 +390,9 @@ the next section, track heights and the like) have no line of their own, and
 - **Edit:** Undo and Redo, named for the step (**Undo Split**), cut, copy,
   paste, split, heal, **Trim Clip**, **Fades**, Delete Time, Insert Silence,
   **Time**, Select All, Select All After Insert Line and Measure Loudness….
-- **Clip:** **Separate Clip**, **Slice to MIDI Track**, rename, Mute Clip,
-  Lock Clip, **Clip Gain**, Reverse, Consolidate, Render with Plug-in…,
-  **Alias**, **Spot** and color.
+- **Clip:** **Separate Clip**, **Slice to MIDI Track**, **Convert to MIDI**,
+  rename, Mute Clip, Lock Clip, **Clip Gain**, Reverse, Consolidate, Render
+  with Plug-in…, **Alias**, **Spot** and color.
 - **Track:** new tracks, groups, rename, color, **Timebase**, Solo Safe, Make
   Inactive, takes and Commit Track.
 - **View:** Session View, the Overview, Song Tempo, Time Signatures, **Grid**, zoom,

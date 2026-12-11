@@ -68,6 +68,7 @@ impl Timeline {
         if clips == 0 { return self.status("Select clips, or a range of time, to fade."); }
         if self.strip.is_some() { self.strip_close(cx); }
         if self.quant.is_some() { self.quant_close(cx); }
+        if self.to_midi.is_some() { self.to_midi_close(cx); }
         if self.process_shown() { self.process_hide(cx); }
         let mk = |ms: f64, cx: &mut Context<Self>| cx.new(|cx| { let mut t = TextField::number(cx); t.scaled = Some(1.0); t.set_text(ms_text(ms), cx); t });
         let (fin, fout, xf) = (mk(v.fin.ms, cx), mk(v.fout.ms, cx), mk(v.xf.ms, cx));

@@ -48,7 +48,8 @@ impl Timeline {
     /// Cmd+U: opens the panel (again: closes it).
     pub(super) fn strip_silence(&mut self, cx: &mut Context<Self>) {
         if self.strip.is_some() { return self.strip_close(cx); }
-        if self.quant.is_some() { self.quant_close(cx); } // one floating panel at a time
+        if self.quant.is_some() { self.quant_close(cx); }
+        if self.to_midi.is_some() { self.to_midi_close(cx); } // one floating panel at a time
         self.process_hide(cx);
         let v: Settings = crate::prefs::get(PREF).and_then(|j| serde_json::from_value(j).ok()).unwrap_or_default();
         // The ms fields' steps grow with them (a 2,000 ms pad drags by 100s; Leo 2026-12-07), the dB one by its last place.

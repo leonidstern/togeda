@@ -64,6 +64,7 @@ impl Timeline {
         if self.quant.is_some() { return self.quant_close(cx); }
         if self.quant_target(cx).is_none() { *self.shared.status.lock().unwrap() = "Select a range of time on the tracks to quantize, or their clips.".into(); return; }
         if self.strip.is_some() { self.strip_close(cx); }
+        if self.to_midi.is_some() { self.to_midi_close(cx); }
         self.process_hide(cx); // one floating tool at a time: Render with Plug-in's panel goes (its pick stays)
         let mut v = last();
         if !GRIDS.iter().any(|g| g.0 == v.grid) { v.grid = PPQ / 4.0; }

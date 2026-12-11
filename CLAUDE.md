@@ -1653,6 +1653,14 @@ follow, add one line here in the same PR.
   those notes: `quietPads`; `kit --mute/--solo`), pads light while their notes play, the picked pad as Bitwig's
   strip (M, S, Level knob, Listen). No pan until AUSampler's zone pan is checked on a Mac. Not taken: drop a file
   on a pad (5), swap pads (6), choke groups (7).
+- Convert to MIDI (Leo 2026-12-11, "do recs" 1-6 on the audio and voice to MIDI page; not 7 live singing into the mic,
+  8 our own polyphonic transcription, 9 a downloaded model): no models, our own code: a pYIN-style pitch tracker
+  (project/src/transcribe.rs: notes, velocities, pitch bend, key), drums and beatbox on GM keys from findHits and
+  kit::hit_sound, chords a beat from chroma templates (project/src/edit/tomidi.rs). Clip › Convert to MIDI ▸ Melody,
+  Drums, Beatbox to Drums, Chords opens a floating panel (Sensitivity, Shortest Note, Snap to Grid and Amount, Pitch
+  Bend, Snap to Key) and puts a new MIDI track under each source track, the audio kept playing, one Undo step; agents
+  `togeda tomidi`. The bench is made-up takes (crates/project/tests/tomidi.rs); real takes stay on the Mac
+  (`TOMIDI_FILE`, an ignored test).
 - Tempo recs (Leo 2026-11-29, "recs" 1, 4, 6 on the tempo page): `findBeats`
   reads the tempo per stretch (12 s windows, a Viterbi path, beats along the
   curve; `music` `tempoAt`), the low end's hits vote only between the pick,

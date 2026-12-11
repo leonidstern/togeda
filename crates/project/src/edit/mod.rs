@@ -29,6 +29,7 @@ pub mod cutting;
 pub mod strip;
 pub mod quantize;
 pub mod kit;
+pub mod tomidi;
 mod scene2;
 mod range;
 mod template;
