@@ -5,7 +5,7 @@
 # test interface (tests/hardware-e2e.mjs); on macOS the same test against
 # Apple's own Audio Units too, and the app: the native GPUI editor with the
 # engine and the Swift shell in one process (crates/app/macos/bundle.sh
-# --universal), as a zipped "Togeda.app" to download from the run (Developer
+# on Apple silicon only since 2026-12-11), as a zipped "Togeda.app" to download from the run (Developer
 # ID signed and notarized when the signing secrets are set).
 # The Windows app waits on the park/windows branch (Leo 2026-12-01, option 7 of the native map): nothing here
 # builds it. The publish job keeps the last published Windows build and its feed on the site as they are.
@@ -15,7 +15,7 @@
 # main the publish job signs the build with the key (Ed25519, as Sparkle's
 # sign_update does) and puts it there with the feed. The site also keeps
 # the latest build at /Togeda-macos.zip (in parts behind the site's worker, native/site/worker.js: the
-# universal zip is over Pages' 25 MiB a file),
+# zip is over Pages' 25 MiB a file),
 # with a download page (native/site/index.html) at its root; the old
 # /Togeda-Bridge-macos.zip and /Togeda-Bridge-windows.zip links redirect there
 # (Leo 2026-11-09: the app is just Togeda). The feeds keep their addresses, so
@@ -172,13 +172,16 @@ jobs:
           DAW_BRIDGE_CLAP_PATH: ${{ github.workspace }}/build/test-clap
       - name: Scheduling bench, old priority vs real-time threads (8 tracks × 2 plug-ins, every core busy)
         run: node native/tests/bridge-bench.mjs build/daw-bridge-headless
-      # The app: both architectures, macOS 12 and later. bundle.sh signs it ad hoc (the runner has no identity
+      # The app: Apple silicon only (Leo 2026-12-11, "only apple silicon"), macOS 12 and later. bundle.sh signs it ad hoc (the runner has no identity
       # of its own); the Developer ID step below signs it again.
-      - name: Build Togeda.app (universal, the GPUI editor with the engine and the Swift shell)
+      - name: Build Togeda.app (Apple silicon, the GPUI editor with the engine and the Swift shell)
         env:
           BUILD: ${{ github.run_number }}
           ED_KEY: ${{ needs.key.outputs.ed }}
-        run: crates/app/macos/bundle.sh --universal --out "$PWD/app"
+        run: |
+          test "$(uname -m)" = arm64
+          crates/app/macos/bundle.sh --out "$PWD/app"
+          test "$(lipo -archs app/Togeda.app/Contents/MacOS/Togeda)" = arm64
 
       - name: Sign (ad hoc)
         run: |
@@ -437,6 +440,7 @@ jobs:
                 <sparkle:version>$BUILD</sparkle:version>
                 <sparkle:shortVersionString>$VERSION</sparkle:shortVersionString>
                 <sparkle:minimumSystemVersion>12.0</sparkle:minimumSystemVersion>
+                <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
                 <enclosure url="$SITE/Togeda-$VERSION.zip" type="application/octet-stream"
                   sparkle:edSignature="$MAC_SIG" length="$(wc -c < dl/Togeda-macos.zip | tr -d ' ')" />
               </item>

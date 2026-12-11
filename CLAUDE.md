@@ -1280,6 +1280,9 @@ follow, add one line here in the same PR.
   Linux added 2026-12-11, "release versions update website"): README,
   the user guide and the download page (native/site/index.html) offer Togeda for Mac and Linux and say Windows is on hold;
   the Windows parts of guide 03 live on park/windows. The publish job still keeps the old Windows zip on the site.
+- Mac app on Apple silicon only (Leo 2026-12-11, "only apple silicon", after "why macos 69mb": the universal zip
+  was twice the size): bridge.yml builds arm64 only and the appcast item carries `sparkle:hardwareRequirements arm64`,
+  read by Sparkle 2.9+ (2.10.1 shipped first in a last universal release), so Intel copies stay on that release.
 - Togeda for Linux (Leo 2026-12-11, "run several threads and do it" on the Linux scope): the app builds and runs on
   Linux from the same code (docs/dev/native.md "Linux"), offered to people as an x64 AppImage since the 2026-12-11
   release (Bridge run with "Also build Linux"; guide 03 "Togeda on Linux", the download page). Defaults the build chose, not his
