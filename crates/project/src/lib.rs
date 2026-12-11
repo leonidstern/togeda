@@ -131,6 +131,9 @@ pub struct Clip {
     pub fades: Option<([f64; 2], [Shape; 2])>,
     /// Its gain line when it has points: (beats from the clip's start, dB with the clip's gain) per point.
     pub gain: Vec<(f64, f64)>,
+    /// The lowest and highest pitch of every clip on its track (lanes too), for the arrangement's note pictures: one
+    /// scale across the track, so a note moved up shows higher than its neighbor clip's (#843). (0, 0): its own notes.
+    pub pitch: (u8, u8),
 }
 
 /// A clip's gain line in dB at source frame `f` (model.ts gainLineDb): its gain plus the line through `gp` (source
@@ -254,7 +257,7 @@ impl Song {
             let clip = Clip {
                 id: c.id.clone(), name: c.name.clone(), start_beats: c.span.s / PPQ, len_beats: (c.end_tick - c.span.s) / PPQ,
                 hash: c.blob.clone(), notes, vel, note_keys, repeats,
-                color: c.color.map(|i| PALETTE[i.rem_euclid(12) as usize]), mute: c.mute, lock: c.lock, fades, gain,
+                color: c.color.map(|i| PALETTE[i.rem_euclid(12) as usize]), mute: c.mute, lock: c.lock, fades, gain, pitch: (0, 0),
             };
             match &c.lane {
                 None => tracks[ti].clips.push(clip),
@@ -266,6 +269,12 @@ impl Song {
         for t in &mut tracks {
             t.clips.sort_by(by_start);
             for l in &mut t.lanes { l.clips.sort_by(by_start); }
+            // One pitch scale for the track's note pictures (#843).
+            let all = t.clips.iter().chain(t.lanes.iter().flat_map(|l| l.clips.iter())).flat_map(|c| c.notes.iter().map(|n| n.0));
+            let (lo, hi) = all.fold((127u8, 0u8), |(l, h), p| (l.min(p), h.max(p)));
+            if lo <= hi {
+                for c in t.clips.iter_mut().chain(t.lanes.iter_mut().flat_map(|l| l.clips.iter_mut())) { c.pitch = (lo, hi); }
+            }
         }
         let returns = self.returns.iter().map(|t| Track { id: t.id.clone(), name: t.name.clone(), color: PALETTE[t.color.rem_euclid(12) as usize], ..Default::default() }).collect();
         Project { name: self.name.clone(), bpm: self.bpm, tracks, returns }
@@ -288,7 +297,7 @@ pub fn synthetic(tracks: usize, clips_per_track: usize) -> Project {
             id: format!("c{i}-{j}"), name: format!("Clip {}", i * clips_per_track + j),
             start_beats: j as f64 * 16.0 + (rnd() * 4.0).floor(), len_beats: if midi { 4.0 } else { 2.0 + (rnd() * 14.0).floor() },
             hash: (!midi).then(|| format!("{:064x}", (i * 31 + j) % 300)),
-            notes: if midi { (0..16).map(|k| (48 + (rnd() * 24.0) as u8, k as f64 * 0.5, 0.5)).collect() } else { vec![] }, vel: vec![], note_keys: vec![], repeats: vec![],
+            notes: if midi { (0..16).map(|k| (48 + (rnd() * 24.0) as u8, k as f64 * 0.5, 0.5)).collect() } else { vec![] }, vel: vec![], note_keys: vec![], pitch: (0, 0), repeats: vec![],
             color: None, mute: false, lock: false, fades: None, gain: vec![],
         }).collect();
         Track { id: format!("t{i}"), name: format!("Track {}", i + 1), color: PALETTE[i % 12], midi, clips, lanes: vec![], comp: vec![], ..Default::default() }

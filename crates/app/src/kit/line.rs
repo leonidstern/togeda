@@ -72,6 +72,17 @@ pub fn playhead(window: &mut Window, x: f32, top: f32, bottom: f32) {
     if let Ok(p) = pb.build() { window.paint_path(p, mark); }
     window.paint_quad(fill(super::bounds(x, top, theme::LINE_W, (bottom - top).max(0.0)), mark));
 }
+/// The playhead over a busy, bright picture (the piano roll's grid and notes, #853): the same mark with a dark 1 pt
+/// edge either side of its line, so the white line reads on light keys and notes as well as on dark rows.
+pub fn playhead_haloed(window: &mut Window, x: f32, top: f32, bottom: f32) {
+    let d = window.scale_factor().max(1.0);
+    let xs = (x * d).round() / d;
+    let h = (bottom - top - 5.0).max(0.0);
+    let edge = theme::ca(theme::EDGE, 0.7);
+    window.paint_quad(fill(super::bounds(xs - theme::LINE_W, top + 5.0, theme::LINE_W, h), edge));
+    window.paint_quad(fill(super::bounds(xs + theme::LINE_W, top + 5.0, theme::LINE_W, h), edge));
+    playhead(window, x, top, bottom);
+}
 /// The edge of the rare control that needs one (a field on a well): its border color.
 pub fn outline() -> Hsla { theme::c(theme::LINE_OUTLINE) }
 /// The solid edge as a border color (a div that sits between regions).

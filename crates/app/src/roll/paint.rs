@@ -286,7 +286,7 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         let x = g.x(t);
         if x >= g.kw() && x < g.w {
             window.with_content_mask(Some(ContentMask { bounds: rb(ox, oy, g.kw(), 0.0, g.grid_w(), g.bar_y()) }), |window| {
-                crate::kit::line::playhead(window, ox + x, oy, oy + g.bar_y());
+                crate::kit::line::playhead_haloed(window, ox + x, oy, oy + g.bar_y());
             });
         }
     }

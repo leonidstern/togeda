@@ -187,7 +187,9 @@ impl Timeline {
     pub(super) fn edge_speed(&self, cx: &gpui::App) -> (f32, f32) {
         let Some((x, y)) = self.edge_ptr.filter(|_| self.edge_drag(cx)) else { return (0.0, 0.0) };
         let (_, _, aw, ah) = self.area.get();
-        let vx = editor_core::edit::edge_scroll_speed(x, self.view.lanes_x(), aw, self.view.x_beats > 0.0);
+        // The right edge is where the tracks are last seen: the Chat's edge when it floats over them (#852).
+        let right = (aw - self.cover_r.get()).max(self.view.lanes_x() + 2.0 * editor_core::edit::EDGE_SCROLL_PX);
+        let vx = editor_core::edit::edge_scroll_speed(x, self.view.lanes_x(), right, self.view.x_beats > 0.0);
         let rows = self.drag.as_ref().is_some_and(|d| d.mode == editor_core::edit::Mode::Move && matches!(d.hit.zone, editor_core::edit::Zone::Name | editor_core::edit::Zone::Body))
             || self.range_drag.as_ref().is_some_and(|d| d.keep.is_none());
         let vy = if rows {

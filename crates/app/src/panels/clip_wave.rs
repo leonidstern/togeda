@@ -72,6 +72,9 @@ pub struct WavePane {
     base: Option<Vec<WarpMarker>>,
     /// The pointer is over a marker's handle (resize cursor).
     over: bool,
+    /// The pointer is over what drags up and down (the gain line, a gain point, a fade's curve diamond): the up-down
+    /// cursor there, not the left-right one (#844).
+    over_ns: bool,
     /// The app, which finds each file's hits (source frames), once per file.
     live: Option<crate::panels::audio::LiveOf>,
     hits: HashMap<String, Arc<Vec<f64>>>,
@@ -110,7 +113,7 @@ impl WavePane {
             (w.grab, w.draft_gp, w.draft_gain, w.draft_fades, w.gbase) = (None, None, None, None, None);
             (w.drag, w.draft, w.base) = (None, None, None);
         });
-        WavePane { grab: None, draft_gp: None, draft_gain: None, gbase: None, draft_fades: None, pt: None, doc, clip: None, peaks: Arc::default(), focus: cx.focus_handle(), placed: Rc::default(), picked: None, drag: None, draft: None, base: None, over: false, live: None, hits: HashMap::new(), asked: HashSet::new(), view: None, ruler: None, sweep: None, edge: None, menu: None, press_b0: 0.0, edge_ptr: None, edge_ticking: false, edge_at: None, mix }
+        WavePane { grab: None, draft_gp: None, draft_gain: None, gbase: None, draft_fades: None, pt: None, doc, clip: None, peaks: Arc::default(), focus: cx.focus_handle(), placed: Rc::default(), picked: None, drag: None, draft: None, base: None, over: false, over_ns: false, live: None, hits: HashMap::new(), asked: HashSet::new(), view: None, ruler: None, sweep: None, edge: None, menu: None, press_b0: 0.0, edge_ptr: None, edge_ticking: false, edge_at: None, mix }
     }
     pub fn set_live(&mut self, live: crate::panels::audio::LiveOf, cx: &mut Context<Self>) { self.live = Some(live); self.want_hits(cx); }
     /// Asks the app for the shown warped clip's hits once (never blocks; no hits yet draws and snaps as before).
@@ -554,10 +557,18 @@ impl WavePane {
         }).absolute().size_0().into_any_element())
     }
 
+    /// A gain gesture (line, point, curve) runs or would start under the pointer: the up-down cursor (#844). A gain
+    /// point also moves sideways, but up-down is what it mostly does.
+    fn vertical_grab(&self) -> bool {
+        match self.grab { Some(g) => matches!(g.kind, Kind::Line | Kind::Pt(_) | Kind::Curve(..)), None => self.drag.is_none() && self.edge.is_none() && self.over_ns }
+    }
     /// The resize cursor shows over a marker's line.
     fn hover(&mut self, ev: &MouseMoveEvent, cx: &mut Context<Self>) {
         let (px, py) = self.local(ev.position);
-        let on_gain = self.ctx(cx).is_some_and(|c| self.grab_at(&c, px, py).is_some());
+        let kind = self.ctx(cx).and_then(|c| self.grab_at(&c, px, py));
+        let on_gain = kind.is_some();
+        let ns = matches!(kind, Some(Kind::Line | Kind::Pt(_) | Kind::Curve(..)));
+        if ns != self.over_ns { self.over_ns = ns; cx.notify(); }
         if let Some(c) = self.ctx(cx) {
             let zoomed = self.view_of(&c).is_some();
             let (w, h) = (self.width(), self.placed.get().3);
@@ -1033,7 +1044,8 @@ impl Render for WavePane {
             .on_pinch(cx.listener(Self::pinch))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
-            .when(self.drag.is_some() || self.grab.is_some() || self.edge.is_some() || self.over, |d| d.cursor_ew_resize())
+            .when(self.vertical_grab(), |d| d.cursor_ns_resize())
+            .when(!self.vertical_grab() && (self.drag.is_some() || self.grab.is_some() || self.edge.is_some() || self.over), |d| d.cursor_ew_resize())
             .child(
                 canvas(
                     move |b: Bounds<Pixels>, _, _| { placed.set((f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height))); },

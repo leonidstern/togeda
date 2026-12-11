@@ -91,7 +91,8 @@ piano roll show on it in the track's color.
 **Click to edit, not to jump.** Only these rows, and a picture track's
 filmstrip, move the playhead. A click on the tracks selects instead. It
 leaves a thin cyan line on that track, on the grid, that slowly fades in and
-out so you can find it. Hold **Shift** to place it freely. Over a selected clip the
+out so you can find it. Hold **Shift** to place it freely. A click on a clip's
+left or right edge puts it exactly on that edge. Over a selected clip the
 line is dark. Selecting time, picking a clip or pressing **Esc** clears it.
 
 This line is the **insert line**. While the project
