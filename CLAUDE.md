@@ -1276,11 +1276,13 @@ follow, add one line here in the same PR.
   writes `hangs.log` in Bridge's data folder (now `crates/macshell`).
   Files of 30 s or more stream from disk (OPFS, a 192 MB page cache, see
   docs/dev/architecture.md); warped and Session View clips stay in memory.
-- Mac only for users until park/windows is back (Leo 2026-12-06, "do recs" on the code map's findings): README,
-  the user guide and the download page (native/site/index.html) offer Togeda for Mac only and say Windows is on hold;
+- Mac and Linux for users, Windows when park/windows is back (Leo 2026-12-06, "do recs" on the code map's findings;
+  Linux added 2026-12-11, "release versions update website"): README,
+  the user guide and the download page (native/site/index.html) offer Togeda for Mac and Linux and say Windows is on hold;
   the Windows parts of guide 03 live on park/windows. The publish job still keeps the old Windows zip on the site.
 - Togeda for Linux (Leo 2026-12-11, "run several threads and do it" on the Linux scope): the app builds and runs on
-  Linux from the same code (docs/dev/native.md "Linux"), not offered to people yet. Defaults the build chose, not his
+  Linux from the same code (docs/dev/native.md "Linux"), offered to people as an x64 AppImage since the 2026-12-11
+  release (Bridge run with "Also build Linux"; guide 03 "Togeda on Linux", the download page). Defaults the build chose, not his
   picks yet: the window draws its own menu bar
   and Minimize/Maximize/Close (app/linux_bar.rs, undecorated); Ctrl is the command key and Super the Mac's Control
   (app/zoom.rs `os_keys`), so keys stay written in the Mac's words; data in ~/.local/share/togeda. CI's `linux-app` job

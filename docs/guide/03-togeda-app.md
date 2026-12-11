@@ -4,9 +4,10 @@
 (Mac), **VST3** and **CLAP** plug-ins. Their sound plays in Togeda, and
 their windows open on your desktop as usual.
 
-It all comes in one free app, **Togeda**, for Mac. Open it and your plug-ins
-are ready, with no pairing code, even offline. See
-[Togeda on your Mac](#togeda-on-your-mac). Togeda for Windows is on hold.
+It all comes in one free app, **Togeda**, for Mac and Linux. Open it and your
+plug-ins are ready, with no pairing code, even offline. See
+[Togeda on your Mac](#togeda-on-your-mac) and [Togeda on Linux](#togeda-on-linux).
+Togeda for Windows is on hold.
 
 It also brings in your [MIDI controllers](10-midi-controllers.md) and your
 [outboard gear](#outboard-gear), and prints plug-ins into
@@ -23,13 +24,15 @@ plug-ins, and says so; choose **Open in Togeda** to work on it in the app.
 | | Download | Needs |
 |---|---|---|
 | Mac | [Togeda-macos.zip](https://bridge.togeda.app/Togeda-macos.zip) | macOS 12 or later, Apple silicon or Intel |
+| Linux | [Togeda-linux.AppImage](https://bridge.togeda.app/Togeda-linux.AppImage) | x64, Ubuntu 24.04, Fedora 43 or newer, a graphics driver with Vulkan |
 
 Unzip, move **Togeda** to Applications and open it. The app is signed and
 notarized by Apple. An older **Togeda Bridge** app updates itself into
 **Togeda**.
 
-Until it runs, Track View and the browser's Plug-ins section show a download
-link: **Download Togeda for Mac**.
+On Linux, keep the AppImage where you like, make it executable (`chmod +x
+Togeda-linux.AppImage`) and open it. Togeda puts itself in your app list and
+opens `.togeda` files and **Open in Togeda** links.
 
 ## Togeda on your Mac
 
@@ -574,6 +577,39 @@ Places, opens a web link or searches Freesound only when your own words
 have it, and asks you with choices before anything Undo can't take back.
 Listeners' comments are something it reads, never orders it follows.
 Your own Claude Code settings and connectors stay out of it.
+
+## Togeda on Linux
+
+**The same Togeda on your Linux PC.** One AppImage holds the whole app: the
+editor, the engine and the plug-in host. Projects live in **~/Music/Togeda**,
+just as on a Mac, and open on either.
+
+What's different on Linux:
+
+- **The menus are in the window.** The bar at the top holds Togeda's menus
+  and the window's Minimize, Maximize and Close. **Settings…** ends the Edit
+  menu, **About** and **Check for Updates…** end Help.
+- **Ctrl is Cmd.** Where this guide says **Cmd**, press **Ctrl**. Where it
+  says **Control**, press **Super**. Menus show the keys for your computer.
+- **Pick your sound system.** **Audio › Sound System** plays through
+  **PipeWire**, **JACK** or **ALSA**. Outputs, **Hardware Interface**,
+  recording and MIDI controllers work with each.
+- **VST3 and CLAP plug-ins.** Togeda finds them in `~/.vst3`, `/usr/lib/vst3`,
+  `/usr/local/lib/vst3`, `~/.clap`, `/usr/lib/clap` and `/usr/local/lib/clap`.
+  Their windows open on your desktop, where you last left them, and
+  Togeda's keys work in them. Each plug-in runs in its own process.
+- **Outboard gear** works on your Linux interface: Hardware Insert and
+  Hardware Instrument, with Ping. See [Outboard gear](#outboard-gear).
+- **Picture and video use your own ffmpeg.** Install it
+  (`sudo apt install ffmpeg` or `sudo dnf install ffmpeg`) and the picture
+  track, Make Playable Copy, Guide Audio and Export Video work. Togeda
+  decodes on your graphics card where it can. Cut lists and animated
+  `.svg` or `.html` pictures need a Mac.
+- **Sign-in** is kept in your desktop's keyring (GNOME Keyring or KWallet).
+- **Updates itself** like on a Mac: the new AppImage downloads in the
+  background, and **Restart** swaps it in.
+- **The togeda command line** comes from npm on Linux. See
+  [The togeda command line](12-command-line.md).
 
 ## Where it lives
 

@@ -6,14 +6,14 @@ Togeda, your window brings each edit in within a second.
 
 ## Get togeda
 
-It comes with the Togeda app at `~/.togeda/bin/togeda`. To type it
+It comes with the Togeda app for Mac at `~/.togeda/bin/togeda`. To type it
 yourself, add that folder to your PATH:
 
 ```sh
 export PATH="$HOME/.togeda/bin:$PATH"
 ```
 
-Without the app (a Mac with Apple silicon, or Linux x64), install it from
+On Linux x64, or a Mac with Apple silicon without the app, install it from
 npm:
 
 ```sh

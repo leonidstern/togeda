@@ -1,13 +1,13 @@
 # Togeda user guide
 
-**Make it here, share it to be heard.** Togeda is a DAW for your Mac, with
-agents beside you. The people you share with listen, comment and review in
+**Make it here, share it to be heard.** Togeda is a DAW for your Mac or Linux
+PC, with agents beside you. The people you share with listen, comment and review in
 a browser. [Get Togeda](01-getting-started.md#get-togeda).
 
-## On your Mac first
+## On your computer first
 
 No account, no upload, works offline. Each project is a folder in **Music ›
-Togeda**. Your Audio Units, VST3 and CLAP plug-ins run in their own
+Togeda**. Your VST3 and CLAP plug-ins (and Audio Units on a Mac) run in their own
 processes, so a crash never takes the project down.
 [The Togeda app](03-togeda-app.md)
 
@@ -27,7 +27,7 @@ Ask in the Chat. Claude listens, edits and answers with **Listen**,
 ## The togeda command line
 
 `togeda` edits, mixes, bounces and listens to projects from a terminal. It
-comes with the app, and on npm for Linux. Any agent can use it.
+comes with the Mac app, and on npm for Linux. Any agent can use it.
 [The togeda command line](12-command-line.md)
 
 ## Picture and delivery
@@ -50,4 +50,4 @@ your mix. [Working to picture](04-picture.md) · [Export](09-export.md)
 11. [Keyboard shortcuts](11-shortcuts.md)
 12. [The togeda command line](12-command-line.md)
 
-Togeda is for Mac. Windows is on hold.
+Togeda is for Mac and Linux. Windows is on hold.

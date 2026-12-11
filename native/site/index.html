@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Download Togeda</title>
-<meta name="description" content="Download Togeda for Mac. Free.">
+<meta name="description" content="Download Togeda for Mac and Linux. Free.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e0e0f'/%3E%3Cpath d='M6 10.4H26V22H21.23A5.6 5.6 0 1 0 10.77 22H6Z' fill='%23fff'/%3E%3C/svg%3E" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&display=swap">
@@ -37,16 +37,20 @@ p { margin: 0 0 14px; }
 .needs { color: var(--text2); font-size: 13px; }
 .notes { margin-top: 28px; color: var(--text2); }
 .notes a { color: var(--text); }
+.notes + .notes { margin-top: 0; }
+code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text); }
 @media (max-width: 760px) { body { font-size: 16px; } main { padding: 24px 20px 32px; } }
 </style>
 </head>
 <body>
 <main>
 <h1><svg viewBox="0 4 20 12" aria-hidden="true"><path d="M0 4.4H20V16H15.23A5.6 5.6 0 1 0 4.77 16H0Z"/></svg>Togeda</h1>
-<p class="sub">A DAW for your Mac, with your plug-ins and agents beside you. Free.</p>
+<p class="sub">A DAW for your Mac or Linux PC, with your plug-ins and agents beside you. Free.</p>
 <div class="downloads">
   <div><a class="button" href="Togeda-macos.zip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg>Download Togeda for Mac</a><span class="needs">macOS 12 or later</span></div>
+  <div><a class="button" href="Togeda-linux.AppImage"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 3h2v10.2l3.6-3.6 1.4 1.4-6 6-6-6 1.4-1.4 3.6 3.6V3zM5 19h14v2H5z"/></svg>Download Togeda for Linux</a><span class="needs">x64, Ubuntu 24.04, Fedora 43 or newer</span></div>
 </div>
+<p class="notes">On Linux, make the AppImage executable (<code>chmod +x Togeda-linux.AppImage</code>) and open it. Picture and video use your own ffmpeg.</p>
 <p class="notes">Version __VERSION__. Updates itself. <a href="https://togeda.app/docs/">Guide</a> · <a href="https://togeda.app/docs/command-line">Command line</a></p>
 </main>
 </body>

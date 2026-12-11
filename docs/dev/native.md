@@ -520,7 +520,8 @@ needs system libraries on Linux).
 
 ## Linux
 
-The app builds and runs on Linux (x64 and arm64) from the same code; it isn't offered to people yet. What differs:
+The app builds and runs on Linux (x64 and arm64) from the same code; people get the x64 AppImage (bridge.yml's
+`linux-app`, published by a Bridge run with "Also build Linux") since 2026-12-11. What differs:
 
 - **The window draws its own chrome** (`crates/app/src/app/linux_bar.rs`): Linux has no Mac menu bar, so one bar
   across the top holds the menus (the Mac bar's rows from `native_menus::refresh`, moved to Linux's places: no Togeda
