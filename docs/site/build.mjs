@@ -249,7 +249,7 @@ pages.forEach((p, n) => {
   const name = (q) => esc(q.file === "README.md" ? "Overview" : q.title);
   const pager = `<nav class="pager" aria-label="Previous and next">${prev ? `<span>Previous: <a href="${prev.slug}">${name(prev)}</a></span>` : "<span></span>"}${next ? `<span>Next: <a href="${next.slug}">${name(next)}</a></span>` : ""}</nav>`;
   // The overview's title is what a search shows for "Togeda": say what it is.
-  const title = p.file === "README.md" ? "Togeda: the collaborative DAW in your browser, for music and picture" : `${p.title} · Togeda DAW guide`;
+  const title = p.file === "README.md" ? "Togeda: a DAW for your Mac, with agents, for music and picture" : `${p.title} · Togeda DAW guide`;
   writeFileSync(join(docs, p.file === "README.md" ? "index.html" : `${p.slug}.html`), shell(title, p, `${onPage(p.body, p.slug)}\n${pager}`, head(p, title, join(guide, p.file))));
 });
 // The privacy policy (docs/site/privacy.md) at togeda.app/privacy.

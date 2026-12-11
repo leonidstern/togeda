@@ -60,6 +60,7 @@ pre { background: var(--code); padding: 10px 12px; overflow-x: auto; margin: 0 0
 pre code { background: none; padding: 0; }
 figure { margin: 20px 0 26px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 figure a { display: block; max-width: 100%; cursor: zoom-in; }
+main img { max-width: 100%; height: auto; }
 figure img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); }
 figcaption { color: var(--text2); font-size: 13px; }
 .table { overflow-x: auto; margin: 0 0 18px; }
@@ -80,7 +81,8 @@ footer a { color: var(--text2); }
   .jump { display: inline; }
   main { order: 1; }
   nav#contents { order: 2; position: static; margin-top: 40px; padding-top: 20px; border-top: 1px solid var(--line); scroll-margin-top: 16px; }
-  nav#contents a { padding: 4px 0; }
+  nav#contents a { padding: 8px 0; }
+  pre { font-size: 13px; }
   nav#contents .open { margin-top: 12px; }
   footer { order: 3; }
   main > :is(h1, h2, h3, p, ul, ol, .pager) { max-width: none; }
