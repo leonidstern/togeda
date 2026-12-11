@@ -396,6 +396,28 @@ if(DAW_BRIDGE_CLAP)
   target_link_libraries(daw_plugin_host PUBLIC clap_headers ${CMAKE_DL_LIBS})
   target_compile_definitions(daw_native_headers INTERFACE DAW_BRIDGE_CLAP=1)
 endif()
+# Linux: plug-in windows. The plug-in helper's main thread is a run loop (plugin_host/RunLoopLinux.cpp) that VST3's
+# IRunLoop and CLAP's timer and posix-fd support hang the editor's X connection on; the windows are X11 (XWayland under
+# Wayland), libX11 opened at run time (plugin_host/WindowX11.cpp), so only its headers are needed to build: without
+# them plug-ins have no window, as before.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_sources(daw_plugin_host PRIVATE plugin_host/RunLoopLinux.cpp)
+  find_path(DAW_X11_INCLUDE X11/Xlib.h)
+  if(DAW_X11_INCLUDE)
+    target_sources(daw_plugin_host PRIVATE plugin_host/WindowX11.cpp)
+    target_include_directories(daw_plugin_host PRIVATE ${DAW_X11_INCLUDE})
+    target_link_libraries(daw_plugin_host PUBLIC ${CMAKE_DL_LIBS})
+    target_compile_definitions(daw_native_headers INTERFACE DAW_BRIDGE_X11=1)
+    if(DAW_BRIDGE_VST3)
+      target_sources(daw_plugin_host PRIVATE plugin_host/Vst3EditorX11.cpp)
+    endif()
+    if(DAW_BRIDGE_CLAP)
+      target_sources(daw_plugin_host PRIVATE plugin_host/ClapEditorX11.cpp)
+    endif()
+  else()
+    message(STATUS "No X11 headers (libx11-dev): Linux plug-ins open without their windows")
+  endif()
+endif()
 
 set(MAC_FRAMEWORKS "-framework Foundation" "-framework AudioToolbox" "-framework AVFoundation"
   "-framework CoreAudioKit" "-framework AppKit")
@@ -626,4 +648,22 @@ if(APPLE)
     DOWNLOAD_EXTRACT_TIMESTAMP ON
     SOURCE_SUBDIR no-cmake)
   FetchContent_MakeAvailable(sparkle)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  # ---------- helpers/ on Linux ----------
+  # The scan helper (helpers/Helper.cpp, as on a Mac) and the plug-in helper with its windows
+  # (helpers/PluginHelperLinux.cpp), installed beside the app or in lib/togeda: Scan.cpp's scanHelperPath() and the
+  # app's plug-in helper (crates/engine bundled_plugin_helper) look there.
+  add_executable(togeda-helper helpers/Helper.cpp)
+  target_link_libraries(togeda-helper PRIVATE daw_plugin_host)
+  add_executable(togeda-plugins helpers/PluginHelperLinux.cpp)
+  target_link_libraries(togeda-plugins PRIVATE daw_plugin_host)
+  install(TARGETS togeda-helper togeda-plugins RUNTIME DESTINATION lib/togeda)
+  # Local, not registered with ctest: it needs an X server (Xvfb will do) and plug-ins installed, and links libX11
+  # itself to close a window as a person would (tests/linux-plugin-window-test.cpp).
+  find_library(DAW_X11_LIB X11)
+  if(TOGEDA_TESTS AND DAW_X11_INCLUDE AND DAW_X11_LIB)
+    add_executable(linux-plugin-window-test tests/linux-plugin-window-test.cpp)
+    target_link_libraries(linux-plugin-window-test PRIVATE daw_plugin_host ${DAW_X11_LIB})
+    add_dependencies(linux-plugin-window-test togeda-helper togeda-plugins)
+  endif()
 endif()

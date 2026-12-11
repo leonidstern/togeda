@@ -23,13 +23,20 @@
 #ifdef __APPLE__
 #include <CoreFoundation/CoreFoundation.h>
 #endif
+#ifdef DAW_BRIDGE_X11
+#include "RunLoopLinux.h"
+#endif
 
 namespace bridge {
 
 using json = nlohmann::json;
 using PostMain = std::function<void(std::function<void()>)>;
 
+#ifdef __APPLE__
 constexpr const char* kWindowApi = CLAP_WINDOW_API_COCOA;
+#else
+constexpr const char* kWindowApi = CLAP_WINDOW_API_X11;  // Linux: ClapEditorX11.cpp
+#endif
 
 namespace {
 
@@ -138,6 +145,9 @@ public:
         }
         if (active_) plugin_->deactivate(plugin_);
         plugin_->destroy(plugin_);
+#ifdef DAW_BRIDGE_X11
+        clearLoop();  // what the plug-in left registered
+#endif
     }
 
     bool setup(const std::string& clapId, int maxFrames, std::string& error) {
@@ -471,7 +481,11 @@ public:
             [this](void* view) {
                 clap_window_t win{};
                 win.api = kWindowApi;
-                win.ptr = view;  // an NSView or an HWND
+#ifdef __APPLE__
+                win.ptr = view;  // an NSView
+#else
+                win.x11 = clap_xwnd(reinterpret_cast<uintptr_t>(view));  // the X window's id (ClapEditorX11.cpp)
+#endif
                 return gui_->set_parent(plugin_, &win) && gui_->show(plugin_);
             },
             [this] {
@@ -493,8 +507,13 @@ public:
         ClapWindow* w = window_;
         window_ = nullptr;
         gui_->hide(plugin_);
+#ifdef __APPLE__
         clapCloseWindow(w);
         gui_->destroy(plugin_);
+#else
+        gui_->destroy(plugin_);  // its X window goes before the one it lives in
+        clapCloseWindow(w);
+#endif
     }
 
 private:
@@ -672,8 +691,77 @@ private:
         if (!std::strcmp(id, CLAP_EXT_STATE)) return &state;
         if (!std::strcmp(id, CLAP_EXT_GUI)) return &gui;
         if (!std::strcmp(id, CLAP_EXT_AUDIO_PORTS)) return &ports;
+#ifdef DAW_BRIDGE_X11
+        // A Linux editor's X connection and redraws run on the helper's run loop (RunLoopLinux.h), offered only
+        // there: elsewhere nothing would call them.
+        static const clap_host_timer_support_t timers = {
+            [](const clap_host_t* h, uint32_t ms, clap_id* id) {
+                ClapPlugin* p = self(h);
+                if (!id || !runloop::onLoopThread()) return false;
+                const clap_id t = p->nextTimer_++;
+                p->timers_[t] = runloop::addTimer(int(ms), [p, t] {
+                    if (auto* ts = p->ext<clap_plugin_timer_support_t>(CLAP_EXT_TIMER_SUPPORT); ts && ts->on_timer)
+                        ts->on_timer(p->plugin_, t);
+                });
+                *id = t;
+                return true;
+            },
+            [](const clap_host_t* h, clap_id id) {
+                ClapPlugin* p = self(h);
+                auto it = p->timers_.find(id);
+                if (it == p->timers_.end() || !runloop::onLoopThread()) return false;
+                runloop::removeTimer(it->second);
+                p->timers_.erase(it);
+                return true;
+            }};
+        static const clap_host_posix_fd_support_t fds = {
+            [](const clap_host_t* h, int fd, clap_posix_fd_flags_t flags) {
+                ClapPlugin* p = self(h);
+                if (!runloop::onLoopThread() || p->fds_.count(fd)) return false;
+                p->fds_[fd] = runloop::addFd(fd, [p, fd](int ready) {
+                    clap_posix_fd_flags_t f = 0;
+                    if (ready & runloop::kRead) f |= CLAP_POSIX_FD_READ;
+                    if (ready & runloop::kWrite) f |= CLAP_POSIX_FD_WRITE;
+                    if (ready & runloop::kError) f |= CLAP_POSIX_FD_ERROR;
+                    if (auto* fs = p->ext<clap_plugin_posix_fd_support_t>(CLAP_EXT_POSIX_FD_SUPPORT); fs && fs->on_fd)
+                        fs->on_fd(p->plugin_, fd, f);
+                }, wantOf(flags));
+                return true;
+            },
+            [](const clap_host_t* h, int fd, clap_posix_fd_flags_t flags) {
+                ClapPlugin* p = self(h);
+                auto it = p->fds_.find(fd);
+                if (it == p->fds_.end() || !runloop::onLoopThread()) return false;
+                runloop::changeFd(it->second, wantOf(flags));
+                return true;
+            },
+            [](const clap_host_t* h, int fd) {
+                ClapPlugin* p = self(h);
+                auto it = p->fds_.find(fd);
+                if (it == p->fds_.end() || !runloop::onLoopThread()) return false;
+                runloop::removeFd(it->second);
+                p->fds_.erase(it);
+                return true;
+            }};
+        if (!std::strcmp(id, CLAP_EXT_TIMER_SUPPORT)) return &timers;
+        if (!std::strcmp(id, CLAP_EXT_POSIX_FD_SUPPORT)) return &fds;
+#endif
         return nullptr;
     }
+#ifdef DAW_BRIDGE_X11
+    static int wantOf(clap_posix_fd_flags_t flags) {
+        return ((flags & CLAP_POSIX_FD_READ) ? runloop::kRead : 0) | ((flags & CLAP_POSIX_FD_WRITE) ? runloop::kWrite : 0);
+    }
+    void clearLoop() {
+        for (const auto& [t, id] : timers_) runloop::removeTimer(id);
+        for (const auto& [fd, id] : fds_) runloop::removeFd(id);
+        timers_.clear();
+        fds_.clear();
+    }
+    std::map<clap_id, int> timers_;  // the plug-in's timers and file descriptors: the run loop's ids, on its thread
+    std::map<int, int> fds_;
+    clap_id nextTimer_ = 1;
+#endif
 
     std::shared_ptr<Module> module_;
     double rate_;
@@ -803,6 +891,7 @@ private:
 #else
             if (home) dirs.push_back(fs::path(home) / ".clap");
             dirs.push_back("/usr/lib/clap");
+            dirs.push_back("/usr/local/lib/clap");  // not in the CLAP spec, but where make install puts them
 #endif
             if (const char* env = std::getenv("CLAP_PATH")) {
                 std::string s = env;
@@ -873,7 +962,7 @@ std::unique_ptr<Host> makeClapHost(fs::path dataDir, std::vector<std::string> ex
     return std::make_unique<ClapHost>(std::move(dataDir), std::move(extraDirs), std::move(postMain));
 }
 
-#if !defined(__APPLE__)
+#if !defined(__APPLE__) && !defined(DAW_BRIDGE_X11)
 bool clapWindowsSupported() { return false; }
 ClapWindow* clapOpenWindow(const std::string&, int, int, bool, std::function<bool(void*)>, std::function<void()>,
                            std::function<void(int&, int&)>) {

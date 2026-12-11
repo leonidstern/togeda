@@ -78,6 +78,17 @@ std::string helperPath() {
     return self;
 }
 
+// Linux: togeda-helper beside this program, or in ../lib/togeda (a system install), when it's there
+// (helpers/Helper.cpp): scans start a small program, not the whole app. Elsewhere helperPath().
+std::string scanHelperPath() {
+#ifdef __linux__
+    const fs::path dir = fs::path(selfPath()).parent_path();
+    for (const fs::path& p : {dir / "togeda-helper", dir.parent_path() / "lib" / "togeda" / "togeda-helper"})
+        if (std::error_code ec; fs::exists(p, ec)) return p.string();
+#endif
+    return helperPath();
+}
+
 ScanResult scanInHelpers(const ScanSpec& spec, const std::vector<std::string>& paths, const std::atomic<bool>& cancel) {
     json cache;
     try {
@@ -179,7 +190,7 @@ ScanResult scanInHelpers(const ScanSpec& spec, const std::vector<std::string>& p
         return result();
     }
 
-    const std::string self = helperPath();
+    const std::string self = scanHelperPath();
     const fs::path outDir = spec.cacheFile.parent_path() / "scan";
     std::error_code ec;
     fs::create_directories(outDir, ec);
