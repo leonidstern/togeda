@@ -424,9 +424,15 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   queues (`AudioDuplex::roundTripHint`: a cycle, what waits to be read and what waits to play, the median of 16 cycles
   after the start), not two cycles and 96 (608 frames where the real one was 1280). A Mac's interface has no hint and
   keeps that estimate. On Linux the plug-ins say "computer" where a Mac's say "Mac" (`kMachine`, `hardware::MACHINE`).
+  The limit: through PipeWire's ALSA plug-in the two streams can still start one server cycle apart after a dropout
+  (about one in six), and its queues don't show it, so the return is then a whole cycle off until the interface opens
+  again or Ping runs again. A card's own device (`hw:`/`plughw:`, linked) starts both in one step every time; Togeda's
+  own PipeWire and JACK interfaces run both sides in one graph cycle. Re-reading the queues after a restart and
+  padding or skipping to match was tried and caught nothing.
   Test: alsa-io-test under alsa-loop.sh puts a Hardware Insert on the PipeWire loop, as Native runs it, with a
-  150 ms stall in the middle: Ping the same three times and equal to the estimate, every click back to the frame at
-  its level, after the dropout too (768 frames at 256 a cycle, five runs out of five).
+  150 ms stall in the middle: Ping the same three times and equal to the estimate (768 frames at 256 a cycle), every
+  click back to the frame at its level; after the stall every click in one place again, to the frame or a whole cycle
+  off (2 of 10 runs). On a busy Mac (load over 20) the container's own dropouts can move Ping too.
 - Messages (only from the window's own connection): `nativeOn {project, buffer}`,
   `nativeBuffer {frames}` (answered by `nativeOut {out}`), `nativeOff`, `nativeSong {snap, sources}`, `nativePlay {from}`,
   `nativeStop`, `nativeLoop {on, start, end}`, `nativeLive {i, what, v}`;

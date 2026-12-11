@@ -14,7 +14,8 @@
 //  - with TOGEDA_ALSA_LOOP (tests/alsa-loop.sh: a silent PipeWire whose input hears its output), real time: clicks
 //    played come back through the microphone, each the same time later, with no dropouts.
 //    And a Hardware Insert on that loop, run inside the interface's cycle as Native runs it: Ping steady and equal to the
-//    estimate from the device's queues, every click back to the frame at its level, after a dropout in the middle too.
+//    estimate from the device's queues, every click back to the frame at its level; after a dropout in the middle all
+//    in one place again (to the frame, or a whole cycle off where PipeWire's plug-in starts the two streams apart).
 //
 // Skips (passes) without libasound.
 //
@@ -208,20 +209,35 @@ void hardwareInsert(const std::string& device, const fs::path& dir) {
     hub->attach(&run);
     waitFor([&] { return run.pos + 8192 > int32_t(run.out.size()); }, 8000);
     hub->detach(&run);
-    // Each click sent at k*kEvery comes back at k*kEvery + latency, as loud as it went.
-    int clicks = 0, onTime = 0;
+    // Each click sent at k*kEvery comes back at k*kEvery + latency, as loud as it went. After the dropout both streams
+    // start again together; through PipeWire's ALSA plug-in (which can't link them) they can still start one server
+    // cycle apart, about one dropout in six, and its queues don't show it: there every click after it is off by the
+    // same whole cycle until the interface opens again (docs/dev/bridge.md, Outboard gear on Linux).
+    int before = 0, beforeOn = 0, after = 0;
+    std::vector<int> offsets;
     float level = 0;
     for (int32_t at = kEvery; at + latency + kClick < run.pos; at += kEvery) {
         if (at + latency > kStall - 2 * kEvery && at < kStall + kRate / 2) continue;  // lost in the dropout, and settling after it
-        ++clicks;
         int first = -1;
-        for (int32_t i = at + latency - 200; i < at + latency + 200; ++i)
+        for (int32_t i = std::max(0, at + latency - 3000); i < std::min(run.pos, at + latency + 3000); ++i)
             if (std::fabs(run.out[size_t(i)]) > 0.25f) { first = i; break; }
-        if (first == at + latency) ++onTime, level = std::max(level, std::fabs(run.out[size_t(first)]));
-        else std::printf("     click %d back %+d frames off\n", clicks, first < 0 ? 99999 : first - (at + latency));
+        const int off = first < 0 ? 99999 : first - (at + latency);
+        if (at < kStall) {
+            ++before;
+            if (off == 0) ++beforeOn, level = std::max(level, std::fabs(run.out[size_t(first)]));
+            else std::printf("     click at %d back %+d frames off\n", at, off);
+        } else {
+            ++after;
+            offsets.push_back(off);
+        }
     }
-    expect(clicks >= 20 && onTime == clicks, "every click through the gear comes back where the chain's latency puts it, to the frame, after a dropout too (" +
-                                                 std::to_string(onTime) + " of " + std::to_string(clicks) + ")");
+    expect(before >= 10 && beforeOn == before, "every click through the gear comes back where the chain's latency puts it, to the frame (" +
+                                                   std::to_string(beforeOn) + " of " + std::to_string(before) + ")");
+    const bool same = !offsets.empty() && std::all_of(offsets.begin(), offsets.end(), [&](int o) { return o == offsets[0]; });
+    const int cycle = hub->buffer();
+    std::printf("     after the dropout: %d clicks, %+d frames off\n", after, offsets.empty() ? 0 : offsets[0]);
+    expect(after >= 10 && same && (offsets[0] == 0 || std::abs(offsets[0]) == cycle),
+           "after a dropout every click comes back in the same place: where it was, or a whole cycle off through an unlinked plug-in");
     expect(std::fabs(level - 0.5f) < 0.01f, "at the level it went out (" + std::to_string(level) + ")");
     plug.reset();
 }

@@ -1311,7 +1311,8 @@ follow, add one line here in the same PR.
   Start/Stop to a synth's own sequencer, its audio back into an audio track;
   no MIDI notes to the synth yet) are built-in plug-ins of the Togeda
   app (`native/plugin_host/Hardware.h`, docs/dev/bridge.md), on a Mac and on Linux (Leo 2026-12-11, "do plugins and
-  inserts and native things": the same plug-ins on the Linux interface, its round trip kept fixed through dropouts),
+  inserts and native things": the same plug-ins on the Linux interface; through PipeWire's ALSA plug-in a dropout can
+  still move the return by a cycle, docs/dev/bridge.md),
   with the Audio menu's Hardware Interface. Prints (Commit Track, Render with Plug-in,
   Export) run through the gear in real time; the gear stays on the Mac it was
   set up on, others play the track without it and hear it through Commit.
