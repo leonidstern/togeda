@@ -206,6 +206,7 @@ fn new_project(a: &Args, agent: &str, as_json: bool, wrap: &dyn Fn(J, Option<&Ve
     let from_src = match a.flags.get("from") { Some(from) => Some(open(&from.clone().unwrap_or_else(|| "true".into()))?), None => None };
     if frames::DRY.load(Ordering::Relaxed) { return Ok(format!("would make the project \"{name}\" in {}", dir.display())); }
     for sub in ["Audio Files", "Bounced Files", "Backups"] { std::fs::create_dir_all(dir.join(sub))?; }
+    editor_core::agentlink::write_agents_md(&dir);
     let doc = loro::LoroDoc::new();
     togeda_project::edit::genesis(&doc, &name, true)?;
     let file = dir.join(format!("{}.togeda", basename(&dir)));

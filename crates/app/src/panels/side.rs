@@ -58,9 +58,13 @@ pub fn track_color(song: &Song, anchor: &Value) -> Option<u32> {
     song.tracks.iter().chain(song.returns.iter()).find(|t| t.id == id).map(|t| project::PALETTE[t.color.rem_euclid(12) as usize])
 }
 
-/// "Claude" for `agent:claude`, else the author as stored.
+/// The agent picked in Settings, as the Chat names it ("Claude", "Codex", "OpenCode", "Cursor").
+pub fn agent_name() -> &'static str { editor_core::agent_ask::Runner::saved().name() }
+
+/// "Claude" for `agent:claude` ("OpenCode" for `agent:opencode`: the runners' own names), else the author as stored.
 pub fn author_name(a: &str) -> String {
     match a.strip_prefix("agent:") {
+        Some(n) if editor_core::agent_ask::Runner::ALL.iter().any(|r| r.code() == n) => editor_core::agent_ask::Runner::from_code(n).name().to_string(),
         Some(n) => {
             let mut c = n.chars();
             c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_else(|| "Agent".into())
@@ -470,7 +474,7 @@ impl SidePanel {
             let progress = threads.iter().find(|x| &x.id == t).and_then(|x| x.progress.as_ref()).and_then(|p| {
                 Some((author_name(&format!("agent:{}", p.get("by")?.as_str()?.trim_start_matches("agent:"))), p.get("text")?.as_str()?.to_string()))
             });
-            let (who, text) = match progress { Some((who, what)) => (who, format!("Working: {what}…")), None => ("Claude".into(), "Working…".into()) };
+            let (who, text) = match progress { Some((who, what)) => (who, format!("Working: {what}…")), None => (agent_name().into(), "Working…".into()) };
             out.push((Some(t.clone()), said(format!("run-{t}"), who, text, Some(t.clone()), false)));
         }
         // Waiting asks (the queue): which run they wait on, in their words, with Stop to take them out.
@@ -482,9 +486,9 @@ impl SidePanel {
                 (0, None) => "Waiting: next, once the run before it ends.".into(),
                 (i, _) => format!("Waiting: {} of {n} in line.", i + 1),
             };
-            out.push((Some(t.clone()), said(format!("wait-{t}"), "Claude".into(), text, Some(t.clone()), false)));
+            out.push((Some(t.clone()), said(format!("wait-{t}"), agent_name().into(), text, Some(t.clone()), false)));
         }
-        for (t, why) in &d.agent.failed { if !d.agent.working.contains_key(t) { out.push((Some(t.clone()), said(format!("failed-{t}"), "Claude".into(), format!("Stopped: {why}"), None, true))); } }
+        for (t, why) in &d.agent.failed { if !d.agent.working.contains_key(t) { out.push((Some(t.clone()), said(format!("failed-{t}"), agent_name().into(), format!("Stopped: {why}"), None, true))); } }
         if let Some(h) = d.held_line() { out.push((None, line("held".into(), h, None))); }
         out
     }
@@ -499,7 +503,7 @@ impl SidePanel {
         let status = self.agent_status(cx);
         if msgs.is_empty() && groups.is_empty() && status.is_empty() {
             if d.agent_reading() { return div().into_any_element(); }
-            return hint(match &d.narrow { Some((_, n)) => format!("Nothing on {n} yet. Write one below: it goes on {n}."), None if d.can_ask_agent() => "Ask Claude to change this project: the mix, a part, a sound. What it changes comes in here, to Listen to or Revert.".into(), None => "No comments yet. Write one below.".into() }).into_any_element();
+            return hint(match &d.narrow { Some((_, n)) => format!("Nothing on {n} yet. Write one below: it goes on {n}."), None if d.can_ask_agent() => format!("Ask {} to change this project: the mix, a part, a sound. What it changes comes in here, to Listen to or Revert.", agent_name()), None => "No comments yet. Write one below.".into() }).into_any_element();
         }
         let doc = self.doc.clone();
         // Following: at the bottom (within a line) when the last frame was drawn, or a new message is mine (an agent's
@@ -731,7 +735,7 @@ impl SidePanel {
         let words = match (answer, &ask_label) {
             // The Chat is a chat with agents (Leo 2026-12-07, "its only with agents chat"): the words say who Return asks.
             (Some(a), _) => format!("Answer {}…", a.trim_start_matches("Answer ")),
-            (None, Some(l)) if l.starts_with("Ask Claude about ") => format!("Ask the agent about {}…", l.trim_start_matches("Ask Claude about ")),
+            (None, Some(l)) if l.starts_with(&format!("Ask {} about ", agent_name())) => format!("Ask the agent about {}…", l.trim_start_matches(&format!("Ask {} about ", agent_name()))),
             (None, Some(_)) => "Ask the agent…".to_string(),
             (None, None) => "Message the project… Type @ to name someone.".to_string(),
         };
@@ -761,7 +765,7 @@ impl SidePanel {
                         let (tip, what) = match (&review_ask, &ask_label) {
                             (Some(l), _) => (format!("{l} (Return)"), 2u8),
                             (None, Some(l)) if l.starts_with("Answer") => (format!("{l}: sends it to the agent, who goes on where it was (Return)"), 1),
-                            (None, Some(l)) => (format!("{l}: sends it and starts Claude Code on this project to answer (Return; its edits come in here, to Listen or Revert)"), 1),
+                            (None, Some(l)) => (format!("{l}: sends it and starts {} on this project to answer (Return; its edits come in here, to Listen or Revert)", editor_core::agent_ask::Runner::saved().product()), 1),
                             (None, None) => ("Send: posts it in the Chat (Return)".to_string(), 0),
                         };
                         let off = empty || (what == 2 && self.review_sending());
@@ -845,8 +849,8 @@ impl Render for SidePanel {
         let ask_label = {
             let d = self.doc.read(cx);
             d.can_ask_agent().then(|| match (d.answering(), &d.narrow) {
-                (_, Some((_, n))) if d.draft.is_none() => format!("Ask Claude about {n}"),
-                (Some(t), _) if d.draft.is_none() && review_ask.is_none() => format!("Answer {}", d.own_threads().iter().find(|x| x.id == t).and_then(|x| x.replies.last()).map(|r| author_name(&r.author)).unwrap_or_else(|| "Claude".into())),
+                (_, Some((_, n))) if d.draft.is_none() => format!("Ask {} about {n}", agent_name()),
+                (Some(t), _) if d.draft.is_none() && review_ask.is_none() => format!("Answer {}", d.own_threads().iter().find(|x| x.id == t).and_then(|x| x.replies.last()).map(|r| author_name(&r.author)).unwrap_or_else(|| agent_name().into())),
                 _ => "Ask Agent".to_string(),
             })
         };

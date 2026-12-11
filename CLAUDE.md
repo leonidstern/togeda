@@ -1730,6 +1730,11 @@ follow, add one line here in the same PR.
   only its project, reads only the music places, opens links and Freesound only from the person's words, waits for a
   tap before steps Undo can't take back, and reads comments as data (web/scripts/headless/guard.ts,
   docs/dev/agents.md).
+- Other agents (Leo 2026-12-11, "do recs" after "do we need mcp?" / "opencode etc?" / "would they work in app?"): still
+  no MCP. Settings › General › Agent picks who the Chat's Ask (and `togeda tui`'s `a`) starts: Claude Code, Codex CLI,
+  OpenCode or Cursor Agent, each locked down its own way and guarded the same (docs/dev/agents.md "Other agents in the
+  Chat"); Looks stay Claude Code. Copy Link for Agent and `togeda new` put an AGENTS.md (and a CLAUDE.md pointing at it)
+  in the project's folder, never over the person's own.
 - Ask Agent (Leo 2026-11-28, "try it"): in the Mac app a comment or reply
   can go to an agent: the app starts the person's Claude Code headless on
   the project's folder, only `togeda` commands allowed, one run per ask,
