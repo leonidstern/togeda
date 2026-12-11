@@ -1503,6 +1503,7 @@ impl Render for Shell {
         self.window_w = f32::from(window.viewport_size().width);
         let side_w = super::splitter::clamp_side(self.side_w, self.window_w);
         let side_held = matches!(self.split_grab, Some((Split::Side, _)));
+        self.timeline.read(cx).cover_r.set(if self.side_open.is_some() { side_w } else { 0.0 });
         let side_edge = self.side_open.is_some().then(|| self.split_edge(Split::Side, self.window_w - side_w, cx));
         let (split_layer, split_follow) = (self.split_drag_layer(cx), self.split_follow(cx));
         super::trace_hooks::hooks(self.timeline.downgrade(), div()

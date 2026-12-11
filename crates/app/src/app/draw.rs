@@ -349,7 +349,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 let (e0, e1) = (ex(k.start_beats), ex(k.start_beats + k.len_beats));
                 if e1 - e0 < 0.5 { continue; }
                 let (x0, x1) = (e0.max(ax as f64 - 8.0) as f32, e1.min((ax + aw) as f64 + 8.0) as f32);
-                let c = project::Clip { id: k.key.clone(), name: k.name.clone(), start_beats: k.start_beats, len_beats: k.len_beats, hash: take.hash.clone(), notes: vec![], vel: vec![], note_keys: vec![], repeats: vec![], color: take.color, mute: take.mute, lock: false, fades: None, gain: vec![] };
+                let c = project::Clip { id: k.key.clone(), name: k.name.clone(), start_beats: k.start_beats, len_beats: k.len_beats, hash: take.hash.clone(), notes: vec![], vel: vec![], note_keys: vec![], pitch: (0, 0), repeats: vec![], color: take.color, mute: take.mute, lock: false, fades: None, gain: vec![] };
                 paint_clip(data, &peaks, t.color, ov.sel.contains(&c.id), false, t.midi, &c, x0, y, x1 - x0, th(i), ax, aw, v.ppb, left, &glines, false, false, quiet(&t.id), sel_on(i), window, cx);
             }
         }
@@ -1238,12 +1238,13 @@ fn paint_clip(
             }
         }
         if midi {
-            // The clip's own pitch range filling the body, rows up to 8 px with a pixel between them, each note as
-            // strong as its velocity.
+            // The track's pitch range filling the body (every clip on it on one scale, as Live draws them, #843), rows
+            // up to 8 px with a pixel between them, each note as strong as its velocity.
             if c.notes.is_empty() {
                 return;
             }
-            let (lo, hi) = c.notes.iter().fold((127u8, 0u8), |(l, h), n| (l.min(n.0), h.max(n.0)));
+            let own = c.notes.iter().fold((127u8, 0u8), |(l, h), n| (l.min(n.0), h.max(n.0)));
+            let (lo, hi) = if c.pitch.0 <= c.pitch.1 && c.pitch != (0, 0) { (c.pitch.0.min(own.0), c.pitch.1.max(own.1)) } else { own };
             let rows = (hi - lo) as f32 + 1.0;
             let (top, bottom) = (by + 3.0, by + bh - 3.0);
             // Under 1 px a row when the range is wider than the body, so every note stays inside the clip.

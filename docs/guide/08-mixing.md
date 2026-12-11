@@ -18,9 +18,10 @@ same number, **S**, volume and pan boxes, and lists the track's plug-ins
 under its name. See [Inserts](05-arrangement.md#inserts).
 
 When you solo a track, the strips it silences dim, so you see at a glance
-what you're hearing. Solo wins over the track number: a soloed track plays
-even when it's turned off, and so does the group it plays into, so you can
-solo one sound inside a group you've switched off. A volume or pan box with automation is drawn in the
+what you're hearing. Solo wins over a group's track number: the group a
+soloed track plays into is heard even when it's turned off, so you can
+solo one sound inside a group you've switched off. Turning off the soloed
+track itself still silences it. A volume or pan box with automation is drawn in the
 accent color, its fader too, and when Claude changes a box, it lights in
 Claude's color for a moment.
 

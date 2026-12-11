@@ -571,6 +571,17 @@ impl Timeline {
                 let n = self.picked(&t.id, cx).len();
                 let (d1, d2) = (t.id.clone(), t.id.clone());
                 items.push(MenuItem::Divider);
+                // Group Tracks for the selected tracks this one is among (#858), Ungroup Tracks on a group.
+                if n > 1 && !t.vca {
+                    items.push(keyed(MenuItem::new(format!("Group {n} Tracks"), act(&me, |tl, cx| tl.group_selected(cx))), "Group Tracks"));
+                }
+                if t.group {
+                    let g = t.id.clone();
+                    items.push(keyed(MenuItem::new("Ungroup Tracks", act(&me, move |tl, cx| {
+                        if let Some(d) = tl.doc.clone() { d.update(cx, |d, cx| d.select_track(Some(g.clone()), cx)); }
+                        tl.ungroup_selected(cx);
+                    })), "Ungroup Tracks"));
+                }
                 if !t.group && !t.vca {
                     let word = if n > 1 { format!("Duplicate {n} Tracks") } else { "Duplicate Track".into() };
                     items.push(keyed(MenuItem::new(word, act(&me, move |tl, cx| tl.duplicate_tracks(&d1, cx))), "Duplicate Track"));

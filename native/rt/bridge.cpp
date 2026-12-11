@@ -454,10 +454,12 @@ bool BridgeStreams::loopRestarts(int k, const Transport& t) const {
 void BridgeStreams::keep(int k, const Transport& t, bool restart, bool jump) {
     Lane& L = lanes_[k];
     const bool changed = L.loop != t.loop || L.loopStart != t.loopStart || L.loopEnd != t.loopEnd;
-    const bool reset = links_[k].resetReq.load(std::memory_order_relaxed) != 0;
-    if (!L.active || reset || (changed && loopRestarts(k, t))) {
-        // A play starts the plug-ins fresh; a jump or a loop change while playing keeps them (live edits 6, 9).
-        start(k, t, restart ? (jump ? 1 : 0) : (L.active && !reset ? 2 : 0));
+    const int32_t req = links_[k].resetReq.load(std::memory_order_relaxed);
+    const bool reset = req == 1, chase = req == 2 && L.active && !restart;
+    if (!L.active || reset || chase || (changed && loopRestarts(k, t))) {
+        // A play starts the plug-ins fresh; a jump or a loop change while playing keeps them (live edits 6, 9); a
+        // chain that dropped blocks (2) keeps them and gets its notes chased again from here, as at a jump.
+        start(k, t, restart ? (jump ? 1 : 0) : chase ? 1 : (L.active && !reset ? 2 : 0));
         if (restart) cueing_ = true;
         return;
     }

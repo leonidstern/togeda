@@ -1184,6 +1184,8 @@ void NativeEngine::receive(int k, const std::vector<uint8_t>& block) {
     daw::BridgeLink& L = links_[k];
     const int32_t epoch = h.epoch - kEpochBase;
     if (L.epoch.load(std::memory_order_acquire) != epoch) return;
+    // The chain dropped blocks and let go of its notes: the stream starts again softly and chases them (#842, #854).
+    if (h.flags & kGap) L.resetReq.store(2, std::memory_order_relaxed);
     const float* left = reinterpret_cast<const float*>(block.data() + sizeof h);
     const float* right = left + h.frames;
     for (int i = 0; i < h.frames; ++i) {

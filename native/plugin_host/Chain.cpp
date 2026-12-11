@@ -812,9 +812,16 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
         if (h.epoch != epoch_ || h.pos != nextIn_) {
             // New epoch (seek, play, edit, latency change): flush every plug-in
             // and line output up with this position again.
-            // Only a new epoch the stream asked for is soft: a gap inside one (blocks dropped) still resets, and so
-            // does a soft epoch whose first block (position 0, which lets go of the notes the jump left) was dropped.
-            const bool soft = (h.flags & kSoft) != 0 && h.epoch != epoch_ && h.pos == 0;
+            // A new epoch the stream asked for is soft; a soft epoch whose first block (position 0, which lets go of
+            // the notes the jump left) was dropped resets.
+            // A gap inside one (blocks dropped: late, or the queue full) keeps the plug-ins' state, so a reverb rings
+            // on, but lets go of the notes held, whose offs may have been in the blocks dropped; the output says so
+            // (kGap) and the stream chases the notes again (#842, #854: after a long hiccup a pad stopped, or a
+            // track stayed silent until Play was pressed again).
+            const bool gap = h.epoch == epoch_;
+            const bool soft = ((h.flags & kSoft) != 0 && h.epoch != epoch_ && h.pos == 0) || gap;
+            const bool letGoAll = !soft || gap;
+            if (gap) gapOut_ = true;
             epoch_ = h.epoch;
             base_ = h.pos;
             nextIn_ = h.pos;
@@ -826,7 +833,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
             // (the stream lets go of what no longer sounds), so a reverb or delay rings on (Leo 2026-11-29, live
             // edits 6 and 9), as in Pro Tools and Live.
             ++resets_;
-            if (!soft && !panic) {
+            if (letGoAll && !panic) {
                 // A reset doesn't make an instrument let go (an AU's AudioUnitReset, a VST3's setProcessing, a
                 // helper's reset leave Omnisphere's voices on): a note held when the blocks stopped (Stop mid-note)
                 // sounded on for ever once the chain ran again, played live on the selected track while stopped
@@ -847,7 +854,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
                     letGos_.fetch_add(1, std::memory_order_relaxed);
                 }
             }
-            if (!soft) {  // reset lets go of every note
+            if (letGoAll) {  // reset (or a gap) lets go of every note
                 std::fill(&held_[0][0], &held_[0][0] + sizeof held_, uint8_t(0));
                 std::fill(&got_[0][0], &got_[0][0] + sizeof got_, uint8_t(0));
             }
@@ -1239,6 +1246,7 @@ void Chain::sendOut(const BlockHeader& h, int32_t pos, int frames, const float* 
             Rec& r = out_[w % kOutRecs];
             const int n = std::min(kRecFrames, frames - done);
             r.h = h;
+            if (gapOut_) r.h.flags |= kGap, gapOut_ = false;
             r.h.pos = pos + done;
             r.h.frames = n;
             std::memcpy(r.left, left + done, size_t(n) * sizeof(float));
@@ -1253,6 +1261,7 @@ void Chain::sendOut(const BlockHeader& h, int32_t pos, int frames, const float* 
     out.resize(sizeof h + size_t(frames) * 2 * sizeof(float));
     BlockHeader o = h;
     o.type = kAudioOut;
+    if (gapOut_) o.flags |= kGap, gapOut_ = false;
     o.pos = pos;
     o.frames = frames;
     std::memcpy(out.data(), &o, sizeof o);

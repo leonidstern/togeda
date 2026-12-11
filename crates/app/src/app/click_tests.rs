@@ -427,6 +427,32 @@ fn a_track_headers_menu_deletes_and_duplicates_the_track(cx: &mut TestAppContext
     assert!(!doc.read_with(cx, |d, _| d.song.tracks.iter().any(|x| x.id == id)), "the track is gone");
 }
 
+/// Two tracks selected: their header menu groups them (#858), and the group's own menu ungroups it.
+#[gpui::test]
+fn a_header_menu_groups_the_selected_tracks(cx: &mut TestAppContext) {
+    use super::timeline::timeline_menu::{CtxMenu, Ctx};
+    let (t, doc, cx, _dir) = open(cx);
+    let ids: Vec<String> = t.read_with(cx, |t, _| t.data.project.tracks.iter().filter(|x| !x.group).take(2).map(|x| x.id.clone()).collect());
+    let groups = |cx: &mut VisualTestContext| doc.read_with(cx, |d, _| d.song.tracks.iter().filter(|x| x.group).count());
+    let before = groups(cx);
+    let run = |on: &str, label: &str, cx: &mut VisualTestContext| {
+        let items = t.update(cx, |t, cx| {
+            t.ctx_menu = Some(CtxMenu { at: gpui::point(gpui::px(10.), gpui::px(10.)), what: Ctx::Header { track: on.to_string() }, drop: None });
+            t.open_menu_items(cx).unwrap()
+        });
+        let (grey, act) = crate::kit::menu::find(&items, label).unwrap_or_else(|| panic!("{label}: {:?}", crate::kit::menu::labels(&items)));
+        assert!(!grey, "{label} is greyed");
+        cx.update(|window, cx| act(window, cx));
+        cx.run_until_parked();
+    };
+    doc.update(cx, |d, cx| d.select_tracks(ids.clone(), cx));
+    run(&ids[0], "Group 2 Tracks", cx);
+    assert_eq!(groups(cx), before + 1, "a group");
+    let g = doc.read_with(cx, |d, _| d.song.tracks.iter().find(|x| x.id == ids[0]).and_then(|x| x.parent.clone())).expect("the track is in a group");
+    run(&g, "Ungroup Tracks", cx);
+    assert_eq!(groups(cx), before, "ungrouped");
+}
+
 /// A selected track's header (and lane) is drawn lit: the painter is told which one (Leo 2026-12-03, "selecting track
 /// should be more visible").
 #[gpui::test]

@@ -621,8 +621,8 @@ follow, add one line here in the same PR.
   no Alt+M. Clip launches are personal (each person hears their own). The
   arrows scroll the grid to the slot they select, clear of the column heads,
   Stop row and mixer (Leo 2026-10-29).
-- Solo beats mute (Leo 2026-12-08, "play solos even if group/track is off", unlike Live): a soloed track and the groups
-  it plays into are heard while muted (activator off); an Inactive track stays silent (snapshot `fill::solo_lifts`, EB-R12).
+- Solo beats mute (Leo 2026-12-08, "play solos even if group/track is off", unlike Live): the groups a soloed
+  track plays into are heard while muted (activator off), but Mute on the soloed track itself mutes it (#855); an Inactive track stays silent (snapshot `fill::solo_lifts`, EB-R12).
 - **Cue** (Leo 2026-12-04, "do recs" G1 and G3 of the cue options): Live's Solo/Cue switch, S becomes cue (PFL) into Cue Out (a pair of the output device) with Cue volume on Main; previews and the Click can go to Cue only; never in exports.
 - Scenes in the arrangement (Leo 2026-11-28, Bitwig/Logic style, for
   auditioning agents' variant scenes): the clip launcher sits between the

@@ -30,7 +30,9 @@ enum BlockType : uint8_t { kAudioIn = 1, kAudioOut = 2 };
 // kBeat: `beat` holds the quarter note of the first frame from the song's tempo map, and the bits from kBarShift
 // up how far (in kBarTicks a quarter) the bar it is in started before it. Without it plug-ins count beats from
 // frame 0 at `bpm` (the page's renders, prints).
-enum BlockFlags : int32_t { kPlaying = 1, kLooping = 2, kSoft = 4, kBeat = 8 };
+// kGap (output blocks only): the chain skipped blocks of this epoch (late, or its queue full) and let go of the notes
+// it held: the stream chases its notes again from where playback is (#842, #854).
+enum BlockFlags : int32_t { kPlaying = 1, kLooping = 2, kSoft = 4, kBeat = 8, kGap = 16 };
 constexpr int kBarShift = 8;
 constexpr double kBarTicks = 960.0;
 

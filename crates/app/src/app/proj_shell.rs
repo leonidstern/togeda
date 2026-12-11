@@ -72,6 +72,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             shot_rec: None,
             shot_at_work: vec![],
             want_playing: false,
+            play_pump: None,
             autoplay: false,
             doc: doc.clone(),
             sel: Default::default(),
@@ -84,6 +85,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             buttons_here: false,
             browser_open: true,
             side_open: None,
+            cover_r: Cell::new(0.0),
             in_session: false,
             _subs: subs,
             mix: {

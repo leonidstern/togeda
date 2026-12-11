@@ -145,6 +145,9 @@ pub(super) struct Timeline {
     /// ("chat" or "versions", None while it is closed) and the Session View.
     pub(in crate::app) browser_open: bool,
     pub(in crate::app) side_open: Option<&'static str>,
+    /// How much of the canvas's right side the Chat or History covers (they float over it, window px): a drag scrolls
+    /// at the panel's edge, not under it (#852).
+    pub(in crate::app) cover_r: Cell<f32>,
     pub(in crate::app) in_session: bool,
     /// The project was left in Session View last time (its view prefs): the shell opens it there.
     pub(in crate::app) open_in_session: bool,
@@ -166,6 +169,9 @@ pub(super) struct Timeline {
     /// Shots (`motion:work@<track>`): an agent at work on these tracks (id, name).
     pub(super) shot_at_work: Vec<(String, String)>,
     pub(super) want_playing: bool,
+    /// While playing, a clock that redraws the timeline 120 times a second on its own (#841): the frame requests made
+    /// while drawing alone let the window's display link pause until the next mouse move.
+    pub(super) play_pump: Option<gpui::Task<()>>,
     pub(super) view: View,
     pub(super) autoplay: bool,
     /// The project being edited (None for a made-up one), shared with the panels; its selection and the drag in progress.
@@ -1413,12 +1419,39 @@ impl Timeline {
         }
         true
     }
+    /// Keeps the playhead moving with the mouse still (#841): a notify dirties the window, which wakes its display
+    /// link even when the link paused between frames. Ends itself once playback stops.
+    fn pump_while_playing(&mut self, cx: &mut Context<Self>) {
+        if self.play_pump.is_some() { return; }
+        self.play_pump = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_micros(8_333)).await;
+                let go = this.update(cx, |t, cx| {
+                    if !t.want_playing { return false; }
+                    cx.notify();
+                    true
+                });
+                if !matches!(go, Ok(true)) { break; }
+            }
+        }));
+    }
     fn mouse_up(&mut self, cx: &mut Context<Self>) {
         crate::info::drag(cx, "");
         if self.drop_carried(cx) { cx.notify(); return; }
         self.range_up(cx);
         if std::mem::take(&mut self.press_on_time) { self.finish_pick(cx); }
         let Some(d) = self.drag.take() else { return };
+        // A click (no drag) on a clip's left or right edge: the insert line, where play starts, goes to that edge (#845).
+        if !d.moved && matches!(d.hit.zone, Zone::EdgeL | Zone::EdgeR) && d.mode != editor_core::edit::Mode::Slip {
+            if let Some(t) = self.data.project.tracks.get(d.hit.track) {
+                let beat = if d.hit.zone == Zone::EdgeL { d.grab_start } else { d.grab_start + d.grab_len };
+                let track = t.id.clone();
+                self.play_from = Some(beat);
+                self.set_marks(None, Some(editor_core::ranges::Insert { tick: beat * project::PPQ, track: track.clone() }), cx);
+                if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| d.select_track(Some(track), cx)); }
+            }
+            return;
+        }
         if !d.moved || (d.mode == editor_core::edit::Mode::Move && matches!(d.hit.zone, Zone::Body)) || self.doc.is_none() {
             return;
         }
@@ -1779,7 +1812,9 @@ impl Render for Timeline {
                 self.check_play_selection();
                 self.scrub_due();
                 window.request_animation_frame();
+                self.pump_while_playing(cx);
             } else {
+                self.play_pump = None;
                 self.view.playhead = self.stopped_at;
             }
         } else if status.starts_with("Connecting") {
