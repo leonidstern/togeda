@@ -485,7 +485,13 @@ fn finish(then: Then, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, cx: &m
                     // Marked clean only by the quit the update asks for (Req::Quit while INSTALLING): one that fails
                     // to start keeps crash tracking on.
                     INSTALLING.store(true, Ordering::Relaxed);
-                    if !mac::install_update() { INSTALLING.store(false, Ordering::Relaxed); }
+                    if !mac::install_update() {
+                        INSTALLING.store(false, Ordering::Relaxed);
+                    } else if cfg!(target_os = "linux") {
+                        // Sparkle quits the Mac app itself; on Linux the new AppImage waits for this one to end.
+                        editor_core::crash::clean_quit();
+                        reply_quit(true);
+                    }
                 }
             });
         }

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The files Togeda opens (crates/app/macos/Info.plist.in's document types, for Linux desktops). -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-togeda">
+    <comment>Togeda Project</comment>
+    <sub-class-of type="application/zip"/>
+    <icon name="togeda"/>
+    <glob pattern="*.togeda"/>
+  </mime-type>
+  <mime-type type="application/x-dawproject">
+    <comment>DAWproject</comment>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.dawproject"/>
+  </mime-type>
+  <mime-type type="application/x-aaf">
+    <comment>AAF</comment>
+    <glob pattern="*.aaf"/>
+  </mime-type>
+  <mime-type type="application/x-als">
+    <comment>Live Set</comment>
+    <glob pattern="*.als"/>
+  </mime-type>
+</mime-info>
