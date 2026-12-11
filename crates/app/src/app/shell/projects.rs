@@ -166,6 +166,57 @@ impl Shell {
         }
     }
 
+    /// File › Save As… (#835): the Mac's save panel proposes Music › Togeda › <name>; the project, unsaved edits
+    /// included, goes there under the picked name with its whole folder (editor_core::save_as), and this tab now has
+    /// the new one open at the same spot. The old project stays as last saved. `TOGEDA_TEST_SAVE_AS` stands in for
+    /// the panel (a path) in tests and shots, where no panel can show.
+    pub(super) fn save_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        if self.exporting() { return self.say(cx, "Wait for the export to finish, then Save As."); }
+        if let Ok(p) = std::env::var("TOGEDA_TEST_SAVE_AS") { return self.save_as_to(p.into(), window, cx); }
+        let root = Library::projects_root();
+        let _ = std::fs::create_dir_all(&root);
+        let name = editor_core::trackcopy::folder_name(&doc.read(cx).edit.name);
+        let rx = cx.prompt_for_new_path(&root, Some(&name));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(picked))) = rx.await else { return };
+            let _ = this.update_in(cx, |this, window, cx| this.save_as_to(picked, window, cx));
+        }).detach();
+    }
+
+    /// Save As into `picked` (the save panel already asked Replace for a taken name).
+    pub(super) fn save_as_to(&mut self, picked: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let folder = editor_core::save_as::folder_of(&picked);
+        let old = doc.read(cx).edit.path.clone();
+        // A project open in another tab is never replaced from under it.
+        let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let in_tab = folder.exists() && canon(&folder) != old.parent().map(canon).unwrap_or_default()
+            && super::super::tabs::open_files(cx).iter().any(|o| o.parent().map(canon) == Some(canon(&folder)));
+        if in_tab { return self.say(cx, format!("Couldn't save as: “{}” is open in a tab. Close its tab first.", folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())); }
+        let free = editor_core::record::free_bytes(&folder);
+        let made = doc.update(cx, |d, _| {
+            let plan = editor_core::save_as::begin(&mut d.edit, &picked, true, free)?;
+            plan.copy_rest()?;
+            anyhow::Ok(plan.file)
+        });
+        let file = match made { Ok(f) => f, Err(e) => return self.say(cx, format!("Couldn't save as: {e}")) };
+        #[cfg(feature = "native")]
+        { macshell::mac::note_recent(&file); super::super::native_menus::refresh(cx); }
+        self.reload_projects(cx);
+        let spot = self.timeline.read(cx).spot(file.clone());
+        spot.hand_over();
+        let line = format!("Saved as “{}” in {}.", name_of(&file), file.parent().and_then(|p| p.parent()).map(|p| p.display().to_string()).unwrap_or_default());
+        if super::super::tabs::has_tabs(cx) {
+            cx.defer(move |cx| { super::super::tabs::replace(cx, old, file, line); });
+        } else {
+            // No tabs (tests, shots): this window keeps the old project, its edits now saved in the new one.
+            doc.update(cx, |d, _| d.edit.discard());
+            self.say(cx, format!("{line} Open it with File › Open…"));
+        }
+        let _ = window;
+    }
+
     /// File › Find Missing Audio… (deeper recs 10): the Finder picks a folder to look in.
     pub(super) fn find_missing_audio(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.doc.is_none() || self.view_only(cx) { return; }

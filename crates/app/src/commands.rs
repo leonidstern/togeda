@@ -57,6 +57,12 @@ actions!(
         DeleteTime,
         /// The selected time's length of silence into the whole project at its start.
         InsertSilence,
+        /// Live's time commands on every track: the selected time to the clipboard and out of the project; the copy's
+        /// time put in at the selected time (else the insert line, else the playhead); the selected time again after
+        /// itself. What follows moves (issue #840).
+        CutTime,
+        PasteTime,
+        DuplicateTime,
         SelectAll,
         /// Esc: no clips and no time selected.
         Deselect,
@@ -158,6 +164,12 @@ actions!(
         ImportAudio,
         /// File › Save as New Project… (and a track header's menu): the selected tracks as a project of their own.
         SaveAsNewProject,
+        /// Cmd+Shift+S: File › Save As…, the project (unsaved edits too) under a new name and place picked in the Mac's
+        /// save panel, its whole folder with it; the window then has the new one open (#835).
+        SaveAs,
+        /// File › Collect All and Save (Live's): what the project uses from outside its folder copied in, the project
+        /// pointed at the copies, then saved; a sheet lists it by where it is first (#834). No key (Live has none).
+        CollectAllAndSave,
         /// File › Save a Copy…: the whole project (history, versions, audio) into a new folder in Music › Togeda, opened
         /// there; for a read-only project (deeper recs 9).
         SaveACopy,
@@ -460,6 +472,10 @@ macro_rules! table {
 
 table! { $;
     Command { name: "Save", menu: "File", place: Place::Timeline, keys: same(&["cmd-s"]), action: || Box::new(Save), line: false },
+    // Save As is Cmd+Shift+S in Pro Tools, Live and Logic alike (#835).
+    Command { name: "Save As…", menu: "File", place: Place::Editor, keys: same(&["cmd-shift-s"]), action: || Box::new(SaveAs), line: false },
+    // Live's File › Collect All and Save: no key in Live, Pro Tools or Logic (#834).
+    Command { name: "Collect All and Save", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(CollectAllAndSave), line: false },
     // Pro Tools' Bounce Mix, Live's Export Audio/Video, Logic's Bounce (docs/guide/11-shortcuts.md).
     Command { name: "Export…", menu: "File", place: Place::Editor, keys: [&["cmd-alt-b"], &["cmd-shift-r"], &["cmd-b"]], action: || Box::new(Export), line: true },
     // No key in any set, as the web's Share.
@@ -516,6 +532,11 @@ table! { $;
     Command { name: "Nudge Left", menu: "Edit", place: Place::Timeline, keys: [&["left", "numsub"], &["left", "numsub"], &["alt-left"]], action: || Box::new(NudgeLeft), line: true },
     Command { name: "Nudge Right", menu: "Edit", place: Place::Timeline, keys: [&["right", "numadd"], &["right", "numadd"], &["alt-right"]], action: || Box::new(NudgeRight), line: false },
     Command { name: "Delete Time", menu: "Edit", place: Place::Timeline, keys: [&["cmd-shift-backspace"], &["cmd-shift-backspace"], &["ctrl-cmd-x", "cmd-shift-backspace"]], action: || Box::new(DeleteTime), line: true },
+    // Live's time commands (Live 12 manual 42.16); Pro Tools publishes none, Logic only Repeat Section Between Locators.
+    Command { name: "Cut Time", menu: "Edit", place: Place::Timeline, keys: [&[], &["cmd-shift-x"], &[]], action: || Box::new(CutTime), line: false },
+    Command { name: "Paste Time", menu: "Edit", place: Place::Timeline, keys: [&[], &["cmd-shift-v"], &[]], action: || Box::new(PasteTime), line: false },
+    // Logic keeps Cmd+Shift+D for Group Tracks.
+    Command { name: "Duplicate Time", menu: "Edit", place: Place::Timeline, keys: [&[], &["cmd-shift-d"], &["ctrl-cmd-r"]], action: || Box::new(DuplicateTime), line: false },
     Command { name: "Insert Silence", menu: "Edit", place: Place::Timeline, keys: [&["cmd-shift-e", "cmd-i"], &["cmd-i"], &["ctrl-cmd-i", "cmd-i"]], action: || Box::new(InsertSilence), line: false },
     Command { name: "Insert Silence on These Tracks", menu: "Edit", place: Place::Timeline, keys: same(&[]), action: || Box::new(InsertSilenceHere), line: false },
     Command { name: "Delete and Close Gap", menu: "Edit", place: Place::Timeline, keys: same(&["shift-backspace"]), action: || Box::new(ShuffleDelete), line: false },
@@ -1382,6 +1403,20 @@ mod tests {
             assert!(has(n, KeySet::Logic, k), "Logic: {n} {k}");
         }
         assert!(!has("Group Tracks", KeySet::Logic, "cmd-g"), "Logic's Cmd+G is Snap");
+    }
+
+    #[test]
+    fn lives_time_commands_have_lives_keys_and_logic_keeps_its_group_key() {
+        // Issue #840: Live 12's Cut Time, Paste Time, Duplicate Time and Delete Time keys.
+        let keys = |n: &str, set: KeySet| COMMANDS.iter().find(|c| c.name == n).unwrap_or_else(|| panic!("{n}")).keys_in(set).to_vec();
+        for (n, k) in [("Cut Time", "cmd-shift-x"), ("Paste Time", "cmd-shift-v"), ("Duplicate Time", "cmd-shift-d"), ("Delete Time", "cmd-shift-backspace")] {
+            assert!(keys(n, KeySet::Live).contains(&k), "Live: {n} {k}");
+        }
+        assert_eq!(keys("Duplicate Time", KeySet::Logic), vec!["ctrl-cmd-r"], "Logic's Repeat Section Between Locators");
+        assert_eq!(keys("Group Tracks", KeySet::Logic), vec!["cmd-shift-d"], "Logic keeps Cmd+Shift+D for its group");
+        for n in ["Cut Time", "Paste Time", "Duplicate Time"] { assert!(keys(n, KeySet::ProTools).is_empty(), "Pro Tools publishes no key for {n}"); }
+        let bar = menus_for(&MenuState { key_set: KeySet::Live, ..Default::default() });
+        for n in ["Cut Time", "Paste Time", "Duplicate Time", "Delete Time"] { assert!(item(&bar, "Edit", n).is_some(), "Edit › {n}"); }
     }
 
     #[test]

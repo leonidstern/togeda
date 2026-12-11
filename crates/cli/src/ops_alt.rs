@@ -85,6 +85,58 @@ pub fn find_audio_cmd(rest: &[String], as_json: bool, wrap: Wrap) -> Result<Stri
     Ok(lines.join("\n"))
 }
 
+pub const COLLECT_LINE: &str = "togeda collect <project> [--dry]   Live's Collect All and Save: files the project uses from outside its folder (paths in plug-in settings such as an AUSampler's samples, sounds missing from Audio Files found in other projects' folders, a picture found in another project's Picture folder) copied in, the project pointed at the copies, then saved; --dry lists them by where they are and copies nothing";
+
+/// togeda collect <project> [--dry] (#834, the window's File › Collect All and Save; editor_core::collect).
+pub fn collect_cmd(rest: &[String], as_json: bool, wrap: Wrap) -> Result<String> {
+    use editor_core::collect::{collect, survey};
+    let a = Args::parse(rest);
+    let Some(p) = a.pos.first() else { bail!("usage: togeda collect <project> [--dry]") };
+    let dry = truthy(&a, "dry") || crate::frames::DRY.load(std::sync::atomic::Ordering::Relaxed);
+    let mut o = if dry { crate::project::Writing::read(p)? } else { crate::project::Writing::unnamed(p)? };
+    if let (false, Some(why)) = (dry, togeda_project::file::read_only(&o.file)) {
+        bail!("{} is read-only ({why}): Save As first (File › Save As… in the app), then collect there", o.name);
+    }
+    let root = crate::library::home_dir().join("Music").join("Togeda");
+    let mut sv = survey(&o.ed.song(), &o.plugins, &o.dir, Some(&root));
+    // A run asked from a comment reads only from the places its guard lets it.
+    if crate::guard::guard_of().is_some() {
+        let roots = crate::guard::read_roots();
+        sv.items.retain(|i| roots.iter().any(|r| i.from.starts_with(r)));
+    }
+    let item_j = |i: &editor_core::collect::Item| obj(vec![("source", s(i.source.code().to_string())), ("what", s(i.what.clone())), ("from", s(i.from.display().to_string())), ("bytes", n(i.bytes as f64))]);
+    let missing_j = arr(sv.missing.iter().map(|w| obj(vec![("hash", s(w.hash.clone())), ("name", s(w.name.clone()))])).collect());
+    let left_j = arr(sv.left.iter().cloned().map(s).collect());
+    let mut done = editor_core::collect::Collected::default();
+    if !dry {
+        crate::project::writable(&o.file, &o.name)?;
+        let dir = o.dir.clone();
+        let plugins = o.plugins.clone();
+        let (d, parts) = collect(&mut o.ed, &plugins, &dir, &sv.items)?;
+        if !parts.is_empty() { for (h, b) in parts { o.plugins.entry(h).or_insert(b); } o.parts_changed = true; }
+        o.what = "Collect All and Save".into();
+        o.save(false)?;
+        done = d;
+    }
+    if as_json {
+        return Ok(wrap(obj(vec![("items", arr(sv.items.iter().map(item_j).collect())), ("missing", missing_j), ("left", left_j),
+            ("copied", n(done.files as f64)), ("bytes", n(done.bytes as f64)), ("settings", n(done.settings as f64)), ("saved", J::Bool(!dry))]), None));
+    }
+    let mut lines = vec![];
+    if sv.items.is_empty() { lines.push(if dry { "Nothing to collect: everything the project uses is in its folder.".to_string() } else { done.line() }); }
+    else {
+        lines.push(if dry { format!("{} to collect into {}:", togeda_project::util::plural(sv.items.len(), "file"), basename(&o.dir)) } else { done.line() });
+        for (src, k, b) in sv.groups() {
+            lines.push(format!("  {} ({}, {}):", src.words(), togeda_project::util::plural(k, "file"), editor_core::save_as::size_words(b)));
+            lines.extend(sv.items.iter().filter(|i| i.source == src).map(|i| format!("    {} ← {}", i.what, i.from.display())));
+        }
+        if dry { lines.push("Nothing copied. Run without --dry to collect and save.".into()); }
+    }
+    if !sv.missing.is_empty() { lines.push(format!("Not found on this Mac: {} (togeda find-audio <project> <folder>).", sv.missing.iter().map(|w| if w.name.is_empty() { w.hash[..12].to_string() } else { w.name.clone() }).collect::<Vec<_>>().join(", "))); }
+    if !sv.left.is_empty() { lines.push(format!("Left as they are (settings that aren't text): {}.", sv.left.join(", "))); }
+    Ok(lines.join("\n"))
+}
+
 pub const CLEAN_LINE: &str = "togeda clean <project> [--trash] [--bounces]   what the project's folder holds that nothing needs, with sizes (Clean Up Project): old caches, unused audio, plug-in settings nothing uses, and bounces; --trash moves the ticked ones to the Trash and drops the settings (--bounces: the bounces too). Agents: list only, and show the person";
 
 /// togeda clean <project> [--trash] [--bounces] (lean folders recs 7 and 12, the app's File › Clean Up Project…).

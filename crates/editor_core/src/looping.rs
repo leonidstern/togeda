@@ -138,9 +138,46 @@ pub fn next_stop(stops: &[f64], from: f64, dir: i32) -> Option<f64> {
     else { stops.iter().copied().filter(|s| *s < from - TICK / 2.0).max_by(f64::total_cmp) }
 }
 
+/// Launch Quantize (the toolbar's Nudge in Session View, `meta.launchQ`: "none", "1/16" … "1/4", "1" … "8" bars) in
+/// beats, with bars `bar` beats long. 0 for None.
+pub fn launch_q_beats(q: &str, bar: f64) -> f64 {
+    match q {
+        "none" => 0.0,
+        q => match q.strip_prefix("1/") {
+            Some(d) => 4.0 / d.parse::<f64>().unwrap_or(4.0),
+            None => q.parse::<f64>().unwrap_or(1.0) * bar,
+        },
+    }
+}
+
+/// A click on the bar numbers while playing (Live's scrub area, issue #831): the jump waits for the next Launch Quantize
+/// step `q` beats after `now` and lands on `to` rounded down to a step, so the music keeps its place in the bar.
+/// Returns (when, where) in beats; None with no quantize: jump at once to `to`.
+pub fn scrub_jump(now: f64, to: f64, q: f64) -> Option<(f64, f64)> {
+    if q <= 0.0 { return None; }
+    let step = |b: f64| (b / q + 1e-9).floor() * q;
+    Some((step(now.max(0.0)) + q, step(to.max(0.0))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scrub_click_while_playing_waits_for_the_next_launch_quantize_step() {
+        assert_eq!(launch_q_beats("1", BAR), 4.0);
+        assert_eq!(launch_q_beats("2", BAR), 8.0);
+        assert_eq!(launch_q_beats("1/4", BAR), 1.0);
+        assert_eq!(launch_q_beats("1/16", BAR), 0.25);
+        assert_eq!(launch_q_beats("none", BAR), 0.0);
+        // 1 Bar: playing at beat 5.5 (bar 2), a click at beat 21.3 (bar 6) jumps at beat 8 to beat 20.
+        assert_eq!(scrub_jump(5.5, 21.3, 4.0), Some((8.0, 20.0)));
+        // On a bar line already: the next one.
+        assert_eq!(scrub_jump(8.0, 2.0, 4.0), Some((12.0, 0.0)));
+        // 1/4: the next beat, to the clicked beat.
+        assert_eq!(scrub_jump(5.5, 21.3, 1.0), Some((6.0, 21.0)));
+        assert_eq!(scrub_jump(5.5, 21.3, 0.0), None, "None: at once");
+    }
 
     #[test]
     fn live_brace_keys_move_and_size_the_loop() {

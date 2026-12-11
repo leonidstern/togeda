@@ -20,6 +20,8 @@ pub struct Now {
     /// Of those, the ones on the track itself (not on a take lane).
     pub picked_main: usize,
     pub picked_midi: usize,
+    /// Of those, the audio clips (a file, no notes): what the audio-only verbs act on.
+    pub picked_audio: usize,
     /// One of the picked MIDI clips is an alias.
     pub aliased: bool,
     /// One of the picked clips has an original time stamp.
@@ -79,7 +81,7 @@ pub struct PictureNow {
 pub const ARRANGE_ONLY: &[&str] = &[
     "Center Playhead", "Cut", "Copy", "Paste", "Duplicate", "Split", "Heal", "Crossfade", "Fade In to Insert Line",
     "Fade Out from Insert Line", "Remove Crossfade", "Clip Gain Up 1 dB", "Clip Gain Down 1 dB", "Delete Time", "Insert Silence",
-    "Delete", "Select All", "Deselect", "Nudge Left", "Nudge Right", "Select Previous Clip", "Select Next Clip",
+    "Cut Time", "Paste Time", "Duplicate Time", "Delete", "Select All", "Deselect", "Nudge Left", "Nudge Right", "Select Previous Clip", "Select Next Clip",
     "Move Left One Frame", "Move Right One Frame", "Spot Clip…", "Go to Next Hit", "Go to Previous Hit", "Select to Next Hit",
     "Select to Previous Hit", "Select Track Above", "Select Track Below", "Taller Tracks", "Shorter Tracks", "Zoom In",
     "Zoom Out", "Zoom to Selection", "Zoom Back", "Zoom Toggle", "Fit Project in Window", "Fit Tracks in Window",
@@ -90,6 +92,22 @@ pub const ARRANGE_ONLY: &[&str] = &[
     "Shorter Selected Tracks", "Move Selected Tracks Up", "Move Selected Tracks Down",
 ];
 
+/// Clip verbs that work on audio only (Pro Tools' AudioSuite and clip tools, #839): with only MIDI clips picked they
+/// grey out and `why_not` says so, never "nothing in the audio track". Consolidate works on MIDI too (Live's Cmd+J).
+pub const AUDIO_ONLY: &[&str] = &[
+    "Strip Silence…", "Quantize Audio…", "Normalize…", "Reverse", "Separate Clip at Transients", "Separate Clip on Grid",
+    "Render with Plug-in…", "Slice to MIDI Track at Transients", "Slice to MIDI Track on Grid", "New Drum Kit from Clips",
+    "Fades…", "Crossfade", "Delete Fades", "Remove Crossfade",
+];
+
+/// Why the command named `name` can't run now, in words for the status line, where its rule has one to say (only
+/// MIDI clips picked for an audio-only verb). None when it can run or has nothing more to say than its grey.
+pub fn why_not(name: &str, n: &Now) -> Option<String> {
+    if can_run(name, n) || n.dragging || !AUDIO_ONLY.contains(&name) || n.picked == 0 || n.picked_audio > 0 { return None; }
+    let verb = name.trim_end_matches('…');
+    Some(format!("{verb} works on audio clips: the selection has only MIDI clips"))
+}
+
 /// Every name the rules below check (a test holds them to the table's names, so a renamed item can't lose its check).
 pub const RULED: &[&str] = &[
     "Undo", "Redo", "Paste", "Paste and Fill", "Cut", "Copy", "Repeat…", "Heal", "Crossfade", "Fades…", "Strip Silence…",
@@ -98,7 +116,8 @@ pub const RULED: &[&str] = &[
     "Reset Clip Gain", "Slice to MIDI Track at Transients", "Slice to MIDI Track on Grid", "New Drum Kit from Clips",
     "Mute Clip", "Rename Clip…", "Spot Clip…", "Render with Plug-in…", "Close Gaps", "Move Clip Start to Playhead",
     "Move Clip End to Playhead", "Save as MIDI File…", "Duplicate as Alias", "Link as Aliases", "Unlink Alias",
-    "Spot to Original Time Stamp", "Duplicate", "Trim to Selection", "Delete Time", "Insert Silence",
+    "Spot to Original Time Stamp", "Duplicate", "Trim to Selection", "Delete Time", "Insert Silence", "Cut Time", "Paste Time",
+    "Duplicate Time",
     "Insert Silence on These Tracks", "Delete and Close Gap", "Trim Start to Insert Line", "Trim End to Insert Line",
     "Copy Selection to Main", "Delete", "Rename Track…", "Solo", "Move Selected Tracks Up", "Move Selected Tracks Down",
     "Delete Track", "Mute", "Solo Safe", "Make Inactive", "Timebase: Bars", "Timebase: Time",
@@ -122,6 +141,8 @@ pub fn can_run(name: &str, n: &Now) -> bool {
     let track = n.track.as_ref();
     let pic = n.picture.as_ref();
     let pic_open = pic.is_some_and(|p| !p.locked);
+    // Only MIDI clips picked: the audio-only verbs have nothing to act on (#839).
+    if AUDIO_ONLY.contains(&name) && n.picked > 0 && n.picked_audio == 0 { return false; }
     match name {
         "Undo" => n.undo,
         "Redo" => n.redo,
@@ -143,7 +164,8 @@ pub fn can_run(name: &str, n: &Now) -> bool {
         "Unlink Alias" => n.aliased,
         "Spot to Original Time Stamp" => n.stamped,
         "Duplicate" => sel || track.is_some_and(|t| t.holds_clips),
-        "Trim to Selection" | "Delete Time" | "Insert Silence" | "Insert Silence on These Tracks" | "Delete and Close Gap" => n.range,
+        "Paste Time" => n.clipboard,
+        "Trim to Selection" | "Delete Time" | "Insert Silence" | "Cut Time" | "Duplicate Time" | "Insert Silence on These Tracks" | "Delete and Close Gap" => n.range,
         "Trim Start to Insert Line" | "Trim End to Insert Line" => n.clips > 0 || n.insert,
         "Copy Selection to Main" => n.take_sel,
         // A picked last track still takes the key, which says it stays.
@@ -186,7 +208,7 @@ mod tests {
     /// A project with a clip selected, an undo step, a track picked and a picture: most things can run.
     fn busy() -> Now {
         Now {
-            undo: true, clips: 1, picked: 1, picked_main: 1, insert: true, clipboard: true, tracks_selected: 1, groupable: 1,
+            undo: true, clips: 1, picked: 1, picked_main: 1, picked_audio: 1, insert: true, clipboard: true, tracks_selected: 1, groupable: 1,
             track: Some(TrackNow { holds_clips: true, ..Default::default() }),
             picture: Some(PictureNow { cuts: 2, marks: 3, ..Default::default() }), ..Default::default()
         }
@@ -234,6 +256,22 @@ mod tests {
             ("Play or Stop", &empty, true), ("Zoom In", &empty, true), ("Save", &empty, true), ("Split", &empty, true),
         ];
         for (name, now, want) in table { assert_eq!(can_run(name, now), *want, "{name} with {now:?}"); }
+    }
+
+    #[test]
+    fn audio_only_verbs_grey_on_midi_clips_and_say_why() {
+        // #839: two MIDI clips picked (Cmd+J's case): Consolidate runs, the audio verbs grey with words that fit.
+        let midi = Now { clips: 2, picked: 2, picked_main: 2, picked_midi: 2, ..Default::default() };
+        assert!(can_run("Consolidate", &midi));
+        for name in AUDIO_ONLY {
+            assert!(!can_run(name, &midi), "{name} on MIDI clips");
+            let why = why_not(name, &midi).unwrap();
+            assert!(why.contains("MIDI") && !why.contains("audio track"), "{why}");
+            let mixed = Now { picked_audio: 1, ..midi.clone() };
+            assert!(why_not(name, &mixed).is_none(), "{name}: an audio clip among them runs");
+        }
+        assert!(why_not("Reverse", &Now::default()).is_none(), "nothing picked: just grey");
+        assert_eq!(why_not("Normalize…", &midi).unwrap(), "Normalize works on audio clips: the selection has only MIDI clips");
     }
 
     #[test]

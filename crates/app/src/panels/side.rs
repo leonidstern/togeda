@@ -526,7 +526,7 @@ impl SidePanel {
         let jump = self.chat_behind.get().then(|| {
             let (h, behind) = (self.chat_scroll.clone(), self.chat_behind.clone());
             div().absolute().bottom(theme::sp(2.)).left_0().right_0().flex().justify_center()
-                .child(crate::kit::Push::new("chat-latest", "Jump to Latest").small().on_click(move |_, _, cx| { h.scroll_to_bottom(); behind.set(false); cx.refresh_windows(); }))
+                .child(crate::kit::Push::new("chat-latest", "Jump to Latest").small().floating().on_click(move |_, _, cx| { h.scroll_to_bottom(); behind.set(false); cx.refresh_windows(); }))
         });
         // The agent's messages and its working line go in time order among the others: a message after the last one
         // written before it, a working or failed line under its ask's newest message; slot i is drawn before message i.

@@ -153,6 +153,12 @@ pub(super) struct Timeline {
     pub(super) stopped_at: f64,
     /// Shots: a `motion:play` transport stands as set, with no app to hand it a real one.
     pub(super) shot_playing: bool,
+    /// Shots (`engine:fake`): Play and Stop work with no app connected, the playhead standing where play started.
+    pub(super) fake_engine: bool,
+    /// A click on the bar numbers while playing (Live's scrub area): the jump waits until the playhead reaches the
+    /// first beat (Launch Quantize's next step), then goes to the second; the third is where it was clicked, so a
+    /// loop's wrap before the step still jumps.
+    pub(super) scrub_at: Option<(f64, f64, f64)>,
     /// Shots (`motion:rec@<track>`): a take recording on that track row from that beat, with these peaks.
     pub(super) shot_rec: Option<(usize, f64, Vec<u8>)>,
     /// Shots (`motion:work@<track>`): an agent at work on these tracks (id, name).
@@ -778,7 +784,13 @@ impl Timeline {
     }
     /// Play from where the playhead stands, or stop where it is.
     pub(super) fn toggle_play(&mut self) {
-        let Some(l) = self.live() else { return };
+        self.scrub_at = None; // a scrub jump waiting goes with a Stop or a new Play
+        let Some(l) = self.live() else {
+            if self.fake_engine {
+                if self.want_playing { self.want_playing = false; } else { let from = self.play_from.unwrap_or(self.stopped_at); self.start_play(from, 0); }
+            }
+            return;
+        };
         // Render with Plug-in's Preview: Play and Stop end it (AudioSuite); the panel's copy goes quiet on the next frame.
         if let Some(p) = self.process.as_mut() && p.preview.take().is_some() {
             p.resync = true;
@@ -801,7 +813,11 @@ impl Timeline {
     }
     /// Play from `from` (beats) after `count` bars of Countoff (0: at once), with this Mac's Click.
     pub(super) fn start_play(&mut self, from: f64, count: u32) -> bool {
-        let Some(l) = self.live() else { return false };
+        let Some(l) = self.live() else {
+            if !self.fake_engine { return false; }
+            (self.stopped_at, self.view.playhead, self.want_playing) = (from, from, true);
+            return true;
+        };
         let _ = l.set_click(&self.click);
         if l.play_counted(from, count).is_ok() {
             // How long the Countoff lasts, at the tempo where play starts (the bars as the grid counts them).
@@ -1757,6 +1773,7 @@ impl Render for Timeline {
                 self.view.playhead = l.beat_of_frame(l.heard_frame());
                 self.follow_playhead(); // Follow Playback: when it leaves the window, the page turns
                 self.check_play_selection();
+                self.scrub_due();
                 window.request_animation_frame();
             } else {
                 self.view.playhead = self.stopped_at;
@@ -1958,6 +1975,9 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::SelectLoopContents, _, cx| { this.select_loop_contents(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::DeleteTime, _, cx| { this.delete_time(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::InsertSilence, _, cx| { this.insert_silence(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::CutTime, _, cx| { this.cut_time(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::PasteTime, _, cx| { this.paste_time(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::DuplicateTime, _, cx| { this.duplicate_time(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::FadeIn, _, cx| { this.fade_to(true, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::LoopPlayback, _, cx| this.loop_selection(cx)))
             .on_action(cx.listener(|this, _: &commands::PunchInOut, _, cx| this.punch_selection(cx)))

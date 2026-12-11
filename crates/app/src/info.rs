@@ -119,7 +119,7 @@ pub fn words(o: &Over, song: &Song, can_edit: bool) -> String {
     let at = |t: f64| timefmt::pos(map, t);
     use crate::edit::Zone;
     match o {
-        Over::Ruler { tick } => format!("Bar numbers at {}: click to move the playhead there · drag down to zoom in, up to zoom out, sideways to scroll · double-click fits the project", at(*tick)),
+        Over::Ruler { tick } => format!("Bar numbers at {}: click plays from there (playing: jumps there at the next Launch Quantize step) · drag down to zoom in, up to zoom out, sideways to scroll · double-click fits the project", at(*tick)),
         Over::Section { i: usize::MAX, .. } => if can_edit { "Section strip: double-click to add a section here".into() } else { "Sections".into() },
         Over::Section { i, name, tick, lock } => format!("Section {} “{name}” at {}: click to go there{}{}", i + 1, at(*tick),
             if can_edit { " · drag to move it · double-click to rename · Option-click to delete · right-click: color and Lock to Time" } else { "" },
@@ -305,7 +305,7 @@ impl Render for InfoBar {
             Some(d) => {
                 let d = d.read(cx);
                 let sel = match &d.range { Some(r) => time_selection(&d.song, r.s, r.e), None => selection(&d.song, d.selected_clips.ids()) };
-                (sel, Some(if d.edit.read_only().is_some() { "Read-only: edits aren’t saved. File › Save a Copy…" } else if d.edit.held().is_some() { "Not saved: another project’s file is in the way" } else if d.unsaved() { "Edited" } else { "Saved" }))
+                (sel, Some(if d.edit.read_only().is_some() { "Read-only: edits aren’t saved. File › Save As…" } else if d.edit.held().is_some() { "Not saved: another project’s file is in the way" } else if d.unsaved() { "Edited" } else { "Saved" }))
             }
             None => (None, None),
         };
@@ -411,7 +411,7 @@ mod tests {
         let s = song();
         let w = words(&Over::Clip { name: "Bass".into(), s: 0.0, e: PPQ * 8.0, zone: Zone::Name, midi: false }, &s, true);
         assert!(w.starts_with("“Bass” 1.1.1 to 3.1.1 · name bar: drag to move"), "{w}");
-        assert_eq!(words(&Over::Ruler { tick: PPQ * 4.0 }, &s, true), "Bar numbers at 2.1.1: click to move the playhead there · drag down to zoom in, up to zoom out, sideways to scroll · double-click fits the project");
+        assert_eq!(words(&Over::Ruler { tick: PPQ * 4.0 }, &s, true), "Bar numbers at 2.1.1: click plays from there (playing: jumps there at the next Launch Quantize step) · drag down to zoom in, up to zoom out, sideways to scroll · double-click fits the project");
         let w = words(&Over::Section { i: 0, name: "Verse".into(), tick: PPQ * 4.0, lock: true }, &s, true);
         assert!(w.starts_with("Section 1 “Verse” at 2.1.1: click to go there · drag to move it") && w.ends_with("a tempo change doesn't move it"), "{w}");
         assert_eq!(words(&Over::Clip { name: "Bass".into(), s: 0.0, e: PPQ, zone: Zone::EdgeL, midi: false }, &s, false), "“Bass” 1.1.1 to 1.2.1");

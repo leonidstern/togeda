@@ -228,6 +228,42 @@ impl Timeline {
         self.write("Delete Time", cx, |e| e.delete_time(r.s, r.e));
         self.set_marks(None, Some(Insert { tick: r.s, track: r.tracks[0].clone() }), cx);
     }
+    /// Live's Cut Time: the selected time's audio on every track to the clipboard, and the time out of the project.
+    pub(crate) fn cut_time(&mut self, cx: &mut Context<Self>) {
+        let Some(r) = self.range(cx) else { return self.status("Cut Time: select time first") };
+        let rows = self.rows();
+        if let Some(cb) = self.write("Cut Time", cx, |e| ranges::cut_time(e, &rows, r.s, r.e)) {
+            if !cb.is_empty() { cx.write_to_clipboard(gpui::ClipboardItem::new_string("togeda-clips".into())); }
+            self.clipboard = cb;
+        }
+        self.sel.clear();
+        self.share_sel(cx);
+        self.set_marks(None, Some(Insert { tick: r.s, track: r.tracks[0].clone() }), cx);
+    }
+    /// Live's Paste Time: the copy's length of time put in at the selected time's start (else the insert line, else the
+    /// playhead), the copy in it on the tracks it came from; what follows moves later. The pasted time is selected.
+    pub(crate) fn paste_time(&mut self, cx: &mut Context<Self>) {
+        if self.clipboard.is_empty() { return self.status("Paste Time: copy time first"); }
+        let tick = match (self.range(cx), self.insert(cx)) { (Some(r), _) => r.s, (None, Some(i)) => i.tick, _ => self.position() * PPQ };
+        let (cb, rows) = (self.clipboard.clone(), self.rows());
+        if let Some(made) = self.write("Paste Time", cx, |e| ranges::paste_time(e, &rows, &cb, tick)) {
+            self.sel.replace(made);
+            self.share_sel(cx);
+            let r = TimeRange { s: tick, e: tick + cb.len, tracks: rows };
+            self.play_from = Some(tick / PPQ);
+            self.set_marks(Some(r), None, cx);
+        }
+    }
+    /// Live's Duplicate Time: the selected time again right after itself on every track (clips, automation, sections);
+    /// what follows moves later. The copy's time is selected, so the key again repeats it again.
+    pub(crate) fn duplicate_time(&mut self, cx: &mut Context<Self>) {
+        let Some(r) = self.range(cx) else { return self.status("Duplicate Time: select time first") };
+        if self.write("Duplicate Time", cx, |e| ranges::duplicate_time(e, r.s, r.e)).is_none() { return; }
+        let next = TimeRange { s: r.e, e: r.e + (r.e - r.s), tracks: r.tracks.clone() };
+        if let Some(doc) = self.doc.clone() { self.sel.replace(ranges::clips_in(&doc.read(cx).song, &next)); self.share_sel(cx); }
+        self.play_from = Some(next.s / PPQ);
+        self.set_marks(Some(next), None, cx);
+    }
     pub(crate) fn insert_silence(&mut self, cx: &mut Context<Self>) {
         let Some(r) = self.range(cx) else { return self.status("Insert Silence: select time first, as long as the silence") };
         self.write("Insert Silence", cx, |e| e.insert_time(r.s, r.e - r.s));

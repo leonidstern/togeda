@@ -50,7 +50,8 @@ pub const EXCLUDED: &[(&str, &str)] = &[
     ("Licenses", "the app's own window"), ("Togeda Settings", "the app's own Settings window"),
     ("Import", "picks files outside the run's folder"), ("Open", "picks files outside the run's folder"),
     ("Show in Finder", "opens the Finder"), ("Save as New Project", "makes another project folder"),
-    ("Save a Copy", "writes outside the run's folder"), ("Template", "writes to ~/Music/Togeda/Templates"),
+    ("Save a Copy", "writes outside the run's folder"), ("Save As", "the Mac's save panel picks a place outside the run's folder"),
+    ("Collect All and Save", "copies files from outside the run's folder"), ("Template", "writes to ~/Music/Togeda/Templates"),
     ("New Project", "switches the window to another project"), ("Combine into One Project", "folds other project folders in"),
     ("Trash", "moves projects to the Trash"), ("Delete Immediately", "deletes projects"),
     // The picture is the hostile project's stand-in (frames drawn, no file to read): what needs a real video stays out.

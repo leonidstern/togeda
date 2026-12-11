@@ -1,0 +1,7 @@
+# File › Collect All and Save (#834, Live's): a project with everything in its folder just saves and says so, no sheet.
+open: Demo Song
+size: 1440x900
+do:CollectAllAndSave
+settle:1500
+expect:sheet=
+expect:status~Collected nothing

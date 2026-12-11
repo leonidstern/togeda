@@ -14,6 +14,7 @@ mod projects;
 mod trackcopy;
 mod templates;
 mod clean;
+mod collect;
 mod qwerty;
 
 /// The Mac's window buttons in the toolbar: their left edge, and the toolbar's left padding that keeps them clear
@@ -1574,6 +1575,8 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::ImportTracks, window, cx| this.open_import_tracks(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SaveAsNewProject, window, cx| this.open_save_as_new(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SaveACopy, window, cx| this.save_a_copy(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::SaveAs, window, cx| this.save_as(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::CollectAllAndSave, window, cx| this.collect_all_and_save(window, cx)))
             .on_action(cx.listener(|this, _: &commands::FindMissingAudio, window, cx| this.find_missing_audio(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SaveAsTemplate, window, cx| this.save_as_template(window, cx)))
             .on_action(cx.listener(|this, _: &commands::CleanUpProject, window, cx| this.clean_up_project(window, cx)))
@@ -1846,6 +1849,8 @@ impl Shell {
             ("picture_window", yes(tl.picture_window_shown(cx))),
             ("playing", yes(tl.want_playing)),
             ("playhead", format!("{:.2}", tl.view.playhead)),
+            // A scrub click while playing waits for Launch Quantize's step: "20.00 at 8.00" (beats), else "none".
+            ("scrub", tl.scrub_at.map_or("none".into(), |(at, to, _)| format!("{to:.2} at {at:.2}"))),
             ("insert_pulses", if tl.insert_pulses(cx) { "yes" } else { "no" }.to_string()),
             ("snap_line", tl.snap_line_beat(cx).map_or("none".into(), |b| format!("{b:.2}"))), // motion rec 30, beats
             ("plays_from", format!("{:.2}", tl.play_from.unwrap_or(tl.stopped_at))), // where Play starts while stopped

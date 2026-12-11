@@ -1,0 +1,22 @@
+# Issue #840: a right-click on the loop brace has Live's time commands (Copy, Cut Time, Paste Time, Duplicate Time,
+# Delete Time, Insert Silence), acting on the loop's bars on every track; Duplicate Time puts them again after the loop.
+open: Demo Song
+size: 1440x900
+drag:@ruler:loop|5>@ruler:loop|7
+expect:loop=on 16.00-24.00
+right:@ruler:loop|6
+state
+expect:menu_items~Cut Time
+expect:menu_items~Paste Time
+expect:menu_items~Duplicate Time
+expect:menu_items~Delete Time
+expect:menu_items~Insert Silence
+expect:range=16.00-24.00 on 5  # the press selected the loop's time on every track
+pick:Duplicate Time
+expect:last_step=Duplicate Time
+expect:range=24.00-32.00 on 5  # the copy is selected, so Cmd+Shift+D repeats it again
+expect:sections=Intro@0.00, Verse@16.00, Verse@24.00, Chorus@56.00, Verse 2@88.00, Outro@120.00  # the loop's section comes along, later ones move 2 bars
+expect:clips=19  # clips across the loop's end are cut there, the copies (take lanes too) added
+do:Undo
+expect:clips=7  # one Undo step
+expect:sections=Intro@0.00, Verse@16.00, Chorus@48.00, Verse 2@80.00, Outro@112.00
