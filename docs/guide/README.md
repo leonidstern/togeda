@@ -13,15 +13,15 @@ processes, so a crash never takes the project down.
 
 ## Online when you share
 
-**Share › Put Online and Share** puts the project online. Each save goes up,
-so people with the link hear your newest version. Reviewers comment from any
+**Share › Put Online and Share** puts the project online. Save a version or
+send a review, and people with the link hear the new mix. Reviewers comment from any
 browser or phone, and their comments land in your Chat.
 [Working together](02-working-together.md)
 
 ## Agents beside you
 
 Ask in the Chat. Claude listens, edits and answers with **Listen**,
-**Before**, **After** and **Revert**. Every run is one step you can undo.
+**Before**, **After** and **Revert**, which takes the whole run back.
 [Agents in your project](03-togeda-app.md#agents-in-your-project)
 
 ## The togeda command line

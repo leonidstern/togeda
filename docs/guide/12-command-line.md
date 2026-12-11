@@ -39,11 +39,10 @@ Claude Code or any agent calls `togeda` like any other command. No setup.
   Edit** takes it back.
 - A backup is kept before each run.
 - Sections you lock refuse changes.
-- `--json` on every command, `--dry-run` on every edit. `togeda guide`
+- `--json` on every command, `--dry-run` to preview an edit. `togeda guide`
   teaches an agent the rest.
 
 ## Your data
 
-Projects stay in their folders. Nothing is sent anywhere, except Freesound
-searches with your own key. Bugs and ideas:
+Projects stay in their folders. Nothing about them is sent anywhere. Bugs and ideas:
 [github.com/leonidstern/togeda-cli](https://github.com/leonidstern/togeda-cli/issues).
