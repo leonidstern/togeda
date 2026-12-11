@@ -351,6 +351,8 @@ impl Shell {
     /// The project's document, its timeline and whether an export is running (the tabs ask).
     pub(in crate::app) fn doc(&self) -> Option<Entity<Doc>> { self.doc.clone() }
     pub(in crate::app) fn timeline(&self) -> Entity<Timeline> { self.timeline.clone() }
+    #[cfg(test)]
+    pub(in crate::app) fn roll(&self) -> Option<Entity<RollView>> { self.roll.clone() }
     /// Session View in front (the timeline is behind it, its parts not on screen).
     pub(in crate::app) fn showing_session(&self) -> bool { self.in_session }
     /// The side panel's tab when open ("chat" or "versions").
@@ -1471,10 +1473,21 @@ impl Render for Shell {
         // The roll and the Clip View carry the bar in their row (pick 1); the bar draws itself only over Track View,
         // an empty Clip View and the automation point panel.
         let merged = (roll.is_some() || clip_view.is_some()) && !(points_open && show_clip);
-        // The thread (pick 11): the timeline turns the open clip's name bar inside out while its row shows.
+        // The thread (pick 11): the timeline shades the open clip's body (#837) while its row shows.
         {
             let now = if merged && !self.detail.as_ref().is_some_and(|b| b.read(cx).hidden()) { open.clone() } else { None };
             let changed = { let d = &self.timeline.read(cx).data; let mut o = d.open.lock().unwrap(); if *o != now { *o = now; true } else { false } };
+            if changed { self.timeline.update(cx, |_, cx| cx.notify()); }
+            // The notes selected in the roll show on the open clip (#838): compared by key each render (no allocation),
+            // rebuilt only when the selection changed.
+            let sel = roll.as_ref().map(|r| r.read(cx).selected());
+            let changed = {
+                let d = &self.timeline.read(cx).data;
+                let mut o = d.open_notes.lock().unwrap();
+                let same = match sel { Some(s) => s.len() == o.len() && s.iter().all(|id| o.contains(&project::note_key(id))), None => o.is_empty() };
+                if !same { *o = std::sync::Arc::new(sel.map(|s| s.iter().map(|id| project::note_key(id)).collect()).unwrap_or_default()); }
+                !same
+            };
             if changed { self.timeline.update(cx, |_, cx| cx.notify()); }
         }
         if let Some(b) = &self.detail { b.update(cx, |b, cx| b.set_merged(merged, cx)); }
@@ -1906,6 +1919,15 @@ impl Shell {
             g.push(("lit_tracks", tl.lit_tracks(cx).iter().map(|i| track(i)).collect::<Vec<_>>().join(", ")));
             // Where the next Shift-click on a header spans from (a plain click on a picked track moves only this).
             g.push(("track_anchor", tl.track_anchor.as_deref().map_or(String::new(), track)));
+            // The clip the Detail View shows (#837, drawn in Live's selection shade), the notes selected in its roll by
+            // pitch, and how many of its notes the timeline marks as selected (#838).
+            let open = tl.data.open.lock().unwrap().clone();
+            g.push(("open_clip", open.as_deref().map_or(String::new(), clip)));
+            let roll_sel: Vec<i64> = self.roll.as_ref().map_or(vec![], |r| { let r = r.read(cx); let ids = r.selected(); open.as_deref().and_then(|o| crate::roll::clip_data(s, o)).map_or(vec![], |c| { let mut v: Vec<i64> = c.notes.iter().filter(|n| ids.contains(&n.id)).map(|n| n.p).collect(); v.sort(); v }) });
+            g.push(("roll_selected", roll_sel.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(", ")));
+            let keys = tl.data.open_notes.lock().unwrap().clone();
+            let lit = open.as_deref().and_then(|o| tl.data.project.tracks.iter().flat_map(|t| t.clips.iter()).find(|c| c.id == o)).map_or(0, |c| c.note_keys.iter().filter(|k| keys.contains(k)).count());
+            g.push(("open_notes_lit", lit.to_string()));
             g.push(("selected_clips", d.selected_clips.len().to_string()));
             g.push(("selected_clip_names", d.selected_clips.ids().iter().map(|i| clip(i)).collect::<Vec<_>>().join(", ")));
             g.push(("range", d.range.as_ref().map_or(String::new(), |r| format!("{:.2}-{:.2} on {}", r.s / project::PPQ, r.e / project::PPQ, r.tracks.len()))));

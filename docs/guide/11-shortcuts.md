@@ -73,6 +73,8 @@ these change and everything else stays the same:
 | Double Loop / Halve Loop | none | Cmd+↑ / Cmd+↓ | none |
 | Lengthen Loop / Shorten Loop (by a grid step) | none | Cmd+→ / Cmd+← | none |
 | Select Loop Contents | none | Cmd+Shift+L | none |
+| Transpose the selected notes a semitone / an octave (in the piano roll) | ↑ ↓ / Shift+↑ ↓ or Cmd+Shift+↑ ↓ | ↑ ↓ / Shift+↑ ↓ or Cmd+Shift+↑ ↓ | Option+↑ ↓ or ↑ ↓ / Option+Shift+↑ ↓ or Cmd+Shift+↑ ↓ |
+| Select Highest Notes / Select Lowest Notes (in the piano roll: the top or bottom note of each chord, among the selected notes or all of them) | none | none | Shift+↑ / Shift+↓ |
 | Trim to Selection (Live's Crop) | Cmd+T | Cmd+Shift+J or Option+Shift+T | Option+Shift+T |
 | Rename Clip… | Option+Shift+N or Cmd+Option+Shift+R | Cmd+R or Option+Shift+N | Option+Shift+N or Shift+N |
 | Taller / Shorter Tracks | Option+= / Option+- | Option+= / Option+- | Cmd+↓ / Cmd+↑, or Option+= / Option+- |
@@ -104,6 +106,9 @@ these change and everything else stays the same:
 | MIDI Map Mode | Cmd+M or Option+M | Cmd+M or Option+M | Cmd+M |
 | Keyboard Shortcuts | Cmd+/ | Cmd+/ | Cmd+/ or Option+K |
 
+In the piano roll Cmd+Shift+↑ / ↓ moves notes an octave in every key set; in Live itself that key changes velocity
+deviation, which Togeda doesn't have. With Logic keys Option+Shift+↑ there transposes, where elsewhere it is Copy
+Selection to Main, and Shift+↑ / ↓ select each chord's highest or lowest notes, as in Logic.
 With Live keys, Cmd+Shift+T adds a MIDI track, as in Live, and Cmd+Option+Shift+T
 reopens a closed project tab. With Pro Tools keys Cmd+T is Trim to Selection, as in Pro Tools, and a new audio track is
 Cmd+Option+T. With Logic keys Cmd+G is Snap, as in Logic, and tracks group with Cmd+Shift+D (Logic's Track Stack),
@@ -185,6 +190,8 @@ On Windows Ctrl+Page Up / Page Down switch tabs.
 | Rename Clip… | Option+Shift+N or Cmd+Option+Shift+R |
 | Show Menu (the selected clip's or track's right-click menu) | Shift+F10 |
 | Insert MIDI Clip (on a MIDI track, or in an empty slot of one in Session View) | Cmd+Shift+M |
+| Transpose the selected notes a semitone (in the piano roll) | ↑ / ↓ |
+| Transpose the selected notes an octave (in the piano roll; notes never pass C-2 or G8, so a move that would is refused) | Shift+↑ / ↓ or Cmd+Shift+↑ / ↓ |
 | Draw mode on or off (in the piano roll) | B |
 | Shorter / longer notes (in the piano roll; Option: a fine step) | Shift+← / Shift+→ |
 | Duplicate the selected notes (in the piano roll) | Cmd+D |

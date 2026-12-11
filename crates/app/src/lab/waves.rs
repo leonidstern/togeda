@@ -87,7 +87,7 @@ pub(super) fn peaks(s: Sound) -> Peaks {
 pub(super) fn clip(id: &str, name: &str, sound: Option<Sound>) -> Clip {
     Clip {
         id: id.into(), name: name.into(), start_beats: 0.0, len_beats: BEATS, hash: sound.map(|_| format!("lab-{id}")),
-        notes: vec![], vel: vec![], repeats: vec![], color: None, mute: false, lock: false, fades: None, gain: vec![],
+        notes: vec![], vel: vec![], note_keys: vec![], repeats: vec![], color: None, mute: false, lock: false, fades: None, gain: vec![],
     }
 }
 

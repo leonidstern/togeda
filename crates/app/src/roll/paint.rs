@@ -571,7 +571,7 @@ mod picked_note_tests {
 }
 
 /// A selected note's color: the track's own, `track-use` note of the way toward white.
-fn picked_note(c: Hsla) -> Hsla {
+pub(crate) fn picked_note(c: Hsla) -> Hsla {
     let t = theme::track_note();
     Hsla { l: c.l + (1.0 - c.l) * t, s: c.s * (1.0 - t), ..c }
 }

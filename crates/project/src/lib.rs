@@ -97,6 +97,13 @@ pub struct TakeLane { pub id: String, pub name: String, pub by: String, pub clip
 /// A stretch of a take that plays on its track: the lane clip `clip` from `start_beats` for `len_beats`.
 #[derive(Debug, Clone)]
 pub struct CompPiece { pub key: String, pub clip: String, pub lane: String, pub name: String, pub start_beats: f64, pub len_beats: f64 }
+/// A note's id as a number (`Clip::note_keys`): the same id gives the same key while the app runs.
+pub fn note_key(id: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    id.hash(&mut h);
+    h.finish()
+}
 /// A comp piece's own name for drawing caches and source offsets: its take and where it starts, in ticks.
 pub fn comp_key(clip: &str, s: f64) -> String { format!("{clip}@{}", s.round() as i64) }
 #[derive(Debug, Clone)]
@@ -108,6 +115,9 @@ pub struct Clip {
     pub notes: Vec<(u8, f64, f64)>,
     /// Each note's velocity (1-127), by the same index as `notes`.
     pub vel: Vec<u8>,
+    /// Each note's id as `note_key` (by the same index as `notes`): the notes selected in the piano roll show on the
+    /// clip (#838) without a string a note.
+    pub note_keys: Vec<u64>,
     /// Where the clip's loop starts over, in beats from the clip's start (a dotted line with notches).
     pub repeats: Vec<f64>,
     /// Its own color (Clip Color), else the track's draws it.
@@ -204,7 +214,7 @@ impl Song {
         for c in &self.clips {
             let Some(&ti) = index.get(&c.span.t) else { continue };
             // web main.tsx midiDraw: the notes heard in the clip's span (source ticks [o, end)), on the timeline.
-            let (notes, vel, repeats) = match &c.notes {
+            let (notes, vel, note_keys, repeats) = match &c.notes {
                 Some(ns) => {
                     let fpt = 60.0 / 120.0 / PPQ * self.rate;
                     let (o, end) = (c.span.o / fpt, (c.span.o + c.span.n) / fpt);
@@ -212,12 +222,13 @@ impl Song {
                     let played: Vec<_> = edit::notes_in_max(ns, c.ml, o, end, 20_000).into_iter().filter(|n| !n.off).collect();
                     let notes = played.iter().map(|n| (n.p.clamp(0, 127) as u8, (n.t.max(o) - o) / PPQ, ((n.t + n.d).min(end) - n.t.max(o)) / PPQ)).collect();
                     let vel = played.iter().map(|n| n.v.clamp(1, 127) as u8).collect();
+                    let keys = played.iter().map(|n| note_key(&n.id)).collect();
                     let mut repeats = vec![];
                     if let Some((ls, ll)) = c.ml.filter(|m| m.1 > 0.0) {
                         let mut t = ls + (((o - ls) / ll).floor() + 1.0).max(1.0) * ll;
                         while t < end && repeats.len() < 4096 { if t > o { repeats.push((t - o) / PPQ); } t += ll; }
                     }
-                    (notes, vel, repeats)
+                    (notes, vel, keys, repeats)
                 }
                 None => {
                     // A looping audio clip: where each pass starts again (its offset's pass ends first).
@@ -227,7 +238,7 @@ impl Song {
                         let mut d = len - (o - a).rem_euclid(len);
                         while d < c.span.n - 0.5 && repeats.len() < 4096 { repeats.push(edit::src_to_ticks(self, c, d, o) / PPQ); d += len; }
                     }
-                    (vec![], vec![], repeats)
+                    (vec![], vec![], vec![], repeats)
                 }
             };
             // Audio clips always carry their fades (0 without), so the handles are there to drag one out.
@@ -241,7 +252,7 @@ impl Song {
             let gain = clip_gain_points(self, c);
             let clip = Clip {
                 id: c.id.clone(), name: c.name.clone(), start_beats: c.span.s / PPQ, len_beats: (c.end_tick - c.span.s) / PPQ,
-                hash: c.blob.clone(), notes, vel, repeats,
+                hash: c.blob.clone(), notes, vel, note_keys, repeats,
                 color: c.color.map(|i| PALETTE[i.rem_euclid(12) as usize]), mute: c.mute, lock: c.lock, fades, gain,
             };
             match &c.lane {
@@ -276,7 +287,7 @@ pub fn synthetic(tracks: usize, clips_per_track: usize) -> Project {
             id: format!("c{i}-{j}"), name: format!("Clip {}", i * clips_per_track + j),
             start_beats: j as f64 * 16.0 + (rnd() * 4.0).floor(), len_beats: if midi { 4.0 } else { 2.0 + (rnd() * 14.0).floor() },
             hash: (!midi).then(|| format!("{:064x}", (i * 31 + j) % 300)),
-            notes: if midi { (0..16).map(|k| (48 + (rnd() * 24.0) as u8, k as f64 * 0.5, 0.5)).collect() } else { vec![] }, vel: vec![], repeats: vec![],
+            notes: if midi { (0..16).map(|k| (48 + (rnd() * 24.0) as u8, k as f64 * 0.5, 0.5)).collect() } else { vec![] }, vel: vec![], note_keys: vec![], repeats: vec![],
             color: None, mute: false, lock: false, fades: None, gain: vec![],
         }).collect();
         Track { id: format!("t{i}"), name: format!("Track {}", i + 1), color: PALETTE[i % 12], midi, clips, lanes: vec![], comp: vec![], ..Default::default() }

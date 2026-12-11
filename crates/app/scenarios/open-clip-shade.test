@@ -1,0 +1,13 @@
+# The clip open in the Detail View is highlighted as in Ableton Live 12 (#837, Leo 2026-12-10, "highlight it like in
+# live"): its body under the name bar takes Live's selection shade (the light blue 70 % over its color); the name bar
+# keeps the clip's color. Another clip opened, Bass is its own color again. A point between the waveform's lines.
+open: Demo Song
+size: 1440x900
+click:@clip:Bass
+frame
+expect:open_clip=Bass
+expect:pixel@1000,225=95b7c5
+click:@clip:Keys
+frame
+expect:open_clip=Keys
+expect:pixel@1000,225=d4552b

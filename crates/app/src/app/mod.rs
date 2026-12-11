@@ -139,8 +139,11 @@ pub struct Data {
     pub fx: HashMap<String, usize>,
     /// "2 of 4" on a clip's name bar when other sounds are offered for it (sound options), by clip id.
     pub tags: HashMap<String, String>,
-    /// The clip the Detail View shows (the thread, pick 11): its name bar turns inside out.
+    /// The clip the Detail View shows (the thread, pick 11): its body in Live's selection shade (#837).
     pub open: Mutex<Option<String>>,
+    /// The notes selected in the piano roll (`project::note_key` of their ids): the open clip draws them as the roll
+    /// does (#838).
+    pub open_notes: Mutex<Arc<HashSet<u64>>>,
     /// The project's bars (its signatures): the Bar grid, Nudge and the loop's bars go by them.
     pub bars: crate::ruler::Bars,
 }
