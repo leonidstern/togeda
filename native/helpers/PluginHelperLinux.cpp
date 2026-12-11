@@ -25,7 +25,9 @@ int main(int argc, const char* argv[]) {
         if (name == "shown") x11::setShown(on);              // Togeda in front or not
         if (name == "front") x11::setAbove(on);              // Keep plug-in windows in front
     };
-    // Togeda's keys from plug-in windows (Keys.h on a Mac) wait: the plug-in's own X window has the keyboard here.
+    // Togeda's keys from plug-in windows (Front.h's handBackKeys on a Mac), and where each window was last.
+    hooks.keys = [](const std::vector<std::string>& combos) { x11::handBack(combos, pluginHelperKey); };
+    if (argc >= 4) x11::rememberIn((fs::u8path(argv[3]) / "plugin-windows.json").string());
     if (!runPluginHelper(argc, argv, rc, hooks)) return 2;  // only ever started by the app
     return rc;
 }

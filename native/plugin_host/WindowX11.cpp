@@ -1,5 +1,6 @@
 #include "WindowX11.h"
 
+#include <X11/XKBlib.h>
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -9,9 +10,15 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <map>
 #include <memory>
+#include <set>
+#include <vector>
 
+#include <nlohmann/json.hpp>
+
+#include "KeysX11.h"
 #include "RunLoopLinux.h"
 
 namespace bridge::x11 {
@@ -24,7 +31,8 @@ namespace {
     F(XDisplayWidth) F(XDisplayHeight) F(XCreateSimpleWindow) F(XDestroyWindow) F(XMapRaised) F(XMapWindow)         \
     F(XUnmapWindow) F(XRaiseWindow) F(XResizeWindow) F(XMoveWindow) F(XSelectInput) F(XInternAtom)                 \
     F(XSetWMProtocols) F(XChangeProperty) F(XStoreName) F(XAllocSizeHints) F(XSetWMNormalHints) F(XFree)          \
-    F(XAllocClassHint) F(XSetClassHint) F(XPending) F(XNextEvent) F(XFlush) F(XSendEvent) F(XSetErrorHandler)
+    F(XAllocClassHint) F(XSetClassHint) F(XPending) F(XNextEvent) F(XFlush) F(XSendEvent) F(XSetErrorHandler)      \
+    F(XGrabKey) F(XUngrabKey) F(XTranslateCoordinates) F(XGetWindowProperty) F(XkbSetDetectableAutoRepeat)
 
 struct Lib {
 #define DAW_X11_FIELD(name) decltype(&::name) name = nullptr;
@@ -52,13 +60,22 @@ Lib& lib() {
 }
 
 struct Atoms {
-    Atom protocols, deleteWindow, netName, utf8, netState, netAbove, netActive, netPid, netType, typeNormal;
+    Atom protocols, deleteWindow, netName, utf8, netState, netAbove, netActive, netPid, netType, typeNormal, netFrame;
 };
 
 Display* gDisplay = nullptr;
 bool gTried = false;
 Atoms gAtoms{};
 bool gAbove = true, gShown = true;
+
+// Togeda's keys handed back from plug-in windows (handBack) and where they go.
+std::vector<x11keys::Key> gKeys;
+std::function<void(const std::string&, bool)> gKeyOut;
+
+// Where each plug-in window was last, by title (rememberIn): the window frame's top left.
+std::string gPlacesFile;
+std::map<std::string, std::pair<int, int>> gPlaces;
+int gSaveTimer = 0;
 }  // namespace
 
 struct Window {
@@ -67,7 +84,10 @@ struct Window {
     bool resizable = false;
     bool mapped = false;   // shown by Togeda (setShown may hide it for a while)
     bool closing = false;
+    bool seen = false;
+    int x = 0, y = 0;           // where show() put its frame          // mapped by the X server: moves from here on are the person's
     int width = 0, height = 0;  // the inside, as last set or reported
+    std::set<unsigned> held;    // handed-back keys down now (a press again is a repeat)
     std::function<void()> onClose;
     std::function<void(int&, int&)> onResize;
 };
@@ -98,7 +118,9 @@ bool connect() {
     gAtoms = {atom("WM_PROTOCOLS"),   atom("WM_DELETE_WINDOW"),      atom("_NET_WM_NAME"),
               atom("UTF8_STRING"),    atom("_NET_WM_STATE"),         atom("_NET_WM_STATE_ABOVE"),
               atom("_NET_ACTIVE_WINDOW"), atom("_NET_WM_PID"),       atom("_NET_WM_WINDOW_TYPE"),
-              atom("_NET_WM_WINDOW_TYPE_NORMAL")};
+              atom("_NET_WM_WINDOW_TYPE_NORMAL"), atom("_NET_FRAME_EXTENTS")};
+    // Key repeats arrive as presses without releases between them, so a held key reads as one (KeyPress below).
+    x.XkbSetDetectableAutoRepeat(gDisplay, True, nullptr);
     runloop::addFd(x.XConnectionNumber(gDisplay), [](int) { readEvents(); });
     return true;
 }
@@ -143,7 +165,9 @@ void sizeHints(Window* w) {
     Lib& x = lib();
     XSizeHints* h = x.XAllocSizeHints();
     if (!h) return;
-    h->flags = PMinSize | PMaxSize;
+    h->flags = PMinSize | PMaxSize | PPosition | USPosition;  // the place show() picked, kept by the window manager
+    h->x = w->x;
+    h->y = w->y;
     h->min_width = w->resizable ? 64 : w->width;
     h->min_height = w->resizable ? 64 : w->height;
     h->max_width = w->resizable ? 16384 : w->width;
@@ -152,11 +176,84 @@ void sizeHints(Window* w) {
     x.XFree(h);
 }
 
+void writePlaces() {
+    if (gSaveTimer) runloop::removeTimer(gSaveTimer);
+    gSaveTimer = 0;
+    if (gPlacesFile.empty()) return;
+    nlohmann::json j = nlohmann::json::object();
+    for (const auto& [title, at] : gPlaces) j[title] = {at.first, at.second};
+    const std::string tmp = gPlacesFile + ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::trunc);
+        if (!out) return;
+        out << j.dump(1);
+        if (!out) return;
+    }
+    std::rename(tmp.c_str(), gPlacesFile.c_str());
+}
+
+// The window's frame (title bar and edges included) on the screen: where the window manager puts it back on a move.
+bool framePlace(Window* w, int& fx, int& fy) {
+    Lib& x = lib();
+    const ::Window root = x.XRootWindow(gDisplay, x.XDefaultScreen(gDisplay));
+    ::Window child = 0;
+    if (!x.XTranslateCoordinates(gDisplay, w->xid, root, 0, 0, &fx, &fy, &child)) return false;
+    Atom type = 0;
+    int format = 0;
+    unsigned long n = 0, after = 0;
+    unsigned char* data = nullptr;
+    if (x.XGetWindowProperty(gDisplay, w->xid, gAtoms.netFrame, 0, 4, False, XA_CARDINAL, &type, &format, &n, &after, &data) ==
+            Success &&
+        data) {
+        if (format == 32 && n == 4) {  // left, right, top, bottom
+            const long* e = reinterpret_cast<const long*>(data);
+            fx -= int(e[0]);
+            fy -= int(e[2]);
+        }
+        x.XFree(data);
+    }
+    return true;
+}
+
+// The person moved it (or the window manager placed it): remembered by its title, written half a second later.
+void remember(Window* w) {
+    if (gPlacesFile.empty()) return;
+    int fx = 0, fy = 0;
+    if (!framePlace(w, fx, fy)) return;
+    auto& at = gPlaces[w->title];
+    if (at == std::make_pair(fx, fy)) return;
+    at = {fx, fy};
+    if (!gSaveTimer) gSaveTimer = runloop::addTimer(500, [] { writePlaces(); });
+}
+
+// Togeda's keys (handBack) and Ctrl+W on the window. The grab sits on the top window, so a key comes here while the
+// plug-in's own window inside it has the keyboard. A grab names its modifiers exactly: once more for each of Caps
+// Lock and Num Lock on.
+void grabKeys(Window* w) {
+    Lib& x = lib();
+    x.XUngrabKey(gDisplay, AnyKey, AnyModifier, w->xid);
+    std::vector<x11keys::Key> keys = gKeys;
+    for (const auto& k : x11keys::keysOf("Mod+W")) keys.push_back(k);
+    for (const auto& k : keys)
+        for (unsigned locks : {0u, unsigned(x11keys::kLock), unsigned(x11keys::kMod2), unsigned(x11keys::kLock | x11keys::kMod2)})
+            x.XGrabKey(gDisplay, int(k.code), k.mods | locks, w->xid, False, GrabModeAsync, GrabModeAsync);
+}
+
 void destroy(Window* w) {
+    if (gSaveTimer) writePlaces();  // a move half a second ago, before the helper may end
     gWindows.erase(w->xid);
     lib().XDestroyWindow(gDisplay, w->xid);
     lib().XFlush(gDisplay);
     delete w;
+}
+
+// Closed as a person would (the window manager's close, Ctrl+W): the editor lets go of the window first.
+void personCloses(Window* w) {
+    if (w->closing) return;
+    w->closing = true;
+    auto onClose = std::move(w->onClose);
+    if (onClose) onClose();
+    destroy(w);
 }
 
 void readEvents() {
@@ -169,12 +266,24 @@ void readEvents() {
         Window* w = it->second;
         if (e.type == ClientMessage && Atom(e.xclient.message_type) == gAtoms.protocols &&
             Atom(e.xclient.data.l[0]) == gAtoms.deleteWindow) {
-            if (w->closing) continue;
-            w->closing = true;
-            auto onClose = std::move(w->onClose);
-            if (onClose) onClose();  // the editor lets go of the window first
-            destroy(w);
+            personCloses(w);
+        } else if (e.type == KeyPress && !w->closing) {
+            const unsigned code = e.xkey.keycode, state = e.xkey.state & x11keys::kCombo;
+            const std::string combo = x11keys::comboOf(code, state);
+            if (combo == "Mod+W") {  // as Cmd+W on a Mac: the plug-in window closes, not Togeda's tab
+                personCloses(w);
+                continue;
+            }
+            const bool repeat = !w->held.insert(code).second;
+            if (!combo.empty() && gKeyOut) gKeyOut(combo, repeat);
+        } else if (e.type == KeyRelease) {
+            w->held.erase(e.xkey.keycode);
+        } else if (e.type == MapNotify) {
+            w->seen = true;
+        } else if (e.type == UnmapNotify) {
+            w->held.clear();
         } else if (e.type == ConfigureNotify && !w->closing) {
+            if (w->seen) remember(w);
             int width = e.xconfigure.width, height = e.xconfigure.height;
             if (width == w->width && height == w->height) continue;
             w->width = width;
@@ -240,6 +349,7 @@ Window* open(const std::string& title, int width, int height, bool resizable, st
     }
     sizeHints(w);
     applyAbove(w);
+    grabKeys(w);
     x.XFlush(gDisplay);
     return w;
 }
@@ -249,16 +359,24 @@ unsigned long id(Window* w) { return w ? w->xid : 0; }
 void show(Window* w) {
     if (!w || !gDisplay) return;
     Lib& x = lib();
-    // Where the pointer is, in the middle of its screen, a little below and right of the plug-in windows already
-    // open (Front.h's placePluginWindow without the remembered place).
+    // Where it was last time (by title, "Bass · Pro-Q 3") while that is still on the screen; otherwise in the middle
+    // of the screen, a little below and right of the plug-in windows already open (Front.h's placePluginWindow).
     const int screen = x.XDefaultScreen(gDisplay);
     const int sw = x.XDisplayWidth(gDisplay, screen), sh = x.XDisplayHeight(gDisplay, screen);
-    int open = 0;
-    for (const auto& [id, o] : gWindows)
-        if (o != w && o->mapped) ++open;
-    const int px = std::clamp(sw / 2 - w->width / 2 + 24 * open, 0, std::max(0, sw - w->width));
-    const int py = std::clamp(sh / 2 - w->height / 2 + 24 * open, 0, std::max(0, sh - w->height));
-    x.XMoveWindow(gDisplay, w->xid, px, py);
+    const auto saved = gPlaces.find(w->title);
+    if (saved != gPlaces.end() && saved->second.first + 40 >= 0 && saved->second.first + 40 < sw &&
+        saved->second.second >= 0 && saved->second.second + 10 < sh) {
+        w->x = saved->second.first;
+        w->y = saved->second.second;
+    } else {
+        int open = 0;
+        for (const auto& [id, o] : gWindows)
+            if (o != w && o->mapped) ++open;
+        w->x = std::clamp(sw / 2 - w->width / 2 + 24 * open, 0, std::max(0, sw - w->width));
+        w->y = std::clamp(sh / 2 - w->height / 2 + 24 * open, 0, std::max(0, sh - w->height));
+    }
+    sizeHints(w);
+    x.XMoveWindow(gDisplay, w->xid, w->x, w->y);
     w->mapped = true;
     if (gShown) {
         x.XMapRaised(gDisplay, w->xid);
@@ -289,6 +407,28 @@ void close(Window* w) {
     if (!w || w->closing) return;
     w->closing = true;
     destroy(w);
+}
+
+void rememberIn(const std::string& file) {
+    gPlacesFile = file;
+    gPlaces.clear();
+    std::ifstream in(file);
+    if (!in) return;
+    const nlohmann::json j = nlohmann::json::parse(in, nullptr, false);
+    if (!j.is_object()) return;
+    for (const auto& [title, at] : j.items())
+        if (at.is_array() && at.size() == 2 && at[0].is_number_integer() && at[1].is_number_integer())
+            gPlaces[title] = {at[0].get<int>(), at[1].get<int>()};
+}
+
+void handBack(const std::vector<std::string>& combos, std::function<void(const std::string& combo, bool repeat)> key) {
+    gKeyOut = std::move(key);
+    gKeys.clear();
+    for (const auto& c : combos)
+        for (const auto& k : x11keys::keysOf(c)) gKeys.push_back(k);
+    if (!gDisplay) return;
+    for (const auto& [id, w] : gWindows) grabKeys(w);
+    lib().XFlush(gDisplay);
 }
 
 void setAbove(bool on) {
