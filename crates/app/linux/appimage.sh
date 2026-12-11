@@ -10,6 +10,7 @@
 #   togeda.desktop, togeda.png, .DirIcon     what appimagetool and desktops read at the top
 #   usr/bin/togeda                           the app (rpath $ORIGIN/../lib)
 #   usr/lib/libtogeda_engine.so              the engine
+#   usr/lib/togeda/togeda-plugins, togeda-helper   plug-ins in their own processes, scans (when the build has them)
 #   usr/share/applications/togeda.desktop    Exec=togeda %U (AppRun writes the AppImage's own path when it installs it)
 #   usr/share/mime/packages/togeda.xml       .togeda, .dawproject, .aaf, .als
 #   usr/share/icons/hicolor/{256,512}/apps   the Slab
@@ -74,6 +75,17 @@ if readelf -d "$EXE" | grep -q 'libtogeda_engine'; then
   [ -f "$ENGINE" ] || { echo "libtogeda_engine.so not found (give ENGINE)" >&2; exit 1; }
   readelf -d "$EXE" | grep -q 'ORIGIN/../lib' || { echo "$EXE has no \$ORIGIN/../lib rpath: build it with this script" >&2; exit 1; }
 fi
+# The plug-in helpers, from the engine's CMake build when it has them: togeda-plugins runs plug-ins and their windows
+# in their own processes, togeda-helper scans. Without them the app runs plug-ins in its own process.
+HELPERS=()
+if [ -n "$ENGINE" ]; then
+  CMAKE_BUILD=$(dirname "$ENGINE")
+  if cmake --build "$CMAKE_BUILD" --target help 2>/dev/null | grep -q 'togeda-plugins'; then
+    echo "== Plug-in helpers"
+    nice -n 10 cmake --build "$CMAKE_BUILD" --target togeda-helper togeda-plugins
+    HELPERS=("$CMAKE_BUILD/togeda-helper" "$CMAKE_BUILD/togeda-plugins")
+  fi
+fi
 
 APPDIR=$(mktemp -d)/Togeda.AppDir
 trap 'rm -rf "$(dirname "$APPDIR")"' EXIT
@@ -82,6 +94,7 @@ mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib" "$APPDIR/usr/share/applications" "$
   "$APPDIR/usr/share/togeda" "$APPDIR/usr/share/fonts/togeda"
 install -m 755 "$EXE" "$APPDIR/usr/bin/togeda"
 [ -z "$ENGINE" ] || install -m 755 "$ENGINE" "$APPDIR/usr/lib/libtogeda_engine.so"
+for h in "${HELPERS[@]}"; do install -D -m 755 "$h" "$APPDIR/usr/lib/togeda/$(basename "$h")"; done
 install -m 755 "$HERE/AppRun" "$APPDIR/AppRun"
 install -m 644 "$HERE/togeda.desktop" "$APPDIR/togeda.desktop"
 install -m 644 "$HERE/togeda.desktop" "$APPDIR/usr/share/applications/togeda.desktop"
@@ -93,7 +106,7 @@ install -m 644 "$HERE/icons/togeda-256.png" "$APPDIR/togeda.png"
 ln -s togeda.png "$APPDIR/.DirIcon"
 cp "$ROOT"/crates/app/fonts/Inter-* "$APPDIR/usr/share/fonts/togeda/"
 printf '%s' "$VERSION" > "$APPDIR/usr/share/togeda/version"
-strip --strip-debug "$APPDIR/usr/bin/togeda" ${ENGINE:+"$APPDIR/usr/lib/libtogeda_engine.so"} 2>/dev/null || true
+strip --strip-debug "$APPDIR/usr/bin/togeda" ${ENGINE:+"$APPDIR/usr/lib/libtogeda_engine.so"} "$APPDIR"/usr/lib/togeda/* 2>/dev/null || true
 
 mkdir -p "$OUT"
 DEST=$OUT/Togeda-$ARCH.AppImage
