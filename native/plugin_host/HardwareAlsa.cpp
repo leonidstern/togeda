@@ -10,6 +10,7 @@
 // Both run at the engine's rate (ALSA converts when the device can't), Buffer Size frames a cycle on a thread of
 // their own that blocks on the device's clock; host times are steady-clock nanoseconds, as NativeOut's on Linux.
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -63,6 +64,7 @@ public:
 
     bool start(const std::string& picked, Cycle cycle, std::string& error) override {
         stop();
+        trip_.store(0, std::memory_order_relaxed);
         std::string id = picked;
         std::string name;
         if (id.empty()) id = env(output_ ? "TOGEDA_HW_DEVICE" : "TOGEDA_IN_DEVICE");
@@ -107,6 +109,7 @@ public:
         return info_;
     }
     double hostRate() const override { return 1e9; }
+    int roundTripHint() const override { return trip_.load(std::memory_order_relaxed); }
 
 private:
     struct Pcm {
@@ -157,8 +160,24 @@ private:
                 std::fill(play.begin(), play.end(), 0.0f);
                 for (int i = 0; i < 2; ++i) a_.pcmWritei(out.pcm, play.data(), static_cast<unsigned long>(n));
             }
-            if (!linked_ || !out.pcm) a_.pcmStart(in.pcm);
-            else a_.pcmStart(out.pcm);
+            if (linked_ || !out.pcm) {
+                a_.pcmStart(out.pcm ? out.pcm : in.pcm);
+                return;
+            }
+            a_.pcmStart(out.pcm);  // not linked: both started back to back, not the output when its queue fills
+            a_.pcmStart(in.pcm);
+        };
+        // An overrun or underrun on either side starts both again as they started: the output two cycles ahead and
+        // both streams started in the same step, so what goes out at an io frame comes back the same number of frames
+        // later as before (Hardware.h, Timing: Ping's Delay stays right). Recovering only the side that ran dry, or
+        // letting an unlinked output start when its queue fills, moved the round trip by whole cycles.
+        constexpr int kSettle = 8, kSums = 16;
+        std::array<int, kSums> sums{};
+        int cycles = 0;
+        const auto restart = [&] {
+            if (out.pcm) a_.pcmDrop(out.pcm), a_.pcmRecover(out.pcm, -EPIPE, 1);
+            a_.pcmDrop(in.pcm), a_.pcmRecover(in.pcm, -EPIPE, 1);
+            prime();
         };
         prime();
         while (run_) {
@@ -168,8 +187,7 @@ private:
                     std::this_thread::sleep_for(std::chrono::milliseconds(50));
                     continue;
                 }
-                if (out.pcm) a_.pcmDrop(out.pcm), a_.pcmRecover(out.pcm, -EPIPE, 1);
-                prime();
+                restart();
                 continue;
             }
             if (got == 0) continue;
@@ -181,6 +199,17 @@ private:
             if (out.pcm) {  // when this cycle's output plays
                 if (a_.pcmDelay(out.pcm, &delay) < 0) delay = 0;
                 host = now + ns(delay);
+                // The round trip in io frames, for the estimate before a Ping: this cycle, what waits to be read and what
+                // waits to play (a late wake moves frames from one queue to the other, never the sum). The median of 16
+                // cycles once the queues have settled after the start: each queue is read a moment apart, and a
+                // plug-in's is partly a guess from the clock.
+                long waiting = 0;
+                if (++cycles > kSettle && cycles <= kSettle + kSums && a_.pcmDelay(in.pcm, &waiting) >= 0)
+                    sums[size_t(cycles - kSettle - 1)] = frames + int(std::max(0L, waiting)) + int(std::max(0L, delay));
+                if (cycles == kSettle + kSums) {
+                    std::nth_element(sums.begin(), sums.begin() + kSums / 2, sums.end());
+                    trip_.store(sums[kSums / 2], std::memory_order_relaxed);
+                }
             } else {  // when its first frame was recorded: what's still waiting in the device, then these
                 if (a_.pcmDelay(in.pcm, &delay) < 0) delay = 0;
                 host = now - std::min(now, ns(delay + frames));
@@ -202,7 +231,8 @@ private:
                     done += int(w);
                     continue;
                 }
-                if (a_.pcmRecover(out.pcm, int(w), 1) < 0) break;
+                if (a_.pcmRecover(out.pcm, int(w), 1) >= 0) restart();  // the rest of this cycle is lost
+                break;
             }
         }
         if (out.pcm) {
@@ -220,6 +250,7 @@ private:
     const bool output_;
     bool linked_ = false;
     std::atomic<bool> run_{false};
+    std::atomic<int> trip_{0};  // roundTripHint, 0 until measured
     std::thread thread_;
     mutable std::mutex mutex_;
     Info info_;

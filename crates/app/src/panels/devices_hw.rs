@@ -66,8 +66,8 @@ impl DevicePanel {
         if let Some(g) = gear.as_ref().filter(|g| !g.here) {
             let (tid, key) = (t.id.clone(), s.key.clone());
             return div().flex().flex_col().gap(theme::sp(1.5))
-                .child(words(&format!("The gear is on {}. Here the track plays without it, in time. You hear the gear once its track is committed on that Mac.", g.mac)))
-                .child(Push::new(SharedString::from(format!("hw-here-{}", s.key)), "Use on This Mac").small()
+                .child(words(&format!("The gear is on {}. Here the track plays without it, in time. You hear the gear once its track is committed on that {}.", g.mac, hw::MACHINE.to_lowercase())))
+                .child(Push::new(SharedString::from(format!("hw-here-{}", s.key)), format!("Use on This {}", hw::MACHINE)).small()
                     .on_click(cx.listener(move |p, _, _, cx| p.hw_send(&tid, &key, "here", None, cx))))
                 .into_any_element();
         }

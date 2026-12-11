@@ -66,6 +66,13 @@
 
 namespace bridge {
 
+// What the gear's computer is called in sentences: a Mac, else (Linux) a computer.
+#ifdef __APPLE__
+inline constexpr const char* kMachine = "Mac";
+#else
+inline constexpr const char* kMachine = "computer";
+#endif
+
 // The audio interface, open for input and output together at the engine's rate (setRate before start).
 class AudioDuplex {
 public:
@@ -91,6 +98,9 @@ public:
     };
     virtual Info info() const = 0;
     virtual double hostRate() const = 0;
+    // The round trip in io frames the device's own queues give (a cycle, what waits to be read, what waits to play),
+    // for the estimate before a Ping or Calibrate; 0 when it can't say (the hub estimates two cycles and a little).
+    virtual int roundTripHint() const { return 0; }
     // The sample rate the next start() asks the device for (44.1, 48, 88.2 or 96 kHz).
     void setRate(int rate) { rate_.store(rate, std::memory_order_relaxed); }
     int rate() const { return rate_.load(std::memory_order_relaxed); }
@@ -275,6 +285,8 @@ private:
     std::string tripKey(const std::string& id, int buffer) const;  // roundTrips_'s key
     void tellListeners();
     int tripBuffer_ = 0;  // mutex_: the buffer size trip_ is for
+    int tripHint_ = 0;    // mutex_: the device's roundTripHint trip_ is for
+    int estimate(int buffer) const;  // the round trip before a Ping or Calibrate
     std::map<int, std::function<void()>> listeners_;  // under listenMutex_
     std::mutex listenMutex_;
     int nextListener_ = 1;
