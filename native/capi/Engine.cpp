@@ -206,6 +206,7 @@ struct TogedaConn {
 
 struct TogedaEngine {
     std::shared_ptr<OwnLoop> own;  // before the bridge: destroyed after it
+    std::shared_ptr<bool> keysLive = std::make_shared<bool>(true);  // Linux plug-in windows' keys (the editor's thread)
     std::shared_ptr<Link> link = std::make_shared<Link>();
     std::unique_ptr<Bridge> bridge;
     TogedaEventFn event = nullptr;
@@ -235,6 +236,8 @@ extern "C" int togeda_engine_run_helper(int argc, const char* const* argv) {
             if (name == "shown") x11::setShown(on);
             if (name == "front") x11::setAbove(on);
         };
+        hooks.keys = [](const std::vector<std::string>& combos) { x11::handBack(combos, pluginHelperKey); };
+        if (argc >= 4) x11::rememberIn((fs::u8path(argv[3]) / "plugin-windows.json").string());
         if (runPluginHelper(argc, argv, rc, hooks)) return rc;
     }
 #endif
@@ -363,6 +366,18 @@ extern "C" TogedaEngine* togeda_engine_start(const TogedaEngineConfig* c, char* 
         togeda_embed::watchPluginWindows(*e->bridge, [me](const std::string& combo, bool repeat) { me->say(repeat ? "keyRepeat" : "key", combo); });
     }
 #endif
+#ifdef DAW_BRIDGE_X11
+    // Linux: Togeda's keys back from the plug-in helpers' windows (WindowX11.h handBack), on the editor's thread.
+    if (!c->own_thread) {
+        TogedaEngine* me = e.get();
+        auto live = me->keysLive;  // false once stopped: a key still queued then goes nowhere
+        onPluginHelperKey([me, live, post](const std::string& combo, bool repeat) {
+            post([me, live, combo, repeat] {
+                if (*live) me->say(repeat ? "keyRepeat" : "key", combo);
+            });
+        });
+    }
+#endif
     return e.release();
 }
 
@@ -440,6 +455,12 @@ extern "C" void togeda_engine_stop(TogedaEngine* e) {
     }
 #ifdef __APPLE__
     if (!e->own) togeda_embed::unwatchPluginWindows();
+#endif
+#ifdef DAW_BRIDGE_X11
+    if (!e->own) {
+        onPluginHelperKey(nullptr);
+        *e->keysLive = false;
+    }
 #endif
     // Our own loop: the bridge ends on it, after the work already queued for it (a closing connection's).
     if (e->own) e->own->finish([e] { e->bridge.reset(); });

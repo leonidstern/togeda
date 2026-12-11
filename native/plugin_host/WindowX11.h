@@ -9,6 +9,7 @@
 
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace bridge::x11 {
 
@@ -30,6 +31,15 @@ void show(Window* w);         // placed and shown, in front
 void resize(Window* w, int width, int height);
 void focus(Window* w);        // Plug-in Window again: shown and in front
 void close(Window* w);        // closed by Togeda: no onClose
+
+// Before the first window: the file that keeps where each plug-in window was (by title), read now and written
+// after the person moves one. A window opens there again while that place is on the screen (Front.h's twin).
+void rememberIn(const std::string& file);
+
+// Togeda's keys in plug-in windows (Front.h's handBackKeys): these combos (Keys.h's words, Mod is Ctrl) go to `key`
+// instead of the plug-in while one of its windows has the keyboard; Ctrl+W closes that window. X can't tell a
+// plug-in's text field from the rest of it, so a key handed back is the app's there too.
+void handBack(const std::vector<std::string>& combos, std::function<void(const std::string& combo, bool repeat)> key);
 
 // Settings from the app (Front.h's twins): keep plug-in windows above others, and show or hide them all while
 // Togeda is or isn't the app in front.

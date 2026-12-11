@@ -88,7 +88,7 @@ native/: the C++20 engine in the same process: real-time player and mixer, audio
 AU, VST3 and CLAP hosting, chains and racks, hardware inserts, scans and one helper process per plug-in.
 
 - **AU, VST3, CLAP hosts**: Loading and running each format, their editors and vendor presets. `native/plugin_host/AuHost`, `native/plugin_host/Vst3`, `native/plugin_host/Clap`, `native/plugin_host/VendorPresets`, `native/plugin_host/Host.`, `native/plugin_host/TestHost`
-- **Chains and devices**: Plug-in chains and racks, the device host, remote hosting in helpers, spectrum, MIDI clock. `native/plugin_host/Chain`, `native/plugin_host/DeviceHost`, `native/plugin_host/RemoteHost`, `native/plugin_host/Spectrum`, `native/plugin_host/MidiClock`, `native/plugin_host/Workgroup`, `native/plugin_host/Keys`, `native/plugin_host/Front`, `native/plugin_host/CachePath`, `native/plugin_host/RunLoopLinux`, `native/plugin_host/WindowX11`
+- **Chains and devices**: Plug-in chains and racks, the device host, remote hosting in helpers, spectrum, MIDI clock. `native/plugin_host/Chain`, `native/plugin_host/DeviceHost`, `native/plugin_host/RemoteHost`, `native/plugin_host/Spectrum`, `native/plugin_host/MidiClock`, `native/plugin_host/Workgroup`, `native/plugin_host/Keys`, `native/plugin_host/Front`, `native/plugin_host/CachePath`, `native/plugin_host/RunLoopLinux`, `native/plugin_host/WindowX11`, `native/plugin_host/KeysX11`
 - **Hardware inserts**: Outboard gear as inserts: sends, returns and latency. `native/plugin_host/Hardware`
 - **Scans and helpers**: Plug-in scans in Togeda Helper, one Togeda Plug-ins process per plug-in. `native/plugin_host/Scan`, `native/helpers/`, `native/plugin_host/`
 

@@ -2,7 +2,9 @@
 // every VST3 and CLAP plug-in on the computer is scanned through togeda-helper, made in togeda-plugins as the app
 // makes them, and its editor opened in an X11 window there. Each window is found by its title, photographed
 // (ImageMagick's import) and checked to show something; the first of each format is closed as a person would
-// (WM_DELETE_WINDOW, which must reach the plug-in object as "editor closed"), the rest by Togeda.
+// (WM_DELETE_WINDOW, which must reach the plug-in object as "editor closed"), the rest by Togeda. The first of each
+// format also hands Togeda's keys back while the plug-in's own window has the keyboard (Space, Ctrl+S, not A), closes
+// on Ctrl+W, and opens again where it was moved to.
 //
 //   DISPLAY=:99 linux-plugin-window-test <togeda-plugins> <folder for the pictures> [limit per format]
 #include <X11/Xlib.h>
@@ -13,9 +15,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <future>
+#include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "HostFor.h"
 #include "RemoteHost.h"
@@ -80,6 +85,34 @@ void closeAsPerson(unsigned long xid) {
     XCloseDisplay(d);
 }
 
+// The plug-in's own window inside ours (the editor embeds there), else ours.
+unsigned long innerWindow(unsigned long xid) {
+    Display* d = XOpenDisplay(nullptr);
+    if (!d) return xid;
+    ::Window root = 0, parent = 0, *kids = nullptr;
+    unsigned n = 0;
+    unsigned long inner = xid;
+    if (XQueryTree(d, xid, &root, &parent, &kids, &n) && n > 0) inner = kids[n - 1];
+    if (kids) XFree(kids);
+    XCloseDisplay(d);
+    return inner;
+}
+
+// "x,y" of a window's inside on the screen.
+std::string position(unsigned long xid) {
+    return run("xdotool getwindowgeometry " + std::to_string(xid) + " 2>/dev/null | sed -n 's/.*Position: \\([0-9]*,[0-9]*\\).*/\\1/p'");
+}
+
+std::mutex gKeysMutex;
+std::vector<std::string> gKeysHeard;
+std::vector<std::string> keysHeard(int waitMs) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(waitMs));
+    std::lock_guard<std::mutex> l(gKeysMutex);
+    auto out = gKeysHeard;
+    gKeysHeard.clear();
+    return out;
+}
+
 void testFormat(const std::string& format, const std::string& helper, const fs::path& data, const fs::path& pics, int limit) {
     auto inner = makeHostFor(format, data, runloop::post);
     if (!inner) return expect(false, format + " host");
@@ -108,7 +141,7 @@ void testFormat(const std::string& format, const std::string& helper, const fs::
         p->onEditorClosed = [&] { closed = true; };
         const std::string title = "Test - " + d.name + " - " + format;
         p->openEditor(title);
-        const unsigned long xid = findWindow(title, 5000);
+        unsigned long xid = findWindow(title, 5000);
         expect(xid != 0, format + " " + d.name + ": its window opens");
         if (!xid) continue;
         std::this_thread::sleep_for(std::chrono::milliseconds(1500));  // its first frames
@@ -119,6 +152,42 @@ void testFormat(const std::string& format, const std::string& helper, const fs::
         expect(!colors.empty() && std::stoi(colors) > 8,
                format + " " + d.name + ": the editor draws in it (" + size + ", " + (colors.empty() ? "no" : colors) + " colors)");
         if (n == 1) {
+            const std::string w = std::to_string(xid), name = format + " " + d.name;
+            // Togeda's keys while the plug-in's own window has the keyboard.
+            run("xdotool windowfocus --sync " + std::to_string(innerWindow(xid)) + " 2>/dev/null");
+            keysHeard(200);
+            run("xdotool key space");
+            auto heard = keysHeard(500);
+            expect(heard.size() == 1 && heard[0] == "Space", name + ": Space in its window goes to Togeda");
+            run("xdotool key ctrl+s");
+            heard = keysHeard(500);
+            expect(heard.size() == 1 && heard[0] == "Mod+S", name + ": so does Ctrl+S (Togeda's Mod+S)");
+            run("xdotool key a");
+            heard = keysHeard(500);
+            expect(heard.empty(), name + ": A stays the plug-in's");
+            // Moved, closed by Togeda and opened again: where it was moved to (under a window manager its title bar
+            // takes room: where it ended up).
+            run("xdotool windowmove --sync " + w + " 123 77");
+            std::this_thread::sleep_for(std::chrono::milliseconds(900));  // written half a second after the move
+            const std::string moved = position(xid);
+            std::ifstream places(data / "plugin-windows.json");
+            const std::string kept((std::istreambuf_iterator<char>(places)), std::istreambuf_iterator<char>());
+            expect(kept.find(title) != std::string::npos, name + ": its place is kept in plugin-windows.json");
+            p->closeEditor();
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            p->openEditor(title);
+            const unsigned long again = findWindow(title, 5000);
+            const std::string at = again ? position(again) : "";
+            expect(!moved.empty() && moved != "0,0" && at == moved, name + ": it opens again where it was moved to (" + at + ")");
+            // Ctrl+W closes it as a person would.
+            run("xdotool windowfocus --sync " + std::to_string(innerWindow(again)) + " 2>/dev/null");
+            run("xdotool key ctrl+w");
+            for (int i = 0; i < 50 && !closed; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            expect(closed, name + ": Ctrl+W closes its window");
+            closed = false;
+            p->openEditor(title);
+            xid = findWindow(title, 5000);
+            if (!xid) continue;
             closeAsPerson(xid);
             for (int i = 0; i < 50 && !closed; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
             expect(closed, format + " " + d.name + ": closing the window tells the plug-in object");
@@ -148,6 +217,11 @@ int main(int argc, char** argv) {
     const fs::path data = fs::temp_directory_path() / ("linux-plugin-window-test-" + std::to_string(getpid()));
     fs::create_directories(data);
     setenv("DAW_BRIDGE_SCAN_SHARED", "off", 1);
+    setPluginHelperKeys({"Mod+S", "Space"});
+    onPluginHelperKey([](const std::string& combo, bool) {
+        std::lock_guard<std::mutex> l(gKeysMutex);
+        gKeysHeard.push_back(combo);
+    });
     std::thread work([&] {
         testFormat("VST3", helper, data, pics, limit);
         testFormat("CLAP", helper, data, pics, limit);

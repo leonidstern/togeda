@@ -752,12 +752,19 @@ wraps each format's Host: listing and scanning stay as they were, but
   Wayland), libX11 opened at run time so a computer without a screen needs
   nothing (built only where its headers are: `libx11-dev`). They follow
   `front` (`_NET_WM_STATE_ABOVE`) and `shown` (hidden while Togeda isn't in
-  front); a window's place isn't remembered yet, and Togeda's keys don't
-  come back from a plug-in window (its own X window has the keyboard). Plug-in
+  front). A window opens where it was last (by title, the frame's corner in
+  `plugin-windows.json` in the data folder) while that is on the screen.
+  Togeda's keys (`setPluginHelperKeys`) come back from a plug-in window
+  through key grabs on our top window (`plugin_host/KeysX11.h`: keys by place,
+  Mod is Ctrl, Ctl is Super), so they work while the plug-in's own X window
+  has the keyboard; X can't tell a plug-in's text field, so those keys are
+  Togeda's there too. Ctrl+W closes the plug-in window. Plug-in
   folders: `~/.vst3`, `/usr/lib/vst3`, `/usr/local/lib/vst3` (and lib64);
   `~/.clap`, `/usr/lib/clap`, `/usr/local/lib/clap`, `$CLAP_PATH`. Local test,
   under Xvfb with plug-ins installed: `linux-plugin-window-test` (every
-  editor opens, draws, closes as a person would and by Togeda, reopens).
+  editor opens, draws, closes as a person would and by Togeda, reopens; the
+  first of each format also hands keys back, closes on Ctrl+W and reopens
+  where it was moved; with or without a window manager).
 - Grouping (`DAW_BRIDGE_PLUGIN_PROCESS`): `plugin` (default: one helper per
   plug-in, all its instances in it, as Logic does), `instance`, `together`
   (one for all) or `off` (in the bridge's process, as before). There's no
