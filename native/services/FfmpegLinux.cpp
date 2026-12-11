@@ -188,6 +188,26 @@ bool has(const char* list, const std::string& name) {
     return found;
 }
 
+// The GPU decoder to ask ffmpeg for, found once (crates/video's ffmpeg.rs `hwaccel` does the same): Vulkan Video, else
+// VAAPI, else "" (the CPU). TOGEDA_HWACCEL names one, "none" for the CPU. A file the GPU can't decode still decodes:
+// ffmpeg falls back to the CPU by itself.
+const std::string& hwaccel() {
+    static const std::string found = [] {
+        const char* e = std::getenv("TOGEDA_HWACCEL");
+        if (e) return std::string(std::strcmp(e, "none") == 0 ? "" : e);
+        for (const char* k : {"vulkan", "vaapi"}) {
+            Run r(ffmpeg({"-init_hw_device", k, "-f", "lavfi", "-i", "nullsrc=s=16x16:d=0.04", "-frames:v", "1", "-f", "null", "-"}));
+            if (r.wait()) return std::string(k);
+        }
+        return std::string();
+    }();
+    return found;
+}
+// `-hwaccel <kind>` before an input that is decoded, when there is a GPU decoder.
+void gpu(std::vector<std::string>& args) {
+    if (!hwaccel().empty()) args.insert(args.end(), {"-hwaccel", hwaccel()});
+}
+
 // Runs an encode, reporting `frame=` / `out_time_us=` against the expected length; "" or why not.
 std::string encode(Run& r, double seconds, const std::function<void(double)>& progress, const std::atomic<bool>& cancel,
                    int64_t* frames, const std::string& what) {
@@ -220,7 +240,9 @@ std::string ffPictureCells(const std::string& movie, double from, double to, con
     // Frame i plays at i / fps; the first is the one playing at `from`, started a quarter frame before it.
     const int64_t first = std::max<int64_t>(0, int64_t(std::ceil(from * fps - 1e-6)));
     constexpr int W = kCellsW * 8, H = kCellsH * 8;
-    std::vector<std::string> args = ffmpeg({"-ss", num(std::max(0.0, (double(first) - 0.25) / fps)), "-i", movie});
+    std::vector<std::string> args = ffmpeg({});
+    gpu(args);
+    args.insert(args.end(), {"-ss", num(std::max(0.0, (double(first) - 0.25) / fps)), "-i", movie});
     if (to > 0) args.insert(args.end(), {"-t", num(std::max(0.0, to - double(first) / fps))});
     args.insert(args.end(), {"-map", "0:v:0", "-an", "-sn", "-fps_mode", "passthrough", "-vf",
                              "scale=" + std::to_string(W) + ":" + std::to_string(H) + ":flags=area", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"});
@@ -286,7 +308,9 @@ std::string ffShareVideo(const ShareVideoJob& j, const std::function<void(double
               ":fontcolor=white:box=1:boxcolor=black@0.75:boxborderw=" + std::to_string(pad) +
               ":x=(w-tw)/2:y=" + y;
     }
-    std::vector<std::string> args = ffmpeg({"-ss", num(double(j.first) / j.fps), "-i", j.picture});
+    std::vector<std::string> args = ffmpeg({});
+    gpu(args);
+    args.insert(args.end(), {"-ss", num(double(j.first) / j.fps), "-i", j.picture});
     const bool withAudio = !j.wav.empty();
     if (withAudio) args.insert(args.end(), {"-i", j.wav});
     args.insert(args.end(), {"-map", "0:v:0"});

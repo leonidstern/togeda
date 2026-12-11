@@ -25,6 +25,32 @@ fn ffmpeg() -> Command {
 }
 fn ffprobe() -> Command { Command::new(program("TOGEDA_FFPROBE", "ffprobe")) }
 
+/// The GPU decoder ffmpeg is asked for, found once: Vulkan Video, else VAAPI, else none (the CPU). `TOGEDA_HWACCEL`
+/// names one (`none` for the CPU). A file the GPU can't decode (a codec or profile it lacks) still decodes: ffmpeg falls
+/// back to the CPU by itself. Frames come back to memory either way, as RGBA.
+pub(crate) fn hwaccel() -> Option<&'static str> {
+    static FOUND: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
+    *FOUND.get_or_init(|| {
+        let works = |kind: &str| {
+            ffmpeg()
+                .args(["-init_hw_device", kind, "-f", "lavfi", "-i", "nullsrc=s=16x16:d=0.04", "-frames:v", "1", "-f", "null", "-"])
+                .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+                .status().is_ok_and(|s| s.success())
+        };
+        match std::env::var("TOGEDA_HWACCEL").ok().as_deref() {
+            Some("none") | Some("") => None,
+            Some("vulkan") => Some("vulkan"),
+            Some("vaapi") => Some("vaapi"),
+            _ => ["vulkan", "vaapi"].into_iter().find(|k| works(k)),
+        }
+    })
+}
+/// `-hwaccel <kind>` for a decode, when there is a GPU decoder.
+fn gpu(c: &mut Command) -> &mut Command {
+    if let Some(k) = hwaccel() { c.args(["-hwaccel", k]); }
+    c
+}
+
 /// What to tell a person when the program isn't there.
 fn missing(e: std::io::Error) -> Error {
     if e.kind() == std::io::ErrorKind::NotFound {
@@ -109,7 +135,8 @@ impl Reader {
     fn start(path: &Path, info: &Info, from: i64) -> Result<Reader> {
         // Seek a quarter frame before frame `from`, so it is the first out (ffmpeg drops what comes before -ss).
         let at = ((from as f64 - 0.25) / info.fps).max(0.0);
-        let mut child = ffmpeg()
+        let mut c = ffmpeg();
+        let mut child = gpu(&mut c)
             .args(["-ss", &format!("{at:.6}")])
             .arg("-i")
             .arg(path)
@@ -218,7 +245,7 @@ impl FrameSource for FfSource {
         let mut c = ffmpeg();
         // Within half a second or so the keyframe before will do: decode keyframes only, much quicker.
         if tolerance >= 0.5 { c.args(["-skip_frame", "nokey", "-noaccurate_seek"]); }
-        let out = c
+        let out = gpu(&mut c)
             .args(["-ss", &format!("{t:.6}")])
             .arg("-i")
             .arg(&self.path)

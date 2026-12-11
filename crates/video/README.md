@@ -42,7 +42,8 @@ file ──FrameSource──▶ decoder thread ──▶ ring of N decoded frame
 read, a jump back or more than 2 s ahead starts a new one. `thumb_at` is one ffmpeg run a tile (keyframes only when the
 tolerance allows), `write_jpeg` ffmpeg's MJPEG, `make_playable_copy` and `export_sound` one ffmpeg run each. Programs,
 not libraries: nothing of FFmpeg (LGPL or GPL) is linked or loaded, and the app doesn't ship it. Variable-rate files use
-their average rate. `tests/ffmpeg.rs` encodes the fake source's numbered frames and reads them back (skipped without
+their average rate. Decoding is on the GPU where ffmpeg can (`hwaccel`: Vulkan Video, else VAAPI, else the CPU).
+`tests/ffmpeg.rs` encodes the fake source's numbered frames and reads them back (skipped without
 ffmpeg).
 
 ### Why an Objective-C shim and not objc2

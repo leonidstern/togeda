@@ -538,6 +538,9 @@ The app builds and runs on Linux (x64 and arm64) from the same code; it isn't of
   one ffmpeg decoding forward, a new one on a jump back or more than 2 s ahead); cut marks and Conform's fingerprints,
   Export Video / To Share / Share Copy (the burn-in through ffmpeg's `drawtext`, H.264 through the person's libx264, else
   OpenH264) and an export's M4A copy from `native/services/FfmpegLinux.cpp`. Without ffmpeg each says to install it.
+  Decoding asks ffmpeg for the GPU first (`-hwaccel vulkan`, else `vaapi`, found once a run; `TOGEDA_HWACCEL` names
+  one or `none`); a codec the GPU can't decode falls back to the CPU inside ffmpeg. The window draws the frames through
+  Vulkan either way.
   Still Mac-only here: cut lists and .svg/.html pictures, and `togeda-picture` (agents' stills, sheets, conform).
 - **What is still Mac-only**: everything behind `macshell::mac` does nothing on Linux (Open… panel, Open Recent, About,
   updates, confirmations, Show in Finder), as do plug-in windows, MIDI and audio input.
