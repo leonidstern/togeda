@@ -32,6 +32,8 @@ This folder is a Togeda project (a DAW). Work on it only through the `togeda` co
 - Never edit the `.togeda` file, `Audio Files` or `Backups` by hand.
 
 With the project open in the Togeda app, every edit you make shows in its window within about a second.
+
+A bug or a missing command: open an issue at https://github.com/leonidstern/togeda/issues (the app) or https://github.com/leonidstern/togeda-cli/issues (the `togeda` command line).
 ";
 
 /// The CLAUDE.md beside it: Claude Code reads that name, so it points at AGENTS.md.
@@ -89,6 +91,6 @@ mod tests {
         std::fs::write(d.path().join("AGENTS.md"), "edited").unwrap();
         write_agents_md(d.path());
         assert_eq!(std::fs::read_to_string(d.path().join("AGENTS.md")).unwrap(), "edited");
-        assert!(AGENTS_MD.contains("togeda guide") && AGENTS_MD.contains("--agent"));
+        assert!(AGENTS_MD.contains("togeda guide") && AGENTS_MD.contains("--agent") && AGENTS_MD.contains("github.com/leonidstern/togeda/issues"));
     }
 }

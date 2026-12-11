@@ -6,14 +6,14 @@ Togeda, your window brings each edit in within a second.
 
 ## Get togeda
 
-It comes with the Togeda app at `~/.togeda/bin/togeda`. To type it
+It comes with the Togeda app for Mac at `~/.togeda/bin/togeda`. To type it
 yourself, add that folder to your PATH:
 
 ```sh
 export PATH="$HOME/.togeda/bin:$PATH"
 ```
 
-Without the app (a Mac with Apple silicon, or Linux x64), install it from
+On Linux x64, or a Mac with Apple silicon without the app, install it from
 npm:
 
 ```sh
@@ -42,6 +42,11 @@ Claude Code or any agent calls `togeda` like any other command. No setup.
 - Sections you lock refuse changes.
 - `--json` on every command, `--dry-run` to preview an edit. `togeda guide`
   teaches an agent the rest.
+- Agents report bugs and missing commands as issues: the app's at
+  [github.com/leonidstern/togeda](https://github.com/leonidstern/togeda/issues),
+  the command line's at
+  [github.com/leonidstern/togeda-cli](https://github.com/leonidstern/togeda-cli/issues).
+  Each project's AGENTS.md says so too.
 
 ## Your data
 

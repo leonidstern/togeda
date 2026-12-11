@@ -1,7 +1,7 @@
 # Getting started
 
-**Open Togeda and start making music.** On a Mac, the **Togeda app** needs
-no account and no internet. Your projects stay on your Mac until you choose
+**Open Togeda and start making music.** On a Mac or a Linux PC, the **Togeda app** needs
+no account and no internet. Your projects stay on your computer until you choose
 to share them. Then **Share** puts a project online, so others can listen,
 comment and review.
 
@@ -19,10 +19,18 @@ project.
 1. Download [Togeda for Mac](https://bridge.togeda.app/Togeda-macos.zip).
 2. Move **Togeda** to your Applications folder and open it.
 
+**On Linux:**
+
+1. Download [Togeda for Linux](https://bridge.togeda.app/Togeda-linux.AppImage).
+2. Make it executable (`chmod +x Togeda-linux.AppImage`, or tick **Allow
+   executing file as program** in its properties) and open it. Togeda puts
+   itself in your app list.
+
 The first time, Togeda opens a project called **Demo Song**. Press Space to
 play it. After that, Togeda opens the project you had open last. Your
 plug-ins are ready to use. See [Togeda on your
-Mac](03-togeda-app.md#togeda-on-your-mac).
+Mac](03-togeda-app.md#togeda-on-your-mac) and [Togeda on
+Linux](03-togeda-app.md#togeda-on-linux).
 
 **In a browser, on any computer:** open a project's link, or
 **https://studio.togeda.app**, to listen and comment. You make music in the

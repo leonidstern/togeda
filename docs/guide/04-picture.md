@@ -17,6 +17,10 @@ timecode from the file's timecode track. With none, it starts at 00:00:00:00.
 You can also use an animation or a web page as the picture: see [Animation and code as the
 picture](#animation-and-code-as-the-picture).
 
+On Linux, Togeda reads video through your own **ffmpeg**: install it
+(`sudo apt install ffmpeg` or `sudo dnf install ffmpeg`) first. See [Togeda on
+Linux](03-togeda-app.md#togeda-on-linux).
+
 ![A picture track with its window](images/picture-track.png)
 
 The video file stays on your computer. Only its name, size, frame rate,
