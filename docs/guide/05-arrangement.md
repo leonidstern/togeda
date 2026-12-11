@@ -458,11 +458,10 @@ someone moves meanwhile keeps its move.
 
 ### Going to the next hit
 
-**Jump from hit to hit.** **Option+→** moves the playhead to the next hit in
+**Jump from hit to hit.** With Pro Tools keys, **Tab** moves the playhead to the next hit in
 the selected track's audio, such as a drum hit or the start of a note or word,
-or to the next clip edge, as Tab to Transients does in Pro Tools. **Option+←**
-or **Option+Tab** goes to the one before. Tab itself switches Arrangement and
-Session View. On Windows, **Alt+→** and **Alt+←**.
+or to the next clip edge, as Tab to Transients does in Pro Tools, and **Option+Tab** goes to the one before
+(**Cmd+=** switches Arrangement and Session View there). With Logic keys, **Control+.** and **Control+,**.
 
 - With Logic keys, **Control+.** and **Control+,** go to the next and
   previous hit, and **Shift+→** and **Shift+←** select up to it, as in Logic.
@@ -638,7 +637,7 @@ track. A MIDI track's header says **MIDI**.
 
 ![+ Audio and + MIDI above the track headers, a MIDI track under an audio track](images/add-tracks.png)
 
-- **+ Audio** above the headers (**Cmd+T**; Pro Tools keys: **Cmd+Option+T**) adds an audio track, and
+- **+ Audio** above the headers (**Cmd+T**; Pro Tools keys: **Cmd+Shift+N**) adds an audio track, and
   **+ MIDI** (**Cmd+Shift+T**; Pro Tools and Logic keys: **Cmd+Option+Shift+T**) a MIDI track. Both are in the **Track**
   menu too, and in the timeline's right-click menu. The new track's name
   opens for typing. Type a

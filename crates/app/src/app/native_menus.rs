@@ -70,7 +70,6 @@ const DOCS: &str = "https://togeda.app/docs";
 /// The Mac's own keys (hide, quit, open...), in every key set.
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("cmd-h", HideApp, None),
         KeyBinding::new("alt-cmd-h", HideOthers, None),
         KeyBinding::new("cmd-q", QuitApp, None),
         KeyBinding::new("cmd-o", OpenProject, None),
@@ -80,6 +79,8 @@ pub fn bind_keys(cx: &mut App) {
     ]);
     // Logic's Cmd+M is Minimize Window; the other key sets give Cmd+M to MIDI Map Mode.
     if crate::commands::KeySet::saved() == crate::commands::KeySet::Logic { cx.bind_keys([KeyBinding::new("cmd-m", Minimize, None)]); }
+    // Pro Tools' Cmd+H is Heal Separation; the other key sets keep the Mac's Hide.
+    if crate::commands::KeySet::saved() != crate::commands::KeySet::ProTools { cx.bind_keys([KeyBinding::new("cmd-h", HideApp, None)]); }
 }
 
 /// Once, inside `application().run`: keys, handlers, the menu bar and the Dock menu.
