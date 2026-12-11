@@ -531,6 +531,19 @@ impl Editor {
         m.insert("by", self.user.as_str()).unwrap();
         self.commit();
     }
+    /// Collect All and Save (#834): a slot's settings with the files they name now in the project. Only the settings
+    /// change: inline (`state`, base64) or kept in the file's plug-in parts (`sh`, the bytes' sha256); parameters and
+    /// everything else stay. No commit (the caller's step). False when the slot is gone.
+    pub fn repoint_fx_state(&mut self, track: &str, key: &str, state: Option<&str>, sh: Option<&str>) -> bool {
+        let Some(m) = self.fx_node(track).and_then(|d| Self::fx_map(&d, key)) else { return false };
+        match (state, sh) {
+            (Some(b), _) => { m.insert("state", b).unwrap(); }
+            (None, Some(h)) => { m.insert("sh", h).unwrap(); if matches!(getv(&m, "state"), Some(v) if v != LoroValue::Null) { m.insert("state", LoroValue::Null).unwrap(); } }
+            (None, None) => return false,
+        }
+        m.insert("by", self.user.as_str()).unwrap();
+        true
+    }
     /// A plug-in's settings as its own window left them (model.ts `setFxStateHash`): `hash` is the settings' sha256
     /// (the bytes live in the file's `plugins/<sha256>`; None for a kit, which keeps Togeda's own state), `info` the
     /// parameters' names and shown values, `params` the kept `p:` values that moved (the caller decides which; lanes

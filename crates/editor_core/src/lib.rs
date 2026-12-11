@@ -126,6 +126,7 @@ pub mod versions;
 pub mod trackcopy;
 pub mod templates;
 pub mod save_as;
+pub mod collect;
 pub mod lanes {
     pub mod geo;
     pub mod plan;

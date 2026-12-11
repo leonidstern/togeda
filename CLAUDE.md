@@ -2084,6 +2084,13 @@ follow, add one line here in the same PR.
   project stays as last saved (its hidden copy of unsaved edits is dropped). Refused: its own folder, inside it, a
   folder holding it, a folder that isn't empty or a project (Replace trashes only those), too little room; works on
   read-only projects, whose messages now point to Save As (editor_core/save_as.rs). Save a Copy… stays.
+- Collect All and Save (Leo 2026-12-10, #834 "do like in live"): File › Collect All and Save (no key: Live, Pro Tools
+  and Logic publish none) copies in what the project uses from outside its folder and saves; a sheet groups it by where
+  it is (Elsewhere on this Mac, In other projects' folders) with a tick a group and sizes; nothing outside just saves and
+  says so; read-only refused (Save As first). Outside means paths in plug-in settings (an AUSampler's zones become
+  `togeda-audio:<sha256>`, other text settings the copy's path, non-text settings listed as left) and sounds or a
+  picture missing from the folder found in other projects' folders; imports, video, cut lists, device samples and an
+  .als set's samples already come in when added. `togeda collect [--dry]` the same (editor_core/collect.rs).
 - Deeper options 15, 20, 23 (Leo 2026-12-02, "do recs"): safe mode brings plug-ins back a track at a time (Load Next on
   the bar and in the Audio menu: Main, returns, then tracks; a track's Load Plug-ins on This Track; chains.rs `safe_on`);
   the output pick is the Audio menu's Output Device (PR #597), and the microphone never opens a Bluetooth input on its own

@@ -380,6 +380,13 @@ their folders.
 `togeda find-audio <project> <folder> [--dry] [--json]` finds a project's missing sounds in a folder by their bytes
 (length from the header first, then SHA-256), copies matches into Audio Files and copies nothing with `--dry`; the
 app's File › Find Missing Audio… is the same code (crates/project/src/find_audio.rs).
+`togeda collect <project> [--dry] [--json]` is Live's Collect All and Save (#834): paths in plug-in settings outside
+the folder (an AUSampler's zones become `togeda-audio:<sha256>`, other text settings the copy's path; settings that
+aren't text are listed as left), sounds missing from Audio Files found by their bytes in other projects' folders and a
+picture missing from Picture found in another project's Picture folder are copied in (`project::import::keep`, never
+the same bytes twice), grouped by where they were, then the project is saved; `--dry` lists and copies nothing, a
+read-only project is refused (Save As first). The app's File › Collect All and Save is the same code
+(crates/editor_core/src/collect.rs). A run asked from a comment collects only from the places it may read.
 
 **The open window** (Leo 2026-11-28, "do recs" on syncing headless with the
 app): while the Togeda window has a project open, the app writes a heartbeat in

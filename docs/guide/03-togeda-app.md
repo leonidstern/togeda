@@ -279,6 +279,16 @@ backup or any saved version still uses.
   its name, so a renamed file is found too, copies each match into the
   project's **Audio Files** and says how many it found. Agents do the same
   with `togeda find-audio <project> <folder>`.
+- **Collect everything into the folder, as in Live.** Choose **File ›
+  Collect All and Save** to copy in what the project uses from outside its
+  folder, so the folder holds all of it. Togeda lists what it found by where
+  it is, with sizes: files a plug-in's settings point to elsewhere on your Mac
+  (a sampler's samples, an impulse response), and sounds or a picture missing
+  from the folder that another project's folder has. Untick a group to leave
+  it, then click **Collect and Save**: the files are copied in (the same file
+  only once), the project points at the copies and is saved. With nothing
+  outside, it just saves and says so. A read-only project saves with **Save
+  As…** first. Agents do the same with `togeda collect <project>`.
 - **Clean up the folder.** Choose **File › Clean Up Project…** to see what
   the folder holds that nothing needs, with sizes: caches an older Togeda
   kept in it, sounds no version or backup of the project uses, and plug-in
