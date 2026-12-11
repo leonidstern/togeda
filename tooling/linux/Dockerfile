@@ -9,7 +9,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential clang cmake ninja-build pkg-config git curl ca-certificates \
       libfontconfig-dev libfreetype-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev \
       libvulkan1 mesa-vulkan-drivers libssl-dev libzstd-dev libasound2-dev \
-      xvfb xauth xdotool imagemagick \
+      xvfb xauth xdotool imagemagick python3 \
     && rm -rf /var/lib/apt/lists/*
 ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/cargo/bin:$PATH
 RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.100.0 --no-modify-path \
