@@ -48,6 +48,15 @@ impl Timeline {
             (d.song.clone(), crate::export_job::consolidate_plan(&d.song, range, d.selected_clips.ids()))
         };
         let plan = match plan { Ok(p) => p, Err(e) => { *self.shared.status.lock().unwrap() = e; return } };
+        // Only MIDI tracks (#839): their clips join at once, as Live's Cmd+J does; nothing renders.
+        if plan.tracks.is_empty() {
+            let ids = doc.update(cx, |d, cx| d.write("Consolidate", cx, |e| crate::export_job::place_consolidated(e, &plan, &[], 0.0)));
+            let n = ids.len();
+            self.sel.replace(ids);
+            self.share_sel(cx);
+            *self.shared.status.lock().unwrap() = format!("Consolidated into {n} clip{}. Cmd+Z brings the clips back.", if n == 1 { "" } else { "s" });
+            return cx.notify();
+        }
         let tracks: Vec<String> = plan.tracks.iter().map(|t| t.id.clone()).collect();
         self.originals_first("Consolidate", "Consolidate", Some(&tracks), cx, move |t, cx| t.consolidate_run(song, plan, cx));
     }
@@ -86,7 +95,7 @@ impl Timeline {
                 made.push((f.key.clone(), hash, (done.frames * song_rate / 48000.0).round()));
             }
             let _ = this.update(cx, |this, cx| {
-                if made.is_empty() { *shared.status.lock().unwrap() = "There's no audio in the selection to consolidate.".into(); return; }
+                if made.is_empty() && plan.midi.is_empty() { *shared.status.lock().unwrap() = "There's no audio in the selection to consolidate.".into(); return; }
                 let ids = doc.update(cx, |d, cx| d.write("Consolidate", cx, |e| crate::export_job::place_consolidated(e, &plan, &made, stamp)));
                 this.sel.replace(ids.clone());
                 this.share_sel(cx);

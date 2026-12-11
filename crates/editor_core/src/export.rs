@@ -533,15 +533,16 @@ fn files_line(d: &Done, stems: bool) -> String {
     }
 }
 
-/// What Consolidate makes (web main.tsx consolidateSel + clipTools.ts consolidate): ticks `s`..`e` and, per track,
-/// its id, the new file's name, the clip name and the one color its clips share.
+/// What Consolidate makes (web main.tsx consolidateSel + clipTools.ts consolidate): ticks `s`..`e` and, per audio
+/// track, its id, the new file's name, the clip name and the one color its clips share; `midi` the MIDI tracks whose
+/// clips join into one MIDI clip there (Live's Cmd+J on MIDI, #839; `Editor::join_midi`), nothing rendered.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Consolidate { pub s: f64, pub e: f64, pub tracks: Vec<ConsolidateTrack>, pub left_out: usize }
+pub struct Consolidate { pub s: f64, pub e: f64, pub tracks: Vec<ConsolidateTrack>, pub midi: Vec<String>, pub left_out: usize }
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConsolidateTrack { pub id: String, pub file: String, pub name: String, pub color: Option<i64> }
 
-/// The selected time, else the span of the selected clips, on each of its tracks that has audio there; tracks with
-/// takes are left out (Commit them). Err is the sentence to show.
+/// The selected time, else the span of the selected clips, on each of its tracks that has clips there: audio tracks
+/// render, MIDI tracks join their clips; tracks with takes are left out (Commit them). Err is the sentence to show.
 pub fn consolidate_plan(song: &Song, range: Option<(f64, f64, &[String])>, selected: &[String]) -> Result<Consolidate, String> {
     let (s, e, tracks): (f64, f64, Vec<String>) = match range {
         Some((s, e, t)) => (s, e, t.to_vec()),
@@ -559,8 +560,13 @@ pub fn consolidate_plan(song: &Song, range: Option<(f64, f64, &[String])>, selec
         return Err("Consolidate works on tracks without takes: use the takes you want, then Commit the track.".into());
     }
     let mut out = vec![];
+    let mut midi = vec![];
     let mut seen: std::collections::HashMap<String, usize> = Default::default();
     for t in tracks.iter().filter(|t| !takes(t)) {
+        if song.tracks.iter().any(|x| &x.id == t && x.midi) {
+            if song.clips.iter().any(|c| &c.span.t == t && c.lane.is_none() && !c.mute && c.notes.is_some() && c.span.s < e && c.end_tick > s) { midi.push(t.clone()); }
+            continue;
+        }
         let mut inside: Vec<_> = song.clips.iter().filter(|c| &c.span.t == t && c.lane.is_none() && !c.mute && !c.midi && c.span.s < e && c.end_tick > s).collect();
         if inside.is_empty() { continue; }
         inside.sort_by(|a, b| a.span.s.total_cmp(&b.span.s));
@@ -575,17 +581,17 @@ pub fn consolidate_plan(song: &Song, range: Option<(f64, f64, &[String])>, selec
         if *n > 1 { stem = format!("{stem} {n}"); }
         out.push(ConsolidateTrack { id: t.clone(), file: format!("{stem} Consolidated.wav"), name, color });
     }
-    if out.is_empty() || e <= s { return Err("There's no audio in the selection to consolidate.".into()); }
-    Ok(Consolidate { s, e, tracks: out, left_out })
+    if (out.is_empty() && midi.is_empty()) || e <= s { return Err("There are no clips in the selection to consolidate.".into()); }
+    Ok(Consolidate { s, e, tracks: out, midi, left_out })
 }
 
 /// Puts the made files in (one Undo step around it, "Consolidate"): what played between `s` and `e` comes out and
 /// each track gets its one new clip, its file listed with its time stamp. `made` is (track, hash, frames at the
-/// song's rate). Returns the new clips.
+/// song's rate). The plan's MIDI tracks join their clips in the same step. Returns the new clips.
 pub fn place_consolidated(ed: &mut project::edit::Editor, plan: &Consolidate, made: &[(String, String, f64)], stamp: f64) -> Vec<String> {
+    let mut ids: Vec<String> = plan.midi.iter().filter_map(|t| ed.join_midi(t, plan.s, plan.e)).collect();
     let tracks: Vec<String> = made.iter().map(|m| m.0.clone()).collect();
-    ed.clear_range(&tracks, plan.s, plan.e);
-    let mut ids = vec![];
+    if !tracks.is_empty() { ed.clear_range(&tracks, plan.s, plan.e); }
     for (t, hash, frames) in made {
         let Some(p) = plan.tracks.iter().find(|p| &p.id == t) else { continue };
         ed.add_file(hash, &p.file, *frames, None, true); // committed, so the stamp finds it
@@ -642,6 +648,28 @@ mod tests {
         assert!(audio_body(&s, "p1", b"", &[], &[], &|_| None, &[(ids[0].clone(), "x.wav".into())], 0.0, PPQ).is_err());
         let d = read_done(&json!({"frames": 96000, "files": [{"key": "t1", "name": "a.wav", "hash": "ab", "peaks": "AAE="}]})).unwrap();
         assert_eq!((d.frames, d.files[0].key.as_str(), d.files[0].hash.as_deref(), d.files[0].peaks.as_deref()), (96000.0, "t1", Some("ab"), Some(&[0u8, 1][..])));
+    }
+
+    #[test]
+    fn consolidate_on_a_midi_track_joins_its_clips_and_renders_nothing() {
+        // #839: Cmd+J over two MIDI clips said "no audio" and did nothing.
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::fixture::make_project(dir.path(), "Viewer: Demo").unwrap().togeda;
+        let mut doc = crate::edit::EditDoc::open(&file, "t").unwrap();
+        let t = doc.ed.add_midi_track("Keys", None, None);
+        let bar = PPQ * 4.0;
+        let a = doc.ed.add_midi_clip(&t, 0.0, bar, None, &[(60, 0.0, PPQ, 100)], None, true).unwrap();
+        let b = doc.ed.add_midi_clip(&t, 2.0 * bar, bar, None, &[(62, 0.0, PPQ, 100)], None, true).unwrap();
+        let song = doc.ed.song();
+        let plan = consolidate_plan(&song, None, &[a, b]).unwrap();
+        assert_eq!((plan.tracks.len(), plan.midi.clone()), (0, vec![t.clone()]), "nothing to render, one MIDI track to join");
+        let ids = doc.ed.tx("Consolidate", |ed| place_consolidated(ed, &plan, &[], 0.0));
+        let after = doc.ed.song();
+        let on: Vec<_> = after.clips.iter().filter(|c| c.span.t == t).collect();
+        assert_eq!((ids.len(), on.len()), (1, 1));
+        assert_eq!(on[0].notes.as_ref().map(|n| n.len()), Some(2));
+        let empty = consolidate_plan(&song, Some((8.0 * bar, 9.0 * bar, &[t.clone()])), &[]);
+        assert_eq!(empty, Err("There are no clips in the selection to consolidate.".into()));
     }
 
     #[test]
