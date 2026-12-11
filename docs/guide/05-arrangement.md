@@ -434,9 +434,9 @@ length on any track, and use:
   the range on every track. Clips across it are split, and everything from
   there moves later, comments and tempo changes too.
 
-- **Cut Time** (Live keys: **Cmd+Shift+X**): Delete Time that keeps what it
+- **Cut Time** (Live keys: **Cmd+Shift+X**; Logic keys: **Control+Cmd+X**): Delete Time that keeps what it
   took on the clipboard.
-- **Paste Time** (Live keys: **Cmd+Shift+V**): adds the copied time at the
+- **Paste Time** (Live keys: **Cmd+Shift+V**; Logic keys: **Control+Cmd+V**): adds the copied time at the
   start of the range (else the insert line, else the playhead) with the copy
   in it, on the tracks it came from. Everything after it moves later.
 - **Duplicate Time** (Live keys: **Cmd+Shift+D**): the range's time again
@@ -464,7 +464,7 @@ or **Option+Tab** goes to the one before. Tab itself switches Arrangement and
 Session View. On Windows, **Alt+→** and **Alt+←**.
 
 - With Logic keys, **Control+.** and **Control+,** go to the next and
-  previous hit, as in Logic.
+  previous hit, and **Shift+→** and **Shift+←** select up to it, as in Logic.
 - Add **Shift** to select from the playhead up to the hit, or to extend a
   range to it. With a range, it looks at the range's tracks.
 - To split right on a hit, select up to it, then press **Cmd+E**.
