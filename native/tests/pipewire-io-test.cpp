@@ -183,6 +183,7 @@ void roundTrip(AudioDuplex& box, const std::string& id, const std::string& what)
         expect(box.start(id, rt.cycle(), error), what + ": the interface opens " + id + " " + error);
         sleepMs(1500);
         const auto info = box.info();
+        const int hint = box.roundTripHint();
         box.stop();
         std::lock_guard<std::mutex> l(rt.m);
         long lo = 1L << 40, hi = -1;
@@ -193,6 +194,9 @@ void roundTrip(AudioDuplex& box, const std::string& id, const std::string& what)
         expect(rt.trips.size() >= 10 && lo == hi, buf);
         if (run == 0) first = lo;
         else expect(lo == first, what + ": the same round trip on the second start");
+        // The hint is the estimate before a Ping: it should land within a cycle of what came back.
+        std::snprintf(buf, sizeof buf, "%s: hint %d frames, measured %ld", what.c_str(), hint, lo);
+        expect(hint > 0 && std::labs(long(hint) - lo) <= info.buffer, buf);
     }
 }
 

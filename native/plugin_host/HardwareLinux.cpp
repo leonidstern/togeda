@@ -40,6 +40,7 @@ public:
     }
     Info info() const override { return running_ ? running_->info() : Info{}; }
     double hostRate() const override { return 1e9; }
+    int roundTripHint() const override { return running_ ? running_->roundTripHint() : 0; }
 
 private:
     AudioDuplex* of(System s) {

@@ -435,7 +435,8 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
 - PipeWire and JACK on Linux, beside ALSA, all loaded at run time (the app runs without them): Togeda talks to PipeWire
   itself (io/PipeWireLib.h: our own declarations of its MIT ABI, one connection, `pw::Graph` with its nodes, ports,
   links and default devices; outputs and inputs are pw_streams at the Buffer Size as `node.latency`, an interface's
-  capture stream drives its playback stream in the same graph cycle, MIDI is one pw_filter "Togeda MIDI"). JACK goes
+  capture stream drives its playback stream in the same graph cycle (its `roundTripHint` is the graph's delays and
+  that cycle; JACK's, its ports' latencies and the cycle), MIDI is one pw_filter "Togeda MIDI"). JACK goes
   only through PipeWire's own libjack (MIT), found beside libpipewire and checked to be PipeWire's; JACK2's library
   (LGPL) is never loaded. Device ids name the system: `pw:<node>`, `jack:<client>`, anything else ALSA; a bare
   `pw:`/`jack:`/`alsa:` is that system's default, "" picks PipeWire when it runs, else ALSA (`TOGEDA_AUDIO_SYSTEM`

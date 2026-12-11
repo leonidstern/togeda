@@ -6,6 +6,7 @@
 // every start, which outboard gear's Delay and Calibrate need.
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -127,6 +128,14 @@ public:
         return i;
     }
     double hostRate() const override { return 1e9; }
+    // The graph's own delays: what waits to be read, what waits to play, and this cycle (one graph cycle: the
+    // capture stream drives the playback stream, so nothing else queues between them).
+    int roundTripHint() const override {
+        const int n = frames_.load(std::memory_order_relaxed);
+        if (!output_ || !n) return 0;
+        const double ms = inDelayMs_.load(std::memory_order_relaxed) + std::max(0.0, outDelayMs_.load(std::memory_order_relaxed));
+        return n + int(std::lround(ms * rate_.load(std::memory_order_relaxed) / 1000.0));
+    }
 
 private:
     static constexpr int kMaxChannels = 32;
@@ -149,6 +158,7 @@ private:
         if (!c.b) return;
         const int n = int(c.frames);
         frames_.store(n, std::memory_order_relaxed);
+        inDelayMs_.store(std::max(0.0, c.delayMs), std::memory_order_relaxed);
         const float* in[kMaxChannels];
         float* out[kMaxChannels];
         static const float silence[kMaxFrames] = {};
@@ -194,7 +204,7 @@ private:
     Cycle cycle_;
     int ins_ = 0, outs_ = 0;
     std::atomic<int> frames_{0}, ready_{0};
-    std::atomic<double> outDelayMs_{0};
+    std::atomic<double> outDelayMs_{0}, inDelayMs_{0};
     float played_[kMaxChannels][kMaxFrames];
     mutable std::mutex mutex_;
     Info info_;

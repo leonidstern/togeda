@@ -84,6 +84,8 @@ public:
         return info_;
     }
     double hostRate() const override { return 1e9; }
+    // What JACK says its ports wait: the input's capture latency, the output's playback latency and this cycle.
+    int roundTripHint() const override { return trip_.load(std::memory_order_relaxed); }
 
 private:
     static constexpr int kMax = 32;
@@ -111,6 +113,12 @@ private:
         jack::LatencyRange lat{};
         const int rate = o->rate_.load(std::memory_order_relaxed);
         uint64_t host;
+        if (o->outs_ && o->ins_) {
+            jack::LatencyRange in{};
+            o->a_.portGetLatencyRange(o->in_[0], Lib::kCaptureLatency, &in);
+            o->a_.portGetLatencyRange(o->out_[0], Lib::kPlaybackLatency, &lat);
+            o->trip_.store(int(in.max + lat.max + frames), std::memory_order_relaxed);
+        }
         if (o->outs_) {  // when this cycle's output plays
             o->a_.portGetLatencyRange(o->out_[0], Lib::kPlaybackLatency, &lat);
             host = usecs * 1000ull + uint64_t(lat.max) * 1000000000ull / uint64_t(rate);
@@ -126,6 +134,7 @@ private:
     const Lib& a_;
     const bool output_;
     jack::Client* client_ = nullptr;
+    std::atomic<int> trip_{0};  // roundTripHint, 0 until the first cycle
     jack::Port* in_[kMax] = {};
     jack::Port* out_[kMax] = {};
     int ins_ = 0, outs_ = 0;
