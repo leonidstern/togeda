@@ -34,8 +34,10 @@ impl Render for ShortcutsSheet {
             view.update(cx, |m, cx| { m.set = k; cx.emit(ShortcutsEvent::Keys(k)); cx.notify(); }).ok();
         });
         let row = |name: &str, keys: String| div().flex().items_start().gap(theme::sp(3.))
-            .child(div().flex_1().min_w_0().child(name.to_string()))
-            .child(div().flex_none().max_w(theme::sp(48.)).text_color(theme::c(theme::FG_2)).text_right().child(keys));
+            // A name keeps room for its longest word ("Playback"); long keys (Linux's "Ctrl+Shift+F or Alt+Shift+F")
+            // wrap before an "or" instead of breaking the name inside a word.
+            .child(div().flex_1().min_w(theme::sp(20.)).child(name.to_string()))
+            .child(div().flex_shrink(1.).min_w_0().max_w(theme::sp(48.)).text_color(theme::c(theme::FG_2)).text_right().child(keys));
         let group = |title: &str, rows: Vec<gpui::Div>| div().flex().flex_col().gap(theme::sp(1.))
             .child(div().pb(theme::sp(1.)).mb(theme::sp(1.)).border_b_1().border_color(crate::kit::line::edge_color()).font_weight(gpui::FontWeight::NORMAL).child(title.to_string()))
             .children(rows);
@@ -76,15 +78,28 @@ fn keys_line(keys: &[impl AsRef<str>]) -> String {
 }
 
 /// Control, Option, Shift and Cmd as the Mac's symbols (Leo 2026-12-02, "control, option cmd as icons pls", "shift too").
+/// Off a Mac the keys stay words, as Linux's menus show them ("Ctrl+Shift+P", not "Ctrl+⇧P"), and the mouse
+/// gestures' Mac words become Linux's (Cmd is Ctrl, Option Alt, Control Super: commands::label).
 fn mac_symbols(keys: &str) -> String {
-    keys.replace("Control-click", "⌃-click").replace("Option+click", "⌥-click").replace("Control+", "⌃").replace("Option+", "⌥").replace("Shift+", "⇧").replace("Cmd+", "⌘")
+    if cfg!(target_os = "macos") {
+        keys.replace("Control-click", "⌃-click").replace("Option+click", "⌥-click").replace("Control+", "⌃").replace("Option+", "⌥").replace("Shift+", "⇧").replace("Cmd+", "⌘")
+    } else {
+        keys.replace("Control-click", "Super-click").replace("Control+", "Super+").replace("Option", "Alt").replace("Cmd", "Ctrl")
+    }
 }
 
 #[cfg(test)]
 mod symbol_tests {
     #[test]
+    #[cfg(target_os = "macos")]
     fn modifier_words_become_the_macs_symbols() {
         assert_eq!(super::mac_symbols("Cmd+Shift+Z or Control+Option+."), "⌘⇧Z or ⌃⌥.");
+    }
+    #[test]
+    #[cfg(not(target_os = "macos"))]
+    fn off_a_mac_keys_stay_words_in_linuxs_names() {
+        assert_eq!(super::mac_symbols("Ctrl+Shift+Z or Super+Alt+."), "Ctrl+Shift+Z or Super+Alt+.");
+        assert_eq!(super::mac_symbols("Option-drag to copy, Cmd off the grid, Control-click"), "Alt-drag to copy, Ctrl off the grid, Super-click");
     }
     #[test]
     fn a_wrapped_key_line_keeps_or_with_the_key_after_it() {
