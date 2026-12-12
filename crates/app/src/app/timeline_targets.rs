@@ -5,7 +5,8 @@
 //! lands), `clip:<name>|name` (the whole name bar), `clip:<name>|body`, `|left`, `|right`
 //! (the trim edges), `|fadein`, `|fadeout` (the fade handles), `|xfade` (the shared handle of the crossfade into it), `|loop` (the loop
 //! corner); `track:<name>` (a free
-//! spot in the header), `track:<name>|foot` (the line under it), `lane:<name>` (the lane's part on screen), `take:<name>/<n>` (its nth open take lane); `picture`, `picture|lane` (the picture track's header and filmstrip); `bar:<n>` (the bar number on the ruler), `ruler:loop` (the loop band). Clips with the same name
+//! spot in the header), `track:<name>|foot` (the line under it), `lane:<name>` (the lane's part on screen), `take:<name>/<n>` (its nth open take lane); `picture`, `picture|lane` (the picture track's header and filmstrip); `bar:<n>` (the bar number on the ruler), `ruler:loop` (the loop band), `drop area`
+//! and `drop area header` (under the last track: its lanes' part and its headers' part). Clips with the same name
 //! are told apart by `#2`, counted in track order, then by start.
 use super::*;
 use crate::targets::Target;
@@ -105,6 +106,8 @@ impl Timeline {
         // The drop area between the last track and the returns and Main: `drop area|5` is bar 5 there.
         if let Some((t, h)) = rows.drop_zone(v.y_px, self.avail_h()) && h >= 2.0 {
             out.push(Target::new("drop area", "lane", left, top + t, right - left, h));
+            // Its part in the headers' column (a right-click there offers New Audio Track and New MIDI Track, #896).
+            out.push(Target::new("drop area header", "track", ax, top + t, header_w(), h));
         }
         // Main's header and lane, at the bottom.
         let mh = rows.main_h();

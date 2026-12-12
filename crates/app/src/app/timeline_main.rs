@@ -7,7 +7,7 @@ use super::*;
 
 impl Timeline {
     /// The arrangement's height under the ruler (0 before the first paint).
-    pub(super) fn avail_h(&self) -> f32 { (self.area.get().3 - self.view.top()).max(0.0) }
+    pub(crate) fn avail_h(&self) -> f32 { (self.area.get().3 - self.view.top()).max(0.0) }
     /// Main's top in the arrangement area, under the ruler.
     pub(super) fn main_top(&self) -> f32 { self.data.rows.main_top(self.avail_h()) }
     /// Whether a canvas y is on Main's block: its row or one of its own automation rows.

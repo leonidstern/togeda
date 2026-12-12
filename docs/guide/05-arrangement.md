@@ -645,7 +645,9 @@ track. A MIDI track's header says **MIDI**.
 
 - **+ Audio** above the headers (**Cmd+T**; Pro Tools keys: **Cmd+Shift+N**) adds an audio track, and
   **+ MIDI** (**Cmd+Shift+T**; Pro Tools and Logic keys: **Cmd+Option+Shift+T**) a MIDI track. Both are in the **Track**
-  menu too, and in the timeline's right-click menu. The new track's name
+  menu too, and in the right-click menu of an empty lane or of the empty space
+  under the track headers (where it says "Drop files and plug-ins here"),
+  each with its key. The new track's name
   opens for typing. Type a
   name and press **Return**, or just press **Return** to keep "Audio N". A
   line in the track's color runs down the left of each header. Drag a header

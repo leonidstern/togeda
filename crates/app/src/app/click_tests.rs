@@ -1345,3 +1345,32 @@ fn cmd_d_copies_a_picked_track_and_a_picked_clip(cx: &mut TestAppContext) {
     assert_eq!(tracks(cx), n + 1, "the picked track is copied");
     assert!(t.read_with(cx, |t, _| t.shared.status.lock().unwrap().starts_with("Duplicated")));
 }
+
+/// #896: a right-click on the headers' column under the last track offers New Audio Track and New MIDI Track, with
+/// their keys, and they add the track.
+#[gpui::test]
+fn a_right_click_under_the_track_headers_adds_a_track(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    cx.simulate_resize(gpui::size(px(1400.), px(1200.))); // ds-ok: a test's own layout, tall enough for room under the tracks
+    cx.run_until_parked();
+    let (x, y) = t.read_with(cx, |t, _| {
+        let (ox, oy, _, _) = t.area.get();
+        let (top, h) = t.data.rows.drop_zone(t.view.y_px, t.avail_h()).expect("room under the last track");
+        (ox + 20.0, oy + t.view.top() + top + h / 2.0)
+    });
+    let position = point(px(x), px(y));
+    cx.simulate_event(MouseDownEvent { button: MouseButton::Right, position, modifiers: Modifiers::default(), click_count: 1, first_mouse: false });
+    cx.simulate_event(MouseUpEvent { button: MouseButton::Right, position, modifiers: Modifiers::default(), click_count: 1 });
+    cx.run_until_parked();
+    let items = t.update(cx, |t, cx| t.open_menu_items(cx)).expect("a menu opens there");
+    assert_eq!(crate::kit::menu::labels(&items), vec!["New Audio Track", "New MIDI Track"]);
+    for it in &items {
+        if let crate::kit::menu::MenuItem::Item { label, key, .. } = it { assert!(key.is_some(), "{label} shows its key"); }
+    }
+    let midi = |cx: &mut VisualTestContext| doc.read_with(cx, |d, _| d.song.tracks.iter().filter(|x| x.midi).count());
+    let before = midi(cx);
+    let (_, act) = crate::kit::menu::find(&items, "New MIDI Track").unwrap();
+    cx.update(|window, cx| act(window, cx));
+    cx.run_until_parked();
+    assert_eq!(midi(cx), before + 1, "a MIDI track");
+}

@@ -635,7 +635,7 @@ its own parts (app/timeline_targets.rs): `clip:<name>` (the name bar's left end,
 bar puts its start there), `clip:<name>|name`, `|body`, `|left`, `|right`, `|fadein`, `|fadeout`, `|xfade` (a crossfade's handle), `|loop`,
 `track:<name>` (a free spot in the header) and `track:<name>|foot` (the line that sizes it), `lane:<name>`,
 `take:<name>/<n>` (an open take lane), `track:Main`, `lane:Main`, `bar:<n>` (the ruler's bar numbers), `ruler:loop`
-(the loop band) and `Detail View edge`. A name matches exactly, then in any case, then by its start; `Name#2` is the
+(the loop band), `drop area` and `drop area header` (under the last track: its lanes' and its headers' part) and `Detail View edge`. A name matches exactly, then in any case, then by its start; `Name#2` is the
 second of several. `@lane:Keys|9.3` is bar 9's third beat on that lane (also `take:` and `ruler:loop`); a drag's
 second point can be a move from the first (`drag:@Detail View edge>+0,-200`). `targets` (or `targets:clip:`) lists
 what is on screen now; a name that isn't there fails with the names near it. In the app nothing is recorded.
