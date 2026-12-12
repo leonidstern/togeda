@@ -543,7 +543,8 @@ fn music_on_a_file_with_no_drums_says_none_heard_and_builds_no_drums() {
     let b = nd(&["music", &w, "--build", &p]);
     assert!(b.ok(), "{}", b.all());
     assert!(b.out.contains("built:") && !b.out.contains("Drums ("), "{}", b.out);
-    assert_eq!(nd(&["music", &w, "--drums-to", &p]).code, 1, "no drums to copy");
+    assert_eq!(nd(&["music", &w, "--drums-to", &p]).code, 3, "no drums to copy (a \"no …\" error is not_found)");
+    assert_eq!(nd(&["music", &w, "--groove-to", &p]).code, 3, "no groove to keep");
 }
 
 // HEAR-1

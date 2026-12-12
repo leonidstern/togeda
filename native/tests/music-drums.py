@@ -3,8 +3,8 @@
 as hats, a kick and a snare, and an agent built a drum part from it).
 
 Writes two 29 s WAVs at 74 BPM: a dark pad with a sub bass (chords a bar each, soft attacks, a faint noise floor)
-and the same pad with a kick on 1 and 3 and closed hats on every 8th. The pad must read with no hats; the
-drums must keep their kick and hats. Prints PASS for ctest. NOISE sets the pad's noise floor (default 1e-3)."""
+and the same pad with a kick on 1 and 3 and closed hats on every 8th. The pad must read as no drums ("drums":
+false, empty groove rows); the drums must keep their kick and hats. Prints PASS for ctest. NOISE sets the pad's noise floor (default 1e-3)."""
 import json, math, os, random, struct, subprocess, sys, tempfile, wave
 
 render = sys.argv[1]
@@ -68,8 +68,11 @@ def write(path, x):
 
 def heard(path):
     r = subprocess.run([render, "music", path], capture_output=True, text=True, timeout=120)
-    g = json.loads(r.stdout)["groove"]
-    return {d: sum(row[d].count(ch) for row in g) for d, ch in (("kick", "K"), ("snare", "S"), ("hats", "H"))}
+    j = json.loads(r.stdout)
+    g = j["groove"]
+    out = {d: sum(row[d].count(ch) for row in g) for d, ch in (("kick", "K"), ("snare", "S"), ("hats", "H"))}
+    out["drums"] = j.get("drums")  # an older togeda-render has no "drums"
+    return out
 
 with tempfile.TemporaryDirectory() as d:
     p = pad()
@@ -77,8 +80,8 @@ with tempfile.TemporaryDirectory() as d:
     write(os.path.join(d, "drums.wav"), drums(list(p)))
     a, b = heard(os.path.join(d, "pad.wav")), heard(os.path.join(d, "drums.wav"))
     print("pad", a, "drums", b)
-    # The pad has nothing over 6 kHz but its noise floor: no hats, however steady its pulse. (Its pulse is sharp
-    # enough to read as a kick or snare: a gated pad is a judgement call, real ones are checked on the Mac.)
-    ok = a["hats"] == 0 and b["kick"] >= BARS and b["hats"] >= 4 * BARS
+    # The pad's pulse and plucks never jump like a drum hit (15 dB at once over 1.5 kHz, 18 dB under 150 Hz):
+    # "drums": false and no hit in any row. The drums keep their kick and hats.
+    ok = a["drums"] is False and a["kick"] + a["snare"] + a["hats"] == 0 and b["drums"] is True and b["kick"] >= BARS and b["hats"] >= 4 * BARS
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)

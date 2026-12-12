@@ -658,10 +658,10 @@ pattern), and `--build` plays those bars as heard; the energy map gives
 loudness, brightness (over 4 kHz), width and low end (under 150 Hz) per bar
 and section, with builds and drops. Kicks and snares come from each hit's
 shape (a snare's noise still there 30 ms on; groove-bench: snare F1 0.83,
-kick 0.76). Drums only where there are drums (Leo 2026-12-12, a dark pad read as hats, kick and snare): hats need
-their band over 6 kHz within 45 dB of the whole sound, and a bar keeps a kick or snare only when, in an 8-bar stretch
-around it, that drum hits one 16th in 60 % of the bars and is steady on at most 6 of them (more is a pulse); with none,
-`music` says "drums: none heard" (`drumsHeard` false), `--build` makes no Drums track and `--drums-to` refuses
+kick 0.76). Drums only where there are drums (Leo 2026-12-12, a dark pad read as hats, kick and snare): a drum hit
+jumps 15 dB at once over 1.5 kHz or 18 dB under 150 Hz, in a band within 10 dB of the hit's loudest; with fewer than
+2.5 of those a bar, togeda-render says `"drums": false` (no groove, swing or template), `music` says "drums: none heard"
+(`drumsHeard` false), `--build` makes no Drums track and `--drums-to` / `--groove-to` refuse
 (native/tests/music-drums.py). `togeda auto … --shape duck|ramp|sine|triangle|saw|square`
 draws a sidechain pump, a riser or an LFO over bars in one edit. Benches:
 groove-bench (with an electronic arrangement: build, drop,
