@@ -86,7 +86,7 @@ pub fn analyze(o: &Open, from: Option<&str>, to: Option<&str>) -> Result<J> {
     let playing = !playing_plugins(&sg, None).is_empty();
     if playing && !crate::render::dry() {
         let out = togeda_project::cache::project(&o.dir).join("analyze.wav");
-        let r = readbounce::bounce("analyze", o, &Req { out: out.clone(), tail: 0.0, from: from.map(String::from), to: to.map(String::from), ..Default::default() })?;
+        let r = readbounce::bounce("analyze", o, &print_req(out.clone(), from, to))?;
         let file = sf(&r, &["file"]);
         // The print starts at `from`: its sections counted from there, then put back on the project's time.
         let shifted: Vec<(String, f64, f64)> = sections.iter().map(|x| (x.0.clone(), x.1 - from_f, x.2 - from_f)).collect();
@@ -121,6 +121,11 @@ pub fn analyze(o: &Open, from: Option<&str>, to: Option<&str>) -> Result<J> {
         list(&a, &["silent"]).iter().map(|p| match p { J::Arr(p) => format!("{}-{}", bar_at(num_of_j(p.first())), bar_at(num_of_j(p.get(1)))), _ => String::new() }).collect(),
         list(&a, &["sections"]).iter().map(|x| ob(vec![("name", at(x, &["name"]).cloned()), ("range", Some(s(format!("{}-{}", bar_at(nf(x, &["start"]).unwrap_or(f64::NAN)), bar_at(nf(x, &["end"]).unwrap_or(f64::NAN)))))), ("lufs", at(x, &["lufs"]).cloned()), ("peak", at(x, &["peak"]).cloned())])).collect(),
         tracks.into_iter().map(|t| ob(vec![("name", t.0.map(J::Str)), ("lufs", Some(t.1)), ("peak", Some(t.2)), ("sharePercent", Some(J::Num(t.3)))])).collect()))
+}
+/// The print `analyze` measures: exactly the asked range, no tail. With Tail Until Silent the print ran on up to 10 s
+/// past `--to` while the song kept playing, so every bar of a song measured much the same stretch.
+fn print_req(out: std::path::PathBuf, from: Option<&str>, to: Option<&str>) -> Req {
+    Req { out, tail: 0.0, tail_given: true, from: from.map(String::from), to: to.map(String::from), ..Default::default() }
 }
 fn nf_default(x: Option<f64>) -> f64 { x.unwrap_or(0.0) }
 fn num_of_j(x: Option<&J>) -> f64 { match x { Some(J::Num(n)) => *n, _ => f64::NAN } }
@@ -488,3 +493,13 @@ fn ab_op(o: &mut Open, a: &Args) -> Result<Out> {
     res
 }
 fn n_f(x: f64) -> J { J::Num(x) }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_ranged_analyze_prints_only_its_range() {
+        let r = super::print_req("a.wav".into(), Some("5"), Some("6"));
+        assert!(r.tail_given && r.tail == 0.0, "no Tail Until Silent past --to: the song plays on there");
+        assert_eq!((r.from.as_deref(), r.to.as_deref()), (Some("5"), Some("6")));
+    }
+}
