@@ -135,7 +135,17 @@ pub struct Clip {
     /// The lowest and highest pitch of every clip on its track (lanes too), for the arrangement's note pictures: one
     /// scale across the track, so a note moved up shows higher than its neighbor clip's (#843). (0, 0): its own notes.
     pub pitch: (u8, u8),
+    /// The crossfade into it from the clip ending where it starts (#849), drawn over both; its own fade-in is part of
+    /// it, so `fades` holds 0 there.
+    pub xfade: Option<XFade>,
+    /// The clip after it crossfades over its end: its fade-out is drawn as part of that crossfade (`fades` holds 0).
+    pub xf_tail: bool,
 }
+
+/// A crossfade in beats from the project's start: the span the clip before fades out over, the span the clip after
+/// fades in over, and the shape they share (`edit::xfade`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct XFade { pub out: (f64, f64), pub fin: (f64, f64), pub shape: Shape }
 
 /// A clip's gain line in dB at source frame `f` (model.ts gainLineDb): its gain plus the line through `gp` (source
 /// frame, dB), straight between points and flat before the first and after the last.
@@ -216,6 +226,9 @@ impl Song {
             }).collect();
             tracks.push(Track { id: t.id.clone(), name: t.name.clone(), color: PALETTE[t.color.rem_euclid(12) as usize], midi: t.midi, clips: vec![], lanes, comp, parents, ..Default::default() });
         }
+        let crosses = edit::crossfades(self);
+        let into: std::collections::HashMap<&str, &edit::Cross> = crosses.iter().map(|(_, b, x)| (b.as_str(), x)).collect();
+        let tails: std::collections::HashSet<&str> = crosses.iter().map(|(a, _, _)| a.as_str()).collect();
         for c in &self.clips {
             let Some(&ti) = index.get(&c.span.t) else { continue };
             // web main.tsx midiDraw: the notes heard in the clip's span (source ticks [o, end)), on the timeline.
@@ -254,11 +267,14 @@ impl Song {
                 let fout = if n(1) > 0.0 { edit::src_to_ticks(self, c, n(1), c.span.o + c.span.n - n(1)) / PPQ } else { 0.0 };
                 ([fin, fout], [Shape::of(a.get(2)), Shape::of(a.get(3))])
             });
+            let xfade = into.get(c.id.as_str()).map(|x| XFade { out: (x.out.0 / PPQ, x.out.1 / PPQ), fin: (x.fin.0 / PPQ, x.fin.1 / PPQ), shape: x.shape.clone() });
+            let xf_tail = tails.contains(c.id.as_str());
+            let fades = fades.map(|(mut l, sh)| { if xfade.is_some() { l[0] = 0.0; } if xf_tail { l[1] = 0.0; } (l, sh) });
             let gain = clip_gain_points(self, c);
             let clip = Clip {
                 id: c.id.clone(), name: c.name.clone(), start_beats: c.span.s / PPQ, len_beats: (c.end_tick - c.span.s) / PPQ,
                 hash: c.blob.clone(), notes, vel, note_keys, repeats,
-                color: c.color.map(|i| PALETTE[i.rem_euclid(12) as usize]), mute: c.mute, lock: c.lock, fades, gain, pitch: (0, 0),
+                color: c.color.map(|i| PALETTE[i.rem_euclid(12) as usize]), mute: c.mute, lock: c.lock, fades, gain, pitch: (0, 0), xfade, xf_tail,
             };
             match &c.lane {
                 None => tracks[ti].clips.push(clip),
@@ -299,7 +315,7 @@ pub fn synthetic(tracks: usize, clips_per_track: usize) -> Project {
             start_beats: j as f64 * 16.0 + (rnd() * 4.0).floor(), len_beats: if midi { 4.0 } else { 2.0 + (rnd() * 14.0).floor() },
             hash: (!midi).then(|| format!("{:064x}", (i * 31 + j) % 300)),
             notes: if midi { (0..16).map(|k| (48 + (rnd() * 24.0) as u8, k as f64 * 0.5, 0.5)).collect() } else { vec![] }, vel: vec![], note_keys: vec![], pitch: (0, 0), repeats: vec![],
-            color: None, mute: false, lock: false, fades: None, gain: vec![],
+            color: None, mute: false, lock: false, fades: None, gain: vec![], xfade: None, xf_tail: false,
         }).collect();
         Track { id: format!("t{i}"), name: format!("Track {}", i + 1), color: PALETTE[i % 12], midi, clips, lanes: vec![], comp: vec![], ..Default::default() }
     }).collect();

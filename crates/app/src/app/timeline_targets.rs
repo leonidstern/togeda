@@ -3,7 +3,8 @@
 //!
 //! Names: `clip:<name>` (its name bar's left end: a press there picks it, a drag from there puts its start where it
 //! lands), `clip:<name>|name` (the whole name bar), `clip:<name>|body`, `|left`, `|right`
-//! (the trim edges), `|fadein`, `|fadeout` (the fade handles), `|loop` (the loop corner); `track:<name>` (a free
+//! (the trim edges), `|fadein`, `|fadeout` (the fade handles), `|xfade` (the shared handle of the crossfade into it), `|loop` (the loop
+//! corner); `track:<name>` (a free
 //! spot in the header), `track:<name>|foot` (the line under it), `lane:<name>` (the lane's part on screen), `take:<name>/<n>` (its nth open take lane); `picture`, `picture|lane` (the picture track's header and filmstrip); `bar:<n>` (the bar number on the ruler), `ruler:loop` (the loop band). Clips with the same name
 //! are told apart by `#2`, counted in track order, then by start.
 use super::*;
@@ -87,8 +88,14 @@ impl Timeline {
                 part_at("right", "edge", x1 - (edge * 0.5).max(1.0), mid - 4.0, (edge * 0.5).max(1.0), 8.0);
                 if let Some(([fin, fout], _)) = &c.fades {
                     let hy = y + edit::fade_handle_y(head);
-                    part_at("fadein", "fade", x0 + (*fin * v.ppb) as f32 - 1.0, hy - 1.0, 2.0, 2.0);
-                    part_at("fadeout", "fade", x1 - (*fout * v.ppb) as f32 - 1.0, hy - 1.0, 2.0, 2.0);
+                    if c.xfade.is_none() { part_at("fadein", "fade", x0 + (*fin * v.ppb) as f32 - 1.0, hy - 1.0, 2.0, 2.0); }
+                    if !c.xf_tail { part_at("fadeout", "fade", x1 - (*fout * v.ppb) as f32 - 1.0, hy - 1.0, 2.0, 2.0); }
+                }
+                // The crossfade into it: its one shared handle where the curves cross (#849).
+                if let Some(xf) = &c.xfade {
+                    let (b, _) = edit::xfade_handle(xf);
+                    let (_, hy) = edit::xfade_handle_px(xf, 0.0, 1.0, head, h - 2.0);
+                    part_at("xfade", "fade", x_of(b) - 1.0, y + hy - 1.0, 2.0, 2.0);
                 }
                 if c.hash.is_some() && !t.midi && x1 - x0 >= edit::LOOP_MIN {
                     part_at("loop", "clip", x1 - edge - edit::LOOP_GRAB + 2.0, y + 1.0, edit::LOOP_GRAB - 4.0, head - 2.0);

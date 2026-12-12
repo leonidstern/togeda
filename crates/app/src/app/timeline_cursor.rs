@@ -96,6 +96,6 @@ fn zone_cursor(zone: Zone, alt: bool) -> C {
         Zone::EdgeL => C::ResizeLeft,
         Zone::EdgeR | Zone::Loop => C::ResizeRight,
         Zone::FadeIn | Zone::FadeOut => C::ResizeLeftRight,
-        Zone::CurveIn | Zone::CurveOut => C::ResizeUpDown,
+        Zone::CurveIn | Zone::CurveOut | Zone::Crossfade => C::ResizeUpDown,
     }
 }

@@ -1212,7 +1212,7 @@ impl Timeline {
         let slip = slip || (live && shift && (alt && h.zone == Zone::Body || !alt && edge));
         // Control+Cmd (Ctrl+Shift off a Mac): inside a clip the audio slips under it (a MIDI clip's notes too), on an
         // edge an audio clip stretches.
-        let can_slip = slip && !matches!(h.zone, Zone::FadeIn | Zone::FadeOut | Zone::CurveIn | Zone::CurveOut)
+        let can_slip = slip && !matches!(h.zone, Zone::FadeIn | Zone::FadeOut | Zone::CurveIn | Zone::CurveOut | Zone::Crossfade)
             && self.data.project.tracks.get(h.track).is_some_and(|t| t.clips.get(h.clip).is_some_and(|c| if t.midi { !edge } else { c.hash.is_some() }));
         if can_slip {
             if !self.sel.contains(&h.id) { self.sel.replace(vec![h.id.clone()]); self.share_sel(cx); }
@@ -1487,6 +1487,11 @@ impl Timeline {
             }
             Plan::Fade { fade_in, beats } => self.set_fade(&d.hit.id, fade_in, beats, cx),
             Plan::Bend { fade_in, shape } => self.set_fade_shape(&d.hit.id, fade_in, shape, cx),
+            Plan::XBend { shape } => {
+                let id = d.hit.id.clone();
+                if self.data.project.tracks.get(d.hit.track).and_then(|t| t.clips.get(d.hit.clip)).and_then(|c| c.xfade.as_ref()).is_some_and(|x| x.shape == shape) { return; }
+                self.write("Crossfade Shape", cx, |e| e.set_xfade_shape(&id, Some(&shape)));
+            }
             Plan::Slip { dbeats } => {
                 let n = doc_song(self, cx).map_or(0, |s| editor_core::clipverbs::movable(&s, &d.ids).1);
                 if n > 0 { self.status(editor_core::clipverbs::locked_words(n)); }
@@ -1640,6 +1645,7 @@ impl Timeline {
             ov.ghosts = edit::ghosts(&self.data.project, &spec, &p);
             if let Plan::Fade { fade_in, beats } = p { ov.fade = Some((d.hit.id.clone(), fade_in, beats)); }
             if let Plan::Bend { fade_in, shape } = p { ov.bend = Some((d.hit.id.clone(), fade_in, shape)); }
+            else if let Plan::XBend { shape } = p { ov.xbend = Some((d.hit.id.clone(), shape)); }
         }
         if let Some(f) = self.take_fade() { ov.fade = Some(f); }
         ov.hover = self.hover_clip.clone();

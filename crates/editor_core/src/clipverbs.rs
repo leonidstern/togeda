@@ -155,28 +155,56 @@ pub fn edits_here(song: &Song, range: Option<(f64, f64, &[String])>, sel: &[Stri
     }).collect()
 }
 
-/// One crossfade as `Editor::set_fades` takes it: (clip, fades, xf).
-pub type Fade = (String, Value, f64);
+/// One clip's fades as `Editor::set_fades` takes them: (clip, fades, xf).
+pub type Fade = (String, Value, Option<f64>);
 
-/// Crossfade (F): where clips meet. A range sets where it starts and ends; on selected clips it lasts 10 ms and ends
-/// at the edit, so the hit right after plays in full. Each part reaches only as far as there is audio.
+/// One crossfade to write, in ticks (#849): `a` ends where `b` starts; `b` starts `pre` early and keeps fading in
+/// `post` past the edit; `a` fades out over its last `out` (it plays on past the edit as far as its file has audio,
+/// up to the end of `b`'s fade-in: project edit/xfade.rs).
+#[derive(Clone, Debug)]
+pub struct XPlan { pub a: Clip, pub b: Clip, pub pre: f64, pub post: f64, pub out: f64 }
+
+/// Plans as `set_fades` rows: the clip after gets `xf` and its fade-in, the clip before its fade-out; a clip in two
+/// plans (between two edits) gets both ends. Each clip's other end and shapes stay.
+pub fn xrows(song: &Song, plans: &[XPlan]) -> Vec<Fade> {
+    let mut order: Vec<String> = vec![];
+    let mut at: std::collections::HashMap<String, (crate::clipprops::Fades, Option<f64>, Clip)> = std::collections::HashMap::new();
+    let mut get = |c: &Clip, order: &mut Vec<String>| { if !at.contains_key(&c.id) { order.push(c.id.clone()); at.insert(c.id.clone(), (fades_of(c, frames_of(song, c)), c.xf, c.clone())); } };
+    for p in plans { get(&p.b, &mut order); get(&p.a, &mut order); }
+    for p in plans {
+        let e = at.get_mut(&p.b.id).unwrap();
+        let b = &e.2;
+        e.0.fin = ticks_to_src(song, b, p.post.max(0.0), b.span.o).clamp(0.0, b.span.n).round();
+        e.0.fout = e.0.fout.min(b.span.n - e.0.fin);
+        e.1 = Some((-ticks_to_src(song, b, -p.pre.max(0.0), b.span.o)).max(0.0).round());
+        let e = at.get_mut(&p.a.id).unwrap();
+        let a = &e.2;
+        e.0.fout = (-ticks_to_src(song, a, -p.out.max(0.0), a.span.o + a.span.n)).clamp(0.0, a.span.n).round();
+        e.0.fin = e.0.fin.min(a.span.n - e.0.fout);
+    }
+    order.into_iter().map(|id| { let (f, xf, _) = at.remove(&id).unwrap(); (id, f.value(), xf) }).collect()
+}
+
+/// Crossfade (F, Cmd+Option+F in the Live set): where clips meet. On selected clips it lasts 10 ms and ends at the
+/// edit, so the hit right after plays in full. A range is the crossfade (#849): the clip before fades out over the
+/// range's part before the edit and the clip after fades in over its part after it, each reaching across the edit as
+/// far as its file has audio. Gives `set_fades` rows for both clips of each edit.
 pub fn crossfade(song: &Song, range: Option<(f64, f64, &[String])>, sel: &[String]) -> Vec<Fade> {
-    let mut out = vec![];
+    let mut plans = vec![];
     for Edit { a, b, t } in edits_here(song, range, sel) {
         // The default length in ticks at this clip's tempo.
         let len = src_to_ticks(song, &b, song.rate * XFADE_MS / 1000.0, b.span.o);
         let back = src_to_ticks(song, &b, b.span.o, 0.0);
         let fwd = match audio_after(song, &a) { Some(af) => src_to_ticks(song, &a, af.max(0.0), a.span.o + a.span.n), None => f64::INFINITY };
-        let mut pre = range.map_or(len.min(back), |(s, _, _)| t - s);
-        let mut post = range.map_or(len - pre, |(_, e, _)| e - t);
-        pre = pre.min(back).min(length_ticks(song, &a));
-        post = post.min(fwd).min(length_ticks(song, &b));
-        if pre + post < 1.0 { continue; }
-        let f = fades_of(&b, frames_of(song, &b));
-        let fades = json!([ticks_to_src(song, &b, post, b.span.o).max(0.0), f.fout.round(), "eqp", f.sout.value()]);
-        out.push((b.id.clone(), fades, -ticks_to_src(song, &b, -pre, b.span.o)));
+        let (la, lb) = (length_ticks(song, &a), length_ticks(song, &b));
+        let (pre, post, out) = match range {
+            Some((s, e, _)) => { let out = (t - s).clamp(0.0, la); (out.min(back), (e - t).clamp(0.0, lb), out) }
+            None => { let pre = len.min(back).min(la); let post = (len - len.min(back)).min(fwd).min(lb); (pre, post, pre) }
+        };
+        if pre + post + out < 1.0 { continue; }
+        plans.push(XPlan { a, b, pre, post, out });
     }
-    out
+    xrows(song, &plans)
 }
 
 /// F on a range with no edit in it (Pro Tools' Crossfade With No Dialog): clips that start in it fade in to its end,
@@ -196,13 +224,19 @@ pub fn fade_range(song: &Song, s: f64, e: f64, tracks: &[String]) -> Vec<(String
     out
 }
 
-/// Remove Crossfade: the edits' later clips go back to the short default fade in, with no crossfade.
-pub fn remove_crossfades(song: &Song, range: Option<(f64, f64, &[String])>, sel: &[String]) -> Vec<(String, Value)> {
-    edits_here(song, range, sel).into_iter().filter(|e| e.b.xf.is_some()).map(|Edit { b, .. }| {
+/// Remove Crossfade: the edits' later clips go back to the short default fade in, with no crossfade, and the clips
+/// before them to the short default fade out. Rows for `set_fades` (the clip before keeps its own `xf`).
+pub fn remove_crossfades(song: &Song, range: Option<(f64, f64, &[String])>, sel: &[String]) -> Vec<Fade> {
+    let mut out = vec![];
+    for Edit { a, b, .. } in edits_here(song, range, sel).into_iter().filter(|e| e.b.xf.is_some()) {
         let f = fades_of(&b, frames_of(song, &b));
         let d = if b.span.o > 0.0 { DEFAULT_FADE_FRAMES } else { 0.0 };
-        (b.id.clone(), json!([d, f.fout.round(), "lin", f.sout.value()]))
-    }).collect()
+        out.push((b.id.clone(), json!([d, f.fout.round(), "lin", f.sout.value()]), None));
+        let g = fades_of(&a, frames_of(song, &a));
+        let d = if audio_after(song, &a).is_some_and(|x| x > 0.0) { DEFAULT_FADE_FRAMES.min(a.span.n - g.fin) } else { 0.0 };
+        out.push((a.id.clone(), json!([g.fin.round(), d, g.sin.value(), "lin"]), a.xf));
+    }
+    out
 }
 
 /// Normalize's gains: each clip to the peak, or the loudest of them with the rest keeping their balance. Clamped to
@@ -276,18 +310,51 @@ mod tests {
         let (_d, d, a, b) = split();
         let song = d.song();
         let made = crossfade(&song, None, &[a.clone(), b.clone()]);
-        assert_eq!(made.len(), 1);
+        assert_eq!(made.len(), 2, "both clips of the edit: {made:?}");
         let (id, fades, xf) = &made[0];
         assert_eq!(id, &b);
-        assert_eq!(fades[2], "eqp");
-        assert!(*xf > 0.0, "the 10 ms crossfade ends at the edit: {fades} {xf}");
+        assert!(xf.is_some_and(|x| x > 0.0), "the 10 ms crossfade ends at the edit: {fades} {xf:?}");
+        assert_eq!(made[1].0, a);
+        assert_eq!(made[1].1[1].as_f64(), *xf, "the clip before fades out over the same part");
         let mut doc = d;
-        doc.ed.tx("Crossfade", |e| e.set_fades(&[(id.clone(), fades.clone(), Some(*xf), None)]));
+        let rows: Vec<_> = made.iter().map(|(i, f, x)| (i.clone(), f.clone(), *x, None)).collect();
+        doc.ed.tx("Crossfade", |e| e.set_fades(&rows));
         assert!(clip(&doc, &b).xf.is_some());
         let song = doc.song();
         let gone = remove_crossfades(&song, None, &[b.clone()]);
-        assert_eq!(gone.len(), 1);
-        let _ = a;
+        assert_eq!(gone.len(), 2);
+        assert_eq!(gone[0].2, None, "the crossfade goes");
+    }
+
+    /// The crossfade (as `project::edit::crossfades` reads it) between the two pieces of `split`.
+    fn cross(d: &EditDoc) -> project::edit::Cross { project::edit::crossfades(&d.song()).pop().expect("a crossfade").2 }
+
+    // #849: Cmd+Option+F over a selection across two clips crossfades over the whole selection on both clips.
+    #[test]
+    fn a_range_is_the_crossfade_on_both_clips() {
+        let (_d, mut d, a, b) = split();
+        let t = clip(&d, &b).span.s;
+        let tracks = vec![clip(&d, &a).span.t.clone()];
+        let rows = crossfade(&d.song(), Some((t - PPQ, t + 2.0 * PPQ, &tracks)), &[]);
+        let rows: Vec<_> = rows.into_iter().map(|(i, f, x)| (i, f, x, None)).collect();
+        d.ed.tx("Crossfade", |e| e.set_fades(&rows));
+        let x = cross(&d);
+        assert_eq!(x.edit, t);
+        assert!((x.out.0 - (t - PPQ)).abs() <= 1.0 && (x.out.1 - (t + 2.0 * PPQ)).abs() <= 1.0, "the clip before fades out over the range: {x:?}");
+        assert!((x.fin.0 - (t - PPQ)).abs() <= 1.0 && (x.fin.1 - (t + 2.0 * PPQ)).abs() <= 1.0, "the clip after fades in over it: {x:?}");
+        // The clip after has no audio before its start: it fades in over the range's part after the edit, and the clip
+        // before still fades out from the range's start (it used to make only the fade-in).
+        let (_d2, mut d, a, b) = split();
+        let mut sp = clip(&d, &b).span.clone();
+        sp.o = 0.0;
+        d.ed.tx("Slip", |e| e.set_span(&b, sp, true));
+        let rows = crossfade(&d.song(), Some((t - PPQ, t + PPQ, &tracks)), &[]);
+        assert_eq!(rows.iter().map(|r| r.0.clone()).collect::<Vec<_>>(), vec![b.clone(), a.clone()]);
+        let rows: Vec<_> = rows.into_iter().map(|(i, f, x)| (i, f, x, None)).collect();
+        d.ed.tx("Crossfade", |e| e.set_fades(&rows));
+        let x = cross(&d);
+        assert!((x.out.0 - (t - PPQ)).abs() <= 1.0, "the clip before fades out from the range's start: {x:?}");
+        assert!((x.fin.0 - t).abs() <= 1.0 && (x.fin.1 - (t + PPQ)).abs() <= 1.0, "the clip after fades in from the edit: {x:?}");
     }
 
     #[test]

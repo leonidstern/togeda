@@ -106,7 +106,7 @@ impl Editor {
         let fades = if with_fades { src.fades.as_ref() } else { None };
         if let Some(f) = fades {
             m.insert("fades", lv(f)).unwrap();
-            if let Some(xf) = src.xf { m.insert("xf", lnum(xf)).unwrap(); if let Some(xs) = &src.xs { m.insert("xs", xs.as_str()).unwrap(); } }
+            if let Some(xf) = src.xf { m.insert("xf", lnum(xf)).unwrap(); if let Some(xs) = &src.xs { m.insert("xs", super::xfade::xs_value(xs)).unwrap(); } }
         }
         if let Some(w) = &src.warp { m.insert("warp", llist(vec![LoroValue::Bool(w.on), LoroValue::from(w.mode.as_str()), lnum(w.transpose), LoroValue::Bool(w.formants)])).unwrap(); }
         if let Some(wb) = src.wb { if wb != 0.0 { m.insert("wb", lnum(wb)).unwrap(); } }
@@ -559,7 +559,7 @@ impl Editor {
             m.insert("fades", lv(fades)).unwrap();
             match xf { None => m.delete("xf").unwrap(), Some(x) => m.insert("xf", lnum(x.max(0.0).round())).unwrap() }
             // xs None (not given) leaves it; Some(None) clears it.
-            if xf.is_none() || matches!(xs, Some(None)) { m.delete("xs").unwrap(); } else if let Some(Some(x)) = xs { m.insert("xs", x.as_str()).unwrap(); }
+            if xf.is_none() || matches!(xs, Some(None)) { m.delete("xs").unwrap(); } else if let Some(Some(x)) = xs { m.insert("xs", super::xfade::xs_value(x)).unwrap(); }
         }
         if !edits.is_empty() { self.commit(); }
     }

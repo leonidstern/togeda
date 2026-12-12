@@ -1,0 +1,21 @@
+# #849: time selected across two audio clips that meet, then Cmd+Option+F (the Live key set's Create Fades/Crossfades):
+# one crossfade over the whole selection on both clips, with one handle where the curves cross; a drag up or down on it
+# bends both, one Undo step.
+open: Demo Song
+size: 1440x900
+click:@lane:Bass|9
+do:Split
+expect:clips=8
+expect:crossfades=
+drag:@lane:Bass|8>@lane:Bass|10
+key:cmd-alt-f
+expect:last_step=Crossfade
+expect:crossfades=Bass@32.00 out 28.00-36.00 in 28.00-36.00 lin
+shot:crossfade
+# Its one handle sits where the curves cross; a drag up bends both curves the same way.
+drag:@clip:Bass|xfade>+0,-15
+expect:last_step=Crossfade Shape
+expect:crossfades=Bass@32.00 out 28.00-36.00 in 28.00-36.00 bend 0.25
+shot:bent
+do:Undo
+expect:crossfades=Bass@32.00 out 28.00-36.00 in 28.00-36.00 lin

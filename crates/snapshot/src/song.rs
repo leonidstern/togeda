@@ -45,7 +45,9 @@ pub fn input(song: &Song, tl: &Project, rate: u32, frames: &HashMap<String, f64>
             .map(|(i, o, a, b)| ((i * scale).round(), (o * scale).round(), a, b));
         c.gp = sc.gp.iter().map(|&(f, db)| (f * scale, db)).collect();
         c.xf = sc.xf.map(|x| x * scale);
-        c.xs = sc.xs.as_deref().and_then(|x| serde_json::from_value(serde_json::Value::String(x.into())).ok());
+        // The crossfade's shape: "eqp", "lin" or a bend (its shared handle dragged, #849).
+        c.xs = sc.xs.as_deref().and_then(|x| serde_json::from_value(serde_json::Value::String(x.into())).ok()
+            .or_else(|| x.parse::<f64>().ok().filter(|b| b.is_finite() && (-1.0..=1.0).contains(b)).map(crate::input::Shape::Bend)));
         // A looping audio clip (pick 28): its loop (start, length) in the file's frames, which crate::audio_loops plays pass by pass.
         if !c.midi { c.ml = sc.ml.filter(|_| sc.blob.is_some()).map(|(a, b)| ((a * scale).round(), (b * scale).round())); }
         // A Time clip starts on its anchor frame while the tempo map is the one it was anchored under (Model.clipFrame).

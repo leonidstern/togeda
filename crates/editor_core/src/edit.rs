@@ -53,11 +53,34 @@ pub const DIAMOND_GRAB: f32 = crate::hit::REACH;
 pub fn diamond_at(a: f32, b: f32, shape: &project::Shape, top: f32, bottom: f32) -> (f32, f32) {
     crate::gain_env::diamond(a, b, shape, top, bottom)
 }
+/// A crossfade's shared handle (#849): the beat where its fade-out and fade-in cross, and how loud both are there
+/// (0..1). A crossfade whose curves don't overlap (neither clip reaches over the edit) has it at the edit, at 0.
+pub fn xfade_handle(x: &project::XFade) -> (f64, f64) {
+    let at = |(a, b): (f64, f64), beat: f64, rising: bool| {
+        let u = if b - a < 1e-9 { if beat >= b { 1.0 } else { 0.0 } } else { ((beat - a) / (b - a)).clamp(0.0, 1.0) };
+        x.shape.gain(if rising { u } else { 1.0 - u })
+    };
+    let d = |beat: f64| at(x.fin, beat, true) - at(x.out, beat, false);
+    let (mut lo, mut hi) = (x.out.0.max(x.fin.0), x.out.1.min(x.fin.1));
+    if hi - lo < 1e-9 { return ((x.out.1 + x.fin.0) / 2.0, 0.0); }
+    for _ in 0..48 { let m = (lo + hi) / 2.0; if d(m) < 0.0 { lo = m } else { hi = m } }
+    let b = (lo + hi) / 2.0;
+    (b, at(x.fin, b, true))
+}
+/// The handle in px within a row: (x from the arrangement's left, y from the row's top), kept 6 px inside the
+/// waveform's `top`..`bottom` like a fade's diamond.
+pub fn xfade_handle_px(x: &project::XFade, x_beats: f64, ppb: f64, top: f32, bottom: f32) -> (f32, f32) {
+    let (b, g) = xfade_handle(x);
+    let y = bottom - g as f32 * (bottom - top);
+    (((b - x_beats) * ppb) as f32, y.clamp(top + 6.0, (bottom - 6.0).max(top + 6.0)))
+}
+
 /// Shortest clip a trim leaves, in beats.
 pub const MIN_LEN: f64 = 1.0 / 16.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Zone { Name, Body, EdgeL, EdgeR, FadeIn, FadeOut, CurveIn, CurveOut, /** The loop corner at a name bar's right end: drag to repeat the clip. */ Loop }
+pub enum Zone { Name, Body, EdgeL, EdgeR, FadeIn, FadeOut, CurveIn, CurveOut, /** The loop corner at a name bar's right end: drag to repeat the clip. */ Loop,
+    /** A crossfade's shared handle where its two curves cross (on the clip after the edit): drag up or down to bend both (#849). */ Crossfade }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hit { pub track: usize, pub clip: usize, pub id: String, pub zone: Zone }
@@ -79,6 +102,11 @@ pub fn hit_with(tl: &Project, x: f32, y: f32, x_beats: f64, y_px: f32, ppb: f64,
     if ty < 0.0 || ty >= track_h { return None; }
     // Outside every clip, the nearest clip edge within reach takes the press (hit size: an edge is a line, its zone
     // is centered on it); inside a clip, that clip's own parts.
+    // A crossfade's shared handle lies over both clips: it wins over either's parts.
+    let handles = t.clips.iter().enumerate().filter_map(|(ci, c)| c.xfade.as_ref().map(|xf| (ci, xfade_handle_px(xf, x_beats, ppb, head(&c.id), track_h - 2.0))));
+    if let Some(ci) = crate::hit::nearest_xy(handles.map(|(ci, (hx, hy))| (ci, hx, hy)), x, ty) {
+        return Some(Hit { track: ti, clip: ci, id: t.clips[ci].id.clone(), zone: Zone::Crossfade });
+    }
     let mut outside: Option<(usize, Zone, f32)> = None;
     for (ci, c) in t.clips.iter().enumerate().rev() {
         // As drawn: the clip fills its stretch of the grid edge to edge (draw.rs paint_clip).
@@ -94,13 +122,15 @@ pub fn hit_with(tl: &Project, x: f32, y: f32, x_beats: f64, y_px: f32, ppb: f64,
         // the nearer.
         if let Some(([fin, fout], shapes)) = &c.fades {
             let (hin, hout) = (x0 + (*fin * ppb) as f32, x0 + w - (*fout * ppb) as f32);
+            // An end that is part of a crossfade has no handle of its own (its shared handle bends it).
+            let own = |z: &Zone| if matches!(z, Zone::FadeIn | Zone::CurveIn) { c.xfade.is_none() } else { !c.xf_tail };
             if (ty - fade_handle_y(head(&c.id))).abs() <= FADE_GRAB {
-                if let Some(z) = crate::hit::nearest([(Zone::FadeIn, x - hin), (Zone::FadeOut, x - hout)]) { return made(z); }
+                if let Some(z) = crate::hit::nearest([(Zone::FadeIn, x - hin), (Zone::FadeOut, x - hout)].into_iter().filter(|(z, _)| own(z))) { return made(z); }
             }
             // The curve's diamond, in the middle of a fade at least 16 px long.
             let (top, bottom) = (head(&c.id), track_h - 2.0);
             let diamonds = [(x0, hin, &shapes[0], Zone::CurveIn), (hout, x0 + w, &shapes[1], Zone::CurveOut)].into_iter()
-                .filter(|(a, b, ..)| b - a >= 16.0)
+                .filter(|(a, b, _, z)| b - a >= 16.0 && own(z))
                 .map(|(a, b, shape, zone)| { let (dx, dy) = diamond_at(a, b, shape, top, bottom); (zone, dx, dy) });
             if let Some(z) = crate::hit::nearest_xy(diamonds, x, ty) { return made(z); }
         }
@@ -223,6 +253,8 @@ pub enum Plan {
     Fade { fade_in: bool, beats: f64 },
     /// A fade's curve diamond dragged: the new shape.
     Bend { fade_in: bool, shape: project::Shape },
+    /// A crossfade's shared handle dragged up or down: both curves' new shape (#849).
+    XBend { shape: project::Shape },
     /// Slip: the audio slides `dbeats` under the clips (the selected ones).
     Slip { dbeats: f64 },
     /// Stretch (TCE Trim): the new start or end of the grabbed clip, its audio warped to fit.
@@ -257,6 +289,11 @@ pub fn plan(tl: &Project, d: &DragSpec) -> Plan {
         _ => {}
     }
     match d.zone {
+        Zone::Crossfade => {
+            let c = tl.tracks.iter().flat_map(|t| &t.clips).find(|c| c.id == d.grab_id);
+            let now = c.and_then(|c| c.xfade.as_ref().map(|x| x.shape.clone())).unwrap_or(project::Shape::Eqp);
+            Plan::XBend { shape: crate::gain_env::bend_shape(&now, d.raw_dy, d.fine) }
+        }
         Zone::CurveIn | Zone::CurveOut => {
             let fade_in = d.zone == Zone::CurveIn;
             let c = tl.tracks.iter().flat_map(|t| &t.clips).find(|c| c.id == d.grab_id);
@@ -1085,7 +1122,7 @@ mod tests {
     use super::*;
     use project::{Clip, Track};
 
-    fn clip(id: &str, s: f64, l: f64) -> Clip { Clip { id: id.into(), name: id.into(), start_beats: s, len_beats: l, hash: None, notes: vec![], vel: vec![], note_keys: vec![], pitch: (0, 0), repeats: vec![], color: None, mute: false, lock: false, fades: None, gain: vec![] } }
+    fn clip(id: &str, s: f64, l: f64) -> Clip { Clip { id: id.into(), name: id.into(), start_beats: s, len_beats: l, hash: None, notes: vec![], vel: vec![], note_keys: vec![], pitch: (0, 0), repeats: vec![], color: None, mute: false, lock: false, fades: None, gain: vec![], xfade: None, xf_tail: false } }
     fn tl() -> Project {
         Project { name: "t".into(), bpm: 120.0, tracks: vec![
             Track { id: "a".into(), name: "A".into(), color: 0, midi: false, lanes: vec![], comp: vec![], clips: vec![clip("a1", 0.0, 8.0), clip("a2", 8.0, 4.0)], ..Default::default() },
@@ -1173,6 +1210,36 @@ mod tests {
         assert_eq!(plan(&t, &spec(Zone::FadeIn, 2.0)), Plan::Fade { fade_in: true, beats: 3.0 });
         assert_eq!(plan(&t, &spec(Zone::FadeOut, -100.0)), Plan::Fade { fade_in: false, beats: c.len_beats - 1.0 }, "never past the fade in");
         assert_eq!(plan(&t, &spec(Zone::FadeIn, -5.0)), Plan::Fade { fade_in: true, beats: 0.0 });
+    }
+
+    // #849: a crossfade has one handle where its curves cross; a drag up or down bends both, and the crossfaded ends
+    // have no fade handles of their own.
+    #[test]
+    fn a_crossfade_has_one_shared_handle() {
+        let mut t = tl();
+        t.tracks[0].clips[0].fades = Some(([0.0, 0.0], [project::Shape::Lin, project::Shape::Lin]));
+        t.tracks[0].clips[0].xf_tail = true;
+        t.tracks[0].clips[1].fades = Some(([0.0, 0.0], [project::Shape::Lin, project::Shape::Lin]));
+        t.tracks[0].clips[1].xfade = Some(project::XFade { out: (6.0, 10.0), fin: (6.0, 10.0), shape: project::Shape::Eqp });
+        let (b, g) = xfade_handle(t.tracks[0].clips[1].xfade.as_ref().unwrap());
+        assert!((b - 8.0).abs() < 1e-6 && (g - 0.5f64.sqrt()).abs() < 1e-6, "equal power crosses at the middle, -3 dB: {b} {g}");
+        let r = crate::rows::Rows::uniform(t.tracks.len(), 64.0);
+        let (hx, hy) = xfade_handle_px(t.tracks[0].clips[1].xfade.as_ref().unwrap(), 0.0, 10.0, NAME_H, 62.0);
+        assert_eq!(hx, 80.0);
+        let h = hit(&t, hx + 3.0, hy - 2.0, 0.0, 0.0, 10.0, &r).unwrap();
+        assert_eq!((h.id.as_str(), h.zone), ("a2", Zone::Crossfade));
+        // The edit's top corner is no fade handle now.
+        let h = hit(&t, 80.0, fade_handle_y(NAME_H), 0.0, 0.0, 10.0, &r).unwrap();
+        assert!(!matches!(h.zone, Zone::FadeIn | Zone::FadeOut), "{h:?}");
+        let c = &t.tracks[0].clips[1];
+        let mut d = DragSpec { zone: Zone::Crossfade, ids: vec![], grab_id: "a2".into(), grab_start: c.start_beats, grab_len: c.len_beats, raw_beats: 0.0, raw_tracks: 0, step: None, marks: vec![], mark_tol: 0.0, mode: Mode::Move, raw_dy: -15.0, fine: false };
+        assert_eq!(plan(&t, &d), Plan::XBend { shape: project::Shape::Bend(0.75) }, "up: louder where they cross");
+        d.raw_dy = 0.0;
+        assert_eq!(plan(&t, &d), Plan::XBend { shape: project::Shape::Eqp }, "no move up or down keeps equal power");
+        // A crossfade over a selection where the clip after has no audio before the edit: it crosses where the clip
+        // before has faded down to the clip after's rise.
+        let x = project::XFade { out: (6.0, 8.0), fin: (8.0, 10.0), shape: project::Shape::Eqp };
+        assert_eq!(xfade_handle(&x), (8.0, 0.0));
     }
 
     #[test]

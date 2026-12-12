@@ -53,7 +53,7 @@ impl Timeline {
         let n = list.len();
         self.write("Close Gaps", cx, |e| {
             for (id, span) in &list { e.set_span(id, span.clone(), true); }
-            let fades: Vec<_> = cv::crossfade(&e.song(), None, &ids).into_iter().map(|(id, f, xf)| (id, f, Some(xf), None)).collect();
+            let fades: Vec<_> = cv::crossfade(&e.song(), None, &ids).into_iter().map(|(id, f, xf)| (id, f, xf, None)).collect();
             e.set_fades(&fades);
         });
         self.tell(format!("Closed {} with {} ms crossfades", plural(n, "gap"), cv::XFADE_MS));

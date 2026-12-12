@@ -137,6 +137,7 @@ pub fn words(o: &Over, song: &Song, can_edit: bool) -> String {
             if !can_edit { return where_; }
             match zone {
                 Zone::CurveIn | Zone::CurveOut => format!("{where_} · fade curve: drag up or down to bend it · double-click: straight"),
+                Zone::Crossfade => format!("{where_} · crossfade: drag up or down to bend both curves"),
                 Zone::FadeIn | Zone::FadeOut => format!("{where_} · drag to set its fade {}", if *zone == Zone::FadeIn { "in" } else { "out" }),
                 Zone::EdgeL | Zone::EdgeR => format!("{where_} · drag to trim the {} · Option-drag where two clips meet: roll the edit · Cmd: off the grid", if *zone == Zone::EdgeL { "start" } else { "end" }),
                 Zone::Loop => format!("{where_} · loop corner: drag right to repeat the clip end to end, the last repeat cut short · Cmd: off the grid"),
@@ -167,6 +168,11 @@ pub fn drag_words(song: &Song, plan: &crate::edit::Plan, n: usize, copy: bool) -
             let b = crate::gain_env::bend_value(shape);
             format!("Fade {} curve: {} · Shift: finer · double-click: straight", if *fade_in { "in" } else { "out" }, if b == 0.0 { "straight".to_string() } else { format!("{} start ({})", if b > 0.0 { "fast" } else { "slow" }, editor_core::typo::signed(b, 2)) })
         }
+        crate::edit::Plan::XBend { shape } => format!("Crossfade curves: {} · Shift: finer", match shape {
+            project::Shape::Eqp => "equal power".to_string(),
+            project::Shape::Lin => "equal gain".to_string(),
+            project::Shape::Bend(b) => format!("{} where they cross ({})", if *b > 0.0 { "louder" } else { "quieter" }, editor_core::typo::signed(*b, 2)),
+        }),
         crate::edit::Plan::Slip { dbeats } => format!("Audio {} by {} inside the clip: its edges and fades stay", if *dbeats >= 0.0 { "later" } else { "earlier" }, timefmt::length(map, 0.0, (dbeats.abs() * PPQ).round())),
         crate::edit::Plan::Roll { left, edge } => format!("Rolling the edit to {}: the clip {} follows · Cmd: off the grid", timefmt::pos(map, edge * PPQ), if *left { "before it" } else { "after it" }),
         crate::edit::Plan::Repeat { end } => format!("Repeating the clip up to {} · Cmd: off the grid", timefmt::pos(map, end * PPQ)),

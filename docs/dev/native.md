@@ -632,7 +632,7 @@ survives a layout change and reads as what a person does: `click:@Split`, `right
 notes where it was drawn under the words a person reads on it (`crate::targets`, src/targets.rs: `kit::said`, the
 `access::Spot` controls such as "Solo Bass" or "Bass volume", icon buttons, `info::tip` words), and the timeline adds
 its own parts (app/timeline_targets.rs): `clip:<name>` (the name bar's left end, where a hand grabs it, so a drag to a
-bar puts its start there), `clip:<name>|name`, `|body`, `|left`, `|right`, `|fadein`, `|fadeout`, `|loop`,
+bar puts its start there), `clip:<name>|name`, `|body`, `|left`, `|right`, `|fadein`, `|fadeout`, `|xfade` (a crossfade's handle), `|loop`,
 `track:<name>` (a free spot in the header) and `track:<name>|foot` (the line that sizes it), `lane:<name>`,
 `take:<name>/<n>` (an open take lane), `track:Main`, `lane:Main`, `bar:<n>` (the ruler's bar numbers), `ruler:loop`
 (the loop band) and `Detail View edge`. A name matches exactly, then in any case, then by its start; `Name#2` is the

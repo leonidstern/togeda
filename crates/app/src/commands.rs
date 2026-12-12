@@ -1395,6 +1395,10 @@ mod tests {
     fn the_clip_verbs_have_the_old_apps_keys() {
         let key = |n: &str, set: KeySet| COMMANDS.iter().find(|c| c.name == n).unwrap().keys_in(set).first().copied();
         assert_eq!(key("Crossfade", KeySet::ProTools), Some("f"));
+        // #849: Live's Create Fades/Crossfades is Cmd+Option+F; Pro Tools' Cmd+Option+F stays Find Track.
+        assert_eq!(key("Crossfade", KeySet::Live), Some("cmd-alt-f"));
+        let keys = |n: &str, set: KeySet| COMMANDS.iter().find(|c| c.name == n).unwrap().keys_in(set).to_vec();
+        assert!(!keys("Crossfade", KeySet::ProTools).contains(&"cmd-alt-f") && keys("Find Track…", KeySet::ProTools) == vec!["cmd-alt-f"]);
         assert_eq!(key("Trim to Selection", KeySet::Logic), Some("cmd-\\"), "Logic's Crop Regions outside Marquee Selection");
         assert_eq!(key("Repeat…", KeySet::ProTools), Some("alt-r"));
         assert_eq!(key("Render with Plug-in…", KeySet::ProTools), None, "Pro Tools' Option+Shift+P is Save Track Preset");
