@@ -73,7 +73,9 @@ jobs:
           cargo build --release -p togeda-play --target aarch64-apple-darwin
           rel=target/aarch64-apple-darwin/release
           cp $rel/togeda-play build/ && strip build/togeda-play
-          lib=$(ls -t $rel/build/togeda-engine-*/out/build/libtogeda_engine.dylib | head -1)
+          # Cargo's newer build folder layout puts it in build/togeda-engine/<hash>/out (as crates/app/macos/bundle.sh finds it).
+          lib=$(ls -t $rel/build/togeda-engine-*/out/build/libtogeda_engine.dylib $rel/build/togeda-engine/*/out/build/libtogeda_engine.dylib 2>/dev/null | head -1)
+          [ -f "$lib" ] || { echo "libtogeda_engine.dylib not found"; exit 1; }
           cp "$lib" build/libtogeda_engine.dylib
           install_name_tool -delete_rpath "$(cd "$(dirname "$lib")" && pwd)" build/togeda-play 2>/dev/null || true
       - name: Sign with Developer ID and notarize
