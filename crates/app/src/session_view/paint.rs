@@ -88,6 +88,10 @@ pub fn spec(col: Option<&ColView>, returns: usize, compact: bool, scroll: usize)
 /// The slots' ground: the Arrangement's track canvas (draw.rs grid_band), so empty slots read as the tracks' lanes (Leo
 /// 2026-12-04, pin 89: "greyish as tracks so it would fit"); a step off the boxes' FILL_2_SOLID in every theme.
 const SLOTS: theme::Col = theme::FILL_2_TWICE_SOLID;
+/// A column's ground under its slots and Stop row: a selected track's is lit a step, as Arrangement lights a selected
+/// track's lane (draw.rs, FILL_3_SOLID), so the track picked in one view reads as picked in the other (issue #904: the
+/// head alone, a step lighter, didn't show it).
+fn ground(selected: bool) -> theme::Col { if selected { theme::FILL_3_SOLID } else { SLOTS } }
 /// Whether column `c` has a neighbour on its right in the same box (tracks with tracks, returns with returns).
 /// The last return touches Main (Leo 2026-12-04, pin 85: "glue it").
 fn joined(f: &Frame, c: usize) -> bool {
@@ -216,7 +220,7 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
         Hit::Stack(c) => {
             let w = c.map_or(r, |c| widened(window, f, c, r));
             // Square at the top too, so an empty top cell looks as a clip there does (Leo 2026-12-04, pin 95).
-            window.paint_quad(fill(rb(w, ox, oy), theme::c(SLOTS)));
+            window.paint_quad(fill(rb(w, ox, oy), theme::c(ground(c.is_some_and(|c| f.cols[c].selected)))));
             if let Some(c) = c { divider(window, f, *c, r, ox, oy); }
             let rw = if c.is_some_and(|c| joined(f, c)) { r.w + GAP } else { r.w };
             // Row lines only down the scenes' rows: the empty rows under them are plain (Leo 2026-12-04, pin 122: "empty
@@ -276,7 +280,7 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
         }
         Hit::Stop(c) | Hit::StopRow(c) => {
             let w = widened(window, f, *c, r);
-            window.paint_quad(fill(rb(w, ox, oy), theme::c(SLOTS))); // square foot on the strips (pin 88)
+            window.paint_quad(fill(rb(w, ox, oy), theme::c(ground(f.cols[*c].selected)))); // square foot on the strips (pin 88)
             divider(window, f, *c, r, ox, oy);
             row_line(window, r.x + ox, r.y + oy, if joined(f, *c) { r.w + GAP } else { r.w });
             if let Hit::Stop(_) = it.hit {

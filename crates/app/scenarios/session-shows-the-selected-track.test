@@ -1,0 +1,18 @@
+# Issue #904: the track selected in Arrangement is selected in Session View after Tab, and back. Its column's ground
+# (slots and Stop row) is lit a step as Arrangement lights its lane; the other columns stay as they were.
+open: Demo Song
+size: 1440x900
+click:@track:Keys
+do:ToggleSessionView
+frame
+expect:selected_tracks=Keys
+expect:fill@Stop clips on Keys=bcbcbc  # lit a step, as its lane in Arrangement
+expect:fill@Stop clips on Bass=c7c7c7
+click:@Guitar  # Guitar's head in Session View
+do:ToggleSessionView
+expect:view=arrangement
+expect:selected_tracks=Guitar
+do:ToggleSessionView
+frame
+expect:fill@Stop clips on Guitar=bcbcbc  # lit a step, as its lane in Arrangement
+expect:fill@Stop clips on Keys=c7c7c7
