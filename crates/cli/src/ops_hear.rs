@@ -282,6 +282,9 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
     }
     put(&mut out, "bass", r.get("bass").cloned());
     put(&mut out, "top", r.get("top").cloned());
+    // The timbre, from the same read's ear (the vibe `taste add` keeps): which sounds and room to reach for.
+    let timbre = if bars_only { None } else { timbre_of(&r) };
+    if let Some((tj, _)) = &timbre { put(&mut out, "timbre", Some(tj.clone())); }
     // --build <project>: a skeleton to start from.
     let mut built: Option<Vec<String>> = None;
     if let Some(p) = a.str("build") {
@@ -419,6 +422,7 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
     for m in &motifs {
         lines.push(format!("motif bars {} comes back at {}", m.bars, m.back.iter().enumerate().map(|(i, b)| format!("{}{}", num(*b), if m.shift[i] != 0 { format!(" ({}{})", if m.shift[i] > 0 { "+" } else { "" }, m.shift[i]) } else { String::new() })).collect::<Vec<_>>().join(", ")));
     }
+    if let Some((_, tl)) = &timbre { lines.extend(tl.iter().cloned()); }
     if truthy_num(match r.get("swingPercent") { Some(J::Num(x)) => Some(*x), _ => None }) { lines.push(format!("swing {}% (50 straight, 67 triplet)", st(r.get("swingPercent")))); }
     lines.push(format!("bass: {} notes, top line: {} notes{}", list(r.get("bass")).len(), top.len(), built.map_or(String::new(), |b| format!("\nbuilt: {}", b.join(", ")))));
     Ok(lines.join("\n"))
@@ -428,6 +432,32 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
 fn jn(j: Option<&J>) -> String { match j { Some(J::Num(x)) => num(*x), Some(J::Null) | None => "null".into(), Some(J::Str(t)) => t.clone(), _ => String::new() } }
 
 fn _unused(_: Out) {}
+
+/// The timbre part of `music`: the vibe read on the file's ear (vibe.rs, as `taste add` keeps it), in four groups:
+/// words, layers, tone and space. Only measures sure enough are given (null otherwise); None when the read has no ear.
+fn timbre_of(r: &J) -> Option<(J, Vec<String>)> {
+    let v: serde_json::Value = serde_json::from_str(&r.compact()).ok()?;
+    let vb = crate::vibe::vibe_of(&crate::taste::Music::from_value(&v))?;
+    let m: std::collections::HashMap<String, Option<f64>> = crate::vibe::vibe_measures(&vb).into_iter().collect();
+    let g = |k: &str| m.get(k).copied().flatten();
+    let group = |ks: &[&str]| obj(ks.iter().map(|k| (*k, g(k).map_or(J::Null, n))).collect());
+    const TONE: [&str; 10] = ["centroidHz", "tilt", "attackMs", "sustainMs", "noisy", "saturation", "harshDb", "mudDb", "subDb", "grit"];
+    const SPACE: [&str; 7] = ["wet", "decayMs", "predelayMs", "earlyDb", "widthLow", "widthMid", "widthHigh"];
+    let layers: Vec<&str> = vb.layers.iter().map(|l| l.0.as_str()).collect();
+    let j = obj(vec![("words", crate::vibe::words_j(&vb.words)), ("line", s(crate::vibe::vibe_line(&vb.words))),
+        ("layers", arr(layers.iter().map(|l| s(l.to_string())).collect())), ("tone", group(&TONE)), ("space", group(&SPACE))]);
+    let say = |parts: Vec<(&str, Option<String>)>| parts.into_iter().filter_map(|(w, x)| x.map(|x| format!("{w} {x}"))).collect::<Vec<_>>().join(", ");
+    let pct = |k: &str| g(k).map(|x| format!("{}%", num(js_round(x * 100.0))));
+    let unit = |k: &str, u: &str| g(k).map(|x| format!("{}{u}", num(js_round(x * 10.0) / 10.0)));
+    let mut lines = vec![format!("timbre: {}{}", crate::vibe::vibe_line(&vb.words), if layers.is_empty() { String::new() } else { format!(" (layers: {})", layers.join(", ")) })];
+    let tone = say(vec![("centre", unit("centroidHz", " Hz")), ("tilt", unit("tilt", " dB/oct")), ("attack", unit("attackMs", " ms")), ("sustain", unit("sustainMs", " ms")),
+        ("noisy", pct("noisy")), ("saturation", pct("saturation")), ("mud", unit("mudDb", " dB")), ("harsh", unit("harshDb", " dB")), ("sub", unit("subDb", " dB"))]);
+    if !tone.is_empty() { lines.push(format!("  tone: {tone}")); }
+    let width = match (g("widthLow"), g("widthMid"), g("widthHigh")) { (Some(a), Some(b), Some(c)) => Some(format!("{} · {} · {} (low · mid · high)", num(js_round(a)), num(js_round(b)), num(js_round(c)))), _ => None };
+    let space = say(vec![("wet", pct("wet")), ("decay", unit("decayMs", " ms")), ("predelay", unit("predelayMs", " ms")), ("early", unit("earlyDb", " dB")), ("width", width)]);
+    if !space.is_empty() { lines.push(format!("  space: {space}")); }
+    Some((j, lines))
+}
 
 // ---------- patterns ----------
 

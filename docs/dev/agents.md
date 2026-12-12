@@ -108,6 +108,10 @@ avatar per agent in the toolbar for 2 minutes after its last run).
 minor triads with a bass chroma for the root, sections where the bars'
 harmony and loudness change, lettered by likeness, tempo and key every 8
 bars); `--sections-to <project>` sets the project's tempo and those sections.
+Its `timbre` (Leo 2026-12-12, "add timbre analyzer to music") is the vibe read `taste add` keeps (vibe.rs
+`vibe_of` on the same read's ear, ops_hear.rs `timbre_of`): words, layers, tone (centre, tilt, attack, sustain, noise,
+saturation, mud, harshness, sub) and space (wet, decay, predelay, early reflections, width per band), sure measures only;
+`--bars` skips it.
 `togeda brief` writes the plan into the project's Notes. `music` also gives each
 section's drum groove (spectral flux in kick, snare and hat bands on the bars'
 16th grid, a 16th kept where most of the section's bars hit; rough), the swing,

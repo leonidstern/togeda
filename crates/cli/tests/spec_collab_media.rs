@@ -543,7 +543,22 @@ fn music_on_a_file_with_no_drums_says_none_heard_and_builds_no_drums() {
     let b = nd(&["music", &w, "--build", &p]);
     assert!(b.ok(), "{}", b.all());
     assert!(b.out.contains("built:") && !b.out.contains("Drums ("), "{}", b.out);
-    assert_eq!(nd(&["music", &w, "--drums-to", &p]).code, 1, "no drums to copy");
+    assert_eq!(nd(&["music", &w, "--drums-to", &p]).code, 3, "no drums to copy");
+}
+
+#[test]
+fn music_reads_the_timbre_words_layers_tone_and_space() {
+    let e = Env::new("hear-timbre");
+    let w = e.wav("dark-wet.wav", 0.5, 1.0);
+    let ear = |args: &[&str]| e.run_env(args, &[("TOGEDA_RENDER", &h::fake_render()), ("FAKE_EAR", "1")]);
+    let o = ear(&["music", &w]);
+    assert!(o.ok(), "{}", o.all());
+    assert!(o.out.contains("timbre: ") && o.out.contains("  tone: centre ") && o.out.contains("  space: wet "), "{}", o.out);
+    let j = ear(&["--json", "music", &w]).result();
+    let c = j["timbre"]["tone"]["centroidHz"].as_f64().expect("a centre");
+    assert!(c < 900.0, "a dark file centres low: {c}");
+    assert!(j["timbre"]["space"]["wet"].as_f64().is_some() && j["timbre"]["layers"].is_array() && j["timbre"]["words"]["mood"].is_array(), "{j}");
+    assert!(!ear(&["music", &w, "--bars"]).out.contains("timbre:"), "--bars reads no timbre");
 }
 
 // HEAR-1
