@@ -199,7 +199,7 @@ fn match_groove(o: &mut Open, a: &Args) -> Result<Out> {
         // Songs read with no drums ("drums": false) have no groove to give; --keep needs one with a template.
         let keep = a.has("keep");
         let Some(v) = got.into_iter().flatten().find(|x| x.get("drums") != Some(&Value::Bool(false)) && x.get("groove").and_then(Value::as_array).is_some_and(|g| !g.is_empty())
-            && (!keep || x.get("grooveTemplate").is_some_and(Value::is_object))) else { bail!("{pname} has no kept groove (taste add its songs again)") };
+            && (!keep || read_groove(&parse_ref(x).template).is_some())) else { bail!("{pname} has no kept groove (taste add its songs again)") };
         r = parse_ref(&v); label = pname.clone();
         if a.has("keep") {
             let Some((offs, accs)) = read_groove(&r.template) else { bail!("{pname}'s kept numbers have no groove template") };
