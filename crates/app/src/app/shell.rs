@@ -785,10 +785,31 @@ impl Shell {
         let v = cx.new(|cx| crate::panels::export::ExportSheet::new(doc, looped, has_sel, can_video, cx));
         cx.subscribe_in(&v, window, |this, _, ev: &crate::panels::export::ExportEvent, window, cx| match ev {
             crate::panels::export::ExportEvent::Cancel => this.close_sheet(window, cx),
-            crate::panels::export::ExportEvent::Run(o) => this.export_originals(o.clone(), window, cx),
+            crate::panels::export::ExportEvent::Run(o, name) => this.export_where(o.clone(), name.clone(), window, cx),
         }).detach();
         self.set_sheet(v.into(), cx);
         cx.notify();
+    }
+    /// Export asks where first (#905): the Mac's save panel, as Save As uses, starting in the project's Bounced Files
+    /// with the export's name (the project's, to start with). The app still renders into Bounced Files; once it is
+    /// kept it moves where the panel said (`ExportOpts::to`). `TOGEDA_TEST_EXPORT_TO` stands in for the panel.
+    fn export_where(&mut self, mut o: crate::panels::export::ExportOpts, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let ext = crate::panels::export::file_ext(&o, &name);
+        if let Ok(p) = std::env::var("TOGEDA_TEST_EXPORT_TO") {
+            o.to = Some(editor_core::export::export_target(std::path::Path::new(&p), &ext));
+            return self.export_originals(o, window, cx);
+        }
+        let bounced = doc.read(cx).folder().join("Bounced Files");
+        let _ = std::fs::create_dir_all(&bounced);
+        let rx = cx.prompt_for_new_path(&bounced, Some(&name));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(picked))) = rx.await else { return };
+            let _ = this.update_in(cx, |this, window, cx| {
+                o.to = Some(editor_core::export::export_target(&picked, &ext));
+                this.export_originals(o, window, cx)
+            });
+        }).detach();
     }
     /// Export waits for the originals of the files it prints, or goes ahead With Quick Copies (shell/originals.rs).
     fn export_originals(&mut self, o: crate::panels::export::ExportOpts, window: &mut Window, cx: &mut Context<Self>) {
@@ -909,6 +930,13 @@ impl Shell {
         status: Entity<crate::panels::export::ExportStatus>, cx: &mut Context<Self>) {
         use crate::panels::export::Status;
         if o.kind == crate::panels::export::Kind::Video { return self.video_finished(o, job, d, quick, status, cx); }
+        // Where the save panel said (#905): moved there from Bounced Files, the line and Show in Finder follow it.
+        let mut placed = d.clone();
+        if let Some(to) = &o.to && let Err(e) = editor_core::export::place_done(&mut placed, job.stems, to) {
+            return status.update(cx, |s, cx| s.set(Status::Failed(format!("{e}. The export is in Bounced Files.")), cx));
+        }
+        let moved = o.to.is_some();
+        let d = &placed;
         let mut line = crate::export_job::done_line(d, job.stems);
         if let Some(doc) = &self.doc {  // no tempo in the files when it changes in the range (deeper recs 12)
             let song = doc.read(cx).song.clone();
@@ -932,9 +960,14 @@ impl Shell {
                         song: &song, project: &project, version: None, user: &user, now_ms: crate::panels::now_ms(), printed: &printed, quick: &quick, engine_rate: live.rate,
                     }, &job, &d);
                     let l = live.clone();
-                    // A note that can't be written doesn't undo the export; the line says so.
-                    let wrote = live.handle.spawn(async move { l.export_note(&folder, "Session info.txt", &text).await }).await;
-                    let err = match wrote { Ok(Ok(())) => None, Ok(Err(e)) => Some(e), Err(e) => Some(e.to_string()) };
+                    // A note that can't be written doesn't undo the export; the line says so. A folder moved out of
+                    // Bounced Files gets it here (the app writes only there).
+                    let err = if moved {
+                        std::fs::write(std::path::Path::new(&d.dir).join("Session info.txt"), &text).err().map(|e| e.to_string())
+                    } else {
+                        let wrote = live.handle.spawn(async move { l.export_note(&folder, "Session info.txt", &text).await }).await;
+                        match wrote { Ok(Ok(())) => None, Ok(Err(e)) => Some(e), Err(e) => Some(e.to_string()) }
+                    };
                     if let Some(e) = err {
                         let _ = st.update(cx, |s, cx| if let Status::Done { line, token } = s.status.clone() {
                             s.set(Status::Done { line: format!("{line} Session info.txt wasn't written: {e}."), token }, cx);
@@ -943,7 +976,8 @@ impl Shell {
                 }).detach();
             }
         }
-        let token = d.video.as_ref().map(|v| v.1.clone()).or_else(|| d.files.first().map(|f| f.token.clone()));
+        let token = if let Some(to) = o.to.as_ref() { Some(format!("file:{}", to.display())) }
+            else { d.video.as_ref().map(|v| v.1.clone()).or_else(|| d.files.first().map(|f| f.token.clone())) };
         status.update(cx, |s, cx| s.set(Status::Done { line, token }, cx));
     }
     /// A video made: For the Editor's .mov written here (the picture copied as it is beside the mix the app made, which
@@ -957,7 +991,16 @@ impl Shell {
         // What the sheet says once the file is there.
         let shown = {
             let (o, job, d, quick, status) = (o.clone(), job.clone(), d.clone(), quick.clone(), status.clone());
-            move |name: String, size: f64, token: Option<String>, cx: &mut App| {
+            // `path`: the file made, moved where the save panel said when it did (#905).
+            move |name: String, path: Option<std::path::PathBuf>, size: f64, token: Option<String>, cx: &mut App| {
+                let (name, token, place) = match (o.to.as_ref(), path) {
+                    (Some(to), Some(path)) => match editor_core::export::place(&path, to) {
+                        Ok(()) => (to.file_name().map_or(name, |n| n.to_string_lossy().to_string()), Some(format!("file:{}", to.display())),
+                            editor_core::export::place_words(to.parent().unwrap_or(to), false)),
+                        Err(e) => return status.update(cx, |s, cx| s.set(Status::Failed(format!("{e}. The video is in Bounced Files.")), cx)),
+                    },
+                    _ => (name, token, "Bounced Files".to_string()),
+                };
                 let mut rows: Vec<(&'static str, String)> = crate::export_job::loudness_rows(&d).into_iter().take(3).collect();
                 let mb = if size >= 1e9 { format!("{:.1} GB", size / 1e9) } else { format!("{} MB", (size / 1e6).round().max(1.0)) };
                 let secs = (d.frames / 48000.0).round() as i64;
@@ -975,13 +1018,15 @@ impl Shell {
                         o.gain_db.push(("mix".into(), ((was - x) * 10.0).round() / 10.0));
                         s.held = Some((o, job.clone(), crate::export_job::Done { files: vec![], m4a: None, ..d.clone() }, quick.clone()));
                     }
-                    s.set(Status::Video { line: format!("Saved {name} in Bounced Files."), rows, verdict, over, token }, cx);
+                    s.set(Status::Video { line: format!("Saved {name} in {place}."), rows, verdict, over, token }, cx);
                 });
             }
         };
         if !editor {
             let (name, token) = d.video.clone().map_or((String::new(), None), |(n, t)| (n, Some(t)));
-            return shown(name, d.video_size, token, cx);
+            // To Share's file is in the project's Bounced Files (the mix was made aside).
+            let path = (!name.is_empty()).then(|| doc.read(cx).folder().join("Bounced Files").join(&name));
+            return shown(name, path, d.video_size, token, cx);
         }
         // For the Editor: the original in the project folder's Picture, copied as it is, with the mix as PCM.
         let Some(pic) = self.editor_pic.clone() else { return };
@@ -1022,7 +1067,7 @@ impl Shell {
                     Ok(()) => {
                         let size = out.metadata().map_or(0.0, |m| m.len() as f64);
                         let file = out.file_name().map_or(name.clone(), |n| n.to_string_lossy().to_string());
-                        shown(file, size, Some(format!("file:{}", out.display())), cx);
+                        shown(file, Some(out.clone()), size, Some(format!("file:{}", out.display())), cx);
                     }
                     Err(e) => status.update(cx, |s, cx| s.set(Status::Failed(if e.starts_with("cancel") { "Export canceled. Nothing was kept.".into() } else { format!("Couldn't make the video: {e}") }), cx)),
                 }

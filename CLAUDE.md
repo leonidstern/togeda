@@ -2013,7 +2013,10 @@ follow, add one line here in the same PR.
 - Muted out of stems (Leo 2026-12-03, "work with muted or turned off like others", "muted/off groups" too): a muted or Inactive track, and every track inside a muted or Inactive group (or playing into a muted track), gets no stem and no print (`export::stem_skip`, `export_print_tracks`, `project::silence`; a track there with sends still prints for the returns); the other stems keep their numbers. Commit Track still prints a muted track.
 - Exports made in the app (Leo 2026-11-30, "can export be native", then "do 1 and 3"): in the Togeda window
   a mix and stems render in the app's process (the page's snapshot and passes, prints tapped, the engine's export
-  code, same samples) straight into the project's Bounced Files with Show in Finder, and To Share is made with
+  code, same samples) straight into the project's Bounced Files with Show in Finder (#905: the save panel asks where
+  first, starting in Bounced Files with the export's name, the project's to start with; the app still writes into
+  Bounced Files and a kept export moves to the pick, `export::place_done`, the editor writing Session info.txt there),
+  and To Share is made with
   AVFoundation on a Mac when the original is in the folder's Picture (docs/dev/bridge.md); outboard gear, audio
   not in the folder yet and browsers keep the page's path.
   More in the app (Leo 2026-11-30, "recs" 4-7): Commit Track, Consolidate and Render with Plug-in render in the app

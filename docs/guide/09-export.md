@@ -28,13 +28,15 @@ its [quick copy](02-working-together.md#quick-copies), the window says so.
 
 ![Export waits for the originals](images/export-quick-copies.png)
 
-### Straight into your project
+### Straight into your project, or where you choose
 
-**Nothing to download, nothing to save.** Every export (a mix, stems, a
-video, an AAF, an M4A copy) is made by the app with your plug-ins and saved
-in the project's **Bounced Files** folder. Stems get a folder of their own
-with `Session info.txt` beside them, and a new export never replaces an old
-one (it adds " 2"). **Show in Finder** opens the folder.
+**You choose where it goes.** Every export (a mix, stems, a video, an AAF, an
+M4A copy) is made by the app with your plug-ins. **Export** asks where to save
+it in the Mac's save window, which starts in the project's **Bounced Files**
+folder with the export's name filled in. Keep it there, or pick any folder and
+change the name. Stems get a folder of their own with `Session info.txt` beside
+them. In the save window, a name that's taken asks before it replaces the old
+one. **Show in Finder** opens where it went.
 
 ![A finished export](images/export-in-app.png)
 
@@ -105,8 +107,9 @@ the files carry none, and the export says so.
 a night of stems, is written as RF64 (BW64), which current DAWs and broadcast tools
 read. Shorter files stay plain WAV.
 
-**File name**: Togeda names the file from the project, the bars, the tempo
-and the format. Type your own name to use that instead.
+**File name**: the project's name, ready to change. Clear it and Togeda
+names the file from the project, the bars, the tempo and the format. The save
+window starts with this name.
 
 **Plug-ins** (stems and mix, when the project has any on):
 
