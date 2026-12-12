@@ -108,6 +108,24 @@ impl Timeline {
         cx.notify();
     }
 
+    /// A place under an agent's message clicked (issue #900): its bars selected on its track, as a drag over them
+    /// selects (the clips it touches with them, Play starts there), the track selected, and the view brought there.
+    pub(crate) fn show_bars(&mut self, s: f64, e: f64, track: &str, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        if !self.data.project.tracks.iter().any(|t| t.id == track) { return; }
+        let r = TimeRange { s, e, tracks: vec![track.to_string()] };
+        let picked = if r.e > r.s { ranges::clips_in(&doc.read(cx).song, &r) } else { vec![] };
+        self.sel.replace(picked);
+        self.share_sel(cx);
+        self.play_from = Some(s / PPQ);
+        self.set_marks(Some(r), None, cx);
+        doc.update(cx, |d, cx| d.select_track(Some(track.to_string()), cx));
+        self.show(e / PPQ); // past the right edge: its end in view first, then its start, so the start ends up at the left
+        self.show(s / PPQ);
+        self.show_track(track);
+        cx.notify();
+    }
+
     /// Esc: no clips, no selected time, no insert line.
     pub(crate) fn deselect(&mut self, cx: &mut Context<Self>) {
         if self.ctx_menu.take().is_some() { cx.notify(); return; } // Esc closes an open menu first

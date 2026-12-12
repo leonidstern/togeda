@@ -1,0 +1,15 @@
+# Issue #897: an instrument dropped on a MIDI track that has one takes its place, in the same slot, one Undo step;
+# the effects after it stay.
+open: Demo Song
+size: 1440x900
+plugins:16
+do:NewMidiTrack
+drag:@Plug-in 2 Studio>@track:MIDI  # an effect
+drag:@Plug-in 7 Pro>@track:MIDI  # a synth: first in the chain
+expect:fx_order=Plug-in 7 Pro, Plug-in 2 Studio
+drag:@Plug-in 8 Studio>@track:MIDI  # another instrument: it replaces the synth
+expect:fx_order=Plug-in 8 Studio, Plug-in 2 Studio
+do:Undo
+expect:fx_order=Plug-in 7 Pro, Plug-in 2 Studio
+drag:@Plug-in 8 Studio>@lane:MIDI  # on the track's lane: the same
+expect:fx_order=Plug-in 8 Studio, Plug-in 2 Studio

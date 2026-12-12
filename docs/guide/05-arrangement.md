@@ -54,8 +54,9 @@ line, so every track still shows.
   click anywhere in the row plays from there.
   While the project plays, the jump waits for the next step of **Launch
   Quantize** (1 Bar to start), so the music stays in time. With a range selected, small blue flags
-  mark its start and end. Drag one to move that end. Drag the playhead's
-  triangle to move the playhead. Small marks like these (flags, the
+  mark its start and end. Drag one to move that end. While stopped, drag
+  the playhead's triangle to move the playhead; while playing, a click on
+  it is a click on the bar numbers like any other. Small marks like these (flags, the
   triangle, clip edges, fade handles, the loop brace's ends) take a press
   a little way off them, and the info bar says which one is under the
   pointer.
@@ -944,9 +945,13 @@ track without an instrument, or with its instrument switched off, plays a
 plain test tone so you can still hear the pitches and timing.
 
 **Start anywhere.** Start the project in the middle of a long note, jump, or
-loop back, and the instrument plays the notes already sounding there.
+loop back, and the instrument plays the notes already sounding there,
+struck again where playback starts: a synth with a slow attack fades in
+from there, as if you pressed its keys.
 Delete or move a note while it
 sounds, or let one run past the loop's end, and it stops: nothing hangs.
+Put a note back under the playhead while playing (Undo of a delete, a
+paste) and it sounds at once, without waiting for the next play.
 Change the tempo while playing and the playhead stays on its beat (while
 recording, stop first: a take keeps one tempo).
 

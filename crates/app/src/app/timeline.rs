@@ -166,6 +166,9 @@ pub(super) struct Timeline {
     pub(super) scrub_at: Option<(f64, f64, f64)>,
     /// Shots (`motion:rec@<track>`): a take recording on that track row from that beat, with these peaks.
     pub(super) shot_rec: Option<(usize, f64, Vec<u8>)>,
+    /// Shots (`motion:dropout@<beat>`): dropouts the engine reported there while playing, with no app to hear them
+    /// (`state`'s `dropouts`; the ruler draws none, issue #901).
+    pub(super) shot_drops: Vec<f64>,
     /// Shots (`motion:work@<track>`): an agent at work on these tracks (id, name).
     pub(super) shot_at_work: Vec<(String, String)>,
     pub(super) want_playing: bool,
@@ -1170,7 +1173,8 @@ impl Timeline {
     /// Scrolls so `beat` shows near the left edge (a section or comment picked in a panel).
     pub(super) fn show(&mut self, beat: f64) {
         let (_, _, w, _) = self.area.get();
-        let right = self.view.x_beats + (w - self.view.lanes_x()).max(0.0) as f64 / self.view.ppb;
+        // What the Chat or History covers isn't shown (they float over the lanes' right side).
+        let right = self.view.x_beats + (w - self.view.lanes_x() - self.cover_r.get()).max(0.0) as f64 / self.view.ppb;
         let span = right - self.view.x_beats; // deep in, less than a beat: the margins follow it
         if beat < self.view.x_beats || beat > right - (span * 0.1).min(1.0) {
             self.view.x_beats = (beat - (span * 0.1).min(2.0)).max(-BEATS_PER_BAR);
@@ -1597,7 +1601,6 @@ impl Timeline {
         ov.checks = { let m = self.mix.read(cx); (m.mono, m.bypass) };
         ov.cue_mode = self.mix.read(cx).cue_mode;
         ov.loud = self.live().map(|l| l.loudness());
-        if let Some(l) = self.live() { ov.drops = crate::audio::drop_marks(&l.audio.lock().unwrap().drop_log, |f| l.beat_of_frame(f)); }
         ov.main_meter = self.mix.read(cx).levels(mixer::MAIN_ID);
         if let Some(doc) = &self.doc {
             let song = doc.read(cx).song.clone();

@@ -1126,7 +1126,7 @@ impl Shooter {
             "media" if v == "fake" => self.fake_media()?,
             // Live states a picture has no engine for (motion recs): `motion:meters` (every meter loud, then quieter, so
             // the peak marks hold above), `motion:play@<beat>` (the transport playing there), `motion:agent@<track>`
-            // (an agent's run just changed the track's first clip), `motion:hit@<target key>` (a controller moved it),
+            // (an agent's run just changed the track's first clip), `motion:hit@<target key>` (a controller moved it), `motion:dropout@<beat>` (the engine heard a dropout there),
                 // `motion:message@<words>` (Claude's comment came in).
             "motion" => {
                 let v = v.trim().to_string();
@@ -1148,6 +1148,8 @@ impl Shooter {
                             if let Some(d) = t.doc.clone() { d.update(cx, |d, _| d.shot_agent_flash("Claude", &id, s, e)); }
                         }
                         Some(("hit", key)) => t.midi_hit(std::iter::once(key.to_string()), cx),
+                        // `motion:dropout@<beat>`: the engine heard a dropout there while playing.
+                        Some(("dropout", b)) => { if let Ok(b) = b.parse::<f64>() { t.shot_drops.push(b); } }
                         Some(("message", words)) => {
                             // `motion:message@<words>`: Claude's comment on the whole project comes in, as `togeda
                             // comment` writes it (an escaped `\n` included), while the Chat may be scrolled up.

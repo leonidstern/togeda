@@ -33,6 +33,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
                         this.show(tick / project::PPQ);
                         cx.notify();
                     }
+                    DocEvent::ShowBars { s, e, track } => this.show_bars(*s, *e, track, cx),
                     DocEvent::Go { tick } => this.go_to(tick / project::PPQ, cx),
                     DocEvent::PlayFrom { tick, insert } => this.play_from_roll(*tick, insert.clone(), cx),
                     DocEvent::RevealTrack(id) => { this.show_track(id); cx.notify(); }
@@ -71,6 +72,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             fake_engine: false,
             scrub_at: None,
             shot_rec: None,
+            shot_drops: vec![],
             shot_at_work: vec![],
             want_playing: false,
             play_pump: None,

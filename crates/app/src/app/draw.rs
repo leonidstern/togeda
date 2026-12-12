@@ -586,17 +586,8 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         // The picture's cut marks show only on the picture's row as short ticks (Leo 2026-12-02, K5 on the lab's ruler
         // options: "dont like this yellow lines"), not down the ruler.
         if let Some(p) = &ov.picture { draw_picture::paint_ruler_tc(window, cx, p, ox, ax, ax + aw, oy); }
-        // Dropouts (canvas.ts): a yellow line down the play strip with a small peak at its foot, to play the spot again.
-        for &d in ov.drops.iter().filter(|d| **d >= left && **d <= right) {
-            let x = x_of(d).round();
-            window.paint_quad(fill(rect(x, oy + MARKERS_H, 1.0, RULER_H - 1.0 - MARKERS_H), hex(theme::WARNING)));
-            let mut pb = gpui::PathBuilder::fill();
-            pb.move_to(gpui::point(px(x - 3.0), px(oy + RULER_H - 1.0)));
-            pb.line_to(gpui::point(px(x + 4.0), px(oy + RULER_H - 1.0)));
-            pb.line_to(gpui::point(px(x + 0.5), px(oy + RULER_H - 6.0)));
-            pb.close();
-            if let Ok(p) = pb.build() { window.paint_path(p, hex(theme::WARNING)); }
-        }
+        // No dropout marks on the bar numbers (issue #901: a click there to play left yellow lines where play started):
+        // the Audio menu lists the dropouts heard, each with the spot to play again.
     });
 
     // Headers

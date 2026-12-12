@@ -1,8 +1,9 @@
 // Stop lets tails ring on (#850, Leo 2026-12-11 "do recs" 1 and 5): a note through an echo, Stop pressed after the
 // note and before its echo; the echo is heard after Stop, the note itself is let go, and the tail ends. A Play cuts a
-// tail still sounding. Silent: render() is called by a thread here, nothing goes to a device.
+// tail still sounding. And Stop makes no click (#899): a synth's smooth sine, stopped while it sounds, never jumps
+// from one sample to the next. Silent: render() is called by a thread here, nothing goes to a device.
 //
-//   native-stop-tail-test     about 10 s
+//   native-stop-tail-test     about 15 s
 #include <cmath>
 
 #include "esn1.h"
@@ -49,6 +50,104 @@ private:
     std::vector<float> line_;
     size_t at_ = 0;
 };
+
+// A synth whose notes are one smooth sine (any note held: on, from phase 0; let go: a 100 ms fade), so its output
+// never steps: a jump between two samples of the output is the engine's.
+class Sine final : public Plugin {
+public:
+    int latency() override { return 0; }
+    double tailSeconds() override { return 0.1; }
+    bool instrument() const override { return true; }
+    void reset() override { held_ = 0, level_ = 0, phase_ = 0; }
+    void midi(const MidiEvent* e, int n) override { ev_ = e, nev_ = n; }
+    bool process(float* l, float* r, int frames, const BlockTime&) override {
+        int e = 0;
+        for (int i = 0; i < frames; ++i) {
+            for (; e < nev_ && ev_[e].frame <= i; ++e) {
+                const int kind = ev_[e].status & 0xF0;
+                if (kind == 0x90 && ev_[e].data2 > 0) {
+                    if (held_++ == 0 && level_ <= 0) phase_ = 0;
+                } else if (kind == 0x80 || kind == 0x90) {
+                    held_ = std::max(0, held_ - 1);
+                } else if (kind == 0xB0 && (ev_[e].data1 == 123 || ev_[e].data1 == 120)) {
+                    held_ = 0;
+                }
+            }
+            level_ = held_ > 0 ? 1.0f : std::max(0.0f, level_ - 1.0f / (0.1f * kRate));
+            const float v = 0.3f * level_ * float(std::sin(phase_));
+            phase_ += 2 * M_PI * 210.7 / kRate;
+            l[i] = r[i] = v;
+        }
+        nev_ = 0;
+        return true;
+    }
+    std::vector<ParamInfo> params() override { return {}; }
+    void setParam(int, float) override {}
+    bool paramValue(int, float&, std::string&) override { return false; }
+    std::vector<uint8_t> state() override { return {}; }
+    bool setState(const std::vector<uint8_t>&) override { return true; }
+    bool hasEditor() override { return false; }
+    void openEditor(const std::string&) override {}
+    void closeEditor() override {}
+
+private:
+    const MidiEvent* ev_ = nullptr;
+    int nev_ = 0, held_ = 0;
+    float level_ = 0;
+    double phase_ = 0;
+};
+
+// Stop while a synth sounds (#899): the output's biggest step between two samples, over the plays and their stops.
+// The sine itself steps at most 0.3 * 2 pi * 210.7 / 48000 = 0.008 a sample.
+void stopClick() {
+    auto chain = std::make_shared<Chain>(2, kRate, [](std::vector<uint8_t>) {});
+    chain->setSlots({ntest::slotOf(std::make_shared<Sine>(), "sine")});
+    chain->refreshLatency();
+    NativeEngine engine(NativeEngine::Locate([](const std::string&) { return fs::path(); }));
+    engine.setLinks({{0, chain}});
+    engine.setTempo(120, 4, 4);
+    esn1::Song song;
+    song.tracks.resize(1);
+    song.tracks[0].link = 0;
+    song.tracks[0].gain = 1;
+    song.notes.push_back(esn1::Note{0, 0, 60.0 * kRate, 69, 100, true});  // held for the whole test
+    engine.setSong(song.bytes(), {});
+    std::vector<float> out(size_t(kRate) * 30, 0.0f);
+    std::atomic<size_t> at{0};
+    std::atomic<bool> go{true};
+    std::thread audio([&] {
+        float l[128], r[128];
+        auto next = std::chrono::steady_clock::now();
+        while (go) {
+            engine.render(l, r, 128);
+            const size_t w = at.load(std::memory_order_relaxed);
+            for (int i = 0; i < 128 && w + size_t(i) < out.size(); ++i) out[w + size_t(i)] = l[i];
+            at.store(std::min(out.size(), w + 128), std::memory_order_release);
+            next += std::chrono::microseconds(128 * 1000000 / kRate);
+            std::this_thread::sleep_until(next);
+        }
+    });
+    const int kStops = 6;
+    for (int k = 0; k < kStops; ++k) {
+        engine.play(int64_t(kRate) * (2 + 3 * k) + 1777 * k);
+        ntest::sleepMs(700 + 37 * k);
+        engine.stop();
+        ntest::sleepMs(500);
+    }
+    go = false;
+    audio.join();
+    const size_t n = at.load();
+    float step = 0, loud = 0;
+    size_t where = 0;
+    for (size_t i = 1; i < n; ++i) {
+        loud = std::max(loud, std::fabs(out[i]));
+        const float d = std::fabs(out[i] - out[i - 1]);
+        if (d > step) step = d, where = i;
+    }
+    expect(loud > 0.2f, "the synth was heard (peak " + std::to_string(loud) + ")");
+    expect(step < 0.03f, std::to_string(kStops) + " Stops while a synth sounds: no click, the output never jumps (biggest step " +
+                             std::to_string(step) + " at sample " + std::to_string(where) + ", the sine's own is 0.008)");
+}
 
 }  // namespace
 
@@ -131,5 +230,6 @@ int main() {
 
     go = false;
     audio.join();
+    stopClick();
     return ntest::finish();
 }

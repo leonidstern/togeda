@@ -10,6 +10,10 @@ expect:cursor=PointingHand
 click:@bar:6
 expect:playing=yes
 expect:playhead~20.
+# Playing, a click at the playhead itself (its triangle sits where the click started play) is a scrub click too, not
+# a grab of the triangle: a held triangle moved the playhead, a new play, at every mouse move (#851, stutter).
+click:@bar:6
+expect:scrub=20.00 at 24.00
 click:@bar:11
 expect:scrub=40.00 at 24.00  # playing at bar 6: the jump goes at bar 7, to bar 11's start
 expect:playhead~20.

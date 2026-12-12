@@ -221,7 +221,7 @@ pub fn done_for(runner: Runner, rc: Option<i32>, timed_out: bool, stopped: bool,
         _ => {}
     }
     if timed_out { return msg("The agent took over 15 minutes and was stopped.".into()); }
-    if stopped { return msg("Stopped.".into()); }
+    if stopped { return msg(STOPPED.into()); }
     match runner.read(out) {
         Some(a) => {
             let bad = rc != Some(0) || a.error;
@@ -231,6 +231,14 @@ pub fn done_for(runner: Runner, rc: Option<i32>, timed_out: bool, stopped: bool,
         None => Done { ok: false, session: None, message: Some(if err.trim().is_empty() { "The agent stopped with an error.".into() } else { err.chars().take(300).collect() }) },
     }
 }
+
+/// What a run that ended without finishing (Stop, an error, the time limit) says in the Chat: "Stopped: <why>", or
+/// "Stopped." alone when Stop ended it (issue #892: it said "Stopped: Stopped.").
+pub fn stopped_line(why: &str) -> String {
+    if why == STOPPED { STOPPED.into() } else { format!("Stopped: {why}") }
+}
+/// A run Stop ended.
+pub const STOPPED: &str = "Stopped.";
 
 /// The Claude session of each asked thread, kept per project (`<folder>/.togeda-agent-sessions.json`).
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -414,6 +422,13 @@ mod tests {
         assert_eq!(done(None, false, true, "", "").message.as_deref(), Some("Stopped."));
         assert_eq!(done(Some(1), false, false, "not json", "boom").message.as_deref(), Some("boom"));
         assert_eq!(done(Some(1), false, false, "", "").message.as_deref(), Some("The agent stopped with an error."));
+    }
+    #[test]
+    fn a_stopped_run_says_stopped_once() {
+        // Issue #892: Stop showed "Stopped: Stopped." in the Chat.
+        let why = done(None, false, true, "", "").message.unwrap();
+        assert_eq!(stopped_line(&why), "Stopped.");
+        assert_eq!(stopped_line("The agent stopped with an error."), "Stopped: The agent stopped with an error.");
     }
     #[test]
     fn sessions_are_kept_per_folder() {

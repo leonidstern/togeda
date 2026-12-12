@@ -564,7 +564,8 @@ pictures. Cursor's agent gets only where they are kept.
 
 What it changes for one ask is one message under your ask, in plain words
 ("Added the Pad track, set Bass to −3 dB"), with **Listen**, **Before** and
-**After**, **Revert**, and a link to each pin it left on the tracks. Listen and
+**After**, **Revert**, and a line for each place it changed ("Bar 25 to Bar 55 · Pad"). Click one to select
+those bars on that track and scroll there. Listen and
 Before/After show only when it changed something you can hear: a message that
 only renamed or recolored things, added an empty track or reordered tracks has
 **Revert** alone. Listen on a change to Main, a return or the tempo plays the
@@ -701,7 +702,8 @@ With the Togeda window open, its bar says **New version is ready**, and
 **Drag, drop, play.**
 
 - The **Plug-ins** icon in the browser lists every plug-in the app found.
-  Drag one onto a track, or into Track View.
+  Drag one onto a track, or into Track View. An instrument dropped on a MIDI
+  track that has one replaces it, in its place (Undo brings the old one back).
 - **Plug-in Window** (the wrench in the strip down a plug-in card's left side) opens
   its own window on your desktop and lights while it's open. Click it again to
   close the window.
