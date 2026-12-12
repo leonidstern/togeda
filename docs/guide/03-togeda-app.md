@@ -559,7 +559,8 @@ pictures. Cursor's agent gets only where they are kept.
 
 What it changes for one ask is one message under your ask, in plain words
 ("Added the Pad track, set Bass to −3 dB"), with **Listen**, **Before** and
-**After**, **Revert**, and a link to each pin it left on the tracks. Listen and
+**After**, **Revert**, and a line for each place it changed ("Bar 25 to Bar 55 · Pad"). Click one to select
+those bars on that track and scroll there. Listen and
 Before/After show only when it changed something you can hear: a message that
 only renamed or recolored things, added an empty track or reordered tracks has
 **Revert** alone. Listen on a change to Main, a return or the tempo plays the
