@@ -54,8 +54,9 @@ line, so every track still shows.
   click anywhere in the row plays from there.
   While the project plays, the jump waits for the next step of **Launch
   Quantize** (1 Bar to start), so the music stays in time. With a range selected, small blue flags
-  mark its start and end. Drag one to move that end. Drag the playhead's
-  triangle to move the playhead. Small marks like these (flags, the
+  mark its start and end. Drag one to move that end. While stopped, drag
+  the playhead's triangle to move the playhead; while playing, a click on
+  it is a click on the bar numbers like any other. Small marks like these (flags, the
   triangle, clip edges, fade handles, the loop brace's ends) take a press
   a little way off them, and the info bar says which one is under the
   pointer.

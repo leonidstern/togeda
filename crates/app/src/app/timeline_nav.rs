@@ -86,6 +86,7 @@ impl Timeline {
     /// The playhead's triangle held and moved: the playhead follows the pointer, on the grid.
     pub(super) fn head_move(&mut self, x: f32, cx: &mut Context<Self>) {
         let beat = self.snap_beat(self.beat_at(x).max(0.0), false);
+        if beat == self.view.playhead { return; } // the same grid place: no relocate (playing, each is a new play)
         self.relocate(beat);
         cx.notify();
     }
@@ -157,7 +158,10 @@ impl Timeline {
     /// taking presses over `hit::HIT` (Leo 2026-12-04, hit size), the nearest winning.
     pub(super) fn ruler_mark_at(&self, x: f32, y: f32, cx: &gpui::App) -> Option<navgrab::RulerMark> {
         let range = self.range(cx).map(|r| (self.flag_x(r.s), self.flag_x(r.e)));
-        navgrab::ruler_mark(x, y, MARKERS_H, range, self.flag_x(self.view.playhead * PPQ).round())
+        // While playing the triangle isn't taken (#851): a press there is a scrub click like anywhere on the row (the
+        // triangle sits right where a click started play), and a held triangle relocated, a new play, at every move.
+        let head = if self.want_playing { f32::INFINITY } else { self.flag_x(self.view.playhead * PPQ).round() };
+        navgrab::ruler_mark(x, y, MARKERS_H, range, head)
     }
     /// The info bar's words for a mark at the top of the bar numbers.
     pub(super) fn ruler_mark_words(&self, x: f32, y: f32, cx: &gpui::App) -> Option<String> {
