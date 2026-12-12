@@ -473,6 +473,55 @@ void eventTests() {  // P6
     check(rig.links[0].eventDrops == 0, "EB-P6: nothing was dropped");
 }
 
+// A note's events of one epoch on link 0, as timeline frames (stream frame - pre-roll + where the epoch started).
+struct Ev { int64_t at; uint8_t st, pitch; };
+std::vector<Ev> epochEvents(const Rig& rig, int epoch, int64_t playAt, int pre) {
+    std::vector<Ev> got;
+    for (const BridgeSendSlot& s : rig.slots)
+        if (s.epoch == epoch)
+            for (int e = 0; e < s.events; ++e)
+                if ((s.event[e].status & 0xF0) == 0x90 || (s.event[e].status & 0xF0) == 0x80)
+                    got.push_back({playAt - pre + s.pos + s.event[e].frame, uint8_t(s.event[e].status & 0xF0), s.event[e].data1});
+    return got;
+}
+
+// Play inside a held note (#894): the instrument gets its note on at the play position, not at the pre-roll's start,
+// so a long attack starts where playback does; a note that ends inside the pre-roll still plays there (a reverb's
+// warm-up). A locate while playing chases at the new place the same way.
+void chaseTests() {
+    Rig rig;
+    oneTrack(rig);
+    rig.snap.clips.clear();
+    NotePlay pad, early;
+    pad.track = early.track = 0;
+    pad.out = early.out = true;
+    pad.start = 5000; pad.length = 200000; pad.pitch = 60; pad.velocity = 90;
+    early.start = 22000; early.length = 2000; early.pitch = 64; early.velocity = 80;  // inside the pre-roll only
+    rig.snap.notes = {pad, early};
+    rig.finish();
+    rig.start(30000);
+    rig.run(150, true);
+    std::vector<Ev> got = epochEvents(rig, rig.links[0].epoch.load(), 30000, BridgeStreams::kPreroll);
+    int padOns = 0;
+    int64_t padAt = -1;
+    bool earlyPlays = false;
+    for (const Ev& e : got) {
+        if (e.st == 0x90 && e.pitch == 60) padOns++, padAt = e.at;
+        if (e.st == 0x90 && e.pitch == 64 && e.at == 22000) earlyPlays = true;
+    }
+    check(padOns == 1 && padAt == 30000, "#894: Play inside a held note: its one note on comes at the play position, not in the pre-roll");
+    check(earlyPlays, "#894: a note that ends inside the pre-roll still plays there");
+    // A locate while playing into the same note: let go, then struck again at the new place (not a block earlier).
+    rig.t.position = rig.rt.position = 100000;
+    rig.run(40, true);
+    const int epoch = rig.links[0].epoch.load();
+    got = epochEvents(rig, epoch, 100000, kBridgeBlock);
+    padOns = 0, padAt = -1;
+    for (const Ev& e : got)
+        if (e.st == 0x90 && e.pitch == 60) padOns++, padAt = e.at;
+    check(padOns == 1 && padAt == 100000, "#894: a locate while playing strikes the held note again at the new place");
+}
+
 void routingTests() {  // P7
     {  // Three plug-in levels along a route: 0 plays into 1 plays into 2 plays to Main.
         Rig rig(3);
@@ -523,6 +572,7 @@ int main() {
     prerollTests();
     loopTests();
     eventTests();
+    chaseTests();
     routingTests();
     check(rt::allocs == 0, "EB-P1: the audio-thread calls (BridgeStreams::prepare, Player::process, advance) never allocate");
     std::printf("%d checks, %d failed\n", checks, failures);

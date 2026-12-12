@@ -292,6 +292,11 @@ int noteEvents(const Snapshot& s, int t, int64_t pos, int frames, NoteEvent* out
 // not sent yet), a bit each in bits[2]: what an instrument should still hold there (BridgeStreams lets go of
 // the rest after an edit).
 void soundingPitches(const Snapshot& s, int t, int64_t pos, uint64_t bits[2]) DAW_NONBLOCKING;
+// A note on at frame 0 for each of track t's instrument notes sounding across pos (started before it, ends after
+// it) whose pitch isn't in skip[2], one per pitch, into out (at most max); bits[2] (optional) gets their pitches.
+// What a chase plays for notes (#894). Returns how many.
+int coveringNotes(const Snapshot& s, int t, int64_t pos, const uint64_t skip[2], NoteEvent* out, int max,
+                  uint64_t* bits = nullptr) DAW_NONBLOCKING;
 
 class Player {
 public:

@@ -152,6 +152,7 @@ void BridgeStreams::start(int k, const Transport& t, int mode) {
     L.follow = mode == 2;
     if (!L.soft) L.held[0] = L.held[1] = 0;  // the chain resets its plug-ins at a new epoch; a soft one keeps them
     L.evNext = -1;  // so the first piece chases what sounds there
+    L.chaseAt = mode == 2 ? INT64_MIN : t.position;
     // The counts are for this play (Leo 2026-10-28): a long session's old gaps don't stay on.
     if (L.play != plays_) {
         L.play = plays_;
@@ -240,6 +241,8 @@ void BridgeStreams::fill(int k, const Snapshot& s, int track, const BridgeTempo&
             const bool inside = looping && r.position < r.loopEnd;
             int n = std::min({kBridgeBlock - done, int(Player::kMaxBlock), budget});
             if (inside) n = int(std::min<int64_t>(n, r.loopEnd - r.position));
+            // The pre-roll's last piece ends at the play position, where its notes are struck (#894).
+            if (!master && r.position < L.chaseAt) n = int(std::min<int64_t>(n, L.chaseAt - r.position));
             if (master) {  // one piece per quantum of playback, so its peaks are that quantum's
                 const int32_t at = slot.pos + done;
                 if (at < L.base) n = std::min<int>(n, L.base - at);
@@ -270,6 +273,38 @@ void BridgeStreams::fill(int k, const Snapshot& s, int track, const BridgeTempo&
                 // The piece's own events go to scratch first, then into the block as far as it has room (fitEvents).
                 NoteEvent* const tmp = evTmp_;
                 int m = noteEvents(s, track, r.position, n, tmp, kBridgeEvScratch, chase);
+                // The pre-roll (#894): the notes still sounding where playback starts are left out here (their
+                // ons and offs); they're struck at the play position, so a slow attack isn't over by then.
+                if (r.position < L.chaseAt) {
+                    uint64_t hide[2] = {0, 0}, none[2] = {0, 0};
+                    NoteEvent scratch[1];
+                    coveringNotes(s, track, L.chaseAt, none, scratch, 0, hide);
+                    if (hide[0] | hide[1]) {
+                        int w = 0;
+                        for (int e = 0; e < m; ++e) {
+                            const int kind = tmp[e].status & 0xF0, p = tmp[e].data1 & 0x7F;
+                            if ((kind == 0x90 || kind == 0x80) && (hide[p >> 6] >> (p & 63) & 1)) continue;
+                            tmp[w++] = tmp[e];
+                        }
+                        m = w;
+                    }
+                } else if (L.chaseAt != INT64_MIN) {
+                    // The play position: the notes sounding across it start here (a chase here does that itself).
+                    if (!chase) {
+                        NoteEvent on[128];
+                        const int no = coveringNotes(s, track, r.position, L.held, on, 128);
+                        // After the frame's offs and controllers, before its ons (noteEvents' order).
+                        int at = 0;
+                        while (at < m && tmp[at].frame == 0 && (tmp[at].status & 0xF0) != 0x90) ++at;
+                        const int fit = std::min(no, int(kBridgeEvScratch) - m);
+                        if (fit > 0) {
+                            std::move_backward(tmp + at, tmp + m, tmp + m + fit);
+                            std::copy(on, on + fit, tmp + at);
+                            m += fit;
+                        }
+                    }
+                    L.chaseAt = INT64_MIN;
+                }
                 if (still[0] | still[1]) {  // the chase's note ons for notes held on: dropped (a note starting here stays)
                     uint64_t starts[2] = {0, 0};
                     NoteEvent here[kBridgeEvents];

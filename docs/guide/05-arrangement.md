@@ -931,7 +931,9 @@ track without an instrument, or with its instrument switched off, plays a
 plain test tone so you can still hear the pitches and timing.
 
 **Start anywhere.** Start the project in the middle of a long note, jump, or
-loop back, and the instrument plays the notes already sounding there.
+loop back, and the instrument plays the notes already sounding there,
+struck again where playback starts: a synth with a slow attack fades in
+from there, as if you pressed its keys.
 Delete or move a note while it
 sounds, or let one run past the loop's end, and it stops: nothing hangs.
 Change the tempo while playing and the playhead stays on its beat (while

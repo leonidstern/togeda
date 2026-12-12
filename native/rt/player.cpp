@@ -106,6 +106,30 @@ void soundingPitches(const Snapshot& s, int t, int64_t pos, uint64_t bits[2]) DA
         if (it->out && it->start + it->length >= pos) bits[it->pitch >> 6 & 1] |= uint64_t(1) << (it->pitch & 63);
 }
 
+int coveringNotes(const Snapshot& s, int t, int64_t pos, const uint64_t skip[2], NoteEvent* out, int max, uint64_t* bits) DAW_NONBLOCKING {
+    uint64_t seen[2] = {skip[0], skip[1]}, got[2] = {0, 0};
+    int n = 0;
+    if (!s.notes.empty()) {
+        auto it = std::lower_bound(s.notes.begin(), s.notes.end(), t, [](const NotePlay& x, int track) { return x.track < track; });
+        if (s.noteEndMax.size() == s.notes.size()) {
+            const auto last = std::upper_bound(it, s.notes.end(), t, [](int track, const NotePlay& x) { return track < x.track; });
+            const auto e0 = s.noteEndMax.begin() + (it - s.notes.begin()), e1 = s.noteEndMax.begin() + (last - s.notes.begin());
+            it = s.notes.begin() + (std::upper_bound(e0, e1, pos) - s.noteEndMax.begin());
+        }
+        for (; it != s.notes.end() && it->track == t && it->start < pos; ++it) {
+            if (!it->out || it->start + it->length <= pos) continue;
+            const int p = it->pitch & 0x7F;
+            const uint64_t bit = uint64_t(1) << (p & 63);
+            got[p >> 6] |= bit;
+            if (seen[p >> 6] & bit) continue;
+            seen[p >> 6] |= bit;
+            if (n < max) out[n++] = {0, uint8_t(0x90), uint8_t(p), std::max<uint8_t>(1, it->velocity), 0};
+        }
+    }
+    if (bits) bits[0] = got[0], bits[1] = got[1];
+    return n;
+}
+
 float GainEnv::dbAt(int64_t f) const {
     if (at.empty()) return 0.0f;
     const auto it = std::upper_bound(at.begin(), at.end(), f);

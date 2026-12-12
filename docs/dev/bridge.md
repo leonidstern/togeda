@@ -564,7 +564,10 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   soft: block flag `kSoft` (4), the chain skips plug-in resets, the stream
   keeps the held notes (a loop change keeps the ones still sounding), a
   one-block pre-roll (gear keeps its own), and without a plug-in on Main a
-  jump doesn't hold the output (plug-in tracks play dry until back). Only
+  jump doesn't hold the output (plug-in tracks play dry until back). A play
+  or a jump strikes the notes sounding at its position there, not at the
+  pre-roll's start: the pre-roll leaves them out (`Lane::chaseAt`, #894), so
+  a slow attack starts where it's heard. Only
   the soft epoch's first block (position 0, carrying the jump's note offs)
   starts it soft: if that block was dropped as late, the chain resets. New
   slots fade in and removed ones fade out (`leaving`, `Chain::sweep`). A

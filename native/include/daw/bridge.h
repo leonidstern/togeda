@@ -198,6 +198,9 @@ private:
         // 2026-10-29: that quantum took 9x the others with a Master plug-in).
         int part = 0;
         int64_t evNext = -1;  // where the instrument's events left off: anywhere else, its controllers and notes are chased
+        // Where playback starts (a play or a jump; none after a loop change, INT64_MIN): the notes sounding there
+        // aren't played in the pre-roll but struck there, so an instrument's attack starts where it's heard (#894).
+        int64_t chaseAt = INT64_MIN;
         // The pitches the instrument holds (note ons sent, offs not yet): one the song no longer sounds there (an
         // edit took the note away, or the loop went back) gets its note off, so nothing hangs (Leo 2026-11-29).
         uint64_t held[2] = {0, 0};
