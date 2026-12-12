@@ -1,0 +1,9 @@
+# Issue #846: Cmd+D puts the copy right after the clip's end, also for an audio clip whose end isn't on the grid
+# (trimmed with Cmd held, snap off): no gap up to the next whole beat.
+open: Demo Song
+size: 1440x900
+view:6@0
+drag.cmd:@clip:Bass|right>+-37,0  # Bass now ends at 105.83 beats
+expect:selected_clip_lengths=89.83
+do:Duplicate
+expect:selected_clip_starts=105.83
