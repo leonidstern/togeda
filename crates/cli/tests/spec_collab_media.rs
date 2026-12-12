@@ -547,6 +547,21 @@ fn music_on_a_file_with_no_drums_says_none_heard_and_builds_no_drums() {
     assert_eq!(nd(&["music", &w, "--groove-to", &p]).code, 3, "no groove to keep");
 }
 
+#[test]
+fn music_reads_the_timbre_words_layers_tone_and_space() {
+    let e = Env::new("hear-timbre");
+    let w = e.wav("dark-wet.wav", 0.5, 1.0);
+    let ear = |args: &[&str]| e.run_env(args, &[("TOGEDA_RENDER", &h::fake_render()), ("FAKE_EAR", "1")]);
+    let o = ear(&["music", &w]);
+    assert!(o.ok(), "{}", o.all());
+    assert!(o.out.contains("timbre: ") && o.out.contains("  tone: centre ") && o.out.contains("  space: wet "), "{}", o.out);
+    let j = ear(&["--json", "music", &w]).result();
+    let c = j["timbre"]["tone"]["centroidHz"].as_f64().expect("a centre");
+    assert!(c < 900.0, "a dark file centres low: {c}");
+    assert!(j["timbre"]["space"]["wet"].as_f64().is_some() && j["timbre"]["layers"].is_array() && j["timbre"]["words"]["mood"].is_array(), "{j}");
+    assert!(!ear(&["music", &w, "--bars"]).out.contains("timbre:"), "--bars reads no timbre");
+}
+
 // HEAR-1
 #[test]
 fn music_reads_a_file_into_tempo_key_sections_chords_and_the_json_keys() {
