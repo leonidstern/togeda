@@ -1,0 +1,17 @@
+# #848: an audio clip dragged over the end of another crossfades over the overlap, and one dropped end to end gets a
+# 4 ms crossfade; each in the move's own Undo step.
+open: Demo Song
+size: 1440x900
+click:@lane:Bass|9
+do:Split
+expect:crossfades=
+drag:@clip:Bass#2>@lane:Bass|10
+expect:crossfades=
+drag:@clip:Bass#2>@lane:Bass|8.4
+expect:last_step=Move
+expect:crossfades=Bass@30.00 out 30.00-32.00 in 30.00-32.00 eqp
+do:Undo
+expect:crossfades=
+drag:@clip:Bass#2>@lane:Bass|9
+# 4 ms is under a hundredth of a beat at this tempo: the glance rounds it to the edit.
+expect:crossfades=Bass@32.00 out 32.00-32.00 in 32.00-32.00 lin

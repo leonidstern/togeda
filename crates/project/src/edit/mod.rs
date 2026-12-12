@@ -44,6 +44,7 @@ pub mod presets;
 mod offers;
 pub mod conform;
 pub mod picture;
+pub mod xfade;
 
 use crate::read::{read_song, read_song_with, Dirty, Inputs, ReadCache};
 use crate::tempo::{TempoMap, WarpMap, PPQ};
@@ -87,6 +88,7 @@ pub fn genesis(doc: &LoroDoc, name: &str, first_track: bool) -> Result<()> {
 }
 
 pub use clips::{ClipFields, Move, NewClip, TakePass};
+pub use xfade::{cross_of, crossfades, shape_of_xs, xs_of, Cross, MICRO_FRAMES};
 pub use time::TempoPut;
 pub use tracks::{free_return_name, free_track_name, new_group_name, new_track_name, numbered_name, TrackFields};
 pub use scene2::notes_in_range;

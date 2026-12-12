@@ -296,7 +296,18 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                     let mut shapes = f.1.clone();
                     if let Some((_, fade_in, shape)) = ov.bend.as_ref().filter(|d| d.0 == c.id) { shapes[if *fade_in { 0 } else { 1 }] = shape.clone(); }
                     let handles = handles || ov.bend.as_ref().is_some_and(|d| d.0 == c.id);
-                    paint_fades(window, (cx0, cx1), (x0, x1), y + head, y + th(i) - 2.0, len.map(|b| (b * v.ppb) as f32), &shapes, handles, handles, c.color.unwrap_or(t.color), head);
+                    paint_fades(window, (cx0, cx1), (x0, x1), y + head, y + th(i) - 2.0, len.map(|b| (b * v.ppb) as f32), &shapes, handles, handles, c.color.unwrap_or(t.color), head, [c.xfade.is_some(), c.xf_tail]);
+                }
+                // The crossfade into it, over both clips, with its one shared handle where the curves cross (#849).
+                if let Some(xf) = &c.xfade {
+                    let mut xf = xf.clone();
+                    if let Some((_, shape)) = ov.xbend.as_ref().filter(|d| d.0 == c.id) { xf.shape = shape.clone(); }
+                    let before = from + k;
+                    let prev = before.checked_sub(1).and_then(|p| t.clips.get(p)).map(|p| p.id.as_str());
+                    let lit = |id: Option<&str>| id.is_some_and(|id| ov.sel.contains(id) || ov.hover.as_deref() == Some(id));
+                    let handle = lit(Some(c.id.as_str())) || lit(prev) || ov.xbend.as_ref().is_some_and(|d| d.0 == c.id);
+                    let head = data.heads.lock().unwrap().get(&c.id).copied().unwrap_or(NAME_H);
+                    paint_xfade(window, &|b| ex(b) as f32, (ax, ax + aw), y + head, y + th(i) - 2.0, &xf, handle);
                 }
             }
             // Its take lanes when they show: each take dim, the parts the track plays from it lit (canvas.ts highlights).
@@ -325,7 +336,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                         let shapes = c.fades.as_ref().map_or([project::Shape::Lin, project::Shape::Lin], |f| f.1.clone());
                         let head = NAME_H;
                         let (cx0, cx1) = (ex(c.start_beats) as f32, ex(c.start_beats + c.len_beats) as f32);
-                        paint_fades(window, (cx0, cx1), (x0, x1), ly + head, ly + rows.lane_h() - 2.0, len.map(|b| (b * v.ppb) as f32), &shapes, true, false, color, head); // a take's fades bend by their corners only: a diamond there couldn't be grabbed
+                        paint_fades(window, (cx0, cx1), (x0, x1), ly + head, ly + rows.lane_h() - 2.0, len.map(|b| (b * v.ppb) as f32), &shapes, true, false, color, head, [false, false]); // a take's fades bend by their corners only: a diamond there couldn't be grabbed
                     }
                     for (a, b) in used {
                         let (u0, u1) = (x_of(a).max(x0), x_of(b).min(x1));
@@ -349,7 +360,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 let (e0, e1) = (ex(k.start_beats), ex(k.start_beats + k.len_beats));
                 if e1 - e0 < 0.5 { continue; }
                 let (x0, x1) = (e0.max(ax as f64 - 8.0) as f32, e1.min((ax + aw) as f64 + 8.0) as f32);
-                let c = project::Clip { id: k.key.clone(), name: k.name.clone(), start_beats: k.start_beats, len_beats: k.len_beats, hash: take.hash.clone(), notes: vec![], vel: vec![], note_keys: vec![], pitch: (0, 0), repeats: vec![], color: take.color, mute: take.mute, lock: false, fades: None, gain: vec![] };
+                let c = project::Clip { id: k.key.clone(), name: k.name.clone(), start_beats: k.start_beats, len_beats: k.len_beats, hash: take.hash.clone(), notes: vec![], vel: vec![], note_keys: vec![], pitch: (0, 0), repeats: vec![], color: take.color, mute: take.mute, lock: false, fades: None, gain: vec![], xfade: None, xf_tail: false };
                 paint_clip(data, &peaks, t.color, ov.sel.contains(&c.id), false, t.midi, &c, x0, y, x1 - x0, th(i), ax, aw, v.ppb, left, &glines, false, false, quiet(&t.id), sel_on(i), window, cx);
             }
         }
@@ -1413,11 +1424,45 @@ fn paint_gain(window: &mut Window, seen: (f32, f32), top: f32, bottom: f32, pts:
     });
 }
 
+/// A crossfade (#849): the clip before's fade-out and the clip after's fade-in, each shaded where it quiets the audio
+/// and drawn as a line, so the two cross over the edit; with `handle` the one shared handle where they cross (a drag
+/// up or down bends both). `x_of` places a beat, `seen` is the lanes' part on screen.
+fn paint_xfade(window: &mut Window, x_of: &dyn Fn(f64) -> f32, seen: (f32, f32), top: f32, bottom: f32, xf: &project::XFade, handle: bool) {
+    let mask = rect(seen.0, top, (seen.1 - seen.0).max(0.0), bottom - top);
+    window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
+        for ((a, b), rising) in [(xf.out, false), (xf.fin, true)] {
+            let (xa, xb) = (x_of(a), x_of(b));
+            if xb - xa < 1.0 || xb < seen.0 || xa > seen.1 { continue; }
+            let pts: Vec<_> = (0..=24).map(|i| {
+                let u = i as f64 / 24.0;
+                let g = xf.shape.gain(if rising { u } else { 1.0 - u }) as f32;
+                point(px(xa + (xb - xa) * u as f32), px(bottom - g * (bottom - top)))
+            }).collect();
+            let mut shade = gpui::PathBuilder::fill();
+            for (i, p) in pts.iter().enumerate() { if i == 0 { shade.move_to(*p) } else { shade.line_to(*p) } }
+            shade.line_to(point(px(if rising { xa } else { xb }), px(top)));
+            shade.close();
+            if let Ok(p) = shade.build() { window.paint_path(p, Hsla { a: 0.3, ..hex(theme::LABEL) }); }
+            let mut line = gpui::PathBuilder::stroke(px(theme::LINE_W));
+            for (i, p) in pts.iter().enumerate() { if i == 0 { line.move_to(*p) } else { line.line_to(*p) } }
+            if let Ok(p) = line.build() { window.paint_path(p, hex(theme::LABEL)); }
+        }
+    });
+    if !handle { return; }
+    let (b, _) = crate::edit::xfade_handle(xf);
+    let (_, hy) = crate::edit::xfade_handle_px(xf, 0.0, 1.0, top, bottom);
+    let hx = x_of(b);
+    if hx < seen.0 - 4.0 || hx > seen.1 + 4.0 { return; }
+    // The fade handles' lime square with its dark edge, where the curves cross.
+    window.paint_quad(fill(rect(hx - 4.0, hy - 4.0, 8.0, 8.0), hex(theme::EDGE)));
+    window.paint_quad(fill(rect(hx - 3.0, hy - 3.0, 6.0, 6.0), hex(theme::FADE_HANDLE)));
+}
+
 /// A clip's fades over its waveform (canvas.ts drawFades): the part a fade quiets shaded, its curve as a line, and
 /// with `handles` the small squares on the waveform's top corners (Live's, in the clip's color inside a dark edge).
 /// `edge` is the clip's real left and right in px (its fades are measured from them), `seen` what is drawn of it.
 #[allow(clippy::too_many_arguments)]
-fn paint_fades(window: &mut Window, edge: (f32, f32), seen: (f32, f32), top: f32, bottom: f32, len: [f32; 2], shapes: &[project::Shape; 2], handles: bool, diamonds: bool, color: u32, head: f32) {
+fn paint_fades(window: &mut Window, edge: (f32, f32), seen: (f32, f32), top: f32, bottom: f32, len: [f32; 2], shapes: &[project::Shape; 2], handles: bool, diamonds: bool, color: u32, head: f32, xfaded: [bool; 2]) {
     let (x0, x1) = edge;
     let w = x1 - x0;
     let fin = len[0].min(w).max(0.0);
@@ -1442,8 +1487,9 @@ fn paint_fades(window: &mut Window, edge: (f32, f32), seen: (f32, f32), top: f32
     });
     if !handles { return; }
     let hy = top - head + crate::edit::fade_handle_y(head);
-    for hx in [x0 + fin, x1 - fout] {
-        if hx < seen.0 - 4.0 || hx > seen.1 + 4.0 { continue; }
+    for (k, hx) in [x0 + fin, x1 - fout].into_iter().enumerate() {
+        // An end that is part of a crossfade has the crossfade's one handle instead (#849).
+        if xfaded[k] || hx < seen.0 - 4.0 || hx > seen.1 + 4.0 { continue; }
         // Live's lime square with a dark edge (F5), its centre where the fade meets the body's top edge.
         window.paint_quad(fill(rect(hx - 4.0, hy - 4.0, 8.0, 8.0), hex(theme::EDGE)));
         window.paint_quad(fill(rect(hx - 3.0, hy - 3.0, 6.0, 6.0), hex(theme::FADE_HANDLE)));
@@ -1571,7 +1617,7 @@ pub fn paint_lab_clip(c: &project::Clip, color: u32, midi: bool, peaks: Option<p
         paint_gain(window, (x0, x1), y + head, y + h - 1.0, &pts);
     }
     if let Some(f) = &c.fades {
-        paint_fades(window, (ax, x1), (x0, x1), y + head, y + h - 1.0, f.0.map(|b| (b * ppb) as f32), &f.1, handles, handles, c.color.unwrap_or(color), head);
+        paint_fades(window, (ax, x1), (x0, x1), y + head, y + h - 1.0, f.0.map(|b| (b * ppb) as f32), &f.1, handles, handles, c.color.unwrap_or(color), head, [c.xfade.is_some(), c.xf_tail]);
     }
 }
 

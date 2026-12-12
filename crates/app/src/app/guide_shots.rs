@@ -812,7 +812,7 @@ fn crossfade_setup(p: &mut Prep) -> Result<()> {
         let song = d.ed.song();
         let t = [ids.track("Bass")];
         let xf = editor_core::clipverbs::crossfade(&song, Some((bar(9.0) - PPQ, bar(9.0) + PPQ, &t)), &[]);
-        let edits: Vec<_> = xf.into_iter().map(|(id, f, x)| (id, f, Some(x), None)).collect();
+        let edits: Vec<_> = xf.into_iter().map(|(id, f, x)| (id, f, x, None)).collect();
         d.ed.set_fades(&edits);
     })
 }

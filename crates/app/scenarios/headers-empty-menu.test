@@ -1,0 +1,9 @@
+# A right-click on the empty space under the track headers (beside "Drop files and plug-ins here") offers New Audio
+# Track and New MIDI Track, as the empty lane's menu does (#896); before, nothing opened there.
+open: Demo Song
+size: 1440x900
+frame
+right:@drop area header
+expect:menu_items=New Audio Track | New MIDI Track
+pick:New MIDI Track
+expect:tracks=6

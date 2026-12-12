@@ -248,8 +248,10 @@ pub fn build(inp: &SnapshotInput) -> Built {
         }
     }
 
-    // Crossfades: the clip after the edit starts early by the part before it and fades in over the whole crossfade;
-    // the clip before plays on to the end of it, fading out.
+    // Crossfades (#849; project edit/xfade.rs draws the same): the clip after the edit starts early by the part before
+    // it (`xf`) and fades in over that and its own fade-in; the clip before fades out from its own fade-out or `xf`
+    // (the longer) before the edit and plays on after it as far as it has audio, up to where the fade-in ends. So a
+    // crossfade over a selection covers it on both sides even where one clip has no audio past the edit.
     let mut ends: HashMap<(i32, i64), usize> = HashMap::new();
     for (pi, p) in pieces.iter().enumerate() { if p.tail { ends.insert((p.ti, (p.a + p.len) as i64), pi); } }
     for bi in 0..pieces.len() {
@@ -260,7 +262,7 @@ pub fn build(inp: &SnapshotInput) -> Built {
         let (pre, post) = match ai {
             Some(ai) if ai != bi => (
                 pieces[bi].pre.min(pieces[ai].len),
-                (if bc.fades.is_some() { pieces[bi].f.0 } else { 0.0 }).min(pieces[ai].after).min(pieces[bi].len),
+                (if bc.fades.is_some() { pieces[bi].f.0 } else { 0.0 }).min(pieces[bi].len),
             ),
             _ => (0.0, 0.0),
         };
@@ -269,6 +271,9 @@ pub fn build(inp: &SnapshotInput) -> Built {
             continue;
         };
         let ac = &inp.clips[pieces[ai].ci];
+        // How far the clip before plays on past the edit, and its own fade-out before it (saved fades only).
+        let on = post.min(pieces[ai].after.max(0.0));
+        let own = if ac.fades.is_some() { pieces[ai].f.1 } else { 0.0 };
         let same = ac.blob == bc.blob && ac.ch == bc.ch && !is_warped(ac) && !is_warped(bc) && (pieces[ai].fo + pieces[ai].len - pieces[bi].fo).abs() <= 2.0;
         if same { pieces[bi].fo = pieces[ai].fo + pieces[ai].len; }
         let shape = bc.xs.unwrap_or(if same { Shape::LIN } else { Shape::EQP });
@@ -276,7 +281,7 @@ pub fn build(inp: &SnapshotInput) -> Built {
         b.a -= pre; b.len += pre; b.fo -= pre;
         b.f.0 = pre + post; b.f.2 = shape; b.x |= 1;
         let a = &mut pieces[ai];
-        a.len += post; a.f.1 = pre + post; a.f.3 = shape; a.x |= 2;
+        a.len += on; a.f.1 = (pre.max(own) + on).min(a.len); a.f.3 = shape; a.x |= 2;
     }
 
     let mut envs: HashMap<String, i32> = HashMap::new();
@@ -455,5 +460,64 @@ mod solo_tests {
         inp.routes = vec![("tap".into(), Some("ui".into()))];
         inp.solo = vec!["tap".into()];
         assert!(solo_lifts(&inp).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod xfade_tests {
+    use super::*;
+
+    /// (start, length, fade in, fade out) of each clip record, in the order written.
+    fn clips(inp: &SnapshotInput) -> Vec<(f64, f64, i32, i32)> {
+        let b = build(inp).bytes;
+        let (mut at, mut out) = (8, vec![]);
+        while at + 5 <= b.len() {
+            let n = u32::from_le_bytes(b[at + 1..at + 5].try_into().unwrap()) as usize;
+            let r = &b[at + 5..at + 5 + n];
+            if b[at] == 11 {
+                let f = |i: usize| f64::from_le_bytes(r[i..i + 8].try_into().unwrap());
+                let k = |i: usize| i32::from_le_bytes(r[i..i + 4].try_into().unwrap());
+                out.push((f(4), f(12), k(40), k(44)));
+            }
+            at += 5 + n;
+        }
+        out
+    }
+
+    // #849: a crossfade over a selection where the clip before has no audio past its end still fades it out over the
+    // selection's part before the edit (its own fade-out), and the clip after fades in over the whole of its part.
+    #[test]
+    fn a_crossfade_covers_both_sides_when_one_clip_has_no_audio_past_the_edit() {
+        let inp: SnapshotInput = serde_json::from_value(serde_json::json!({
+            "rate": 48000, "bpm": 120, "tracks": [{ "id": "t" }],
+            "files": { "A": 48000, "B": 96000 },
+            "clips": [
+                { "id": "a", "span": { "t": "t", "s": 0, "o": 0, "n": 48000 }, "blob": "A", "fades": [0, 18000, "lin", "lin"] },
+                { "id": "b", "span": { "t": "t", "s": 1920, "o": 24000, "n": 48000 }, "blob": "B", "fades": [6000, 0, "lin", "lin"], "xf": 12000 },
+            ],
+        })).unwrap();
+        let c = clips(&inp);
+        assert_eq!(c.len(), 2, "{c:?}");
+        let (a, b) = (c[0], c[1]);
+        assert_eq!((a.0, a.1), (0.0, 48000.0), "the clip before has no audio to play on past the edit: {c:?}");
+        assert_eq!(a.3, 18000, "it fades out from its own fade-out, 6000 frames before the clip after reaches back");
+        assert_eq!((b.0, b.1), (36000.0, 60000.0), "the clip after starts 12000 frames early");
+        assert_eq!(b.2, 18000, "and fades in over those and its own 6000 after the edit");
+    }
+
+    // The usual case is unchanged: both clips have audio, the crossfade is one span on both sides.
+    #[test]
+    fn a_crossfade_with_audio_on_both_sides_is_one_span() {
+        let inp: SnapshotInput = serde_json::from_value(serde_json::json!({
+            "rate": 48000, "bpm": 120, "tracks": [{ "id": "t" }],
+            "files": { "A": 96000, "B": 96000 },
+            "clips": [
+                { "id": "a", "span": { "t": "t", "s": 0, "o": 0, "n": 48000 }, "blob": "A", "fades": [0, 0, "lin", "lin"] },
+                { "id": "b", "span": { "t": "t", "s": 1920, "o": 24000, "n": 48000 }, "blob": "B", "fades": [480, 0, "lin", "lin"], "xf": 480 },
+            ],
+        })).unwrap();
+        let c = clips(&inp);
+        assert_eq!((c[0].1, c[0].3), (48480.0, 960), "{c:?}");
+        assert_eq!((c[1].0, c[1].1, c[1].2), (47520.0, 48480.0, 960), "{c:?}");
     }
 }

@@ -98,6 +98,9 @@ pub fn place_audio_at(e: &mut project::edit::Editor, items: &[(String, f64, Stri
         let id = e.add_clip(project::edit::NewClip { track, tick: tick.max(0.0), blob: Some(hash.clone()), frames: *frames, name, offset: 0.0, lane: None, ch: None }, false);
         out.clips.push(id);
     }
+    // New audio clips start and end with short fades (#847).
+    let rows = crate::clipverbs::micro_fades(&e.song(), &out.clips);
+    if !rows.is_empty() { e.set_fades(&rows.into_iter().map(|(id, f, xf)| (id, f, xf, None)).collect::<Vec<_>>()); }
     e.commit();
     out
 }
@@ -135,6 +138,11 @@ mod tests {
         let got = d.ed.tx("Import Audio", |e| super::place_audio(e, &items(1), Some(&midi), None, 0.0, false));
         assert_eq!(got.tracks.len(), 1);
         assert_eq!(d.song().tracks[i + 1].id, got.tracks[0]);
+        // #847: a new audio clip starts and ends with short fades of its own.
+        let c = d.song().clips.iter().find(|c| c.id == got.clips[0]).unwrap().clone();
+        let f = c.fades.clone().expect("its own fades");
+        let d4 = crate::clipprops::DEFAULT_FADE_FRAMES.min((c.span.n / 2.0).floor());
+        assert_eq!((f[0].as_f64(), f[1].as_f64()), (Some(d4), Some(d4)), "{f}");
     }
 
     #[test]

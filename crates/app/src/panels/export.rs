@@ -50,6 +50,9 @@ pub struct ExportOpts {
     pub burn_in: bool,
     /// A video's loudness target (integrated LUFS), or None for Off (remembered per person).
     pub target: Option<i32>,
+    /// Where the save panel said it goes (#905): the file (a stems export's folder) it's moved to once it's kept. None:
+    /// it stays in Bounced Files, where the app writes it.
+    pub to: Option<std::path::PathBuf>,
     /// Turn Down and Export: a pass's key ("mix" or a track id) and the dB it's lowered by.
     pub gain_db: Vec<(String, f64)>,
 }
@@ -81,7 +84,7 @@ impl ExportOpts {
         ExportOpts {
             kind: Kind::Stems, range: Range::Song, span: None, tail: Tail::Silent, for_mixing: true, printed: true, format: Format::Int24,
             rate: 48000, m4a: false, name: String::new(), tracks: song.tracks.iter().chain(song.returns.iter()).map(|t| t.id.clone()).collect(), // every track: a mode leaves out its own
-            gain_db: vec![], lines: 1080, burn_in: true,
+            gain_db: vec![], lines: 1080, burn_in: true, to: None,
             for_editor: !editor_core::prefs::get_bool(TO_SHARE).unwrap_or(false) && editor_core::to_share::cut_of(song).is_none(),
             target: editor_core::prefs::get(TARGET).and_then(|v| v.as_i64()).map(|v| v as i32).filter(|v| TARGETS.iter().any(|t| t.0 == *v)),
         }
@@ -161,7 +164,7 @@ pub fn loudness_verdict(lufs: f64, target: i32) -> (String, Option<f64>) {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum ExportEvent { Run(ExportOpts), Cancel }
+pub enum ExportEvent { Run(ExportOpts, String), Cancel }
 
 /// Every track and return (returns with their letter), what the stems are numbered and named from
 /// (editor_core export::stem_tracks).
@@ -199,6 +202,21 @@ pub fn auto_name(project: &str, song: &Song, o: &ExportOpts, range: Option<(f64,
         Kind::Video => video_name(project, song, &ExportOpts { name: String::new(), ..o.clone() }, range),
         _ => crate::export_job::auto_name(song, &o.job(project, None)),
     }
+}
+
+/// The file (or a stems export's folder) the export writes: the name the save panel starts with (#905).
+pub fn file_name(project: &str, song: &Song, o: &ExportOpts, share_range: Option<(f64, f64)>) -> String {
+    match o.kind {
+        Kind::Aaf => format!("{}.aaf", if o.name.trim().is_empty() { auto_name(project, song, o, None) } else { o.name.trim().to_string() }),
+        Kind::Video => video_name(project, song, o, share_range),
+        _ => crate::export_job::out_name(song, &o.job(project, None)),
+    }
+}
+
+/// The extension the save panel's name keeps for this kind ("" for a stems folder).
+pub fn file_ext(o: &ExportOpts, name: &str) -> String {
+    if o.kind == Kind::Stems { return String::new(); }
+    std::path::Path::new(name).extension().map(|x| x.to_string_lossy().to_string()).unwrap_or_default()
 }
 
 /// A video's file name: the typed one or the automatic one, .mov for the editor and a cut list, .mp4 To Share.
@@ -240,7 +258,10 @@ impl ExportSheet {
             if let Some(v) = editor_core::prefs::get_project(LAST, e.project_id(), &e.path) { opts.recall(&v, looped.is_some(), has_selection, can_video); }
         }
         let auto = auto_name(doc.read(cx).name(), &doc.read(cx).song, &opts, None);
-        let name = cx.new(|cx| TextField::new(auto, cx).light());
+        // The file is named after the project to start with, ready to change (#905); the save panel asks where.
+        opts.name = doc.read(cx).name().to_string();
+        let start = opts.name.clone();
+        let name = cx.new(|cx| { let mut f = TextField::new(auto, cx).light(); f.set_text(start, cx); f });
         // Bars starts as the whole project's bars.
         let last = ((editor_core::export::bar_at(&doc.read(cx).song, editor_core::export::song_end_tick(&doc.read(cx).song)) - 1e-9).ceil() as i64).max(1);
         let bar_field = |n: i64, cx: &mut Context<Self>| cx.new(|cx| { let mut f = TextField::number(cx).light(); f.set_text(n.to_string(), cx); f });
@@ -294,7 +315,12 @@ impl ExportSheet {
     fn run(&mut self, cx: &mut Context<Self>) {
         if self.opts.kind == Kind::Stems && self.opts.tracks.is_empty() { return; }
         if self.video_blocked(cx).is_some() { return; }
-        cx.emit(ExportEvent::Run(self.opts.clone()));
+        cx.emit(ExportEvent::Run(self.opts.clone(), self.file_name(cx)));
+    }
+    /// What the export will be called, as the sheet shows it under Files: the save panel's starting name.
+    pub fn file_name(&self, cx: &Context<Self>) -> String {
+        let d = self.doc.read(cx);
+        file_name(d.name(), &d.song, &self.opts, self.video_range(cx))
     }
     fn set(&mut self, f: impl FnOnce(&mut ExportOpts), cx: &mut Context<Self>) {
         f(&mut self.opts);
@@ -570,11 +596,7 @@ impl Render for ExportSheet {
         let all: Vec<(String, String)> = named.iter().filter_map(|(id, _)| song.tracks.iter().chain(song.returns.iter()).find(|t| &t.id == id).map(|t| (id.clone(), t.name.clone()))).collect();
         let file_names: std::collections::HashMap<String, String> = named.into_iter().collect();
         let picked = all.iter().filter(|(id, _)| o.tracks.contains(id)).count();
-        let out_name = match o.kind {
-            Kind::Aaf => format!("{}.aaf", if o.name.trim().is_empty() { auto_name(&project_name, &song, &o, None) } else { o.name.trim().to_string() }),
-            Kind::Video => video_name(&project_name, &song, &o, share_range),
-            _ => crate::export_job::out_name(&song, &o.job(&project_name, None)),
-        };
+        let out_name = file_name(&project_name, &song, &o, share_range);
         // A track's plug-ins as the web's plugLine: printed, or "Left out: …"; bypassed ones named as off.
         let printing = o.printed;
         let list = |v: &[&str]| match v.len() { 0 => String::new(), 1 => v[0].to_string(), n => format!("{} and {}", v[..n - 1].join(", "), v[n - 1]) };
@@ -783,6 +805,29 @@ mod tests {
     fn names_and_lines() {
         assert!(kind_line(Kind::Mix, Format::Int16).contains("dithered"));
         assert!(tail_line(Tail::Silent, false).contains("Left Out"));
+    }
+
+    /// #905: the file name starts as the project's (typed in, ready to change, not a grey hint), and that is the name
+    /// the save panel starts with: "<project>.wav" for a mix, the folder "<project>" for stems.
+    #[gpui::test]
+    fn the_file_name_starts_as_the_projects(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+        cx.update(|cx| crate::kit::init(cx));
+        let doc = cx.new(|_| crate::panels::Doc::open(&file, "t").unwrap());
+        let sheet = cx.new(|cx| ExportSheet::new(doc.clone(), None, false, false, cx));
+        sheet.update(cx, |s, cx| {
+            assert_eq!(s.opts.name, "Night Drive");
+            assert_eq!(s.name.read(cx).text(), "Night Drive", "typed in the field");
+            s.opts.kind = Kind::Mix;
+            assert_eq!(s.file_name(cx), "Night Drive.wav");
+            assert_eq!(file_ext(&s.opts, &s.file_name(cx)), "wav");
+            s.opts.kind = Kind::Stems;
+            assert_eq!(s.file_name(cx), "Night Drive");
+            assert_eq!(file_ext(&s.opts, &s.file_name(cx)), "");
+            s.opts.kind = Kind::Aaf;
+            assert_eq!(s.file_name(cx), "Night Drive.aaf");
+        });
     }
 
     #[test]

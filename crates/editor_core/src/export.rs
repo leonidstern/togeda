@@ -511,6 +511,65 @@ pub fn stems_folder(d: &Done) -> Option<String> {
     (name != "Bounced Files").then_some(name)
 }
 
+/// Where an export went, in words: the folder it's in ("Bounced Files", "Desktop"), and for stems their own folder
+/// in it ("Bounced Files › Song").
+pub fn place_words(dir: &std::path::Path, stems: bool) -> String {
+    let name = |p: Option<&std::path::Path>| p.and_then(|p| p.file_name()).map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+    if stems { format!("{} › {}", name(dir.parent()), name(Some(dir))) } else { name(Some(dir)) }
+}
+
+/// The place the Export save panel picked (#905), with the kind's extension when it was left off (`ext` "" for a
+/// stems folder, whose name is taken as typed).
+pub fn export_target(picked: &std::path::Path, ext: &str) -> std::path::PathBuf {
+    let has = picked.extension().is_some_and(|x| x.to_string_lossy().eq_ignore_ascii_case(ext));
+    if ext.is_empty() || has { return picked.to_path_buf(); }
+    let mut name = picked.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{ext}"));
+    picked.with_file_name(name)
+}
+
+/// Moves a finished export (a file, or a stems folder) from Bounced Files to where the save panel said (#905). The
+/// panel asked before replacing, so what is there already goes to the Trash first; another disk is copied, then the
+/// first one goes. Nothing happens when it's there already.
+pub fn place(from: &std::path::Path, to: &std::path::Path) -> Result<(), String> {
+    let canon = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    if canon(from) == canon(to) { return Ok(()); }
+    let why = |e: &dyn std::fmt::Display| format!("Couldn't save it there: {e}");
+    if let Some(d) = to.parent() { std::fs::create_dir_all(d).map_err(|e| why(&e))?; }
+    if to.exists() { project::alt::to_trash(to).map_err(|e| why(&e))?; }
+    if std::fs::rename(from, to).is_ok() { return Ok(()); }
+    fn copy(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+        if from.is_dir() {
+            std::fs::create_dir_all(to)?;
+            for e in std::fs::read_dir(from)?.flatten() { copy(&e.path(), &to.join(e.file_name()))?; }
+            Ok(())
+        } else { std::fs::copy(from, to).map(|_| ()) }
+    }
+    match copy(from, to) {
+        Ok(()) => { let _ = if from.is_dir() { std::fs::remove_dir_all(from) } else { std::fs::remove_file(from) }; Ok(()) }
+        Err(e) => { let _ = if to.is_dir() { std::fs::remove_dir_all(to) } else { std::fs::remove_file(to) }; Err(why(&e)) }
+    }
+}
+
+/// A mix or stems export moved to `to` (`place`): its M4A copy beside a mix goes along under the same name, and `d`
+/// says where they are now (its line names that place).
+pub fn place_done(d: &mut Done, stems: bool, to: &std::path::Path) -> Result<(), String> {
+    let dir = std::path::PathBuf::from(&d.dir);
+    if stems {
+        place(&dir, to)?;
+    } else {
+        let Some(f) = d.files.first_mut() else { return Ok(()) };
+        place(&dir.join(&f.name), to)?;
+        f.name = to.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        if let Some(m) = d.m4a_name.as_mut() {
+            let m4a = to.with_extension("m4a");
+            if place(&dir.join(&*m), &m4a).is_ok() { *m = m4a.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(); }
+        }
+    }
+    d.dir = if stems { to.display().to_string() } else { to.parent().map(|p| p.display().to_string()).unwrap_or_default() };
+    Ok(())
+}
+
 /// The line after an export: where it went, a warning when a file clips, and an M4A copy that couldn't be made.
 pub fn done_line(d: &Done, stems: bool) -> String {
     let mut line = files_line(d, stems);
@@ -521,9 +580,8 @@ pub fn done_line(d: &Done, stems: bool) -> String {
     line
 }
 fn files_line(d: &Done, stems: bool) -> String {
-    let folder = std::path::Path::new(&d.dir).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
-    let what = if let Some((name, _)) = &d.video { format!("{name} in Bounced Files") } else if stems { format!("{} files in Bounced Files › {folder}", d.files.len()) } else {
-        format!("{} in Bounced Files", d.files.first().map_or("The mix", |f| f.name.as_str()))
+    let what = if let Some((name, _)) = &d.video { format!("{name} in Bounced Files") } else if stems { format!("{} files in {}", d.files.len(), place_words(std::path::Path::new(&d.dir), true)) } else {
+        format!("{} in {}", d.files.first().map_or("The mix", |f| f.name.as_str()), place_words(std::path::Path::new(&d.dir), false))
     };
     let clipped = d.files.iter().filter(|f| f.overs > 0.0).count() + usize::from(d.video_overs > 0.0);
     match clipped {
@@ -929,6 +987,44 @@ mod tests {
         assert_eq!(done_line(&no_m4a, false), "Ep 3 - Cut.mp4 in Bounced Files. The M4A copy couldn't be made: encoder busy.");
         let gear = Done { gear_left_out: vec!["Bass".into()], ..v.clone() };
         assert!(done_line(&gear, false).ends_with("not yet in the app): Bass."));
+    }
+
+    /// #905: the save panel's pick is where an export ends up: a mix and its M4A copy under the picked name (the
+    /// extension added when it was left off), a stems folder as a whole, something already there to the Trash; the
+    /// line names the new place.
+    #[test]
+    fn an_export_goes_where_the_panel_picked() {
+        let dir = tempfile::tempdir().unwrap();
+        let bounced = dir.path().join("Song").join("Bounced Files");
+        std::fs::create_dir_all(&bounced).unwrap();
+        std::fs::write(bounced.join("Song.wav"), b"mix").unwrap();
+        std::fs::write(bounced.join("Song.m4a"), b"aac").unwrap();
+        let out = dir.path().join("Desktop");
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join("Final.wav"), b"old").unwrap();
+        let to = export_target(&out.join("Final"), "wav");
+        assert_eq!(to, out.join("Final.wav"), "the extension it was left without");
+        assert_eq!(export_target(&out.join("Final.WAV"), "wav"), out.join("Final.WAV"));
+        assert_eq!(export_target(&out.join("Song v2"), ""), out.join("Song v2"), "a stems folder as typed");
+        let mut d = read_done(&json!({"dir": bounced.display().to_string(), "m4a": {"token": "m", "name": "Song.m4a"},
+            "files": [{"name": "Song.wav", "token": "z", "key": "mix"}]})).unwrap();
+        place_done(&mut d, false, &to).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"mix", "the mix is there, the old one replaced");
+        assert_eq!(std::fs::read(out.join("Final.m4a")).unwrap(), b"aac", "its M4A copy beside it");
+        assert!(!bounced.join("Song.wav").exists() && !bounced.join("Song.m4a").exists(), "moved, not copied");
+        assert!(out.join(".Trash").exists(), "the old one went to the Trash");
+        assert_eq!(done_line(&d, false), "Final.wav in Desktop.");
+        // Stems: the folder as a whole.
+        let stems = bounced.join("Song - stems");
+        std::fs::create_dir_all(&stems).unwrap();
+        std::fs::write(stems.join("01 Bass.wav"), b"b").unwrap();
+        let mut d = read_done(&json!({"dir": stems.display().to_string(), "files": [{"name": "01 Bass.wav", "token": "b"}]})).unwrap();
+        place_done(&mut d, true, &out.join("Song")).unwrap();
+        assert!(out.join("Song").join("01 Bass.wav").exists() && !stems.exists());
+        assert_eq!(done_line(&d, true), "1 files in Desktop › Song.");
+        // Where it is already: nothing moves.
+        place(&out.join("Final.wav"), &out.join("Final.wav")).unwrap();
+        assert!(out.join("Final.wav").exists());
     }
 
     #[test]

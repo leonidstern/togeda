@@ -87,7 +87,9 @@ impl Clipboard {
             at += stride;
             pass += 1;
         }
-        ed.paste_clips(items)
+        let made = ed.paste_clips(items);
+        micro_fades(ed, &made);
+        made
     }
 
     /// Puts the clips in at `tick` from track row `row` down (a copy from a track past the last row stays out).
@@ -97,8 +99,16 @@ impl Clipboard {
             let t = rows.get(row + r)?;
             Some((c.clone(), Span { t: t.clone(), s: (tick + at).round().max(0.0), ..c.span.clone() }))
         }).collect();
-        ed.paste_clips(items)
+        let made = ed.paste_clips(items);
+        micro_fades(ed, &made);
+        made
     }
+}
+
+/// Pasted audio pieces start and end with short fades (#847; `clipverbs::micro_fades`).
+fn micro_fades(ed: &mut Editor, ids: &[String]) {
+    let rows = crate::clipverbs::micro_fades(&ed.song(), ids);
+    if !rows.is_empty() { ed.set_fades(&rows.into_iter().map(|(id, f, xf)| (id, f, xf, None)).collect::<Vec<_>>()); }
 }
 
 /// Cut: the range's pieces go to the clipboard and out of their tracks; clips without a range go whole.
@@ -182,6 +192,9 @@ mod tests {
         let n = ed.song().clips.iter().find(|x| x.id == made[0]).unwrap().clone();
         assert_eq!((n.span.s, n.span.t.as_str()), (far, c.span.t.as_str()));
         assert!((n.end_tick - n.span.s - 480.0).abs() < 1.0, "only the range's length");
+        // #847: the pasted piece starts and ends with the short fades, stored as its own.
+        let f = n.fades.clone().expect("its own fades");
+        assert_eq!((f[0].as_f64(), f[1].as_f64()), (Some(crate::clipprops::DEFAULT_FADE_FRAMES), Some(crate::clipprops::DEFAULT_FADE_FRAMES)), "{f}");
     }
 
     #[test]

@@ -79,8 +79,8 @@ impl Timeline {
             return self.tell(if range.is_some() { "No clips meet in the selection: a crossfade goes where one clip ends and the next starts" }
                 else { "Select clips that sit end to end, or time across the edit, to crossfade them" });
         }
-        let n = made.len();
-        let edits: Vec<_> = made.into_iter().map(|(id, f, xf)| (id, f, Some(xf), None)).collect();
+        let n = made.iter().filter(|r| r.2.is_some()).count();
+        let edits: Vec<_> = made.into_iter().map(|(id, f, xf)| (id, f, xf, None)).collect();
         self.write("Crossfade", cx, |e| e.set_fades(&edits));
         self.tell(format!("Crossfaded {}{}", plural(n, "edit"), if range.is_some() { String::new() } else { format!(", {} ms up to each", cv::XFADE_MS) }));
     }
@@ -91,8 +91,8 @@ impl Timeline {
         let r = range.as_ref().map(|(s, e, t)| (*s, *e, t.as_slice()));
         let out = cv::remove_crossfades(&song, r, self.sel.ids());
         if out.is_empty() { return self.tell("No crossfades here"); }
-        let n = out.len();
-        let edits: Vec<_> = out.into_iter().map(|(id, f)| (id, f, None, Some(None))).collect();
+        let n = out.len() / 2; // each edit gives its two clips
+        let edits: Vec<_> = out.into_iter().map(|(id, f, xf)| (id, f, xf, None)).collect();
         self.write("Remove Crossfade", cx, |e| e.set_fades(&edits));
         self.tell(format!("Removed {}", plural(n, "crossfade")));
     }

@@ -437,6 +437,8 @@ impl RollView {
         Some(d)
     }
     fn step(&self) -> f64 { grid_ticks(&self.prefs.grid) }
+    /// The clip is on the timeline (not a Session View slot's, which has no place in the song's time).
+    fn on_timeline(&self, d: &ClipData, cx: &gpui::App) -> bool { self.doc.read(cx).song.clips.iter().any(|c| c.id == d.id) }
     fn keep(&self) { self.prefs.save(); }
 
     /// The geometry of a frame `w` x `h` px for this clip, fitting the view the first time.
@@ -962,15 +964,32 @@ impl RollView {
                 if ids.len() > 1 && !self.sel.is_empty() { self.sel = BTreeSet::from([grab.id]); }
             }
             Drag::Box { x0, x1, .. } if (x1 - x0).abs() > 2.0 => {
-                // The box's time is the Arrangement's selection too, on this clip's track (EDT-SEL-11).
+                // The box's time is the Arrangement's selection too, on this clip's track (EDT-SEL-11), and Play
+                // starts at its start (#893).
                 if let Some(d) = self.data(cx) {
                     let g = self.placed.borrow().1.clone();
                     let (a, b) = (g.tick(x0.min(x1)).max(d.clip.0), g.tick(x0.max(x1)).min(d.clip.1));
                     if b > a {
                         let r = editor_core::ranges::TimeRange { s: a, e: b, tracks: vec![d.track_id.clone()] };
                         self.seen_range = Some(r.clone());
-                        self.doc.update(cx, |doc, cx| { doc.range = Some(r); cx.notify(); });
+                        let arranged = self.on_timeline(&d, cx);
+                        self.doc.update(cx, |doc, cx| {
+                            doc.range = Some(r);
+                            if arranged { cx.emit(DocEvent::PlayFrom { tick: a, insert: None }); }
+                            cx.notify();
+                        });
                     }
+                }
+            }
+            // A click on the empty grid: Play starts there, at the nearest grid line (Cmd: where it was pressed), as
+            // after a click on the tracks (#893).
+            Drag::Box { x0, .. } => {
+                if let Some(d) = self.data(cx) && self.on_timeline(&d, cx) {
+                    let g = self.placed.borrow().1.clone();
+                    let free = ev.modifiers.platform || ev.modifiers.control;
+                    let tick = snap_tick(g.tick(x0), self.step(), d.bar, free).max(0.0);
+                    let track = d.track_id.clone();
+                    self.doc.update(cx, |_, cx| cx.emit(DocEvent::PlayFrom { tick, insert: Some(track) }));
                 }
             }
             Drag::Stem { lane, moved: true, .. } => {

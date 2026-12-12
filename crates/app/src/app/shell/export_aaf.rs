@@ -12,6 +12,11 @@ impl Shell {
         let (song, folder, project) = { let d = doc.read(cx); ((*d.song).clone(), d.folder(), d.name().to_string()) };
         let typed = crate::export_job::safe_name(o.name.trim().trim_end_matches(".aaf"), "");
         let file = format!("{}.aaf", if typed.is_empty() { crate::export_job::safe_name(&project, "Project") } else { typed });
+        // Where the save panel said (#905), else Bounced Files. The panel already asked before replacing.
+        let (dir, file, place) = match o.to.as_ref().and_then(|t| Some((t.parent()?.to_path_buf(), t.file_name()?.to_string_lossy().to_string()))) {
+            Some((d, f)) => { let p = crate::export_job::place_words(&d, false); (d, f, p) }
+            None => (folder.join("Bounced Files"), file, "Bounced Files".to_string()),
+        };
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.export_cancel = Some(cancel.clone());
         cx.spawn(async move |this, cx| {
@@ -36,14 +41,14 @@ impl Shell {
             let done: Result<String, String> = if canceled() { Err("cancel".into()) } else {
                 progress(0.7, cx);
                 // The WAVs and the file are made off the window's thread.
-                let (title, file2, dir, cancel) = (project.clone(), file.clone(), folder.join("Bounced Files"), cancel.clone());
+                let (title, file2, cancel) = (project.clone(), file.clone(), cancel.clone());
                 cx.background_executor().spawn(async move {
                     let seq = aaf::sequence::sequence(&song, &media, &title);
                     if seq.out.tracks.is_empty() { return Err("There is no audio to export.".to_string()); }
                     std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't write the AAF: {e}"))?;
                     let size = aaf::write_file(&seq, &dir.join(&file2), &|| cancel.load(Ordering::Relaxed))
                         .map_err(|e| if e.to_string() == "cancel" { "cancel".to_string() } else { format!("Couldn't write the AAF: {e}") })?;
-                    Ok(aaf::export_line(&seq, &file2, size))
+                    Ok(aaf::export_line(&seq, &file2, size).replacen(" in Bounced Files:", &format!(" in {place}:"), 1))
                 }).await
             };
             let _ = this.update(cx, |this, _| this.export_cancel = None);

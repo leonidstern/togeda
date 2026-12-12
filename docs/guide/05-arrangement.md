@@ -241,7 +241,9 @@ signature changes along.
   the loop.
 - **Fades**: drag the small squares at a clip's top corners. Drag the diamond
   up or down to bend the curve, and double-click it to make it straight
-  again.
+  again. A new audio clip (a dropped or imported file, a pasted piece) starts
+  and ends with a 4 ms fade, so its edges never click. Drag the squares to
+  change them like any fade.
   For exact lengths and shapes, use the [Fades dialog](#the-fades-dialog).
 - **Lock**: **Lock Clip** in the right-click menu keeps the selected clips
   where they are. They can't be moved, nudged or
@@ -474,15 +476,21 @@ or to the next clip edge, and **Option+Tab** goes to the one before
 **Seamless edits.** Where one clip ends and the next starts, a crossfade
 blends them so the edit doesn't click. The clip before fades out while the
 next fades in. Use
-**Crossfade** (**F**, or right-click):
+**Crossfade** (**F**; **Cmd+Option+F** in the Live key set; or right-click):
 
 - **On selected clips**, every edit between them gets a 10 ms crossfade that
   ends right at the edit, so a drum hit or word that starts there plays in
   full. With one clip selected, both of its
   edges get one.
-- **With a range** over an edit, the crossfade covers the range. A range
-  with no edit in it fades in the clips that start inside it and fades out
-  the clips that end inside it.
+- **When you drag** an audio clip over the end or start of another on its
+  track, the overlap becomes a crossfade instead of a hard cut. Drop it end to
+  end with another and the edit gets a 4 ms crossfade. Undo takes back the
+  move and its crossfade together.
+- **With a range** over an edit, the crossfade covers the whole range on
+  both clips: the clip before fades out from the range's start, the clip
+  after fades in up to its end. Each plays on across the edit as far as its
+  audio file has more. A range with no edit in it fades in the clips that
+  start inside it and fades out the clips that end inside it.
 
 **D** fades a clip in from its start to the insert line, or the playhead.
 **G** fades it out from there to its end. With a range, they fade up to its
@@ -490,12 +498,15 @@ end and from its start. These are Fade from Start and Fade to End.
 
 ![A crossfade across an edit on Bass](images/crossfade.png)
 
-A crossfade is drawn as an X across the edit. It uses audio from just before
-the second clip's start and just after the first clip's end. So it reaches
-only as far as those clips have more audio. Between two different sounds it
-is equal power. At a cut in one recording, where both sides are the same
-sound, it is equal gain, so the level stays even. To extend it past the edit,
-drag the square at the top of the second clip. **Fades › Delete Fades** in the
+A crossfade is drawn as an X across the edit: the fade-out and the fade-in
+cross, with one square where they meet. Drag that square up or down to bend
+both curves together: up keeps more of both sounds where they cross, down
+less. It uses audio from just before the second clip's start and just after
+the first clip's end. So it reaches only as far as those clips have more
+audio. Between two different sounds it is equal power. At a cut in one
+recording, where both sides are the same sound, it is equal gain, so the
+level stays even. To change its length, select the time it should cover and
+press **F** again. **Fades › Delete Fades** in the
 right-click menu (**Cmd+Option+Delete**) takes the crossfades off the
 selected clips' edits. Every
 other clip edge already gets a short fade so it doesn't click.
@@ -635,7 +646,9 @@ track. A MIDI track's header says **MIDI**.
 
 - **+ Audio** above the headers (**Cmd+T**; Pro Tools keys: **Cmd+Shift+N**) adds an audio track, and
   **+ MIDI** (**Cmd+Shift+T**; Pro Tools and Logic keys: **Cmd+Option+Shift+T**) a MIDI track. Both are in the **Track**
-  menu too, and in the timeline's right-click menu. The new track's name
+  menu too, and in the right-click menu of an empty lane or of the empty space
+  under the track headers (where it says "Drop files and plug-ins here"),
+  each with its key. The new track's name
   opens for typing. Type a
   name and press **Return**, or just press **Return** to keep "Audio N". A
   line in the track's color runs down the left of each header. Drag a header
@@ -963,6 +976,10 @@ In the piano roll:
   Arrangement and the piano roll shades the same time and selects the notes
   that start in it; drag a box in the roll and that time is selected on the
   Arrangement too.
+- **Click and play from there.** Click an empty spot on the grid and press
+  **Space**: it plays from that time (the nearest grid line; **Cmd**-click for
+  exactly there), as a click on the tracks does, and the insert line shows
+  there on the clip's track. After a box, it plays from the box's start.
 - **Double-click** the grid to add a note one grid step long, and
   **double-click a note** to delete it.
 - **Preview** in the bar above the roll (on to start) plays what you touch on
@@ -1369,7 +1386,7 @@ with them.
 | Go to the start | **Return** or **Home**, or click Stop again (or double-click it) |
 | One bar back or forward | **,** and **.** |
 | Go to section 1 to 9 | **1** to **9** |
-| Zoom (stays on the project: out no further than all of it, never past its end) | **Cmd+scroll**, pinch, or **=** and **-** |
+| Zoom (stays on the project: out no further than all of it, never past its end) | **Cmd+scroll**, pinch, or **=** and **-** (one pinch goes from the whole project to a few bars) |
 | Zoom to the selection, and back | **Z**, then **X** (each **X** goes back one zoom) |
 | Zoom the waveforms, not the tracks | **Cmd+Option+]** and **Cmd+Option+[**, or **Option+Shift+scroll** |
 | Fit the project in the window | **W** |

@@ -27,6 +27,9 @@ pub enum Ctx {
     /// press selected on every track (issue #840).
     Loop,
     Header { track: String },
+    /// The track headers' column where no header is (under the last one, the drop area's left part): New Audio Track
+    /// and New MIDI Track, as the empty lane's menu has them (#896).
+    Headers,
     /// The tempo track (timeline_tempo.rs): the tick, and where in the canvas.
     Tempo { tick: f64, x: f32, y: f32 },
     /// The section notes band (timeline_notes.rs): the tick.
@@ -140,10 +143,17 @@ fn time_items(me: &WeakEntity<Timeline>, has_clip: bool) -> Vec<MenuItem> {
     ]
 }
 fn keyed(item: MenuItem, command: &str) -> MenuItem { match key_label(command) { Some(k) => item.key(k), None => item } }
+/// New Audio Track and New MIDI Track with their keys (the empty lane's menu and the headers' empty space, #896).
+fn new_tracks(me: &WeakEntity<Timeline>) -> Vec<MenuItem> {
+    vec![
+        keyed(MenuItem::new("New Audio Track", act(me, |t, cx| t.new_track(false, cx))), "New Audio Track"),
+        keyed(MenuItem::new("New MIDI Track", act(me, |t, cx| t.new_track(true, cx))), "New MIDI Track"),
+    ]
+}
 
 impl Timeline {
     /// A right press in the canvas (x, y) at `at` in the window: opens the menu for what is there. False where there
-    /// is no menu (the launcher, past the last track's header).
+    /// is no menu (the launcher; under the last track's header the headers' own menu: New Audio Track, New MIDI Track).
     /// Show Menu (Shift+F10): the right-click menu of the selected clip, else of the selected track's header, opened
     /// where a click on it would open it.
     pub(crate) fn menu_by_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -211,7 +221,7 @@ impl Timeline {
         } else if y < RULER_H && x >= lanes_x {
             Ctx::Ruler { tick: beat(self) * PPQ }
         } else if x < header_w() && y >= self.view.top() {
-            let Some(t) = track else { return false };
+            let Some(t) = track else { self.ctx_menu = Some(CtxMenu { at, what: Ctx::Headers, drop: None }); cx.notify(); return true };
             if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| d.select_track(Some(t.clone()), cx)); }
             Ctx::Header { track: t }
         } else if x >= lanes_x {
@@ -418,16 +428,13 @@ impl Timeline {
                     items.extend([MenuItem::Divider, self.lanes.read(cx).own_sub(&self.lanes, &song, t)]);
                     items.extend(self.lanes.read(cx).plugin_sub(&self.lanes, &song, t, &self.fx_lanes(&song, t)));
                 }
-                items.extend([
-                    MenuItem::Divider,
-                    MenuItem::new("New Audio Track", act(&me, |t, cx| t.new_track(false, cx))),
-                    MenuItem::new("New MIDI Track", act(&me, |t, cx| t.new_track(true, cx))),
-                    MenuItem::Divider,
-                    measure(&me),
-                ]);
+                items.push(MenuItem::Divider);
+                items.extend(new_tracks(&me));
+                items.extend([MenuItem::Divider, measure(&me)]);
                 items.extend(grid_menu(&me, self.tb.grid));
                 items
             }
+            Ctx::Headers => new_tracks(&me),
             Ctx::Ruler { tick } => {
                 let mut items = here(*tick);
                 items.extend(comment("Add Comment Here…", json!({ "k": "time", "s": tick.round(), "e": null, "track": null }), format!("At {}", bars(*tick, None))));

@@ -556,7 +556,8 @@ follow, add one line here in the same PR.
   Export, Import); the numbers 11 pt, the pickers the transport's height. Audio, MIDI Map and the view switch are info
   bar icons. Track headers keep a colored line on the left; Leo rejected tinting the whole header (2026-10-28).
   + Audio, + MIDI, + Video and Automation sit on the browser's search row (Leo 2026-12-04, pin 110, `inserts::ADD_LIFT`).
-- Zoom speed 1.28x per wheel notch, 1.5x for keys: don't slow it. Zoom stays on the project (Leo 2026-12-02, Z2 + Z3
+- Zoom speed 1.28x per wheel notch, 1.5x for keys: don't slow it. A trackpad pinch is exp(4 x its magnification) a step (#902,
+  keynav::pinch_zoom: a whole pinch 7-55x, was 1 + step, 2x). Zoom stays on the project (Leo 2026-12-02, Z2 + Z3
   on the lab): out no further than the whole project, the view never past half a screen before its end, and a pointer
   past the clips zooms round the project's end (nav::limit, anchor_on_project). The grid shows faintly over clips too
   (Live, Logic), bar lines debossed, the line between tracks a half-strength device pixel, the playhead's triangle 7 x 5
@@ -950,7 +951,8 @@ follow, add one line here in the same PR.
   strip and the filmstrip do). Play while stopped starts at the selected
   time's start, else the insert line, else the playhead, as in Live (Leo
   2026-11-03, picks 1 and 2); a playhead moved after the click wins until
-  the next click (`playFromCursor`).
+  the next click (`playFromCursor`). A click on the piano roll's empty grid (or a box there) sets it too, with the
+  insert line on the clip's track (#893, `DocEvent::PlayFrom`).
 - Comments while playing (Leo 2026-11-28, "ask agent should not replay moment on click, other
   comments too, only on listen"): opening a comment card while playing scrolls the view only; the
   playhead moves only when stopped, and only Listen plays a moment.
@@ -1396,6 +1398,11 @@ follow, add one line here in the same PR.
 - Tails after Stop (Leo 2026-12-11, "do recs" 1 and 5 on #850): plug-ins ring on after Stop, notes let go, until quiet
   or 10 s (`Chain::stopTail`), Play cuts them; plug-ins keep running ahead (no 10 ms lead, 2), no feed past the stop
   point (3), no setting (4). Test `native-stop-tail-test`.
+- Fades and crossfades (Leo 2026-12-12, "All 20, in two PRs" on the tester issues #847/#848/#849): new audio clips
+  (dropped or imported files, pasted pieces) get 4 ms fades stored as their own (`clipverbs::micro_fades`; projects
+  already saved are unchanged); a moved or copied audio clip's overlap with another becomes a crossfade and clips end
+  to end get a 4 ms one, in the move's Undo step (`clipverbs::auto_crossfades`); Crossfade over a selection fades both
+  clips over the whole of it, drawn as one X with one handle that bends both curves (clip key `xs` may be a bend).
 - Clip FX Preview (Leo 2026-10-31, picks 1-4 and "playhead on clip"): as
   Pro Tools' AudioSuite Preview, it never moves the playhead (it stops the
   song only if it plays), Play, Space and Stop end it, turning it off always
@@ -2007,7 +2014,10 @@ follow, add one line here in the same PR.
 - Muted out of stems (Leo 2026-12-03, "work with muted or turned off like others", "muted/off groups" too): a muted or Inactive track, and every track inside a muted or Inactive group (or playing into a muted track), gets no stem and no print (`export::stem_skip`, `export_print_tracks`, `project::silence`; a track there with sends still prints for the returns); the other stems keep their numbers. Commit Track still prints a muted track.
 - Exports made in the app (Leo 2026-11-30, "can export be native", then "do 1 and 3"): in the Togeda window
   a mix and stems render in the app's process (the page's snapshot and passes, prints tapped, the engine's export
-  code, same samples) straight into the project's Bounced Files with Show in Finder, and To Share is made with
+  code, same samples) straight into the project's Bounced Files with Show in Finder (#905: the save panel asks where
+  first, starting in Bounced Files with the export's name, the project's to start with; the app still writes into
+  Bounced Files and a kept export moves to the pick, `export::place_done`, the editor writing Session info.txt there),
+  and To Share is made with
   AVFoundation on a Mac when the original is in the folder's Picture (docs/dev/bridge.md); outboard gear, audio
   not in the folder yet and browsers keep the page's path.
   More in the app (Leo 2026-11-30, "recs" 4-7): Commit Track, Consolidate and Render with Plug-in render in the app
@@ -2172,6 +2182,9 @@ follow, add one line here in the same PR.
   project stays as last saved (its hidden copy of unsaved edits is dropped). Refused: its own folder, inside it, a
   folder holding it, a folder that isn't empty or a project (Replace trashes only those), too little room; works on
   read-only projects, whose messages now point to Save As (editor_core/save_as.rs). Save a Copy… stays.
+  A Save that fails while closing (folder moved or deleted, can't write; #890) asks why with Save As… / Don't Save /
+  Cancel (`save_as::CANT_SAVE_ANSWERS`, tabs.rs `ask_cant_save`): Save As… writes the edits to a new project
+  (`save_as_closing`: the doc then has nothing unsaved) and the close or Quit goes on; Cancel keeps it open.
 - Collect All and Save (Leo 2026-12-10, #834 "do like in live"): File › Collect All and Save (no key: Live, Pro Tools
   and Logic publish none) copies in what the project uses from outside its folder and saves; a sheet groups it by where
   it is (Elsewhere on this Mac, In other projects' folders) with a tick a group and sizes; nothing outside just saves and

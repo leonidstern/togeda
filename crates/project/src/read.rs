@@ -317,7 +317,7 @@ fn read_clip(id: &str, c: &V, ctx: &Ctx) -> Option<Clip> {
         lane: or_str(mget(c, "lane")), warp, wb, wm, gp,
         xf: or(&PEER.frames, mget(c, "xf")).and_then(|v| v.as_f64()), pv,
         spot: is_true(mget(c, "spot")), tf, mute: is_true(mget(c, "mute")), lock: is_true(mget(c, "lock")), color,
-        lg: text(mget(c, "lg")), xs: text(mget(c, "xs")).filter(|x| x == "eqp" || x == "lin"),
+        lg: text(mget(c, "lg")), xs: text(mget(c, "xs")).filter(|x| x == "eqp" || x == "lin").or_else(|| num(mget(c, "xs")).filter(|b| (-1.0..=1.0).contains(b)).map(|b| format!("{b}"))),
         midi, notes, ml, nl, alias, cc, offers, offer_on, end_tick: 0.0, extra: extra_of(c, CLIP_KEYS, CLIP_PREFIXES),
     };
     clip.end_tick = clip.span.s + ctx.src_to_ticks(&clip.warp, clip.wb, &clip.wm, Some(&clip.span), clip.span.n, clip.span.o);

@@ -225,6 +225,8 @@ pub struct Overlay {
     pub fade: Option<(String, bool, f64)>,
     /// A fade's curve diamond being dragged: the clip, which fade, the shape it would get.
     pub bend: Option<(String, bool, project::Shape)>,
+    /// A crossfade's shared handle being dragged: the clip after the edit, the shape both curves would get.
+    pub xbend: Option<(String, project::Shape)>,
     /// A header dragged to a new place: the y (in the rows) of the line that shows where it lands.
     pub reorder: Option<f32>,
     /// A take dragged: its track, the take lane it would sit on (None: the track's row), start and length in beats.

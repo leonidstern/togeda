@@ -75,13 +75,61 @@ fn name_of(f: &Path) -> String {
     f.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()
 }
 
+/// A project that couldn't be saved as it closes (#890): asks in the window why, with Save As…, Don't Save and Cancel
+/// (editor_core::save_as::CANT_SAVE_ANSWERS); `then` gets the answer (Cancel when there's no window to ask in).
+pub(super) fn ask_cant_save(name: &str, e: &anyhow::Error, cx: &mut App, then: impl FnOnce(editor_core::save_as::CantSave, &mut App) + 'static) {
+    use editor_core::save_as::{CANT_SAVE_ANSWERS, cant_save_answer, cant_save_words};
+    let (title, text) = cant_save_words(name, e);
+    let asked = cx.active_window().or_else(|| cx.windows().into_iter().next())
+        .and_then(|w| w.update(cx, |_, window, cx| window.prompt(gpui::PromptLevel::Warning, &title, Some(&text), &CANT_SAVE_ANSWERS, cx)).ok());
+    let Some(rx) = asked else { return then(editor_core::save_as::CantSave::Cancel, cx) };
+    cx.spawn(async move |cx| {
+        let a = cant_save_answer(rx.await.ok());
+        cx.update(|cx| then(a, cx));
+    }).detach();
+}
+
+/// Save As… for a project that is closing (#890): the save panel (Music › Togeda, the project's name), then its edits
+/// go into the new project (editor_core::save_as) and the old one keeps nothing unsaved; `done(true)` once it's there,
+/// `done(false)` when the panel was cancelled or the copy failed (said on the status line; the project stays open).
+/// `TOGEDA_TEST_SAVE_AS` stands in for the panel.
+pub(super) fn save_as_closing(doc: Entity<Doc>, cx: &mut App, done: impl FnOnce(&mut App, bool) + 'static) {
+    let root = crate::panels::Library::projects_root();
+    let _ = std::fs::create_dir_all(&root);
+    let name = editor_core::trackcopy::folder_name(&doc.read(cx).edit.name);
+    let picked = match std::env::var("TOGEDA_TEST_SAVE_AS") {
+        Ok(p) => { let (tx, rx) = futures::channel::oneshot::channel(); let _ = tx.send(Ok(Some(PathBuf::from(p)))); rx }
+        Err(_) => cx.prompt_for_new_path(&root, Some(&name)),
+    };
+    cx.spawn(async move |cx| {
+        let picked = match picked.await { Ok(Ok(Some(p))) => p, _ => { cx.update(|cx| done(cx, false)); return } };
+        cx.update(|cx| {
+            // A project open in another tab is never replaced from under it.
+            let folder = editor_core::save_as::folder_of(&picked);
+            if folder.exists() && open_files(cx).iter().any(|o| o.parent().is_some_and(|p| same_project(p, &folder))) {
+                say_front(cx, format!("Couldn't save as: “{}” is open in a tab. Close its tab first.", name_of(&folder)));
+                return done(cx, false);
+            }
+            match doc.update(cx, |d, _| editor_core::save_as::save_as_closing(&mut d.edit, &picked, true)) {
+                Ok(file) => {
+                    #[cfg(feature = "native")]
+                    macshell::mac::note_recent(&file);
+                    let place = file.parent().and_then(|p| p.parent()).map(|p| p.display().to_string()).unwrap_or_default();
+                    say_front(cx, format!("Saved as “{}” in {place}.", name_of(&file)));
+                    done(cx, true)
+                }
+                Err(e) => { say_front(cx, format!("Couldn't save as: {e}")); done(cx, false) }
+            }
+        });
+    }).detach();
+}
+
 /// Opens `path` in a new tab, or comes to its tab. False when the window has no tabs (closed): the caller starts again.
 pub(super) fn open_path(cx: &mut App, path: PathBuf) -> bool {
     run(cx, move |t, window, cx| t.open(path, window, cx))
 }
 
 /// A line on the status of the tab in front.
-#[cfg(feature = "native")]
 pub(super) fn say_front(cx: &mut App, line: String) {
     run(cx, move |t, _, cx| t.say(cx, line));
 }
@@ -520,7 +568,20 @@ impl Tabs {
                     let Some(d) = t.tabs[i].body.as_ref().and_then(|b| b.doc.clone()) else { return };
                     if save {
                         match d.update(cx, |d, _| d.edit.try_save()) {
-                            Err(e) => return t.say(cx, editor_core::edit::save_problem(&e)),
+                            // Its folder moved or can't be written (#890): Save As… keeps the edits elsewhere, then it closes.
+                            Err(e) => {
+                                let (name, file) = (d.read(cx).edit.name.clone(), file.clone());
+                                return ask_cant_save(&name, &e, cx, move |a, cx| {
+                                    let close = move |cx: &mut App| { run(cx, move |t, window, cx| {
+                                        if let Some(i) = t.find(&file, cx) { t.close_tab(i, true, true, window, cx); super::edited_dot(cx); }
+                                    }); };
+                                    match a {
+                                        editor_core::save_as::CantSave::SaveAs => save_as_closing(d, cx, move |cx, ok| if ok { close(cx) }),
+                                        editor_core::save_as::CantSave::DontSave => { d.update(cx, |d, _| d.edit.discard()); close(cx) }
+                                        editor_core::save_as::CantSave::Cancel => {}
+                                    }
+                                });
+                            }
                             Ok(false) => return t.say(cx, "Not saved yet: an agent is writing this project. Try again in a moment."),
                             Ok(true) => {}
                         }

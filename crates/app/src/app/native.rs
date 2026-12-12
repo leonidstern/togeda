@@ -392,10 +392,18 @@ fn handle(r: Req, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, c
                             });
                             return;
                         }
-                        mac::confirm(&format!("“{name}” couldn’t be saved."), &editor_core::edit::save_problem(&e), "OK", "Cancel", |_| {});
-                        if matches!(then, Then::Quit) {
-                            mac::reply_quit(false);
-                        }
+                        // Its folder moved or can't be written (#890): Save As… keeps the edits in a new project and
+                        // the close goes on (the next project's save, then `then`); Don't Save goes on without them.
+                        let failed = cx.try_global::<OpenProject>().and_then(|o| o.all.iter().find(|d| d.read(cx).unsaved()).cloned());
+                        let tx = tx.clone();
+                        let quit = matches!(then, Then::Quit);
+                        super::tabs::ask_cant_save(&name, &e, cx, move |a, cx| match (a, failed) {
+                            (editor_core::save_as::CantSave::SaveAs, Some(d)) => super::tabs::save_as_closing(d, cx, move |_, ok| {
+                                if ok { let _ = tx.send(Req::Saved(mac::SaveAnswer::Save, then)); } else if quit { mac::reply_quit(false); }
+                            }),
+                            (editor_core::save_as::CantSave::DontSave, _) => { let _ = tx.send(Req::Saved(mac::SaveAnswer::DontSave, then)); }
+                            _ => if quit { mac::reply_quit(false); },
+                        });
                     }
                 }
             }

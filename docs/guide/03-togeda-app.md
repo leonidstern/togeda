@@ -161,6 +161,11 @@ into the project's `.togeda` when you choose **File › Save** (**Cmd+S**).
   tab and **Restart** for an update ask **Save**, **Don't Save** or
   **Cancel** when a project has unsaved edits. **Don't Save** goes back to
   the project as you last saved it.
+- **Can't save? Save As.** When **Save** can't write the project (its folder
+  was moved or deleted while it was open, or the disk can't be written), Togeda
+  says why and offers **Save As…**, **Don't Save** or **Cancel**. **Save As…**
+  puts your edits in a new project wherever you pick, then the project closes
+  (or Togeda quits) as you asked. **Cancel** keeps it open with your edits.
 - **Save under a new name or in a new place.** Choose **File › Save As…**
   (**Cmd+Shift+S**). See [Save As](#save-as).
 - **These save too:** **Save Version…**, **Put Online and Share**, **Stop
