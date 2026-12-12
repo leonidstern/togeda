@@ -146,6 +146,20 @@ fn markers_add_a_section_at_the_start_and_at_each_cut() {
     assert!(s.contains("Shot 1") && s.contains("Shot 2") && s.contains("Shot 3"), "{s}");
 }
 
+#[test]
+fn section_rename_and_remove_change_only_the_marker() {
+    let e = Env::new("sect-rm");
+    let p = e.project("P");
+    e.must(&["section", &p, "1", "Intro"]);
+    e.must(&["section", &p, "5", "Drums"]);
+    e.must(&["section", &p, "Drums", "rename", "Body"]);
+    let s = e.must(&["section", &p, "list"]).out;
+    assert!(s.contains("Body") && !s.contains("Drums"), "{s}");
+    e.must(&["section", &p, "Intro", "remove"]);
+    let s = e.must(&["section", &p, "list"]).out;
+    assert!(!s.contains("Intro") && s.contains("Body"), "{s}");
+}
+
 // PIC-8
 #[test]
 fn attach_dry_run_saves_nothing_copies_nothing_and_json_says_dry_run() {
