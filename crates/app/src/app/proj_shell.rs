@@ -70,6 +70,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             fake_engine: false,
             scrub_at: None,
             shot_rec: None,
+            shot_drops: vec![],
             shot_at_work: vec![],
             want_playing: false,
             play_pump: None,

@@ -1856,6 +1856,8 @@ impl Shell {
             ("playhead", format!("{:.2}", tl.view.playhead)),
             // A scrub click while playing waits for Launch Quantize's step: "20.00 at 8.00" (beats), else "none".
             ("scrub", tl.scrub_at.map_or("none".into(), |(at, to, _)| format!("{to:.2} at {at:.2}"))),
+            // Dropouts heard while playing (the Audio menu's list), in beats: "24.20".
+            ("dropouts", match tl.live() { Some(l) => l.audio.lock().unwrap().drop_log.iter().map(|d| format!("{:.2}", l.beat_of_frame(d.frame))).collect::<Vec<_>>().join(", "), None => tl.shot_drops.iter().map(|b| format!("{b:.2}")).collect::<Vec<_>>().join(", ") }),
             ("insert_pulses", if tl.insert_pulses(cx) { "yes" } else { "no" }.to_string()),
             ("snap_line", tl.snap_line_beat(cx).map_or("none".into(), |b| format!("{b:.2}"))), // motion rec 30, beats
             ("plays_from", format!("{:.2}", tl.play_from.unwrap_or(tl.stopped_at))), // where Play starts while stopped

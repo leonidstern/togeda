@@ -166,6 +166,9 @@ pub(super) struct Timeline {
     pub(super) scrub_at: Option<(f64, f64, f64)>,
     /// Shots (`motion:rec@<track>`): a take recording on that track row from that beat, with these peaks.
     pub(super) shot_rec: Option<(usize, f64, Vec<u8>)>,
+    /// Shots (`motion:dropout@<beat>`): dropouts the engine reported there while playing, with no app to hear them
+    /// (`state`'s `dropouts`; the ruler draws none, issue #901).
+    pub(super) shot_drops: Vec<f64>,
     /// Shots (`motion:work@<track>`): an agent at work on these tracks (id, name).
     pub(super) shot_at_work: Vec<(String, String)>,
     pub(super) want_playing: bool,
@@ -1592,7 +1595,6 @@ impl Timeline {
         ov.checks = { let m = self.mix.read(cx); (m.mono, m.bypass) };
         ov.cue_mode = self.mix.read(cx).cue_mode;
         ov.loud = self.live().map(|l| l.loudness());
-        if let Some(l) = self.live() { ov.drops = crate::audio::drop_marks(&l.audio.lock().unwrap().drop_log, |f| l.beat_of_frame(f)); }
         ov.main_meter = self.mix.read(cx).levels(mixer::MAIN_ID);
         if let Some(doc) = &self.doc {
             let song = doc.read(cx).song.clone();
