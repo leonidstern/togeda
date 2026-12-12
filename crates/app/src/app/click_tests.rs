@@ -1346,6 +1346,35 @@ fn cmd_d_copies_a_picked_track_and_a_picked_clip(cx: &mut TestAppContext) {
     assert!(t.read_with(cx, |t, _| t.shared.status.lock().unwrap().starts_with("Duplicated")));
 }
 
+/// #893: a click on the piano roll's empty grid is where Play starts while stopped (at the nearest grid line), with
+/// the insert line there on the clip's track, as a click on the tracks; a box drawn there starts Play at its start.
+#[gpui::test]
+fn a_click_on_the_rolls_empty_grid_is_where_play_starts(cx: &mut TestAppContext) {
+    let (t, doc, roll, id, cx, _dir) = open_riff(cx);
+    let q = project::PPQ;
+    let (track, start) = doc.read_with(cx, |d, _| { let c = d.song.clips.iter().find(|c| c.id == id).unwrap(); (c.span.t.clone(), c.span.s) });
+    let (origin, g) = roll.read_with(cx, |r, _| r.placed_for_tests());
+    // A row with no note of the riff's on it.
+    let riff = riff_pitches(&doc, &id, cx);
+    let shown = |p: i64| g.y(p).is_some_and(|y| y >= editor_core::roll::layout::RULER && y + g.row <= g.grid_bottom());
+    let p = g.list.iter().map(|p| *p as i64).find(|p| shown(*p) && !riff.contains(p)).expect("an empty row in view");
+    let y = origin.1 + g.y(p).unwrap() + g.row / 2.0;
+    let at = |tick: f64| origin.0 + g.x(tick);
+    assert_ne!(t.read_with(cx, |t, _| t.play_from), Some((start + 2.0 * q) / q), "not there before the click");
+    click(cx, at(start + 2.0 * q + 20.0), y, 1);
+    assert_eq!(t.read_with(cx, |t, _| t.play_from), Some((start + 2.0 * q) / q), "Play starts at the grid line by the click");
+    let ins = doc.read_with(cx, |d, _| d.insert.clone()).expect("the insert line is there");
+    assert_eq!((ins.tick, ins.track.as_str()), (start + 2.0 * q, track.as_str()), "on the clip's track");
+    // A box over empty grid: its time is selected and Play starts at its start.
+    let (x0, x1) = (at(start + 1.0 * q), at(start + 3.0 * q));
+    cx.simulate_mouse_down(point(px(x0), px(y)), MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(point(px(x1), px(y)), Some(MouseButton::Left), Modifiers::default());
+    cx.simulate_mouse_up(point(px(x1), px(y)), MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    let r = doc.read_with(cx, |d, _| d.range.clone()).expect("the box's time is selected");
+    assert_eq!(t.read_with(cx, |t, _| t.play_from), Some(r.s / q), "Play starts at the box's start");
+}
+
 /// #896: a right-click on the headers' column under the last track offers New Audio Track and New MIDI Track, with
 /// their keys, and they add the track.
 #[gpui::test]

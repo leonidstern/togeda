@@ -971,6 +971,10 @@ In the piano roll:
   Arrangement and the piano roll shades the same time and selects the notes
   that start in it; drag a box in the roll and that time is selected on the
   Arrangement too.
+- **Click and play from there.** Click an empty spot on the grid and press
+  **Space**: it plays from that time (the nearest grid line; **Cmd**-click for
+  exactly there), as a click on the tracks does, and the insert line shows
+  there on the clip's track. After a box, it plays from the box's start.
 - **Double-click** the grid to add a note one grid step long, and
   **double-click a note** to delete it.
 - **Preview** in the bar above the roll (on to start) plays what you touch on

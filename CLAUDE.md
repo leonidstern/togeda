@@ -950,7 +950,8 @@ follow, add one line here in the same PR.
   strip and the filmstrip do). Play while stopped starts at the selected
   time's start, else the insert line, else the playhead, as in Live (Leo
   2026-11-03, picks 1 and 2); a playhead moved after the click wins until
-  the next click (`playFromCursor`).
+  the next click (`playFromCursor`). A click on the piano roll's empty grid (or a box there) sets it too, with the
+  insert line on the clip's track (#893, `DocEvent::PlayFrom`).
 - Comments while playing (Leo 2026-11-28, "ask agent should not replay moment on click, other
   comments too, only on listen"): opening a comment card while playing scrolls the view only; the
   playhead moves only when stopped, and only Listen plays a moment.

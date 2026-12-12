@@ -99,6 +99,15 @@ impl Timeline {
         if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| d.select_track(Some(track), cx)); }
     }
 
+    /// A click on the piano roll's empty grid (or a box drawn there, `insert` None: its time is the selection
+    /// already): Play while stopped starts at `tick`, with the insert line there on the clip's track, as a click on the
+    /// tracks leaves it (#893).
+    pub(crate) fn play_from_roll(&mut self, tick: f64, insert: Option<String>, cx: &mut Context<Self>) {
+        self.play_from = Some(tick.max(0.0) / PPQ);
+        if let Some(track) = insert { self.set_marks(None, Some(Insert { tick: tick.max(0.0), track }), cx); }
+        cx.notify();
+    }
+
     /// Esc: no clips, no selected time, no insert line.
     pub(crate) fn deselect(&mut self, cx: &mut Context<Self>) {
         if self.ctx_menu.take().is_some() { cx.notify(); return; } // Esc closes an open menu first

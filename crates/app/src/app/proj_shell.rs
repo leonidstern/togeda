@@ -34,6 +34,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
                         cx.notify();
                     }
                     DocEvent::Go { tick } => this.go_to(tick / project::PPQ, cx),
+                    DocEvent::PlayFrom { tick, insert } => this.play_from_roll(*tick, insert.clone(), cx),
                     DocEvent::RevealTrack(id) => { this.show_track(id); cx.notify(); }
                     DocEvent::Hidden { open } => {
                         for id in open { this.closed_groups.remove(id); }

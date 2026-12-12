@@ -27,6 +27,9 @@ pub enum DocEvent {
     Show { tick: f64 },
     /// A section clicked in the browser's Sections: the playhead goes there and the view shows it (Browser.tsx "go").
     Go { tick: f64 },
+    /// A click on the piano roll's empty grid (`insert`: the insert line goes there on that track) or a box drawn in
+    /// it: Play while stopped starts at `tick`, as after a click on the tracks (#893).
+    PlayFrom { tick: f64, insert: Option<String> },
     /// A track clicked in the browser's Tracks: the timeline scrolls to it (Browser.tsx showTrack).
     RevealTrack(String),
     /// Tracks were hidden or shown for this person (the Tracks list's tickboxes, `Doc::hide_tracks`): rows again;
