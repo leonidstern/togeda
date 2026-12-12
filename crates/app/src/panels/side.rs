@@ -583,7 +583,7 @@ impl SidePanel {
             };
             out.push((Some(t.clone()), said(format!("wait-{t}"), agent_name().into(), text, Some(t.clone()), false)));
         }
-        for (t, why) in &d.agent.failed { if !d.agent.working.contains_key(t) { out.push((Some(t.clone()), said(format!("failed-{t}"), agent_name().into(), format!("Stopped: {why}"), None, true))); } }
+        for (t, why) in &d.agent.failed { if !d.agent.working.contains_key(t) { out.push((Some(t.clone()), said(format!("failed-{t}"), agent_name().into(), editor_core::agent_ask::stopped_line(why), None, true))); } }
         if let Some(h) = d.held_line() { out.push((None, line("held".into(), h, None))); }
         out
     }
