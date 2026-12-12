@@ -1375,7 +1375,7 @@ with them.
 | Go to the start | **Return** or **Home**, or click Stop again (or double-click it) |
 | One bar back or forward | **,** and **.** |
 | Go to section 1 to 9 | **1** to **9** |
-| Zoom (stays on the project: out no further than all of it, never past its end) | **Cmd+scroll**, pinch, or **=** and **-** |
+| Zoom (stays on the project: out no further than all of it, never past its end) | **Cmd+scroll**, pinch, or **=** and **-** (one pinch goes from the whole project to a few bars) |
 | Zoom to the selection, and back | **Z**, then **X** (each **X** goes back one zoom) |
 | Zoom the waveforms, not the tracks | **Cmd+Option+]** and **Cmd+Option+[**, or **Option+Shift+scroll** |
 | Fit the project in the window | **W** |

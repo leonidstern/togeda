@@ -556,7 +556,8 @@ follow, add one line here in the same PR.
   Export, Import); the numbers 11 pt, the pickers the transport's height. Audio, MIDI Map and the view switch are info
   bar icons. Track headers keep a colored line on the left; Leo rejected tinting the whole header (2026-10-28).
   + Audio, + MIDI, + Video and Automation sit on the browser's search row (Leo 2026-12-04, pin 110, `inserts::ADD_LIFT`).
-- Zoom speed 1.28x per wheel notch, 1.5x for keys: don't slow it. Zoom stays on the project (Leo 2026-12-02, Z2 + Z3
+- Zoom speed 1.28x per wheel notch, 1.5x for keys: don't slow it. A trackpad pinch is exp(4 x its magnification) a step (#902,
+  keynav::pinch_zoom: a whole pinch 7-55x, was 1 + step, 2x). Zoom stays on the project (Leo 2026-12-02, Z2 + Z3
   on the lab): out no further than the whole project, the view never past half a screen before its end, and a pointer
   past the clips zooms round the project's end (nav::limit, anchor_on_project). The grid shows faintly over clips too
   (Live, Logic), bar lines debossed, the line between tracks a half-strength device pixel, the playhead's triangle 7 x 5

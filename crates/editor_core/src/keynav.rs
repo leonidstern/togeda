@@ -13,8 +13,16 @@ pub const ZOOM_CAP_PX: f64 = 25.0;
 /// stay smooth (CLAUDE.md: don't slow it).
 pub fn wheel_zoom(d: f64) -> f64 { (d.clamp(-ZOOM_CAP_PX, ZOOM_CAP_PX) * 0.01).exp() }
 
-/// A trackpad pinch's step (GPUI's `PinchEvent::delta`, 0.1 = 10% larger): the zoom factor.
-pub fn pinch_zoom(delta: f32) -> f64 { (1.0 + delta as f64).clamp(0.5, 2.0) }
+/// How much more a pinch zooms than the fingers spread (#902): a Mac's whole pinch adds up its steps
+/// (`NSEvent.magnification`) to about 0.5-1.0, which as 1 + step a time zoomed only 1.6-2.7x and took many pinches to
+/// go from the whole project to a few bars. Four times that in powers of e: a whole pinch is 7-55x. The wheel's and
+/// the keys' zoom stay as they are (CLAUDE.md: 1.28x a notch, 1.5x a key).
+pub const PINCH_SPEED: f64 = 4.0;
+
+/// A trackpad pinch's step (GPUI's `PinchEvent::delta`, the Mac's magnification, + spreading): the zoom factor,
+/// exp(PINCH_SPEED x step), so the steps of one pinch multiply up to the same zoom however the Mac splits them; one
+/// step never more than 4x either way.
+pub fn pinch_zoom(delta: f32) -> f64 { (PINCH_SPEED * delta as f64).exp().clamp(0.25, 4.0) }
 
 /// ↑ and ↓: the track above (`dir` -1) or below the selected one in `order`; none selected, the first track.
 pub fn track_step(order: &[String], cur: Option<&str>, dir: i32) -> Option<String> {
@@ -94,7 +102,21 @@ mod tests {
         // Per pixel it is exp(0.01): not slower than the old app.
         assert!((wheel_zoom(4.0) - (0.04f64).exp()).abs() < 1e-12);
         assert!(wheel_zoom(4.0) > 1.28f64.powf(4.0 / 40.0));
-        assert!((pinch_zoom(0.1) - 1.1).abs() < 1e-6 && pinch_zoom(-5.0) == 0.5);
+        assert!(pinch_zoom(-5.0) == 0.25 && pinch_zoom(5.0) == 4.0, "one step at most 4x");
+    }
+
+    /// #902: a whole pinch (its steps adding up to 0.8, as a Mac sends them) zooms over 20x, not the 2.2x it did, and
+    /// pinching back as far comes back to where it was; however the steps are split, the zoom is the same.
+    #[test]
+    fn a_whole_pinch_zooms_far() {
+        let out: f64 = std::iter::repeat_n(0.02f32, 40).map(pinch_zoom).product();
+        assert!(out > 20.0, "a whole pinch out zooms {out:.1}x");
+        let back: f64 = std::iter::repeat_n(-0.02f32, 40).map(pinch_zoom).product();
+        assert!((out * back - 1.0).abs() < 1e-6, "and back again");
+        let coarse: f64 = std::iter::repeat_n(0.08f32, 10).map(pinch_zoom).product();
+        assert!((coarse / out - 1.0).abs() < 1e-4, "the same zoom in bigger steps");
+        // Small steps stay small: a pinch starts smoothly.
+        assert!(pinch_zoom(0.005) < 1.03);
     }
 
     #[test]
