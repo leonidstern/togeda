@@ -170,9 +170,11 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
     struct Row { section: String, bars: String, g: GrooveOf }
     // No drums heard (togeda-render's "drums": false): no groove rows, no drum changes, no Drums part.
     // An older togeda-render has no "drums": rows with no hit at all say the same.
-    let no_drums = r.get("drums") == Some(&J::Bool(false)) || grooves.iter().all(|g| hits_in(&format!("{}{}{}", g.kick, g.snare, g.hats)) == 0);
+    // A read too short for beats has no rows and no "drums": that's unknown, not "none heard".
+    let unknown = r.get("drums") != Some(&J::Bool(false)) && grooves.is_empty();
+    let no_drums = !unknown && (r.get("drums") == Some(&J::Bool(false)) || grooves.iter().all(|g| hits_in(&format!("{}{}{}", g.kick, g.snare, g.hats)) == 0));
     let groove: Vec<Row> = if no_drums { vec![] } else { sec_range.iter().map(|(l, a0, b0)| Row { section: l.clone(), bars: format!("{}-{}", num(*a0), num(*b0)), g: groove_of(&grooves, *a0, *b0) }).collect() };
-    put(&mut out, "drumsHeard", Some(J::Bool(!no_drums)));
+    put(&mut out, "drumsHeard", Some(if unknown { J::Null } else { J::Bool(!no_drums) }));
     put(&mut out, "groove", Some(arr(groove.iter().map(|g| obj(vec![("section", s(g.section.clone())), ("bars", s(g.bars.clone())), ("kick", s(g.g.kick.clone())), ("snare", s(g.g.snare.clone())), ("hats", s(g.g.hats.clone())),
         ("kickAccents", s(g.g.ka.clone())), ("snareAccents", s(g.g.sa.clone())), ("hatsAccents", s(g.g.ha.clone()))])).collect())));
     // Fills and changes: bars whose drums differ from their section's groove.
@@ -412,6 +414,7 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
     let mut lines: Vec<String> = vec![head, format!("sections: {}", sections_out.join(" · ")), "chords (4 bars a row):".into()];
     lines.extend(rows);
     if no_drums { lines.push("drums: none heard".into()); }
+    if unknown { lines.push("drums: not read (too short for beats)".into()); }
     for g in &groove {
         lines.push(format!("groove {} (bars {}), accents 1-9 under each:", g.section, g.bars));
         lines.push(format!("  kick  {}", g.g.kick)); lines.push(format!("        {}", g.g.ka));

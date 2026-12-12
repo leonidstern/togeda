@@ -562,6 +562,17 @@ fn music_on_a_file_with_no_drums_says_none_heard_and_builds_no_drums() {
 }
 
 #[test]
+fn music_on_a_file_too_short_for_beats_leaves_drums_unknown() {
+    let e = Env::new("hear-short");
+    let w = e.wav("blip.wav", 0.25, 1.0);
+    let sh = |args: &[&str]| e.run_env(args, &[("TOGEDA_RENDER", &h::fake_render()), ("FAKE_MUSIC", "short")]);
+    let o = sh(&["music", &w]);
+    assert!(o.ok(), "{}", o.all());
+    assert!(o.out.contains("drums: not read") && !o.out.contains("drums: none heard"), "{}", o.out);
+    assert!(sh(&["--json", "music", &w]).result()["drumsHeard"].is_null());
+}
+
+#[test]
 fn music_reads_the_timbre_words_layers_tone_and_space() {
     let e = Env::new("hear-timbre");
     let w = e.wav("dark-wet.wav", 0.5, 1.0);
