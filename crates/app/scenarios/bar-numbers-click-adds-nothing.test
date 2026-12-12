@@ -1,0 +1,12 @@
+# Issue #901: a click on the bar numbers plays from there and adds nothing: no yellow dropout marks on the ruler where
+# play started (the engine's dropouts are listed in the Audio menu, not drawn on the bar numbers).
+open: Demo Song
+size: 1440x900
+engine:fake
+view:20@0
+motion:dropout@24.2  # the engine reports a dropout as play goes on from there
+click:@bar:6
+expect:playing=yes
+frame
+expect:fill@bar:7=bcbcbc  # the ruler's own grey, no yellow line
+expect:dropouts=24.20  # still heard: the Audio menu lists it

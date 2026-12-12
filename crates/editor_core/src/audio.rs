@@ -141,15 +141,6 @@ pub enum Calibration { #[default] Idle, Running, Failed(String) }
 #[derive(Clone, Debug, PartialEq)]
 pub struct DropLine { pub frame: f64, pub cause: usize, pub n: u64, pub at_ms: u64, pub who: Option<String> }
 
-/// Where the play strip marks dropouts (web canvas.ts `drops`, Ardour's xrun markers): each line's beat through
-/// `beat_of` (the app's frame to the song's beat), in order, one mark per spot.
-pub fn drop_marks(log: &[DropLine], beat_of: impl Fn(f64) -> f64) -> Vec<f64> {
-    let mut v: Vec<f64> = log.iter().map(|l| beat_of(l.frame)).filter(|b| b.is_finite() && *b >= 0.0).collect();
-    v.sort_by(f64::total_cmp);
-    v.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
-    v
-}
-
 /// Dropouts of one cause this close together are one line.
 /// Peaks a second in a recording take's `rec_peaks` (the app's kRecPeakPerSecond, motion rec 26).
 pub const REC_PEAKS_PER_SECOND: f64 = 50.0;
@@ -675,12 +666,6 @@ mod tests {
         assert_eq!(hardware_line(&open, 96000.0), "UAD is open at 96 kHz, buffer 256.");
         assert_eq!(khz(44100.0), "44.1 kHz");
         assert_eq!(khz(48000.0), "48 kHz");
-    }
-    #[test]
-    fn dropouts_mark_the_play_strip_once_per_spot() {
-        let l = |frame: f64, cause: usize| DropLine { frame, cause, n: 1, at_ms: 0, who: None };
-        let log = [l(96000.0, 1), l(48000.0, 0), l(48000.0, 2), l(-10.0, 0)];
-        assert_eq!(drop_marks(&log, |f| f / 24000.0), vec![2.0, 4.0]);
     }
 
 }

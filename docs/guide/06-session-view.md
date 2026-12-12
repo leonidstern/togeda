@@ -4,7 +4,8 @@
 while the project plays. Try out arrangements, play
 over the parts of a song, or audition ideas without touching the timeline.
 
-Press **Tab** to open it, or **Cmd+=**, or click the view icon at the bottom right.
+Press **Tab** to open it, or **Cmd+=**, or click the view icon at the bottom right. The track selected in
+Arrangement is selected here too, its column lit a step, and the other way round.
 
 Each column is a track and each row a **scene**. Under each column is that
 track's mixer: this is Togeda's mixer (see [Mixing](08-mixing.md)). With

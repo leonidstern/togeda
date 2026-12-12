@@ -51,8 +51,12 @@ pub struct Transport {
 impl Transport {
     /// The frame heard at `now`: the last state's moved on by the clock (at most half a second: a state is due every
     /// 50 ms), or `pos` when there's none. The caller folds it into the loop.
+    /// Heard exactly where rendering stands: a Play whose plug-ins still cue (the app holds both at its start until
+    /// the first block plays): it stays there, or the playhead ran on for a state's 50 ms and jumped back at the
+    /// next, several times (#898).
     pub fn heard_at(&self, now: Instant, rate: f64) -> f64 {
         match (self.playing, self.heard, self.at) {
+            (true, Some(h), Some(_)) if h == self.pos => h,
             (true, Some(h), Some(at)) => h + now.saturating_duration_since(at).as_secs_f64().min(0.5) * rate,
             _ => self.pos,
         }
@@ -648,5 +652,16 @@ mod tests {
         assert!((t.heard_at(at + Duration::from_millis(10), 48000.0) - 48480.0).abs() < 1e-6);
         assert!((t.heard_at(at + Duration::from_secs(9), 48000.0) - 72000.0).abs() < 1e-6, "at most half a second on");
         assert_eq!(Transport { playing: false, ..t }.heard_at(at, 48000.0), 50000.0);
+    }
+
+    /// #898: while a Play's plug-ins cue, the app holds the heard frame at the start (and rendering hasn't moved
+    /// either): the playhead stays there until the sound starts, instead of running on for 50 ms and jumping back.
+    #[test]
+    fn a_play_held_at_its_start_doesnt_run_on() {
+        let at = Instant::now();
+        let held = Transport { playing: true, pos: 96000.0, heard: Some(96000.0), at: Some(at) };
+        assert_eq!(held.heard_at(at + Duration::from_millis(40), 48000.0), 96000.0);
+        let going = Transport { pos: 99000.0, ..held };
+        assert!((going.heard_at(at + Duration::from_millis(40), 48000.0) - 97920.0).abs() < 1e-6, "sounding: moves on");
     }
 }

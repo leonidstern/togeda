@@ -106,6 +106,30 @@ void soundingPitches(const Snapshot& s, int t, int64_t pos, uint64_t bits[2]) DA
         if (it->out && it->start + it->length >= pos) bits[it->pitch >> 6 & 1] |= uint64_t(1) << (it->pitch & 63);
 }
 
+int coveringNotes(const Snapshot& s, int t, int64_t pos, const uint64_t skip[2], NoteEvent* out, int max, uint64_t* bits) DAW_NONBLOCKING {
+    uint64_t seen[2] = {skip[0], skip[1]}, got[2] = {0, 0};
+    int n = 0;
+    if (!s.notes.empty()) {
+        auto it = std::lower_bound(s.notes.begin(), s.notes.end(), t, [](const NotePlay& x, int track) { return x.track < track; });
+        if (s.noteEndMax.size() == s.notes.size()) {
+            const auto last = std::upper_bound(it, s.notes.end(), t, [](int track, const NotePlay& x) { return track < x.track; });
+            const auto e0 = s.noteEndMax.begin() + (it - s.notes.begin()), e1 = s.noteEndMax.begin() + (last - s.notes.begin());
+            it = s.notes.begin() + (std::upper_bound(e0, e1, pos) - s.noteEndMax.begin());
+        }
+        for (; it != s.notes.end() && it->track == t && it->start < pos; ++it) {
+            if (!it->out || it->start + it->length <= pos) continue;
+            const int p = it->pitch & 0x7F;
+            const uint64_t bit = uint64_t(1) << (p & 63);
+            got[p >> 6] |= bit;
+            if (seen[p >> 6] & bit) continue;
+            seen[p >> 6] |= bit;
+            if (n < max) out[n++] = {0, uint8_t(0x90), uint8_t(p), std::max<uint8_t>(1, it->velocity), 0};
+        }
+    }
+    if (bits) bits[0] = got[0], bits[1] = got[1];
+    return n;
+}
+
 float GainEnv::dbAt(int64_t f) const {
     if (at.empty()) return 0.0f;
     const auto it = std::upper_bound(at.begin(), at.end(), f);
@@ -955,7 +979,11 @@ void Player::renderOld(const Snapshot& s, int64_t pos, int frames, float* oldL, 
     std::fill(oldL, oldL + frames, 0.0f);
     std::fill(oldR, oldR + frames, 0.0f);
     float peaks[kMaxTracks] = {};
-    route(s, pos, frames, nullptr, 0, -1, rb_, oldL, oldR, peaks, -1, nullptr, nullptr);
+    if (oldMaster_) {  // Stop with a plug-in on Main: its processed mix fades out
+        std::copy(oldMaster_, oldMaster_ + frames, oldL);
+        std::copy(oldMaster_ + kMaxBlock, oldMaster_ + kMaxBlock + frames, oldR);
+    } else
+        route(s, pos, frames, oldExt_, 0, -1, rb_, oldL, oldR, peaks, -1, nullptr, nullptr);
     if (const AutoLane* m = laneOf(s, s.masterLane)) {
         const float m0 = faderGain(m->valueAt(pos));
         for (int i = 0; i < frames; ++i) { oldL[i] *= m0; oldR[i] *= m0; }
@@ -1068,9 +1096,14 @@ void Player::process(const Snapshot& s, Transport& t, float* outL, float* outR, 
     cuePeak = 0.0f;
     masterPeak = 0.0f;
     if (!t.playing) {
-        // Stop: fade out where playback was instead of cutting to silence.
+        // Stop: fade out where playback was instead of cutting to silence; plug-in tracks (and Main's plug-ins)
+        // fade out their processed audio when the streams still had it (#899), not their dry clips.
         if (declick) {
+            oldExt_ = ext;
+            oldMaster_ = masterExt;
             hold(s, outL, outR, frames);
+            oldExt_ = nullptr;
+            oldMaster_ = nullptr;
             masterPeak = peakOf(masterPeak, outL, outR, frames);
         }
         return;

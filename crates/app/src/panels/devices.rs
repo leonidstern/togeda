@@ -685,13 +685,15 @@ impl DevicePanel {
     /// it can't go there.
     pub fn add(&mut self, p: &PluginDesc, cx: &mut Context<Self>) -> Result<(), String> { self.add_at(p, None, cx) }
     pub fn add_at(&mut self, p: &PluginDesc, index: Option<usize>, cx: &mut Context<Self>) -> Result<(), String> { self.add_in(p, index, None, cx) }
-    /// Adds at `index` of the chain (a drop), else at the end; an instrument always goes first.
+    /// Adds at `index` of the chain (a drop), else at the end; an instrument always goes first, and replaces the
+    /// track's instrument when it has one.
     /// Adds `p` at `index` of the chain, inside `rack` when a rack's own "+" asked.
     pub fn add_in(&mut self, p: &PluginDesc, index: Option<usize>, rack: Option<String>, cx: &mut Context<Self>) -> Result<(), String> {
         let t = self.track(cx).ok_or("Select a track first.")?;
         let inst = is_instrument(p);
         if inst && !t.midi { return Err(format!("{} is an instrument: put it on a MIDI track.", p.name)); }
-        if inst && t.fx.iter().any(|s| s.inst) { return Err(format!("{} has an instrument already: swap it, or add another MIDI track.", t.name)); }
+        // An instrument on a track that has one takes its place, in its slot, one Undo step (issue #897), as a Swap….
+        if inst && let Some(old) = t.fx.iter().find(|s| s.inst).map(|s| s.key.clone()) { return self.swap_for(&old, p, cx); }
         let key = self.doc.update(cx, |d, _| d.edit.ed.new_id());
         let dev = my_device(p)?;
         self.keep_device(&dev, cx);

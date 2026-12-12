@@ -1049,8 +1049,8 @@ interface's direct monitoring.
 
 ### Dropouts
 
-**Find out why it clicked.** Every dropout you hear while playing gets a **yellow mark** in the ruler's
-bar numbers and a line in the Audio menu that says where and why:
+**Find out why it clicked.** Every dropout you hear while playing gets a line in the Audio menu that says
+where and why (the bar numbers stay clean: nothing is drawn there):
 
 - **Dropout · Bass: Omnisphere**: the plug-in behind it, named with its
   track. Togeda notes which plug-in took longest on each track, so when a
@@ -1064,7 +1064,7 @@ bar numbers and a line in the Audio menu that says where and why:
 - **Audio wasn't read from disk in time**: a long file came in late.
 
 Click a line to move the playhead there and play the spot again. Dropouts
-close together count as one line. **Clear** empties the list and the marks.
+close together count as one line. **Clear** empties the list.
 They stay in your tab, not in the project.
 
 ### Plug-ins
