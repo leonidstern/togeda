@@ -1137,6 +1137,9 @@ std::string musicOf(const Decoded& d, bool barsOnly = false) {
         const auto middle = [](float* v, size_t n) { std::nth_element(v, v + n / 2, v + n); return v[n / 2]; };
         constexpr size_t RING = 2 * HW + 2;
         const size_t nChunks = std::max<size_t>(1, std::min<size_t>(nF / 256, 64));
+        // Per chunk, each band's whole energy and its hits' (percussive) energy: [0] 30-150 Hz, [1] 150 Hz-1 kHz,
+        // [2] 1.5-5 kHz, [3] over 6 kHz, [4] all of it. Drums are there only when their bands carry real hits.
+        std::vector<std::array<double, 10>> bandSums(nChunks);
         parallelFor(nChunks, [&](size_t ci) {
             const size_t f0 = nF * ci / nChunks, f1 = nF * (ci + 1) / nChunks;
             std::vector<float> ring(RING * nB);
@@ -1179,10 +1182,15 @@ std::string musicOf(const Decoded& d, bool barsOnly = false) {
                     std::copy(m + q0, m + q1, win);
                     hit[k] = middle(win, q1 - q0);
                 }
+                auto& sums = bandSums[ci];
                 for (size_t k = 0; k < nB; ++k) {
                     const float hm = harm[k], ht = hit[k];
                     const float h2 = hm * hm, p2 = ht * ht;
                     o[k] = m[k] * (p2 + h2 > 0 ? p2 / (p2 + h2) : 0.0f);
+                    const double f = double(k) * kRate / double(M), all = double(m[k]) * m[k], pe = double(o[k]) * o[k];
+                    const int bd = f >= 30 && f < 150 ? 0 : f >= 150 && f < 1000 ? 1 : f >= 1500 && f < 5000 ? 2 : f >= 6000 ? 3 : -1;
+                    if (bd >= 0) sums[size_t(bd)] += all, sums[size_t(5 + bd)] += pe;
+                    sums[4] += all, sums[9] += pe;
                 }
             }
         }, 1);
@@ -1214,6 +1222,14 @@ std::string musicOf(const Decoded& d, bool barsOnly = false) {
             }
             for (int bd = 0; bd < 4; ++bd) flux[size_t(bd)][fi] = cnt[bd] ? fl[bd] / cnt[bd] : 0, spread[size_t(bd)][fi] = cnt[bd] ? up[bd] / cnt[bd] : 0;
         });
+        std::array<double, 10> bandE{};
+        for (auto& c : bandSums) for (size_t q = 0; q < 10; ++q) bandE[q] += c[q];
+        // dB of a band's hits against the whole sound, and of the band against the whole.
+        const auto dbOf = [](double a, double b) { return a > 0 && b > 0 ? 10 * std::log10(a / b) : -200.0; };
+        if (std::getenv("TOGEDA_GROOVE_DEBUG"))
+            for (int bd = 0; bd < 5; ++bd)
+                std::fprintf(stderr, "band %d: %.1f dB of the whole, its hits %.1f dB of the whole, %.1f dB of the band\n", bd, dbOf(bandE[size_t(bd)], bandE[4]),
+                             dbOf(bandE[size_t(5 + bd)], bandE[4]), dbOf(bandE[size_t(5 + bd)], bandE[size_t(bd)]));
         const char sym[3] = {'K', 'S', 'H'};
         std::array<double, 4> thr{};
         for (int b2 = 0; b2 < 4; ++b2) {
@@ -1364,6 +1380,61 @@ std::string musicOf(const Decoded& d, bool barsOnly = false) {
             for (auto [t, st] : hits[size_t(b2)]) v.push_back(st);
             std::sort(v.begin(), v.end());
             usual[size_t(b2)] = v.empty() ? 1 : v[v.size() / 2];
+        }
+        // Drums only where there are drums (Leo 2026-12-12, a pad with no drums read as hats, kick and snare: every
+        // threshold above is against the file's own hits, so any file has some). Two checks against the whole sound:
+        // hats need their band (over 6 kHz) to carry real sound, not 50 dB down in the noise floor; and a drum plays
+        // a groove, so a bar keeps a drum only when, in an 8-bar stretch around it (the whole file when shorter),
+        // that drum hits one 16th in at least 60 % of the bars (3 or more). Note onsets land anywhere and don't.
+        if (dbOf(bandE[3], bandE[4]) < -45) hits[2].clear();
+        {
+            const auto slotOf = [&](size_t q0, double barEnd, double t) -> int {
+                if (t < double(sb[q0]) - sixteenth / 2 || t >= barEnd - sixteenth / 2) return -1;
+                size_t q = q0;
+                while (q + 1 < q0 + 4 && q + 1 < sb.size() && t >= sb[q + 1] - sixteenth / 2) ++q;
+                const double len = (q + 1 < sb.size() ? double(sb[q + 1]) : double(sb[q]) + 4 * sixteenth) - sb[q];
+                const int slot = int(q - q0) * 4 + int(std::lround(std::max(0.0, (t - sb[q]) / len) * 4));
+                return slot >= 0 && slot < 16 ? slot : -1;
+            };
+            std::vector<std::pair<double, double>> span;  // each bar's start and end
+            for (size_t bi = 0; bi < bars.size(); ++bi) {
+                const size_t q0 = grid.downbeat + bi * 4;
+                if (q0 + 4 > sb.size()) break;
+                span.push_back({double(sb[q0]) - sixteenth / 2, (q0 + 4 < sb.size() ? double(sb[q0 + 4]) : double(bars[bi].end)) - sixteenth / 2});
+            }
+            const size_t nb = span.size(), W = std::min<size_t>(8, nb);
+            for (int b2 = 0; b2 < 3 && nb; ++b2) {
+                std::vector<std::array<bool, 16>> on(nb, std::array<bool, 16>{});
+                for (size_t bi = 0; bi < nb; ++bi) {
+                    const size_t q0 = grid.downbeat + bi * 4;
+                    // the bar's strong hits only, as its row below takes them
+                    double strongest = 0;
+                    for (auto [t, st] : hits[size_t(b2)]) if (t >= span[bi].first && t < span[bi].second) strongest = std::max(strongest, st);
+                    for (auto [t, st] : hits[size_t(b2)]) {
+                        if (st < 0.5 * strongest) continue;
+                        const int sl = slotOf(q0, span[bi].second + sixteenth / 2, t);
+                        if (sl >= 0) on[bi][size_t(sl)] = true;
+                    }
+                }
+                std::vector<bool> keepBar(nb, false);
+                const size_t need = std::max<size_t>(3, size_t(std::ceil(0.6 * double(W))));
+                for (size_t w0 = 0; w0 + W <= nb; ++w0) {
+                    size_t steady = 0;
+                    for (size_t sl = 0; sl < 16; ++sl) {
+                        size_t c = 0;
+                        for (size_t bi = w0; bi < w0 + W; ++bi) c += on[bi][sl];
+                        steady += c >= need;
+                    }
+                    // A kick or snare steady on more than 6 of the 16ths is a pulse (a gated or ducked pad, a bass line), not a
+                    // drum; hats may run on every one.
+                    if (steady && (b2 == 2 || steady <= 6)) for (size_t bi = w0; bi < w0 + W; ++bi) keepBar[bi] = true;
+                }
+                auto& hs = hits[size_t(b2)];
+                hs.erase(std::remove_if(hs.begin(), hs.end(), [&](const std::pair<double, double>& h) {
+                    for (size_t bi = 0; bi < nb; ++bi) if (h.first >= span[bi].first && h.first < span[bi].second) return !keepBar[bi];
+                    return false;
+                }), hs.end());
+            }
         }
         for (size_t bi = 0; bi < bars.size(); ++bi) {
             const size_t q0 = grid.downbeat + bi * 4;

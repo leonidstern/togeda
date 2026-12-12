@@ -168,6 +168,9 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
         kv: g.get("kickVel").map(|x| st(Some(x))), sv: g.get("snareVel").map(|x| st(Some(x))), hv: g.get("hatsVel").map(|x| st(Some(x))) }).collect();
     let sec_range: Vec<(String, f64, f64)> = secs.iter().map(|x| (st(x.get("label")), f(x.get("fromBar")), f(x.get("toBar")))).collect();
     struct Row { section: String, bars: String, g: GrooveOf }
+    // No drums heard at all: say so, never a groove of empty rows (a pad was once built a drum part from them).
+    let drums_heard = grooves.iter().any(|g| [&g.kick, &g.snare, &g.hats].iter().any(|r| r.chars().any(|c| c != '.')));
+    put(&mut out, "drumsHeard", Some(J::Bool(drums_heard)));
     let groove: Vec<Row> = sec_range.iter().map(|(l, a0, b0)| Row { section: l.clone(), bars: format!("{}-{}", num(*a0), num(*b0)), g: groove_of(&grooves, *a0, *b0) }).collect();
     put(&mut out, "groove", Some(arr(groove.iter().map(|g| obj(vec![("section", s(g.section.clone())), ("bars", s(g.bars.clone())), ("kick", s(g.g.kick.clone())), ("snare", s(g.g.snare.clone())), ("hats", s(g.g.hats.clone())),
         ("kickAccents", s(g.g.ka.clone())), ("snareAccents", s(g.g.sa.clone())), ("hatsAccents", s(g.g.ha.clone()))])).collect())));
@@ -350,7 +353,7 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
     // --drums-to <project>: drums like the reference.
     if let Some(project) = a.str("drums-to") {
         let main = groove.iter().fold(None::<&Row>, |best, g| { let len = |g: &Row| { let (x, y) = g.bars.split_once('-').map_or((0.0, 0.0), |(p, q)| (crate::util::js_number(p), crate::util::js_number(q))); y - x }; match best { Some(b) if len(b) >= len(g) => Some(b), _ => Some(g) } });
-        let Some(main) = main else { bail!("no drum groove heard in it") };
+        let Some(main) = main.filter(|_| drums_heard) else { bail!("no drums heard in it: nothing to copy") };
         let bars_n = match a.str("bars") { Some(b) => crate::util::num_of(&b, "bars")?, None => 4.0 };
         let near = crate::patterns::nearest_loop([&main.g.kick, &main.g.snare, &main.g.hats]);
         let mut args: Vec<String>;
@@ -404,7 +407,8 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
     if as_json { return Ok(text(J::Obj(out))); }
     let mut lines: Vec<String> = vec![head, format!("sections: {}", sections_out.join(" · ")), "chords (4 bars a row):".into()];
     lines.extend(rows);
-    for g in &groove {
+    if !drums_heard { lines.push("drums: none heard".into()); }
+    for g in groove.iter().filter(|_| drums_heard) {
         lines.push(format!("groove {} (bars {}), accents 1-9 under each:", g.section, g.bars));
         lines.push(format!("  kick  {}", g.g.kick)); lines.push(format!("        {}", g.g.ka));
         lines.push(format!("  snare {}", g.g.snare)); lines.push(format!("        {}", g.g.sa));

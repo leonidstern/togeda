@@ -485,6 +485,9 @@ set_tests_properties(render_device_side_tail PROPERTIES PASS_REGULAR_EXPRESSION 
 add_test(NAME render_device_side_long COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/device-side-long.py
   $<TARGET_FILE:togeda-render> ${CMAKE_CURRENT_BINARY_DIR}/render-device-key.tdv)
 set_tests_properties(render_device_side_long PROPERTIES PASS_REGULAR_EXPRESSION "\"seconds\":16\\.00" TIMEOUT 60 LABELS engine)
+# `music` hears drums only where there are drums: a dark pulsing pad gets no hats, a kick and hats are kept.
+add_test(NAME render_music_drums COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/music-drums.py $<TARGET_FILE:togeda-render>)
+set_tests_properties(render_music_drums PROPERTIES PASS_REGULAR_EXPRESSION "PASS" TIMEOUT 120 LABELS engine)
 # Small (rec 9): unused code left out at link time, symbols stripped; still -O3 (renders as fast as before).
 if(APPLE)
   target_link_options(togeda-render PRIVATE -Wl,-dead_strip -Wl,-x -Wl,-S)

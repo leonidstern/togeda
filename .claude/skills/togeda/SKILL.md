@@ -236,7 +236,8 @@ well under a second for a few chains. `--dry` leaves them out.
    reliable; the drum groove is right on clear beats (kick, snare, hats; check
    the tempo it found first), with its accents as velocities and its fills and
    breaks in their bars; the top line follows the tune (check it); the bass is
-   a rough guess: edit it.
+   a rough guess: edit it. "drums: none heard" means the reference has no drums:
+   don't add any (its pulse is a pad's or a bass's movement, not a beat).
    Copy the energy too: where the reference builds (`auto … --shape ramp` on a
    filter or the volume), drops and pumps (`--shape duck`).
 3. `togeda sounds … --import <p>` for loops and one-shots that fit (tempo, key).

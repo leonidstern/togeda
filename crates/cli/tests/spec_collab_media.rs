@@ -529,6 +529,23 @@ fn export_dry_run_says_what_it_would_render_anywhere() {
 
 fn fr(e: &Env, args: &[&str]) -> h::Out { e.run_env(args, &[("TOGEDA_RENDER", &h::fake_render())]) }
 
+// HEAR-1: a file with no drums says so, and never gets a drum part built or copied from it.
+#[test]
+fn music_on_a_file_with_no_drums_says_none_heard_and_builds_no_drums() {
+    let e = Env::new("hear-nodrums");
+    let w = e.wav("pad.wav", 0.5, 1.0);
+    let nd = |args: &[&str]| e.run_env(args, &[("TOGEDA_RENDER", &h::fake_render()), ("FAKE_MUSIC", "nodrums")]);
+    let o = nd(&["music", &w]);
+    assert!(o.ok(), "{}", o.all());
+    assert!(o.out.contains("drums: none heard") && !o.out.contains("groove A") && !o.out.contains("drum changes"), "{}", o.out);
+    assert_eq!(nd(&["--json", "music", &w]).result()["drumsHeard"], false);
+    let p = e.project("built");
+    let b = nd(&["music", &w, "--build", &p]);
+    assert!(b.ok(), "{}", b.all());
+    assert!(b.out.contains("built:") && !b.out.contains("Drums ("), "{}", b.out);
+    assert_eq!(nd(&["music", &w, "--drums-to", &p]).code, 1, "no drums to copy");
+}
+
 // HEAR-1
 #[test]
 fn music_reads_a_file_into_tempo_key_sections_chords_and_the_json_keys() {
