@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace {
@@ -522,6 +523,34 @@ void chaseTests() {
     check(padOns == 1 && padAt == 100000, "#894: a locate while playing strikes the held note again at the new place");
 }
 
+// A note deleted while it sounds, then put back (#895, Undo): it gets its note off, then a note on again right away,
+// though its start is long past; the other note holds on throughout.
+void restoreTests() {
+    Rig rig;
+    oneTrack(rig);
+    rig.snap.clips.clear();
+    NotePlay a, b;
+    a.track = b.track = 0;
+    a.out = b.out = true;
+    a.start = b.start = 0; a.length = b.length = 400000;
+    a.pitch = 60; b.pitch = 64; a.velocity = b.velocity = 90;
+    rig.snap.notes = {a, b};
+    rig.finish();
+    rig.start(20000);
+    rig.run(100, true);
+    rig.snap.notes = {a};
+    rig.snap.prepare();
+    rig.run(100);
+    rig.snap.notes = {a, b};
+    rig.snap.prepare();
+    rig.run(100);
+    const std::vector<Ev> got = epochEvents(rig, rig.links[0].epoch.load(), 20000, BridgeStreams::kPreroll);
+    std::string seq60, seq64;
+    for (const Ev& e : got) (e.pitch == 60 ? seq60 : seq64) += e.st == 0x90 ? "on " : "off ";
+    check(seq64 == "on off on ", "#895: a note deleted while it sounds lets go, and put back (Undo) sounds again at once");
+    check(seq60 == "on ", "#895: the other note holds on throughout");
+}
+
 void routingTests() {  // P7
     {  // Three plug-in levels along a route: 0 plays into 1 plays into 2 plays to Main.
         Rig rig(3);
@@ -573,6 +602,7 @@ int main() {
     loopTests();
     eventTests();
     chaseTests();
+    restoreTests();
     routingTests();
     check(rt::allocs == 0, "EB-P1: the audio-thread calls (BridgeStreams::prepare, Player::process, advance) never allocate");
     std::printf("%d checks, %d failed\n", checks, failures);

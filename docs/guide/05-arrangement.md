@@ -936,6 +936,8 @@ struck again where playback starts: a synth with a slow attack fades in
 from there, as if you pressed its keys.
 Delete or move a note while it
 sounds, or let one run past the loop's end, and it stops: nothing hangs.
+Put a note back under the playhead while playing (Undo of a delete, a
+paste) and it sounds at once, without waiting for the next play.
 Change the tempo while playing and the playhead stays on its beat (while
 recording, stop first: a take keeps one tempo).
 

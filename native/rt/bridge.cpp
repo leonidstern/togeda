@@ -288,8 +288,10 @@ void BridgeStreams::fill(int k, const Snapshot& s, int track, const BridgeTempo&
                         }
                         m = w;
                     }
-                } else if (L.chaseAt != INT64_MIN) {
-                    // The play position: the notes sounding across it start here (a chase here does that itself).
+                } else {
+                    // The notes sounding here that the instrument doesn't hold start now (a chase does that itself):
+                    // at the play position after the pre-roll left them out (#894), and a note an edit put under
+                    // the playhead, such as an Undo of a deleted note or a paste (#895).
                     if (!chase) {
                         NoteEvent on[128];
                         const int no = coveringNotes(s, track, r.position, L.held, on, 128);
