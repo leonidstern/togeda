@@ -1,0 +1,8 @@
+# The place lines under an agent's message ("Bar 15 to Bar 17 · <track>"): a long track name stays on one line inside
+# the message and ends in "…" (issue #903, design-system rule 7).
+# project: hostile
+open: Demo Song
+size: 1440x900
+do:ShowComments
+wait:300
+expect:fits@Bar 15 to Bar 17 · Synth Lead MIDI (Velocity Layers, Mod Wheel Swells)=yes

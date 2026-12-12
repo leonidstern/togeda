@@ -6,7 +6,7 @@
 use super::agent_state::EditGroup;
 use super::side::{author_name, chat_clock, place_of, track_color};
 use super::state::{Doc, DocEvent};
-use crate::kit::{theme, Push};
+use crate::kit::{glyph::Fit, theme, Push};
 use editor_core::agent_say::say_edit;
 use gpui::{App, Entity, FontWeight, SharedString, div, prelude::*, px};
 
@@ -93,9 +93,13 @@ fn card(doc: &Entity<Doc>, g: &EditGroup, playing: &std::collections::HashSet<St
         .children(places.into_iter().enumerate().map(|(i, (txt, tick, col))| {
             let doc = doc.clone();
             // The track's color as a small square before the place (Leo 2026-12-08, "accents on bar or instrument").
-            div().id(SharedString::from(format!("edit-{key}-at{i}"))).flex().items_center().gap(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).cursor_pointer()
+            // One line inside the bubble: a long track or clip name ends in "…" (issue #903, design-system rule 7), the
+            // "›" stays.
+            crate::targets::mark(div().id(SharedString::from(format!("edit-{key}-at{i}"))), &txt, "control")
+                .flex().items_center().gap(theme::sp(1.)).min_w_0().mx(-theme::sp(0.5)).px(theme::sp(0.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).cursor_pointer()
                 .when_some(col, |d, c| d.child(div().flex_none().size(theme::sp(3.)).bg(theme::c(c))))
-                .child(format!("{txt} ›"))
+                .child(div().name_line().child(txt))
+                .child(div().flex_none().child("›"))
                 .on_click(move |_, _, cx| doc.update(cx, |_, cx| cx.emit(DocEvent::Show { tick })))
         }))
         .when(g.reverted, |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("Reverted")))
