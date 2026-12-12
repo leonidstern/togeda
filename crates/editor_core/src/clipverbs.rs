@@ -207,6 +207,58 @@ pub fn crossfade(song: &Song, range: Option<(f64, f64, &[String])>, sel: &[Strin
     xrows(song, &plans)
 }
 
+/// A micro crossfade's whole length (#848): where two audio clips sit end to end after a move, half before the edit,
+/// half after, as far as each file has audio.
+pub const MICRO_MS: f64 = 4.0;
+
+/// The crossfades a move or copy makes by itself (#848), as `set_fades` rows: `placed` are the clips now where the
+/// hand put them (`after`), `before` the song before the move. Where a placed audio clip lies over the end of one
+/// that stays, that overlap becomes the crossfade (the clip under it plays on, fading out, while the placed one fades
+/// in); over its start, likewise the other way round. Where a placed clip meets one end to end (also each end of a
+/// clip it was dropped inside), a 4 ms equal power crossfade. Main lanes only; clips moved together keep the fades
+/// between them.
+pub fn auto_crossfades(before: &Song, after: &Song, placed: &[String]) -> Vec<Fade> {
+    let moved: std::collections::HashSet<&str> = placed.iter().map(String::as_str).collect();
+    let here = |c: &Clip| c.lane.is_none() && audio(c);
+    let find = |id: &str| after.clips.iter().find(|c| c.id == id).map(|c| (**c).clone());
+    let mut plans: Vec<XPlan> = vec![];
+    let mut done: std::collections::HashSet<(String, String)> = Default::default();
+    for m in after.clips.iter().filter(|c| moved.contains(c.id.as_str()) && here(c)) {
+        let (m0, m1) = (m.span.s, m.span.s + length_ticks(after, m));
+        for e in before.clips.iter().filter(|e| e.span.t == m.span.t && here(e) && !moved.contains(e.id.as_str())) {
+            let (e0, e1) = (e.span.s, e.span.s + length_ticks(before, e));
+            if e1 <= m0 + 2.0 || e0 >= m1 - 2.0 { continue; }
+            // Covered whole: gone. Dropped inside it: its two pieces meet the placed clip end to end (below).
+            let Some(ea) = find(&e.id) else { continue };
+            if e0 < m0 - 2.0 && e1 <= m1 + 2.0 {
+                let lb = length_ticks(after, m);
+                plans.push(XPlan { a: ea.clone(), b: (**m).clone(), pre: 0.0, post: (e1 - m0).min(lb), out: 0.0 });
+                done.insert((ea.id.clone(), m.id.clone()));
+            } else if e0 >= m0 - 2.0 && e1 > m1 + 2.0 {
+                let la = length_ticks(after, m);
+                let back = src_to_ticks(after, &ea, ea.span.o, 0.0);
+                let ov = (m1 - e0).min(la);
+                plans.push(XPlan { a: (**m).clone(), b: ea.clone(), pre: ov.min(back), post: 0.0, out: ov });
+                done.insert((m.id.clone(), ea.id.clone()));
+            }
+        }
+    }
+    let ids: Vec<String> = after.clips.iter().filter(|c| moved.contains(c.id.as_str())).map(|c| c.span.t.clone()).collect();
+    for Edit { a, b, .. } in edits(after, &ids) {
+        if !(moved.contains(a.id.as_str()) ^ moved.contains(b.id.as_str())) || done.contains(&(a.id.clone(), b.id.clone())) { continue; }
+        let len = src_to_ticks(after, &b, after.rate * MICRO_MS / 1000.0, b.span.o);
+        let back = src_to_ticks(after, &b, b.span.o, 0.0);
+        let fwd = audio_after(after, &a).map_or(f64::INFINITY, |af| src_to_ticks(after, &a, af.max(0.0), a.span.o + a.span.n));
+        let (la, lb) = (length_ticks(after, &a), length_ticks(after, &b));
+        let pre = (len / 2.0).min(back).min(la);
+        let post = (len - pre).min(fwd).min(lb);
+        let pre = (len - post).min(back).min(la);
+        if pre + post < 1.0 { continue; }
+        plans.push(XPlan { a, b, pre, post, out: pre });
+    }
+    xrows(after, &plans)
+}
+
 /// F on a range with no edit in it (Pro Tools' Crossfade With No Dialog): clips that start in it fade in to its end,
 /// clips that end in it fade out from its start. (clip, fades) for `set_fades` with the clip's own `xf` kept.
 pub fn fade_range(song: &Song, s: f64, e: f64, tracks: &[String]) -> Vec<(String, Value, Option<f64>)> {
@@ -326,8 +378,43 @@ mod tests {
         assert_eq!(gone[0].2, None, "the crossfade goes");
     }
 
-    /// The crossfade (as `project::edit::crossfades` reads it) between the two pieces of `split`.
-    fn cross(d: &EditDoc) -> project::edit::Cross { project::edit::crossfades(&d.song()).pop().expect("a crossfade").2 }
+    /// The crossfade (as `project::edit::crossfades` reads it) into clip `b`.
+    fn cross(d: &EditDoc, b: &str) -> project::edit::Cross { project::edit::crossfades(&d.song()).into_iter().find(|x| x.1 == b).expect("a crossfade into b").2 }
+
+    // #848: a clip dragged over the end of another crossfades over the overlap, in the move's own Undo step.
+    #[test]
+    fn a_move_over_a_clip_crossfades_the_overlap() {
+        let (_d, mut d, a, b) = split();
+        let t = clip(&d, &b).span.s;
+        d.move_clips(&[b.clone()], 1.0, 0, false);
+        let into = |d: &EditDoc| project::edit::crossfades(&d.song()).into_iter().filter(|x| x.1 == b).count();
+        assert_eq!(into(&d), 0, "apart: no crossfade");
+        d.move_clips(&[b.clone()], -2.0, 0, false);
+        let x = cross(&d, &b);
+        assert!((x.edit - (t - PPQ)).abs() <= 2.0, "the clip before is cut where the moved one starts: {x:?}");
+        assert!((x.fin.0 - x.edit).abs() <= 1.0 && (x.fin.1 - t).abs() <= 2.0, "it fades in over the overlap: {x:?}");
+        assert!((x.out.1 - t).abs() <= 2.0, "the clip before plays on over the overlap, fading out: {x:?}");
+        assert_eq!(d.undo().as_deref(), Some("Move Clips"));
+        assert!(into(&d) == 0 && clip(&d, &b).span.s == t + PPQ, "one Undo step takes the move and its crossfade");
+        let _ = a;
+    }
+
+    // #848: clips dropped end to end get a 4 ms crossfade, half each side of the edit.
+    #[test]
+    fn clips_dropped_end_to_end_get_a_micro_crossfade() {
+        let (_d, mut d, _a, b) = split();
+        let t = clip(&d, &b).span.s;
+        d.move_clips(&[b.clone()], 1.0, 0, false);
+        d.move_clips(&[b.clone()], -1.0, 0, false);
+        let song = d.song();
+        let len = src_to_ticks(&song, &clip(&d, &b), song.rate * MICRO_MS / 1000.0, clip(&d, &b).span.o);
+        let x = cross(&d, &b);
+        assert_eq!(x.edit, t);
+        assert!((x.fin.1 - x.out.0 - len).abs() <= 2.0 && x.out.0 < t && x.fin.1 > t, "4 ms across the edit: {x:?} {len}");
+        // A MIDI clip moved next to another gets none.
+        let midi: Vec<String> = song.clips.iter().filter(|c| c.notes.is_some()).map(|c| c.id.clone()).collect();
+        assert!(auto_crossfades(&song, &song, &midi).is_empty());
+    }
 
     // #849: Cmd+Option+F over a selection across two clips crossfades over the whole selection on both clips.
     #[test]
@@ -338,7 +425,7 @@ mod tests {
         let rows = crossfade(&d.song(), Some((t - PPQ, t + 2.0 * PPQ, &tracks)), &[]);
         let rows: Vec<_> = rows.into_iter().map(|(i, f, x)| (i, f, x, None)).collect();
         d.ed.tx("Crossfade", |e| e.set_fades(&rows));
-        let x = cross(&d);
+        let x = cross(&d, &b);
         assert_eq!(x.edit, t);
         assert!((x.out.0 - (t - PPQ)).abs() <= 1.0 && (x.out.1 - (t + 2.0 * PPQ)).abs() <= 1.0, "the clip before fades out over the range: {x:?}");
         assert!((x.fin.0 - (t - PPQ)).abs() <= 1.0 && (x.fin.1 - (t + 2.0 * PPQ)).abs() <= 1.0, "the clip after fades in over it: {x:?}");
@@ -352,7 +439,7 @@ mod tests {
         assert_eq!(rows.iter().map(|r| r.0.clone()).collect::<Vec<_>>(), vec![b.clone(), a.clone()]);
         let rows: Vec<_> = rows.into_iter().map(|(i, f, x)| (i, f, x, None)).collect();
         d.ed.tx("Crossfade", |e| e.set_fades(&rows));
-        let x = cross(&d);
+        let x = cross(&d, &b);
         assert!((x.out.0 - (t - PPQ)).abs() <= 1.0, "the clip before fades out from the range's start: {x:?}");
         assert!((x.fin.0 - t).abs() <= 1.0 && (x.fin.1 - (t + PPQ)).abs() <= 1.0, "the clip after fades in from the edit: {x:?}");
     }

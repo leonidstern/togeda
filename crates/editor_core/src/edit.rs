@@ -730,9 +730,13 @@ impl EditDoc {
         let follow = crate::follow::on();
         let r = self.ed.tx(if copy { "Copy Clips" } else { "Move Clips" }, |e| {
             let moves = e.accepted_moves(moves, copy);
-            let parts = if follow { crate::follow::parts(&e.song(), &moves) } else { vec![] };
+            let before = e.song();
+            let parts = if follow { crate::follow::parts(&before, &moves) } else { vec![] };
             let r = e.place_clips(moves, copy);
             crate::follow::apply(e, &parts, copy, &r);
+            // An overlap becomes a crossfade, clips end to end get a micro one (#848), in the same Undo step.
+            let rows = crate::clipverbs::auto_crossfades(&before, &e.song(), &r);
+            if !rows.is_empty() { e.set_fades(&rows.into_iter().map(|(id, f, xf)| (id, f, xf, None)).collect::<Vec<_>>()); }
             r
         });
         self.dirty = true;

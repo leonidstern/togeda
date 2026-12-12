@@ -479,6 +479,10 @@ next fades in. Use
   ends right at the edit, so a drum hit or word that starts there plays in
   full. With one clip selected, both of its
   edges get one.
+- **When you drag** an audio clip over the end or start of another on its
+  track, the overlap becomes a crossfade instead of a hard cut. Drop it end to
+  end with another and the edit gets a 4 ms crossfade. Undo takes back the
+  move and its crossfade together.
 - **With a range** over an edit, the crossfade covers the whole range on
   both clips: the clip before fades out from the range's start, the clip
   after fades in up to its end. Each plays on across the edit as far as its
