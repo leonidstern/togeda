@@ -153,6 +153,33 @@ pub fn save_as(doc: &mut EditDoc, picked: &Path, replace: bool) -> Result<PathBu
     Ok(plan.file)
 }
 
+/// Save As for a project that is closing (#890): `save_as`, then the window's doc has nothing left unsaved (its edits
+/// are in the new project), so the close question isn't asked again.
+pub fn save_as_closing(doc: &mut EditDoc, picked: &Path, replace: bool) -> Result<PathBuf> {
+    let file = save_as(doc, picked, replace)?;
+    doc.kept_elsewhere();
+    Ok(file)
+}
+
+/// A project that couldn't be saved while it closes (its folder moved or deleted, a disk that can't be written; #890):
+/// the question offers Save As… so the edits can go to a new place, Don't Save, or Cancel to keep it open.
+pub const CANT_SAVE_ANSWERS: [&str; 3] = ["Save As…", "Don’t Save", "Cancel"];
+
+/// An answer to the can't-save question.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CantSave { SaveAs, DontSave, Cancel }
+
+/// The answer for the button picked (its place in `CANT_SAVE_ANSWERS`); None (the question went away) is Cancel.
+pub fn cant_save_answer(i: Option<usize>) -> CantSave {
+    match i { Some(0) => CantSave::SaveAs, Some(1) => CantSave::DontSave, _ => CantSave::Cancel }
+}
+
+/// The question's title and words: why it couldn't be saved (`edit::save_problem`) and what Save As… does.
+pub fn cant_save_words(name: &str, e: &anyhow::Error) -> (String, String) {
+    (format!("“{name}” couldn’t be saved."),
+     format!("{}. Save As… keeps your edits in a new project, somewhere you pick; Don’t Save closes it without them.", crate::edit::save_problem(e)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,6 +286,32 @@ mod tests {
         assert_eq!(new, other, "replaced");
         assert_eq!(EditDoc::open(&new, "u1").unwrap().name, "Other");
         assert!(dir.path().join(".Trash").exists(), "the old one went to the Trash");
+    }
+
+    /// #890: a project whose folder was moved while it was open can't be saved, and the question says why and offers
+    /// Save As…; Save As then writes the window's edits into a new project, so closing loses nothing.
+    #[test]
+    fn a_moved_projects_edits_go_to_save_as() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = project(dir.path(), "Moved");
+        let mut doc = EditDoc::open(&file, "u1").unwrap();
+        let before = doc.timeline().tracks[0].clips.len();
+        let ids: Vec<String> = doc.timeline().tracks[0].clips.iter().take(1).map(|c| c.id.clone()).collect();
+        doc.delete(&ids);
+        std::fs::rename(file.parent().unwrap(), dir.path().join("Elsewhere")).unwrap();
+        let e = doc.save().unwrap_err();
+        let (title, text) = cant_save_words("Moved", &e);
+        assert_eq!(title, "“Moved” couldn’t be saved.");
+        assert!(text.contains("moved or deleted") && text.contains("Save As…"), "{text}");
+        assert_eq!(cant_save_answer(Some(0)), CantSave::SaveAs);
+        assert_eq!(CANT_SAVE_ANSWERS[0], "Save As…");
+        assert_eq!(cant_save_answer(Some(1)), CantSave::DontSave);
+        assert_eq!(cant_save_answer(None), CantSave::Cancel);
+        let to = tempfile::tempdir().unwrap();
+        let new = save_as_closing(&mut doc, &to.path().join("Kept"), false).unwrap();
+        assert!(!doc.unsaved(), "nothing left to lose on close, so the question isn't asked again");
+        let again = EditDoc::open(&new, "u1").unwrap();
+        assert_eq!(again.timeline().tracks[0].clips.len(), before - 1, "the edit is in the new project");
     }
 
     /// Not enough room: refused before anything is written.

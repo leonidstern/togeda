@@ -973,6 +973,9 @@ impl EditDoc {
         self.mark_saved();
         Ok(())
     }
+    /// Its edits went into another project (Save As while it closes, #890): nothing here is left unsaved, so the close
+    /// goes on; its own file stays as last saved.
+    pub fn kept_elsewhere(&mut self) { self.mark_saved(); }
     /// The file holds everything now: nothing is unsaved, and the hidden copy goes.
     fn mark_saved(&mut self) {
         self.saved_vv = (self.ed.doc.oplog_vv(), self.ed.comments.as_ref().map(|c| c.oplog_vv()).unwrap_or_default());

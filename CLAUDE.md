@@ -2178,6 +2178,9 @@ follow, add one line here in the same PR.
   project stays as last saved (its hidden copy of unsaved edits is dropped). Refused: its own folder, inside it, a
   folder holding it, a folder that isn't empty or a project (Replace trashes only those), too little room; works on
   read-only projects, whose messages now point to Save As (editor_core/save_as.rs). Save a Copy… stays.
+  A Save that fails while closing (folder moved or deleted, can't write; #890) asks why with Save As… / Don't Save /
+  Cancel (`save_as::CANT_SAVE_ANSWERS`, tabs.rs `ask_cant_save`): Save As… writes the edits to a new project
+  (`save_as_closing`: the doc then has nothing unsaved) and the close or Quit goes on; Cancel keeps it open.
 - Collect All and Save (Leo 2026-12-10, #834 "do like in live"): File › Collect All and Save (no key: Live, Pro Tools
   and Logic publish none) copies in what the project uses from outside its folder and saves; a sheet groups it by where
   it is (Elsewhere on this Mac, In other projects' folders) with a tick a group and sizes; nothing outside just saves and
