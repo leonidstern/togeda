@@ -240,7 +240,9 @@ signature changes along.
   the loop.
 - **Fades**: drag the small squares at a clip's top corners. Drag the diamond
   up or down to bend the curve, and double-click it to make it straight
-  again.
+  again. A new audio clip (a dropped or imported file, a pasted piece) starts
+  and ends with a 4 ms fade, so its edges never click. Drag the squares to
+  change them like any fade.
   For exact lengths and shapes, use the [Fades dialog](#the-fades-dialog).
 - **Lock**: **Lock Clip** in the right-click menu keeps the selected clips
   where they are. They can't be moved, nudged or

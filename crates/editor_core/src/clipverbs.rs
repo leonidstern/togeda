@@ -259,6 +259,21 @@ pub fn auto_crossfades(before: &Song, after: &Song, placed: &[String]) -> Vec<Fa
     xrows(after, &plans)
 }
 
+/// Short fades on new audio clips (#847): dropped or imported files and pasted pieces start and end with the same
+/// 4 ms fades as a cut edge (`DEFAULT_FADE_FRAMES`), stored as the clip's own so they show and can be changed. A longer
+/// fade a pasted clip brings stays, a crossfade's start too; a clip too short for both gets half its length each.
+/// `set_fades` rows.
+pub fn micro_fades(song: &Song, ids: &[String]) -> Vec<Fade> {
+    song.clips.iter().filter(|c| ids.contains(&c.id) && audio(c)).filter_map(|c| {
+        let f = fades_of(c, frames_of(song, c));
+        let half = (c.span.n / 2.0).floor();
+        let fin = if c.xf.is_some() { f.fin } else { f.fin.max(DEFAULT_FADE_FRAMES.min(half)) };
+        let fout = f.fout.max(DEFAULT_FADE_FRAMES.min(half)).min((c.span.n - fin).max(0.0));
+        if c.fades.is_some() && fin == f.fin && fout == f.fout { return None; }
+        Some((c.id.clone(), json!([fin, fout, f.sin.value(), f.sout.value()]), c.xf))
+    }).collect()
+}
+
 /// F on a range with no edit in it (Pro Tools' Crossfade With No Dialog): clips that start in it fade in to its end,
 /// clips that end in it fade out from its start. (clip, fades) for `set_fades` with the clip's own `xf` kept.
 pub fn fade_range(song: &Song, s: f64, e: f64, tracks: &[String]) -> Vec<(String, Value, Option<f64>)> {

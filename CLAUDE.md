@@ -1395,6 +1395,11 @@ follow, add one line here in the same PR.
 - Tails after Stop (Leo 2026-12-11, "do recs" 1 and 5 on #850): plug-ins ring on after Stop, notes let go, until quiet
   or 10 s (`Chain::stopTail`), Play cuts them; plug-ins keep running ahead (no 10 ms lead, 2), no feed past the stop
   point (3), no setting (4). Test `native-stop-tail-test`.
+- Fades and crossfades (Leo 2026-12-12, "All 20, in two PRs" on the tester issues #847/#848/#849): new audio clips
+  (dropped or imported files, pasted pieces) get 4 ms fades stored as their own (`clipverbs::micro_fades`; projects
+  already saved are unchanged); a moved or copied audio clip's overlap with another becomes a crossfade and clips end
+  to end get a 4 ms one, in the move's Undo step (`clipverbs::auto_crossfades`); Crossfade over a selection fades both
+  clips over the whole of it, drawn as one X with one handle that bends both curves (clip key `xs` may be a bend).
 - Clip FX Preview (Leo 2026-10-31, picks 1-4 and "playhead on clip"): as
   Pro Tools' AudioSuite Preview, it never moves the playhead (it stops the
   song only if it plays), Play, Space and Stop end it, turning it off always

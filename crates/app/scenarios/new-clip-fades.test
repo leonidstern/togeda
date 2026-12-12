@@ -1,0 +1,9 @@
+# #847: a pasted piece of an audio clip (here from its very start, where it had no fade) starts and ends with 4 ms fades of its own, which show and can be changed.
+open: Demo Song
+size: 1440x900
+drag:@lane:Bass|5>@lane:Bass|6
+key:cmd-c
+click:@lane:Bass|26
+key:cmd-v
+expect:last_step=Paste
+expect:selected_clip_fade_ms=4/4
