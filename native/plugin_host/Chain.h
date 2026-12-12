@@ -445,6 +445,8 @@ private:
     std::atomic<double> dropBefore_{-1e12}; // stopTail: queued blocks that arrived before this (nowMs) are dropped
     bool liveGap_ = false;                  // under the slot lock: the next live block's epoch change keeps the plug-ins
     double tailUntil_ = 0;                  // audio thread: a Stop's tail runs until then at most
+    int tailFade_ = 0;                      // audio thread: frames of a Stop's tail still fading in (#899)
+    static constexpr int kTailFade = 128;   // as the player's fade out at Stop (Player::kDeclick)
     bool liveIdle_ = false;                 // audio thread: playLive's last answer was idle
     int liveQuiet_ = kLiveQuietFrames;
     std::atomic<double> liveMidiAt_{-1e12};  // nowMs() of the last controller event (liveMidi)

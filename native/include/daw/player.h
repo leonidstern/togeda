@@ -378,6 +378,10 @@ private:
     // The mix at pos with no plug-ins, after the master volume, for a fade
     // out of where playback was (into oldL/oldR, overwritten).
     void renderOld(const Snapshot& s, int64_t pos, int frames, float* oldL, float* oldR);
+    // A Stop's block only (#899): the plug-in tracks' processed audio (ext) and Main's processed mix that renderOld
+    // fades out instead of the dry clips. Null otherwise.
+    const float* const* oldExt_ = nullptr;
+    const float* oldMaster_ = nullptr;
 public:
     // A new song arrives (an edit): when what plays under the playhead changed (a clip moved, trimmed, cut,
     // deleted, its gain or fades), the next process() crossfades from `old` to it over kDeclick (Leo 2026-11-29,

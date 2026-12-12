@@ -652,6 +652,7 @@ bool Chain::playLive(float* left, float* right, int frames, int64_t deadlineNs) 
         liveGap_ = true;
         liveQuiet_ = 0;
         tailUntil_ = now + kTailMs;
+        tailFade_ = kTailFade;
     }
     BlockHeader h{};
     h.type = kAudioIn;
@@ -666,6 +667,13 @@ bool Chain::playLive(float* left, float* right, int frames, int64_t deadlineNs) 
     processBlock(h, left, right, true, nullptr, 0, nullptr, true);
     DAW_RT_TRUSTED_END
     liveDeadline_ = 0;
+    // A Stop's tail fades in (#899): the plug-ins ran ahead of what was heard, so their state doesn't join the last
+    // sample played; the engine fades that audio out over the same frames (Player::hold).
+    for (int i = 0; i < frames && tailFade_ > 0; ++i, --tailFade_) {
+        const float x = float(kTailFade - tailFade_ + 1) / float(kTailFade);
+        left[i] *= x;
+        right[i] *= x;
+    }
     livePos_ += frames;
     // After this block (its epoch is the live one, so held_ is only what was played live).
     bool held = false;

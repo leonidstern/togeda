@@ -485,6 +485,7 @@ bool BridgeStreams::prepare(const Snapshot& s, const Transport& t, bool restart,
         starts_ = 0;
     }
     const bool jump = restart && t.playing && playing_;  // a locate while playing, not a play
+    const bool stopping = !t.playing && playing_;
     playing_ = t.playing;
     if (restart) {
         for (auto& L : lanes_) {
@@ -522,6 +523,28 @@ bool BridgeStreams::prepare(const Snapshot& s, const Transport& t, bool restart,
         spare_ = kCatchUp;
         for (int i = 0; i < lanes; ++i) fill(order[i], s, track[i], tempo, true);
         for (int i = 0; i < lanes; ++i) fill(order[i], s, track[i], tempo, false);
+    }
+    // Stop (#899): the processed audio that would have played next is still in the return rings; the player fades
+    // it out (Player::hold) instead of cutting the plug-ins' sound to the dry clips, which clicked.
+    if (stopping) {
+        auto back = [&](Lane& L, const BridgeLink& B) {
+            const int32_t pos = B.playPos.load(std::memory_order_relaxed);
+            for (int i = 0; i < frames; ++i) {
+                const uint32_t at = uint32_t(pos + i) % kBridgeRet;
+                L.buf[i] = B.retLeft[at];
+                L.buf[Player::kMaxBlock + i] = B.retRight[at];
+            }
+        };
+        for (int ti = 0; ti < n; ++ti) {
+            const int k = s.tracks[std::size_t(ti)].link;
+            if (k < 0 || k >= kBridgeLinks || !lanes_[k].active || lanes_[k].dry || !ready(k, frames)) continue;
+            back(lanes_[k], links_[k]);
+            ext[ti] = lanes_[k].buf;
+        }
+        if (mk >= 0 && mk < kBridgeLinks && lanes_[mk].active && !lanes_[mk].dry && ready(mk, frames)) {
+            back(lanes_[mk], links_[mk]);
+            master_ = lanes_[mk].buf;
+        }
     }
     for (int k = 0; k < kBridgeLinks; ++k)
         if (!seen[k]) lanes_[k].active = false;

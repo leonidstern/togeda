@@ -955,7 +955,11 @@ void Player::renderOld(const Snapshot& s, int64_t pos, int frames, float* oldL, 
     std::fill(oldL, oldL + frames, 0.0f);
     std::fill(oldR, oldR + frames, 0.0f);
     float peaks[kMaxTracks] = {};
-    route(s, pos, frames, nullptr, 0, -1, rb_, oldL, oldR, peaks, -1, nullptr, nullptr);
+    if (oldMaster_) {  // Stop with a plug-in on Main: its processed mix fades out
+        std::copy(oldMaster_, oldMaster_ + frames, oldL);
+        std::copy(oldMaster_ + kMaxBlock, oldMaster_ + kMaxBlock + frames, oldR);
+    } else
+        route(s, pos, frames, oldExt_, 0, -1, rb_, oldL, oldR, peaks, -1, nullptr, nullptr);
     if (const AutoLane* m = laneOf(s, s.masterLane)) {
         const float m0 = faderGain(m->valueAt(pos));
         for (int i = 0; i < frames; ++i) { oldL[i] *= m0; oldR[i] *= m0; }
@@ -1068,9 +1072,14 @@ void Player::process(const Snapshot& s, Transport& t, float* outL, float* outR, 
     cuePeak = 0.0f;
     masterPeak = 0.0f;
     if (!t.playing) {
-        // Stop: fade out where playback was instead of cutting to silence.
+        // Stop: fade out where playback was instead of cutting to silence; plug-in tracks (and Main's plug-ins)
+        // fade out their processed audio when the streams still had it (#899), not their dry clips.
         if (declick) {
+            oldExt_ = ext;
+            oldMaster_ = masterExt;
             hold(s, outL, outR, frames);
+            oldExt_ = nullptr;
+            oldMaster_ = nullptr;
             masterPeak = peakOf(masterPeak, outL, outR, frames);
         }
         return;
