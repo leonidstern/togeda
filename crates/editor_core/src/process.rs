@@ -544,8 +544,15 @@ mod tests {
                 t.elapsed().as_secs_f64()
             }).fold(f64::INFINITY, f64::min)
         };
-        let (small, big) = (time(2_000), time(20_000));
-        assert!(big < small * 30.0 + 0.02, "2,000 copies {small:.4} s, 20,000 copies {big:.4} s");
+        // A stall on a loaded runner can hit every run of one size; a quadratic plan is slow on every try, so measure
+        // the pair again before failing (CI saw 185 times once with all three runs of 20,000 stalled).
+        let mut seen = vec![];
+        for _ in 0..5 {
+            let (small, big) = (time(2_000), time(20_000));
+            if big < small * 30.0 + 0.02 { return; }
+            seen.push(format!("{small:.4} s / {big:.4} s"));
+        }
+        panic!("2,000 copies / 20,000 copies took {}", seen.join(", "));
     }
 
     #[test]
