@@ -276,6 +276,8 @@ impl TextField {
     }
 
     fn select_all(&mut self, _: &SelectAll, window: &mut Window, cx: &mut Context<Self>) {
+        // An empty text box lets Cmd+A bubble to the editor's Select All (#935).
+        if self.content.is_empty() { return cx.propagate(); }
         self.move_to(0, window, cx);
         self.select_to(self.content.len(), window, cx)
     }
@@ -1517,7 +1519,8 @@ impl Render for TextField {
             .on_action(cx.listener(|f, _: &crate::commands::Cut, w, cx| f.cut(&Cut, w, cx)))
             .on_action(cx.listener(|f, _: &crate::commands::Copy, w, cx| f.copy(&Copy, w, cx)))
             .on_action(cx.listener(|f, _: &crate::commands::Paste, w, cx| f.paste(&Paste, w, cx)))
-            .on_action(cx.listener(|f, _: &crate::commands::SelectAll, w, cx| f.select_all(&SelectAll, w, cx)))
+            // An empty text box lets Edit › Select All bubble to the editor (#935).
+            .on_action(cx.listener(|f, _: &crate::commands::SelectAll, w, cx| if f.content.is_empty() { cx.propagate() } else { f.select_all(&SelectAll, w, cx) }))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
