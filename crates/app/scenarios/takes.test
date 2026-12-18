@@ -3,7 +3,6 @@ open: Demo Song
 do:SelectTrackBelow
 do:SelectTrackBelow
 do:SelectTrackBelow
-do:SelectTrackBelow
 expect:selected_track=Vocals
 do:ShowTakes
 expect:comps=16.00-48.00 Take 2, 48.00-80.00 Take 1, 80.00-112.00 Take 3

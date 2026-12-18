@@ -245,7 +245,8 @@ impl Doc {
         if !editor_core::track_layout::hidden_of(edit.project_id(), &edit.path).is_empty() {
             editor_core::track_layout::keep_hidden(edit.project_id(), &edit.path, &hidden);
         }
-        Doc { edit, song, reads, review_data: vec![], pick_spot: false, carry: None, user, selected_track: None, picture_picked: false, device_pick: None, plugin_place: None, selected_clips: Default::default(), slot_clip: None, track_sel: vec![], hidden, remote_edits: 0, reverted_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, agent: Default::default(), online: Default::default(), read_only: false, narrow: None, chats: Default::default(), threads: Default::default(), unread: Default::default() }
+        let selected_track = song.tracks.first().map(|t| t.id.clone());
+        Doc { edit, song, reads, review_data: vec![], pick_spot: false, carry: None, user, selected_track, picture_picked: false, device_pick: None, plugin_place: None, selected_clips: Default::default(), slot_clip: None, track_sel: vec![], hidden, remote_edits: 0, reverted_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, agent: Default::default(), online: Default::default(), read_only: false, narrow: None, chats: Default::default(), threads: Default::default(), unread: Default::default() }
     }
     /// Opens a project folder or a .togeda.
     pub fn open(path: &Path, user: &str) -> anyhow::Result<Doc> {
@@ -478,8 +479,31 @@ impl Doc {
         if !self.agent.on { self.agent.on = true; self.agent_seen_before(&before); }
         self.note_agent_edits(cx);
     }
+    /// Keeps a track selected after a song change (Leo picked 5a: a track is always selected, as in Live).
+    fn keep_a_track(&mut self, before: &Song, cx: &mut Context<Self>) {
+        let song = &self.song;
+        let has = |id: &str| song.tracks.iter().chain(song.returns.iter()).chain(song.main.iter()).any(|t| t.id == id);
+        if self.picture_picked || self.selected_track.as_deref().is_some_and(&has) { return; }
+        self.track_sel.retain(|id| has(id));
+        let exists = |id: &str| song.tracks.iter().any(|t| t.id == id);
+        let id = self.selected_track.as_deref()
+            .and_then(|gone| before.tracks.iter().position(|t| t.id == gone))
+            .and_then(|i| {
+                before.tracks[..i].iter().rev()
+                    .chain(before.tracks[i + 1..].iter())
+                    .find(|t| exists(&t.id))
+                    .map(|t| t.id.clone())
+            })
+            .or_else(|| song.tracks.first().map(|t| t.id.clone()));
+        if self.selected_track != id {
+            self.selected_track = id.clone();
+            cx.emit(DocEvent::Selected(id));
+            cx.notify();
+        }
+    }
     pub fn changed(&mut self, cx: &mut Context<Self>) {
-        self.song = self.edit.song();
+        let before = std::mem::replace(&mut self.song, self.edit.song()); // the old song, kept for a gone track's place
+        self.keep_a_track(&before, cx);
         cx.emit(DocEvent::Changed);
         cx.notify();
     }

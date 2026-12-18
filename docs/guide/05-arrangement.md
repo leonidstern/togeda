@@ -658,6 +658,9 @@ track. A MIDI track's header says **MIDI**.
   a header to rename, color or delete the track.
   Click a header to select its track, **Shift**-click another to select every
   track between them, and **Cmd**-click to add or remove one.
+  One track is always selected, so Track View always shows a chain: a project
+  opens with its top track selected, and deleting the selected track selects
+  the one above.
   Dropping files on an empty "Audio N" track names it after the first file,
   and the whole drop is one **Cmd+Z**. Audio dropped or pasted onto a MIDI
   track gets a new audio track of its own.
