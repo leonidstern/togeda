@@ -400,7 +400,7 @@ follow, add one line here in the same PR.
   holds THEMES to it); Save as Theme writes the seeds into tokens.json `themes` (`--save`). The page shows each track
   color on a head and a clip and the WCAG contrast, low pairs marked. A held value follows the pointer anywhere in the
   window (tests/theme_tuner.rs drags it). Note names in the piano roll are as faint as a clip's name (`clip_name_a()`,
-  the theme's `track-use` clip-name, 0.45). The tuner starts from the theme in use (`--theme`), the live file when that's
+  the theme's `track-use` clip-name, 0.85 since 2026-12-18). The tuner starts from the theme in use (`--theme`), the live file when that's
   in use.
 - Paper · Live contrast (`paper-live`, Leo 2026-12-04, "give me contrast like live track colors and waveforms for our paper
   theme"): Paper's page, saturated mid-light clip colors, waveforms and notes 94 % toward black (`track-use` ink), names
@@ -605,9 +605,9 @@ follow, add one line here in the same PR.
 - New projects start with one empty "Audio 1" track and **no default
   returns** (up to 4 returns, added by users).
 - Session View looks (Leo 2026-12-02, S5c on the lab): compact heads (the name over a thin line in the track color),
-  18 pt slots on a 1 px grid, clips as color bars with their names at 10 px 45 %, a compact scenes column.
+  18 pt slots on a 1 px grid, clips as color bars with their names at 10 px 85 % (45 % until 2026-12-18), a compact scenes column.
   The scenes column (Leo 2026-12-02, SC6): a column like a track's, head "Scenes" over a thin grey line, each scene a
-  color bar like a clip (play triangle, name at 10 px 45 %) in the track palette's next slot until sections have colors.
+  color bar like a clip (play triangle, name at 10 px 85 %) in the track palette's next slot until sections have colors.
 - One font weight (Leo 2026-12-04, "no bold", "add weight only with color"): Regular everywhere; emphasis is a color
   step (FG_2 → FG), never Medium or bold. ds-check fails any other FontWeight.
 - Session View's track columns and strips are 80 pt (Leo 2026-12-04, "much slimmer", "30-40%"; was 124); the scenes column
