@@ -151,6 +151,8 @@ actions!(
         AddComment,
         /// Cmd+Shift+K: the Chat's box asks the agent, about the selected track when one is (Leo 2026-12-08, "shortcut?").
         AskAgent,
+        /// Cmd+F while the Chat has the keyboard: the find line under its tabs (#912); elsewhere Cmd+F keeps its meaning.
+        FindInChat,
         /// Live's and Logic's Cmd+F: the browser shows with its search box ready.
         SearchBrowser,
         /// Live's C, Logic's Control+R: Record Enable on the selected track, or off.
@@ -447,12 +449,13 @@ impl KeySet {
 /// Where a command's keys work. `Editor` is the whole window (the shell and a timeline alone both carry it),
 /// `Timeline` the arrangement while it has the keyboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Place { Editor, Timeline }
+pub enum Place { Editor, Timeline, Chat }
 
 impl Place {
-    pub fn context(self) -> &'static str { match self { Place::Editor => "Editor", Place::Timeline => "Timeline" } }
-    /// The binding's predicate: never while a text field is typed in.
-    fn predicate(self) -> String { format!("{} && !TextField", self.context()) }
+    pub fn context(self) -> &'static str { match self { Place::Editor => "Editor", Place::Timeline => "Timeline", Place::Chat => "Chat" } }
+    /// The binding's predicate: never while a text field is typed in, except in the Chat, whose box is a text field
+    /// (Find in Chat's Cmd+F types nothing there); the deeper Chat wins over the editor's key.
+    fn predicate(self) -> String { if self == Place::Chat { self.context().to_string() } else { format!("{} && !TextField", self.context()) } }
 }
 
 pub struct Command {
@@ -763,6 +766,7 @@ table! { $;
     Command { name: "Go to Next Comment", menu: "Transport", place: Place::Editor, keys: [&[], &["ctrl-alt-."], &["ctrl-alt-."]], action: || Box::new(NextComment), line: true },
     Command { name: "Add Comment", menu: "Transport", place: Place::Editor, keys: [&[], &[], &[]], action: || Box::new(AddComment), line: false },
     Command { name: "Ask Agent", menu: "Transport", place: Place::Editor, keys: [&["cmd-shift-k"], &["cmd-shift-k"], &["cmd-shift-k"]], action: || Box::new(AskAgent), line: false },
+    Command { name: "Find in Chat", menu: "Edit", place: Place::Chat, keys: same(&["cmd-f"]), action: || Box::new(FindInChat), line: false },
     Command { name: "Export Comments as Spreadsheet (.csv)", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(ExportCommentsCsv), line: false },
     Command { name: "Export Comments as Markers (.mid)", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(ExportCommentsMidi), line: false },
     Command { name: "Go to Previous Comment", menu: "Transport", place: Place::Editor, keys: [&[], &["ctrl-alt-,"], &["ctrl-alt-,"]], action: || Box::new(PreviousComment), line: false },
@@ -867,7 +871,7 @@ pub const OFF_BAR: &[&str] = &[
     "Go to Next Comment", "Go to Previous Comment", "Next Cut Mark", "Previous Cut Mark", "Bars or Time in Position", "Play Selection",
     // Pick 4: the Share sheet (Stop Sharing…), the Projects list (Lock, Unlock, Copy Link for Agent), the Chat's menu.
     "Stop Sharing…", "Lock to This Mac", "Unlock from This Mac", "Copy Link for Agent",
-    "Export Comments as Spreadsheet (.csv)", "Export Comments as Markers (.mid)",
+    "Export Comments as Spreadsheet (.csv)", "Export Comments as Markers (.mid)", "Find in Chat",
     // Pick 5: the picture window's own menu.
     "Quarter Size", "Half Size", "Actual Size", "Double Size", "Full Screen Picture", "Timecode Overlay", "Keep Picture on Top",
     // Pick 8: the track header's menu.
@@ -1260,7 +1264,8 @@ mod tests {
                     if let Some(a) = alias { assert!(gpui::Keystroke::parse(a).is_ok(), "{a} ({name})"); }
                     // A key bound for the whole editor also counts inside the timeline; so does a Shift key's typed character.
                     for k in std::iter::once(*k).chain(alias) {
-                        for place in if at == Place::Editor { vec!["Editor", "Timeline"] } else { vec!["Timeline"] } {
+                        // The Chat's keys are its own: Cmd+F there is Find in Chat, Search in Browser or Fades… elsewhere.
+                        for place in match at { Place::Editor => vec!["Editor", "Timeline"], Place::Timeline => vec!["Timeline"], Place::Chat => vec!["Chat"] } {
                             if let Some(other) = seen.insert((place, k), name) {
                                 panic!("{k} runs both {other} and {name} in {place} ({})", set.name());
                             }

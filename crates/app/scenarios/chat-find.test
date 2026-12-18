@@ -1,0 +1,34 @@
+# Find in the Chat (#912, Leo 2026-12-18 option 1): Cmd+F while the Chat has the keyboard opens a find line under its
+# tabs; "N of M" counts every match, typing starts on the newest, ↓ / Return go to the next and ↑ / Shift+Return to the
+# previous (round at either end), Esc closes it and the Chat's box has the keyboard again. Nothing is hidden.
+open: Demo Song
+size: 1440x900
+do:ShowComments
+frame
+motion:message@Try a marimba under the verse.
+motion:message@The pad is too wide here.
+motion:message@Marimba again in the chorus, quieter: the MARIMBA should sit behind the vocal.
+frame
+expect:side=chat
+expect:chat_find=
+key:cmd-f
+type:marimba
+frame
+expect:chat_find=3/3  # every match counted; it starts on the newest
+key:down
+frame
+expect:chat_find=1/3  # round to the oldest
+key:up
+frame
+expect:chat_find=3/3
+key:shift-enter
+frame
+expect:chat_find=2/3
+key:enter
+frame
+expect:chat_find=3/3
+key:escape
+frame
+expect:chat_find=
+type:x
+expect:chat_box=x  # the Chat's box has the keyboard again

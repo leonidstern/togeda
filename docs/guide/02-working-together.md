@@ -152,7 +152,8 @@ Togeda doesn't send emails about comments yet.
 
 **See the whole conversation.** The Chat shows everything, from everyone,
 reviewers included. Resolved comments stay in the Chat, marked
-Resolved. **Copy Link** in a pin's card copies a link that opens the project
+Resolved. To find a message, press **Cmd+F** in the Chat and type: every match lights up, and **Return** or **↓**
+takes you to the next. **Copy Link** in a pin's card copies a link that opens the project
 at that comment.
 
 With a picture, **Pin** in the picture window comments on a spot of the

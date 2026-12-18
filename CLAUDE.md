@@ -1839,8 +1839,8 @@ follow, add one line here in the same PR.
   a pin: the author's dot at its start on the track, its card opening in place (`openPin`, `#pin-card`; no track: on
   the ruler); an agent edit is a pin only where it changed notes or clips, and its chat entry links there. A pin's
   messages in the Chat say where it is (`placeOf`) and a click opens its card; replies are written in the card. The
-  Chat keeps resolved ones (marked Resolved) and has no Find or From filter (Leo 2026-11-30, "remove search for
-  comments and filtrer for people"); exports take the open comments; Next/Previous
+  Chat keeps resolved ones (marked Resolved) and has Cmd+F Find (jump between matches, nothing hidden; Leo 2026-12-18,
+  #912 option 1) but no From filter (Leo 2026-11-30, "filtrer for people"); exports take the open comments; Next/Previous
   Comment open pins' cards in timeline order.
   Chat per track (Leo 2026-12-02, recs 1, 3, 4, 6, 7, 8, 9 on the agent chat page): the one Chat narrows to a track or
   the picture (an "Only Drums ×" line, this person's view, nothing stored apart; `chat::chat_key`), from a chat button
