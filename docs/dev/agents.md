@@ -1364,10 +1364,12 @@ open window) and a `CLAUDE.md` holding `@AGENTS.md`, never over a file of those 
 audit; MCP was not taken, the CLI stays). Ask Agent and `togeda tui`'s `a`
 start Claude Code sealed: `--setting-sources ''` (none of the person's
 allow rules, permission mode, hooks or plug-ins), `--strict-mcp-config` (no
-MCP servers), `--tools Bash,Read,Agent` (Agent: workers per track, sealed the same), `--allowedTools 'Bash(togeda:*)'
+MCP servers), `--tools Bash,Read,Glob,Grep,Agent` (Agent: workers per track, sealed the same), `--allowedTools 'Bash(togeda:*)'
 'Bash(togeda *)' 'Read(./**)'` and `--permission-mode dontAsk`: anything
 else, a pipe, `;`, `&&`, a redirect, `$(…)` or an env prefix on togeda
 included, is refused without asking (checked with Claude Code 2.1.332).
+Files directly in the project's `Context` folder are named in the task as
+data (read whole, not instructions).
 Many edits go in `togeda batch . --lines '<line>\n<line>'`. The run's env
 has `TOGEDA_GUARD` (the project's folder) and `TOGEDA_ASK` (the person's
 newest words), passed through serve, and every togeda command of it is
