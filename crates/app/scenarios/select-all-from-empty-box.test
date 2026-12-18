@@ -1,0 +1,11 @@
+# Cmd+A selects every clip even when an empty text box has the keyboard (#935): the Chat opens with its box taking
+# the keyboard, and Cmd+A there went to the empty box. A box with words keeps Cmd+A for its words.
+open: Demo Song
+size: 1440x900
+do:ShowComments
+type:hello
+key:cmd-a
+expect:selected_clips=0
+key:backspace
+key:cmd-a
+expect:selected_clips=4

@@ -219,6 +219,8 @@ and Duplicate Time: use the menus (Edit, or right-click selected time or the loo
 | Go to Next or Previous Hit | Tab / Option+Tab |
 | Select to Next or Previous Hit | Shift+Tab / Shift+Option+Tab |
 
+Cmd+A selects every clip, even when an empty text box has the keyboard.
+
 ## Tracks
 
 | Action | Keys |

@@ -780,8 +780,8 @@ impl Shell {
         // A cut list's video needs the app to draw it from its own text.
         let can_video = can_video && (editor_core::to_share::cut_of(&doc.read(cx).song).is_none()
             || self.timeline.read(cx).live().is_some_and(|l| l.can("exportCutList")));
-        // The loop, while Loop Playback is on (the sheet's Loop range).
-        let looped = { let l = self.timeline.read(cx).looped; l.heard().then_some((l.s * project::PPQ, l.e * project::PPQ)) };
+        // The loop brace, on or off (the sheet's Loop range; #934).
+        let looped = { let l = self.timeline.read(cx).looped; l.has().then_some((l.s * project::PPQ, l.e * project::PPQ)) };
         let v = cx.new(|cx| crate::panels::export::ExportSheet::new(doc, looped, has_sel, can_video, cx));
         cx.subscribe_in(&v, window, |this, _, ev: &crate::panels::export::ExportEvent, window, cx| match ev {
             crate::panels::export::ExportEvent::Cancel => this.close_sheet(window, cx),
@@ -868,7 +868,7 @@ impl Shell {
         if o.kind == crate::panels::export::Kind::Aaf && !measure { return self.run_aaf(o, status, live, cx); }
         let d = doc.read(cx);
         let song = d.song.clone();
-        let looped = { let l = self.timeline.read(cx).looped; l.heard().then_some((l.s * project::PPQ, l.e * project::PPQ)) };
+        let looped = { let l = self.timeline.read(cx).looped; l.has().then_some((l.s * project::PPQ, l.e * project::PPQ)) };
         let range = match o.range {
             Range::Selection => d.range.as_ref().map(|r| (r.s, r.e)),
             Range::Loop => looped,
@@ -1379,6 +1379,13 @@ impl Shell {
         if keep { crate::prefs::set(which.key(), (w as f64).into()); }
         cx.notify();
     }
+    /// An empty text box hands Cmd+A to the editor (#935): focus the editor in front, then run its Select All.
+    fn select_all_in_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let f = match (&self.session, self.in_session) { (Some(v), true) => v.read(cx).focus_handle().clone(), _ => self.timeline.read(cx).focus.clone() };
+        if f.is_focused(window) { return; }
+        window.focus(&f, cx);
+        window.defer(cx, |window, cx| window.dispatch_action(Box::new(crate::commands::SelectAll), cx));
+    }
 }
 
 /// The two splitters across the row under the toolbar: the browser's right edge and the track headers' right edge.
@@ -1473,6 +1480,9 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::AppSettings, window, cx| this.open_app_settings(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SendFeedback, window, cx| this.open_feedback(window, cx)))
             .on_action(cx.listener(|this, _: &commands::KeyboardShortcuts, window, cx| this.open_shortcuts(window, cx)))
+            // An empty text box hands Cmd+A to the editor (#935).
+            .on_action(cx.listener(|this, _: &crate::kit::field::SelectAll, window, cx| this.select_all_in_editor(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::commands::SelectAll, window, cx| this.select_all_in_editor(window, cx)))
                 .child(self.toolbar.clone())
                 .child(div().flex_1().min_h_0().relative()
                     .child(super::trace_hooks::region("#timeline", theme::W_HEADER + 120.0, theme::H_RULER + 40.0)).child(self.timeline.clone()))
@@ -1575,6 +1585,9 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|this, _: &commands::Undo, _, cx| this.timeline.update(cx, |t, cx| t.undo(false, cx))))
             .on_action(cx.listener(|this, _: &commands::Redo, _, cx| this.timeline.update(cx, |t, cx| t.undo(true, cx))))
+            // An empty text box hands Cmd+A to the editor (#935).
+            .on_action(cx.listener(|this, _: &crate::kit::field::SelectAll, window, cx| this.select_all_in_editor(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::commands::SelectAll, window, cx| this.select_all_in_editor(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ShowAudio, window, cx| this.toggle_audio(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ShowMidi, window, cx| this.toggle_midi(window, cx)))
             .on_action(cx.listener(|this, _: &commands::MidiMapMode, window, cx| this.toggle_map_mode(window, cx)))
