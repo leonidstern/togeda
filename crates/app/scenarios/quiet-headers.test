@@ -3,17 +3,17 @@
 # track plays and the panel's grey when off.
 open: Demo Song
 size: 1440x900
-# At rest: the ring's middle and the number box are the button grey.
-expect:pixel@512,123=bbbbbb
-expect:pixel@439,123=bbbbbb
+# At rest (Keys, not the track selected on open): the ring's middle and the number box are the button grey.
+expect:pixel@512,251=bbbbbb
+expect:pixel@439,251=bbbbbb
 # Armed: the box is red.
-click:512,123
+click:512,251
 move:900,700
-expect:armed_track=Drums
-expect:pixel@504,123=d81617
+expect:armed_track=Keys
+expect:pixel@504,251=d81617
 # Bass off: its number box goes to the panel's grey.
 click:451,187
 move:900,700
 expect:muted_tracks=Bass
 expect:pixel@440,187=c7c7c7
-expect:pixel@439,123=bbbbbb
+expect:pixel@439,251=bbbbbb
