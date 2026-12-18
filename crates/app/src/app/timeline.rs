@@ -415,6 +415,7 @@ impl Timeline {
                 let stamped: Vec<(String, f64)> = sounds.iter().filter_map(|s| s.stamp.map(|x| (s.hash.clone(), x))).collect();
                 let made = if items.is_empty() { vec![] } else {
                     doc.update(cx, |d, cx| d.write("Add Audio", cx, |e| {
+                        let scene = scene.as_deref().map(|s| if e.slot_fits(false, &track) { crate::session_view::real_scene(e, s) } else { s.to_string() });
                         let made = e.place_files(&track, scene.as_deref(), &items);
                         for (h, s) in &stamped { e.set_file_stamp(h, *s, false); }
                         if !stamped.is_empty() { e.commit(); }

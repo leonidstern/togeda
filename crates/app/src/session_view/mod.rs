@@ -11,6 +11,8 @@ pub use editor_core::session_view::layout;
 pub mod access;
 pub use editor_core::session_view::words;
 pub mod paint;
+#[cfg(test)]
+mod rows_tests;
 
 use crate::kit::menu::{Menu, MenuItem};
 use crate::kit::{field, knob, theme, FieldEvent, TextField};
@@ -132,6 +134,27 @@ struct ClipsKept { song: Rc<Song>, cols: Vec<String>, peaks: usize, clips: Rc<Ha
 
 /// Columns a Session clip's waveform is drawn from (stretched to the slot's width).
 pub const WAVE_COLS: usize = 96;
+/// Minimum scene rows shown in Session View (as Live): rows past the stored scenes are empty placeholders.
+pub const MIN_ROWS: usize = 8;
+/// Every shown scene row's id: stored scenes first, then placeholder ids `"+row{i}"` up to `MIN_ROWS`.
+pub fn row_ids(song: &Song) -> Vec<String> {
+    let n = song.session.scenes.len();
+    song.session.scenes.iter().map(|s| s.id.clone()).chain((n..n.max(MIN_ROWS)).map(|i| format!("+row{i}"))).collect()
+}
+/// The row index of a placeholder scene id (`"+row{i}"`), or None for a stored scene id.
+pub fn placeholder_row(id: &str) -> Option<usize> { id.strip_prefix("+row")?.parse().ok() }
+/// A row id MIDI Map may store: a stored scene only (a placeholder row has no lasting id).
+pub fn mappable_row(id: &str) -> Option<&str> { placeholder_row(id).is_none().then_some(id) }
+/// Materializes a placeholder scene id into a stored scene (filling and committing empty scenes up to it inside the open write); stored ids stay unchanged.
+pub fn real_scene(e: &mut project::edit::Editor, id: &str) -> String {
+    let Some(i) = placeholder_row(id) else { return id.to_string() };
+    let have = e.song().session.scenes.len();
+    if i < have { return e.song().session.scenes[i].id.clone(); }
+    let mut last = String::new();
+    for _ in have..=i { last = e.add_scene("", None, false); }
+    e.commit();
+    last
+}
 
 /// What the view reads from a song, in column order: tracks (a group's members hidden while it's closed for me),
 /// then returns. `selected`: every selected track.
@@ -245,7 +268,12 @@ impl SessionView {
         let Some((what, _, _)) = self.naming.take() else { return };
         if let Some(t) = text.map(|t| t.trim().to_string()) {
             match what {
-                Naming::Scene(id) => self.doc.update(cx, |d, cx| d.write("Rename Scene", cx, |e| e.rename_scene(&id, &t))),
+                Naming::Scene(id) if !t.is_empty() || placeholder_row(&id).is_none() => {
+                    let sc = self.doc.update(cx, |d, cx| d.write("Rename Scene", cx, |e| { let sc = real_scene(e, &id); e.rename_scene(&sc, &t); sc }));
+                    if self.song(cx).session.scenes.iter().any(|x| x.id == sc) {
+                        if let Some((_, s)) = &mut self.slot { if *s == id { *s = sc; } }
+                    }
+                }
                 Naming::Clip(id) if !t.is_empty() => self.doc.update(cx, |d, cx| d.write("Rename Clip", cx, |e| e.set_slot_clip(&id, project::edit::SlotFields { name: Some(t), ..Default::default() }))),
                 Naming::Track(id) if !t.is_empty() => self.doc.update(cx, |d, cx| d.write("Rename Track", cx, |e| e.set_track(&id, project::edit::TrackFields { name: Some(t), ..Default::default() }))),
                 Naming::Value(id, typed) => self.typed_value(&id, &typed, &t, cx),
@@ -273,19 +301,21 @@ impl SessionView {
     /// Starts renaming what the keyboard points at (Cmd+R): the selected clip, else the focused scene.
     fn rename_focused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let song = self.song(cx);
+        let rows = row_ids(&song);
         let l = self.placed.borrow().0.clone();
         if let Some(id) = self.sel.first().cloned() {
             let Some(k) = song.session.clips.iter().find(|k| k.id == id) else { return };
             let at = song.session.slots.iter().find(|(_, v)| **v == id).map(|(k, _)| k.clone()).unwrap_or_default();
             let (t, sc) = at.split_once('/').unwrap_or(("", ""));
-            let si = song.session.scenes.iter().position(|s| s.id == sc);
+            let si = rows.iter().position(|s| s.as_str() == sc);
             let r = l.items.iter().find(|it| matches!(it.hit, Hit::Slot(c, s) if s == si && self.cols(cx).get(c).is_some_and(|x| x.id == t))).map(|it| it.r);
             if let Some(r) = r { self.start_naming(Naming::Clip(id), r, &k.name, window, cx); }
         } else if let Some((t, sc)) = self.slot.clone().filter(|(t, _)| t == "main") {
             let _ = t;
-            let Some(i) = song.session.scenes.iter().position(|s| s.id == sc) else { return };
+            let Some(i) = rows.iter().position(|s| s == &sc) else { return };
             let r = l.items.iter().find(|it| it.hit == Hit::Scene(i)).map(|it| it.r);
-            if let Some(r) = r { self.start_naming(Naming::Scene(sc), r, &song.session.scenes[i].name, window, cx); }
+            let name = song.session.scenes.get(i).map_or("", |s| s.name.as_str());
+            if let Some(r) = r { self.start_naming(Naming::Scene(sc), r, name, window, cx); }
         }
     }
 
@@ -333,9 +363,10 @@ impl SessionView {
         let song = self.song(cx);
         let mix = self.mix.read(cx);
         let cols = self.cols(cx);
-        let scenes: Vec<String> = song.session.scenes.iter().map(|s| s.name.clone()).collect();
+        let rows = row_ids(&song);
+        let scenes: Vec<String> = (0..rows.len()).map(|i| song.session.scenes.get(i).map_or(String::new(), |s| s.name.clone())).collect();
         let col_ix: HashMap<&str, usize> = cols.iter().enumerate().map(|(i, c)| (c.id.as_str(), i)).collect();
-        let scene_ix: HashMap<&str, usize> = song.session.scenes.iter().enumerate().map(|(i, s)| (s.id.as_str(), i)).collect();
+        let scene_ix: HashMap<&str, usize> = rows.iter().enumerate().map(|(i, s)| (s.as_str(), i)).collect();
         let clips = self.clips(&song, &cols, &col_ix, &scene_ix);
         let pos = mix.transport.pos;
         let play: HashMap<usize, editor_core::session_view::launcher::TrackState> = cols.iter().enumerate().map(|(i, c)| (i, mix.launcher.state(&c.id, pos))).collect();
@@ -424,7 +455,8 @@ impl SessionView {
             Hit::AddTrack => words::grid(&words::Spot::AddTrack),
             Hit::MainHead => words::grid(&words::Spot::MainHead { overriding: self.mix.read(cx).launcher.overriding() }),
             Hit::Slot(c, Some(si)) => {
-                let key = format!("{}/{}", cols.get(c).map_or("", |c| c.id.as_str()), song.session.scenes.get(si).map_or("", |s| s.id.as_str()));
+                let rows = row_ids(&song);
+                let key = format!("{}/{}", cols.get(c).map_or("", |c| c.id.as_str()), rows.get(si).map_or("", |s| s.as_str()));
                 let clip = song.session.slots.get(&key).and_then(|id| song.session.clips.iter().find(|k| &k.id == id)).map(|k| k.name.as_str());
                 words::grid(&words::Spot::Slot { track: name(c), clip, midi: cols.get(c).is_some_and(|c| c.midi) })
             }
@@ -478,7 +510,8 @@ impl SessionView {
         match (col, self.file_slot(x, y, cx)) {
             (Some(c), _) if c.midi => self.info = "A MIDI track's slots hold MIDI clips: drop audio on an audio track.".into(),
             (_, Some((c, s))) if !files.is_empty() => {
-                let scene = s.and_then(|s| song.session.scenes.get(s)).map(|x| x.id.clone());
+                let rows = row_ids(&song);
+                let scene = s.and_then(|s| rows.get(s).cloned());
                 cx.emit(SessionEvent::Files { paths: files, track: cols[c].id.clone(), scene });
             }
             (_, Some(_)) => self.info = "Only audio files go in a slot.".into(),
@@ -536,13 +569,14 @@ impl SessionView {
         let Some(it) = self.hit_at(x, y) else { return };
         let song = self.song(cx);
         let cols = self.cols(cx);
+        let rows = row_ids(&song);
         let m = ev.modifiers;
         let dbl = ev.click_count >= 2;
         if crate::midimap_link::on() {
             let key = match it.hit {
                 Hit::StopAll => Some("stopall".to_string()),
-                Hit::Scene(i) if x < it.r.x + 22.0 => song.session.scenes.get(i).map(|s| format!("scene:{}", s.id)),
-                Hit::Slot(c, Some(si)) => cols.get(c).zip(song.session.scenes.get(si)).map(|(c, s)| format!("clip:{}:{}", c.id, s.id)),
+                Hit::Scene(i) if x < it.r.x + 22.0 => rows.get(i).and_then(|s| mappable_row(s)).map(|s| format!("scene:{s}")),
+                Hit::Slot(c, Some(si)) => cols.get(c).zip(rows.get(si).and_then(|s| mappable_row(s))).map(|(c, s)| format!("clip:{}:{s}", c.id)),
                 _ => None,
             };
             if let Some(k) = key { crate::midimap_link::arm(k); self.info = "MIDI Map: now move a control on your controller.".into(); cx.notify(); return; }
@@ -574,12 +608,12 @@ impl SessionView {
                 if self.mix.read(cx).launcher.overriding() { self.mix.update(cx, |m, cx| m.back_to_arrangement(cx)); }
             }
             // Live: a double-click on an empty slot of a MIDI track makes an empty one-bar MIDI clip there.
-            Hit::Slot(c, Some(si)) if dbl && cols[c].midi && cols[c].holds_clips && !song.session.slots.contains_key(&format!("{}/{}", cols[c].id, song.session.scenes[si].id)) => {
-                let (t, sc) = (cols[c].id.clone(), song.session.scenes[si].id.clone());
+            Hit::Slot(c, Some(si)) if dbl && cols[c].midi && cols[c].holds_clips && rows.get(si).is_some_and(|sc| !song.session.slots.contains_key(&format!("{}/{sc}", cols[c].id))) => {
+                let (t, sc) = (cols[c].id.clone(), rows[si].clone());
                 self.insert_midi_clip(&t, &sc, cx);
             }
             Hit::Slot(c, Some(si)) if dbl && y < it.r.y + 16.0 => {
-                let key = format!("{}/{}", cols[c].id, song.session.scenes[si].id);
+                let key = format!("{}/{}", cols[c].id, rows.get(si).map_or("", |s| s.as_str()));
                 if let Some(k) = song.session.slots.get(&key).and_then(|id| song.session.clips.iter().find(|k| &k.id == id)) {
                     self.sel = vec![k.id.clone()];
                     self.start_naming(Naming::Clip(k.id.clone()), it.r, &k.name, window, cx);
@@ -589,17 +623,20 @@ impl SessionView {
             Hit::Slot(c, scene) => self.slot_down(&song, &cols, c, scene, it.r, x, y, m, cx),
             Hit::Fill(_) | Hit::Blank(_) | Hit::Rest | Hit::Panel | Hit::Spare | Hit::SpareStop | Hit::Stack(_) | Hit::StopRow(_) => { self.sel.clear(); self.slot = None; }
             Hit::Scene(i) if dbl && x >= it.r.x + 22.0 => {
-                let sc = &song.session.scenes[i];
-                self.start_naming(Naming::Scene(sc.id.clone()), it.r, &sc.name, window, cx);
+                if let Some(sc) = rows.get(i).cloned() {
+                    let name = song.session.scenes.get(i).map_or("", |s| s.name.as_str());
+                    self.start_naming(Naming::Scene(sc), it.r, name, window, cx);
+                }
                 return;
             }
             Hit::Scene(i) => {
-                let sc = song.session.scenes[i].id.clone();
-                self.slot = Some(("main".into(), sc.clone()));
-                self.sel.clear();
-                if x < it.r.x + 22.0 {
-                    self.mix.update(cx, |mx, cx| mx.launch_scene(&song, &sc, cx));
-                    self.info = format!("Scene {} launched.", i + 1);
+                if let Some(sc) = rows.get(i).cloned() {
+                    self.slot = Some(("main".into(), sc.clone()));
+                    self.sel.clear();
+                    if x < it.r.x + 22.0 && placeholder_row(&sc).is_none() {
+                        self.mix.update(cx, |mx, cx| mx.launch_scene(&song, &sc, cx));
+                        self.info = format!("Scene {} launched.", i + 1);
+                    }
                 }
             }
             Hit::AddScene => { self.doc.update(cx, |d, cx| { d.write("Add Scene", cx, |e| e.add_scene("", None, true)); }); }
@@ -635,7 +672,8 @@ impl SessionView {
     fn slot_down(&mut self, song: &Song, cols: &[ColView], c: usize, scene: Option<usize>, r: R, x: f32, y: f32, m: Modifiers, cx: &mut Context<Self>) {
         let track = cols[c].id.clone();
         let Some(si) = scene else { self.sel.clear(); self.slot = None; return };
-        let sc = song.session.scenes[si].id.clone();
+        let rows = row_ids(song);
+        let Some(sc) = rows.get(si).cloned() else { self.sel.clear(); self.slot = None; return };
         self.slot = Some((track.clone(), sc.clone()));
         let clip = song.session.slots.get(&format!("{track}/{sc}")).cloned();
         match clip {
@@ -869,21 +907,23 @@ impl SessionView {
         let (x, y) = self.local(ev.position);
         let song = self.song(cx);
         let cols = self.cols(cx);
+        let rows = row_ids(&song);
         let what = match self.hit_at(x, y).map(|i| i.hit) {
             Some(Hit::Scene(i)) => {
-                let sc = song.session.scenes[i].id.clone();
+                let Some(sc) = rows.get(i).cloned() else { return };
                 self.sel.clear();
                 self.slot = Some(("main".into(), sc.clone()));
                 Pop::Scene(Some(sc))
             }
             Some(Hit::Slot(c, Some(si))) => {
-                let key = format!("{}/{}", cols[c].id, song.session.scenes[si].id);
+                let Some(sc) = rows.get(si).cloned() else { return };
+                let key = format!("{}/{sc}", cols[c].id);
                 match song.session.slots.get(&key) {
-                    Some(id) => { self.sel = vec![id.clone()]; self.slot = Some((cols[c].id.clone(), song.session.scenes[si].id.clone())); Pop::Clip(id.clone()) }
+                    Some(id) => { self.sel = vec![id.clone()]; self.slot = Some((cols[c].id.clone(), sc)); Pop::Clip(id.clone()) }
                     None => {
                         self.sel.clear();
-                        self.slot = Some((cols[c].id.clone(), song.session.scenes[si].id.clone()));
-                        Pop::Slot(cols[c].id.clone(), song.session.scenes[si].id.clone())
+                        self.slot = Some((cols[c].id.clone(), sc.clone()));
+                        Pop::Slot(cols[c].id.clone(), sc)
                     }
                 }
             }
@@ -930,11 +970,13 @@ impl SessionView {
             let tick = self.playhead_tick(cx);
             let (m, d, s) = (self.mix.clone(), doc.clone(), sc.clone());
             items.push(MenuItem::new("Launch Scene", move |_: &mut Window, cx: &mut gpui::App| {
+                if placeholder_row(&s).is_some() { return; }
                 let song = d.read(cx).song.clone();
                 m.update(cx, |m, cx| m.launch_scene(&song, &s, cx));
             }));
             let (d, s) = (doc.clone(), sc.clone());
             items.push(MenuItem::new("Copy Scene to Arrangement at Playhead", move |_: &mut Window, cx: &mut gpui::App| {
+                if placeholder_row(&s).is_some() { return; }
                 d.update(cx, |d, cx| { d.write("Scene to Arrangement", cx, |e| { let ids: Vec<(String, Option<String>)> = e.scene_clips(&s).into_iter().map(|i| (i, None)).collect(); e.to_arrangement(&ids, tick) }); });
             }).disabled(!editable));
             items.push(MenuItem::Divider);
@@ -944,7 +986,7 @@ impl SessionView {
             }).disabled(!editable));
             let (d, s) = (doc.clone(), sc.clone());
             items.push(MenuItem::new("Insert Scene Above", move |_: &mut Window, cx: &mut gpui::App| {
-                d.update(cx, |d, cx| { d.write("Insert Scene", cx, |e| { let at = e.song().session.scenes.iter().position(|x| x.id == s); e.add_scene("", at, true) }); });
+                d.update(cx, |d, cx| { d.write("Insert Scene", cx, |e| { let sc = real_scene(e, &s); let at = e.song().session.scenes.iter().position(|x| x.id == sc); e.add_scene("", at, true) }); });
             }).disabled(!editable));
         }
         let d = doc.clone();
@@ -960,6 +1002,7 @@ impl SessionView {
             items.push(MenuItem::Divider);
             let (d, s) = (doc.clone(), sc.clone());
             items.push(MenuItem::new("Delete Scene", move |_: &mut Window, cx: &mut gpui::App| {
+                if placeholder_row(&s).is_some() { return; }
                 d.update(cx, |d, cx| { d.write("Delete Scene", cx, |e| e.delete_scenes(&[s.clone()])); });
             }).disabled(!editable));
             let name = self.song(cx).session.scenes.iter().find(|x| x.id == sc).map_or(String::new(), |x| x.name.clone());
@@ -985,7 +1028,7 @@ impl SessionView {
         }
         let d = doc.clone();
         items.push(MenuItem::new("Insert Scene Here", move |_: &mut Window, cx: &mut gpui::App| {
-            d.update(cx, |d, cx| { d.write("Insert Scene", cx, |e| { let at = e.song().session.scenes.iter().position(|x| x.id == scene); e.add_scene("", at, true) }); });
+            d.update(cx, |d, cx| { d.write("Insert Scene", cx, |e| { let sc = real_scene(e, &scene); let at = e.song().session.scenes.iter().position(|x| x.id == sc); e.add_scene("", at, true) }); });
         }).disabled(!editable));
         let d = doc.clone();
         items.push(MenuItem::new("Add Scene", move |_: &mut Window, cx: &mut gpui::App| {
@@ -1326,11 +1369,15 @@ impl SessionView {
             let k = picked[..i].iter().filter(|x| x.span.t == c.span.t).count();
             Some((c.id.clone(), cols.get(col)?.id.clone(), k))
         }).collect();
-        let first = s0.unwrap_or(song.session.scenes.len());
+        let rows = row_ids(&song);
+        let first = s0.unwrap_or(rows.len());
         let made = self.doc.update(cx, |d, cx| d.write("Clips to Session", cx, |e| {
             let mut made = 0;
             for (id, track, k) in &plan {
-                let scene = match e.song().session.scenes.get(first + k) { Some(s) => s.id.clone(), None => e.add_scene("", None, false) };
+                let midi = e.song().clips.iter().find(|c| c.id == *id).map(|c| c.midi);
+                if !midi.is_some_and(|m| e.slot_fits(m, track)) { continue; }
+                let target = rows.get(first + k).cloned().unwrap_or_else(|| format!("+row{}", first + k));
+                let scene = real_scene(e, &target);
                 if e.arrangement_to_slot(id, track, &scene).is_some() { made += 1; }
             }
             made
@@ -1353,10 +1400,16 @@ impl SessionView {
                 if let Some((c, s)) = self.drop.take() {
                     let track = cols[c].id.clone();
                     let copy = ev.modifiers.alt;
+                    let rows = row_ids(&song);
+                    let target = match s { Some(i) => rows.get(i).cloned().unwrap_or_else(|| format!("+row{i}")), None => format!("+row{}", rows.len()) };
+                    let fits = song.session.clips.iter().find(|k| k.id == id).is_some_and(|k| song.tracks.iter().chain(song.returns.iter()).any(|t| t.id == track && !t.group && !t.vca && t.midi == k.midi));
                     self.doc.update(cx, |d, cx| d.write(if copy { "Copy Clip" } else { "Move Clip" }, cx, |e| {
-                        let scene = match s { Some(i) => song.session.scenes[i].id.clone(), None => e.add_scene("", None, false) };
+                        let fits = e.song().session.clips.iter().find(|k| k.id == id).is_some_and(|k| e.slot_fits(k.midi, &track));
+                        if !fits { return None; }
+                        let scene = real_scene(e, &target);
                         e.place_slot(&id, &track, &scene, copy)
                     }));
+                    if !fits { self.info = "A slot takes clips of its track's kind: MIDI on MIDI tracks, audio on audio tracks.".into(); }
                 }
             }
             Drag::Value { key, kind, with, .. } => {
@@ -1435,7 +1488,7 @@ impl SessionView {
         if m.platform || m.control || m.alt { return; }
         let song = self.song(cx);
         let cols = self.cols(cx);
-        let scenes: Vec<String> = song.session.scenes.iter().map(|s| s.id.clone()).collect();
+        let scenes = row_ids(&song);
         let mut keys: Vec<String> = cols.iter().filter(|c| c.holds_clips).map(|c| c.id.clone()).collect();
         keys.push("main".into());
         let at = self.slot.clone().or_else(|| scenes.first().map(|s| (keys[0].clone(), s.clone())));
@@ -1457,14 +1510,16 @@ impl SessionView {
             "escape" => { self.sel.clear(); self.slot = None; }
             "enter" => {
                 let Some((t, s)) = at else { return };
-                if t == "main" { self.mix.update(cx, |mx, cx| mx.launch_scene(&song, &s, cx)); } else { self.mix.update(cx, |mx, cx| mx.launch(&song, &t, &s, cx)); }
+                if placeholder_row(&s).is_some() { self.slot = Some((t, s)); }
+                else if t == "main" { self.mix.update(cx, |mx, cx| mx.launch_scene(&song, &s, cx)); }
+                else { self.mix.update(cx, |mx, cx| mx.launch(&song, &t, &s, cx)); }
             }
             "delete" | "backspace" => {
                 if !self.sel.is_empty() {
                     let ids = std::mem::take(&mut self.sel);
                     self.doc.update(cx, |d, cx| d.write(if ids.len() == 1 { "Delete Clip" } else { "Delete Clips" }, cx, |e| e.delete_slot_clips(&ids, true)));
                 } else if let Some((t, s)) = &self.slot {
-                    if t == "main" {
+                    if t == "main" && placeholder_row(s).is_none() {
                         let s = s.clone();
                         self.slot = None;
                         self.doc.update(cx, |d, cx| d.write("Delete Scene", cx, |e| e.delete_scenes(&[s])));
@@ -1489,11 +1544,18 @@ impl SessionView {
     pub fn insert_midi_clip(&mut self, track: &str, scene: &str, cx: &mut Context<Self>) {
         if !self.editable(cx) { return; }
         let song = self.song(cx);
+        if !song.tracks.iter().any(|x| x.id == track && x.midi && !x.group && !x.vca) {
+            self.info = "A MIDI clip goes in a MIDI track's slot.".into(); cx.notify(); return;
+        }
         let bar = project::tempo::ticks_per_bar(song.sig.0, song.sig.1);
         let (t, sc) = (track.to_string(), scene.to_string());
-        let id = self.doc.update(cx, |d, cx| d.write("Insert MIDI Clip", cx, move |e| e.add_slot_midi(&t, &sc, bar, "MIDI", &[], None, true)));
+        let (sc, id) = self.doc.update(cx, |d, cx| d.write("Insert MIDI Clip", cx, move |e| {
+            let sc = real_scene(e, &sc);
+            let id = e.add_slot_midi(&t, &sc, bar, "MIDI", &[], None, true);
+            (sc, id)
+        }));
         let Some(id) = id else { self.info = "A MIDI clip goes in a MIDI track's slot.".into(); cx.notify(); return };
-        self.slot = Some((track.to_string(), scene.to_string()));
+        self.slot = Some((track.to_string(), sc));
         self.sel = vec![id];
         self.open_selected(cx);
         self.info = "Insert MIDI Clip".into();
@@ -1546,10 +1608,13 @@ impl SessionView {
                 }).ok(); }),
                 access::Act::Scene(i) => ax::on_click(el, move |_, cx| { me.update(cx, |v, cx| {
                     let song = v.song(cx);
-                    let Some(sc) = song.session.scenes.get(i).map(|s| s.id.clone()) else { return };
+                    let rows = row_ids(&song);
+                    let Some(sc) = rows.get(i).cloned() else { return };
                     v.slot = Some(("main".into(), sc.clone()));
-                    v.mix.update(cx, |mx, cx| mx.launch_scene(&song, &sc, cx));
-                    v.info = format!("Scene {} launched.", i + 1);
+                    if placeholder_row(&sc).is_none() {
+                        v.mix.update(cx, |mx, cx| mx.launch_scene(&song, &sc, cx));
+                        v.info = format!("Scene {} launched.", i + 1);
+                    }
                     cx.notify();
                 }).ok(); }),
                 access::Act::Stop(c) => ax::on_click(el, move |_, cx| { me.update(cx, |v, cx| {
