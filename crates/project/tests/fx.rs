@@ -51,6 +51,12 @@ fn midi_devices_play_first_and_stay_ahead_of_the_instrument() {
     ed.remove_units(VOX, &["synth".to_string()]);
     ed.add_fx(VOX, &plug("piano", true), true);
     assert_eq!(&keys(&ed, VOX)[..3], ["chord", "arp", "piano"]);
+    // A unit moved, Option-dragged or pasted past the instrument settles back ahead of it too.
+    ed.place_unit(VOX, "arp", 4);
+    assert_eq!(&keys(&ed, VOX)[..3], ["chord", "arp", "piano"]);
+    let copy = ed.unit_copy(VOX, "chord").unwrap();
+    let pasted = ed.paste_unit(VOX, &copy, 5).unwrap();
+    assert_eq!(&keys(&ed, VOX)[..4], ["chord", "arp", pasted.as_str(), "piano"]);
 }
 
 #[test]

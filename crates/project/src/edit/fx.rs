@@ -307,6 +307,7 @@ impl Editor {
             }
         }
         Self::order_fx(&d, &rest.iter().map(|s| s.key.clone()).collect::<Vec<_>>());
+        Self::settle_note_fx(&d);
         self.commit();
     }
     /// Copies a slot, or a whole rack (`rack:<id>`), with its settings to `index` of another chain (or its own), as
