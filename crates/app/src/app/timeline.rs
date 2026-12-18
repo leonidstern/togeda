@@ -1666,7 +1666,7 @@ impl Timeline {
         let at = crate::nav::anchor_on_project(self.view.x_beats + mx / self.view.ppb, end);
         let max = crate::samples::max_ppb(self.data.project.bpm);
         let ppb = (self.view.ppb * f).clamp(MIN_PPB, max);
-        let width = (self.area.get().2 - self.view.lanes_x()).max(1.0) as f64;
+        let width = (self.area.get().2 - self.view.lanes_x() - self.cover_r.get()).max(1.0) as f64;
         let ax = (at - self.view.x_beats) * self.view.ppb; // where the anchor sits on screen
         let z = crate::nav::limit(crate::nav::Zoom { x_beats: at - ax / ppb, ppb }, end, width, MIN_PPB, max);
         (self.view.x_beats, self.view.ppb) = (z.x_beats, z.ppb);

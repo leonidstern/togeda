@@ -65,7 +65,7 @@ impl Staged {
 
 /// Whether `file` sits in a project folder named like it (a file opened from anywhere else, such as the Desktop, is
 /// not: that folder must never be renamed).
-fn own_folder(file: &Path) -> bool {
+pub(crate) fn own_folder(file: &Path) -> bool {
     file.parent().and_then(|d| d.file_name()).is_some_and(|d| file.file_stem() == Some(d))
 }
 
