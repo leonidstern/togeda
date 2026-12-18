@@ -38,11 +38,11 @@ pub(super) fn paint_picture(window: &mut Window, cx: &mut App, p: &PictureOv, v:
     toggle(window, cx, pr::Part::Show, "Show", p.show);
     toggle(window, cx, pr::Part::Lock, "Lock", p.lock);
     if let Some(b) = at(pr::Part::Name) { dh::io_box(window, cx, b, "File", &p.name, false); }
-    if let Some(b) = at(pr::Part::Offset) { dh::value_box(window, cx, b, &p.offset, false, false); }
+    if let Some(b) = at(pr::Part::Offset) { dh::value_box(window, cx, b, &p.offset, false, false, false); }
     if let Some(b) = at(pr::Part::Sync) {
         match &p.sync {
             Some((s, PicSync::Off)) => { dh::boxed(window, b, hex(theme::DANGER)); dh::centered(window, cx, s, b, T_XS, hex(theme::ON_ACCENT)); }
-            Some((s, PicSync::In)) => dh::value_box(window, cx, b, s, false, false),
+            Some((s, PicSync::In)) => dh::value_box(window, cx, b, s, false, false, false),
             _ => { dh::boxed(window, b, hex(theme::FILL_3)); dh::centered(window, cx, "Sync", b, T_XS, hex(theme::FG_3)); }
         }
     }
