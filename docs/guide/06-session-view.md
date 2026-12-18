@@ -15,6 +15,9 @@ and name, like a clip, and Main's strip sits under it. Main's **solo/cue**
 switch turns each track's **S** into a headphone, to cue tracks in your
 headphones while the speakers keep the mix (see [Cue](08-mixing.md#cue)).
 
+Session View always shows at least eight scene rows; an empty row becomes a
+scene the moment you put something in it.
+
 ![Session View](images/session-view.png)
 
 ## Fill the grid
