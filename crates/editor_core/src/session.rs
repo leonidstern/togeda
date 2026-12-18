@@ -934,8 +934,9 @@ impl Live {
     /// Whether plug-ins are in safe mode (off for this project).
     pub fn safe(&self) -> bool { self.chains.lock().unwrap().safe }
     /// Safe mode on (plug-ins off for this project) or off (they load again and the crash count starts over). The
-    /// chains and the snapshot go to the app again.
-    pub fn set_safe(&self, on: bool, song: &Song, tl: &Project) -> Result<()> {
+    /// chains and the snapshot go to the app again, with this person's part (`patch`: solo, launches, cue…), as every
+    /// other send has it (a plain `resend` dropped the solo until the next edit).
+    pub fn set_safe(&self, on: bool, song: &Song, tl: &Project, patch: impl Fn(&mut snapshot::SnapshotInput)) -> Result<()> {
         *self.safe_ask.lock().unwrap() = None;
         {
             let mut c = self.chains.lock().unwrap();
@@ -945,7 +946,7 @@ impl Live {
             c.safe_quiet = false;
         }
         if on { crate::safe::loaded(&self.project); } else { crate::safe::reset(&self.project); }
-        self.resend(song, tl)?;
+        self.resend_with(song, tl, patch)?;
         Ok(())
     }
     /// In safe mode, the next track whose plug-ins are off and how many are off counting it (Load Next's words).
@@ -954,21 +955,21 @@ impl Live {
     }
     /// Load Next (safe mode): the next track's plug-ins load, the rest stay off. With none left, safe mode ends as
     /// Load Plug-ins does. Returns the track's name.
-    pub fn safe_load_next(&self, song: &Song, tl: &Project) -> Result<Option<String>> {
+    pub fn safe_load_next(&self, song: &Song, tl: &Project, patch: impl Fn(&mut snapshot::SnapshotInput)) -> Result<Option<String>> {
         let Some((id, name, _)) = self.safe_next(song) else { return Ok(None) };
-        self.safe_load_track(&id, song, tl)?;
+        self.safe_load_track(&id, song, tl, patch)?;
         Ok(Some(name))
     }
     /// A track's Load Plug-ins in safe mode: its chain loads, the rest stay off; the last one ends safe mode.
-    pub fn safe_load_track(&self, id: &str, song: &Song, tl: &Project) -> Result<()> {
+    pub fn safe_load_track(&self, id: &str, song: &Song, tl: &Project, patch: impl Fn(&mut snapshot::SnapshotInput)) -> Result<()> {
         let all_back = {
             let mut c = self.chains.lock().unwrap();
             if !c.safe { return Ok(()); }
             c.safe_on.insert(id.to_string());
             c.safe_next(song).is_none()
         };
-        if all_back { return self.set_safe(false, song, tl); }
-        self.resend(song, tl)?;
+        if all_back { return self.set_safe(false, song, tl, patch); }
+        self.resend_with(song, tl, patch)?;
         Ok(())
     }
     /// Tracks brought back so far in safe mode (the bar stays while there are any).

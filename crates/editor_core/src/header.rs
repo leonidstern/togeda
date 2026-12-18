@@ -100,8 +100,11 @@ pub struct Head {
     /// A VCA (no pan box, no plug-ins); the colors of the groups it sits in, outermost first (Logic's stacks: each an
     /// indent with a line in that group's color).
     pub vca: bool, pub groups: Vec<u32>,
-    /// Solo Safe (S is framed).
+    /// Solo Safe (a lock beside the S).
     pub safe: bool,
+    /// How the key set in use toggles Solo Safe from S ("Cmd-click S"; "" when only the track's menu does, Live's
+    /// set; #919), for S's words. None: not asked for (the words then name no gesture).
+    pub safe_how: Option<&'static str>,
     /// Live's track activator: the track's number, lit (yellow) while the track plays, grey while it is muted.
     pub label: String, pub mute: bool,
     /// Soloed, for me only.
@@ -265,7 +268,7 @@ pub fn words(h: Hit, head: &Head, name: &str) -> String {
         Hit::Mute => if head.mute { format!("{name} is off (muted) · click to turn it on · Option-click: every track") } else { format!("{name} is on · click to mute it · Option-click: every track") },
         Hit::Solo if head.cue.is_some() => if head.cue == Some(true) { format!("{name} is cued: you hear it on Cue Out, before its fader · click to stop · Cmd-click: cue it alone") }
             else { format!("Cue {name}: hear it on Cue Out before its fader, Main stays as it is · Cmd-click: cue it alone · Option-click: every track") },
-        Hit::Solo => if head.solo { format!("{name} is soloed, for you only · click to turn it off") } else { format!("Solo {name}: only you hear the soloed tracks · Cmd-click: Solo Safe") },
+        Hit::Solo => solo_words(head, name),
         Hit::Vol => format!("{name} volume: drag or scroll to change it, double-click to type, Option-click for 0 dB"),
         Hit::Output => format!("{name} Output: where it plays · {}", head.output.as_deref().unwrap_or("Main")),
         Hit::Input => format!("{name} Input: what it records · {}", head.input.as_deref().unwrap_or("None")),
@@ -276,6 +279,20 @@ pub fn words(h: Hit, head: &Head, name: &str) -> String {
         Hit::Tag(Tag::Inactive) => "Inactive: plays nothing and its plug-ins don't run · right-click the header: Make Active".into(),
         Hit::Tag(Tag::Time) => "Time track: clips and automation stay at their time when the tempo changes · right-click the header to change the timebase".into(),
     }
+}
+
+/// S's words (#919): a Solo Safe track says so and how the key set in use turns it off; else solo, and the set's way
+/// to Solo Safe (`Head::safe_how`: a click, or "" for the track's menu only).
+fn solo_words(head: &Head, name: &str) -> String {
+    let how = head.safe_how.map(|g| if g.is_empty() { "the track's menu (Solo Safe)".to_string() } else { g.to_string() });
+    if head.safe {
+        let off = how.map_or(String::new(), |h| format!(" · {h} to turn it off"));
+        let click = if head.solo { "click to turn its solo off" } else { "click to solo it" };
+        return format!("{name} is Solo Safe: it plays through other tracks' solo{off} · {click}");
+    }
+    if head.solo { return format!("{name} is soloed, for you only · click to turn it off"); }
+    let safe = how.map_or(String::new(), |h| format!(" · Solo Safe: {h}"));
+    format!("Solo {name}: only you hear the soloed tracks{safe}")
 }
 
 /// "Anna", "3 tracks": a toast's subject (web `tracksText`).
@@ -291,6 +308,16 @@ pub fn inactive_said(names: &[String], off: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // #919: a Solo Safe track's S says it plays through other tracks' solo and how this key set turns it off.
+    #[test]
+    fn a_solo_safe_tracks_s_says_so_and_how_the_key_set_turns_it_off() {
+        let safe = |how: &'static str| words(Hit::Solo, &Head { safe: true, safe_how: Some(how), ..Default::default() }, "Pad");
+        assert_eq!(safe("Cmd-click S"), "Pad is Solo Safe: it plays through other tracks' solo · Cmd-click S to turn it off · click to solo it");
+        assert!(safe("").contains("the track's menu (Solo Safe) to turn it off"), "Live's set has no click for it");
+        let plain = |how: &'static str| words(Hit::Solo, &Head { safe_how: Some(how), ..Default::default() }, "Pad");
+        assert!(plain("Control-click S").ends_with("· Solo Safe: Control-click S"));
+        assert!(!plain("").contains("Cmd-click"), "Live's Cmd-click solos, it isn't Solo Safe");
+    }
     #[test]
     fn the_status_slot_says_who_holds_the_track_back_and_is_empty_otherwise() {
         assert_eq!(status(Some("Claude"), false).as_deref(), Some("Muted while Claude works"));

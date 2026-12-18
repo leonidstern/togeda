@@ -1113,6 +1113,9 @@ impl Shooter {
             "preview" => { let at: f64 = v.trim().parse()?; self.with_browser(move |b, cx| b.shot_preview("MIX 0006 [2026-05-05 180507]", at, cx))? }
             // `engine:fake`: Play and Stop work with no app connected (the playhead stands where play started).
             "engine" if v == "fake" => self.with_timeline(|t, _| t.fake_engine = true)?,
+            // `keys:pt` / `keys:live` / `keys:logic`: the key set the mouse rules read from now (Solo Safe's click,
+            // #919). Kept in shots' own prefs: a script that changes it puts `keys:live` back at its end.
+            "keys" => { crate::commands::KeySet::from_code(v.trim()).save(); self.park(); }
             // `reopen:project`, the project as the next launch opens it: the view kept now, the timeline's own marks gone, the kept view read.
             "reopen" => self.with_timeline(|t, cx| {
                 t.keep_view_now(cx);

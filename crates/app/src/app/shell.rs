@@ -2000,6 +2000,10 @@ impl Shell {
             // Every track's volume and pan, for scripts that check nothing changed them (the wheel only scrolls).
             g.push(("mix_values", s.tracks.iter().map(|t| format!("{:.1}/{:.2}", t.volume_db, t.pan)).collect::<Vec<_>>().join(" ")));
             g.push(("muted_tracks", names(&|t| t.mute)));
+            // Soloed for me (the Mix) and Solo Safe (the song), by name.
+            let solo = self.mix.read(cx).solo.clone();
+            g.push(("soloed_tracks", names(&|t| solo.contains(&t.id))));
+            g.push(("solo_safe_tracks", names(&|t| t.safe)));
             g.push(("hidden_tracks", names(&|t| d.hidden.contains(&t.id)))); // for this person (the Tracks list)
             g.push(("group_tracks", names(&|t| t.group)));
             // Each header's chips after its name as drawn ("Bass: Inactive, Time"), tracks without any left out.

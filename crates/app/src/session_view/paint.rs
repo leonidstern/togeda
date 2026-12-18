@@ -615,10 +615,14 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
             Part::Solo if f.cue_mode => toggle::cue(window, cx, rb(b, ox, oy), f.cue.contains(id)),
             Part::Solo => {
                 let (on, safe) = (f.solo.contains(id), col.unwrap().safe);
-                let ring = safe.then(|| theme::c(if on { theme::FG } else { theme::FG_2 }));
-                toggle::boxed(window, rb(b, ox, oy), theme::c(if on { theme::ACCENT } else { theme::FILL_3_SOLID }), ring);
+                toggle::boxed(window, rb(b, ox, oy), theme::c(if on { theme::ACCENT } else { theme::FILL_3_SOLID }), None);
                 if f.editable { toggle::hot(window, rb(b, ox, oy)); }
-                label(window, cx, "S", b, ox, oy, theme::T_MICRO, if on { theme::ON_ACCENT } else { theme::FG }, TextAlign::Center);
+                if safe {
+                    // Solo Safe: a lock beside the S (#919).
+                    toggle::solo_face(window, cx, (b.x + ox, b.y + oy, b.w, b.h), theme::T_MICRO, theme::c(if on { theme::ON_ACCENT } else { theme::FG }), true);
+                } else {
+                    label(window, cx, "S", b, ox, oy, theme::T_MICRO, if on { theme::ON_ACCENT } else { theme::FG }, TextAlign::Center);
+                }
             }
             // Main's name: whole, centered on its box (in a slim strip the box is narrower than label's insets allow).
             Part::Name if !compact => toggle::text(window, cx, "Main", b.x + ox + b.w / 2.0, b.y + oy + (b.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, theme::c(theme::FG), TextAlign::Center),

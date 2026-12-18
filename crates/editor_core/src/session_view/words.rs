@@ -21,6 +21,9 @@ pub struct Strip {
     pub midi: bool, pub instrument: Option<String>,
     /// Cue (G1 of the cue options): the Solo/Cue switch on Cue, this track cued, the Cue volume.
     pub cue_mode: bool, pub cued: bool, pub cue_db: f64,
+    /// How the key set in use toggles Solo Safe from S ("Cmd-click S", "Control-click S"; "" when only the track's
+    /// menu does, Live's set; #919).
+    pub safe_how: &'static str,
 }
 
 fn db(v: f64) -> String { if v <= -60.0 { "off (−inf dB)".into() } else { crate::typo::minus(&format!("{v:.1} dB")) } }
@@ -35,10 +38,17 @@ pub fn strip(part: Part, s: &Strip) -> String {
         Part::Solo if s.cue_mode => format!("{} Cmd-click: cue only {n}. Option-click: {}.",
             if s.cued { format!("{n} is cued: you hear it on Cue Out before its fader. Click to stop cueing it.") } else { format!("Cue {n}: hear it on Cue Out before its fader; Main stays as it is.") },
             if s.cued { "stop cueing every track" } else { "cue every track" }),
-        Part::Solo => format!("{} Option-click: {}. Cmd-click: {}.",
-            if s.soloed { format!("{n} is soloed, for you only. Click to unsolo it.") } else { format!("Solo {n}: only you hear it.") },
-            if s.soloed { "unsolo every track" } else { "solo every track" },
-            if s.safe { "solo safe is on (other solos never mute it), turn it off" } else { "solo safe, so other solos never mute it" }),
+        Part::Solo => {
+            // The key set's way to Solo Safe (#919): Pro Tools' Cmd-click, Logic's Control-click, Live's track menu.
+            let how = if s.safe_how.is_empty() { "the track's menu (Solo Safe)" } else { s.safe_how };
+            let state = match (s.safe, s.soloed) {
+                (true, on) => format!("{n} is Solo Safe: it plays through other tracks' solo; {how} to turn it off. Click to {} it.", if on { "unsolo" } else { "solo" }),
+                (false, true) => format!("{n} is soloed, for you only. Click to unsolo it."),
+                (false, false) => format!("Solo {n}: only you hear it."),
+            };
+            let safe = if s.safe { String::new() } else { format!(" Solo Safe (other solos never mute it): {how}.") };
+            format!("{state} Option-click: {}.{safe}", if s.soloed { "unsolo every track" } else { "solo every track" })
+        }
         Part::Volume | Part::Fader => format!("{n} volume: {}. Drag to change it (Shift: fine), double-click to type, Option-click for 0 dB.", db(s.volume)),
         Part::Pan => format!("{n} pan: {}. Drag to change it (Shift: fine), double-click to type, Option-click to center.", pan(s.pan)),
         Part::Peak => "Peak level: the loudest since the last reset. Click to reset.".into(),
@@ -139,6 +149,10 @@ mod tests {
         let s = Strip { name: "Bass".into(), label: "2".into(), volume: -6.0, pan: -0.5, sends: vec![("A".into(), "Reverb".into(), -60.0, true)], ..Default::default() };
         assert_eq!(strip(Part::Activator, &s), "Bass is on (track 2). Click to turn it off. Option-click: every track.");
         assert!(strip(Part::Solo, &s).starts_with("Solo Bass: only you hear it."));
+        // #919: the key set's way to Solo Safe; Live's set has no click for it, so the words never say Cmd-click there.
+        assert!(strip(Part::Solo, &s).ends_with("Solo Safe (other solos never mute it): the track's menu (Solo Safe)."), "{}", strip(Part::Solo, &s));
+        let pt = Strip { safe: true, safe_how: "Cmd-click S", ..s.clone() };
+        assert!(strip(Part::Solo, &pt).starts_with("Bass is Solo Safe: it plays through other tracks' solo; Cmd-click S to turn it off. Click to solo it."));
         assert!(strip(Part::Volume, &s).contains("−6.0 dB"));
         assert!(strip(Part::Pan, &s).contains("25 left"));
         assert!(strip(Part::Send(0), &s).starts_with("Send A (Reverb) of Bass: off."));

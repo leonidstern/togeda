@@ -400,6 +400,7 @@ impl SessionView {
                 input: c.input.clone(), output: c.output.clone(), mono: false, bypass: false,
                 midi: c.midi, instrument: c.instrument.as_ref().map(|(_, n)| n.clone()),
                 cue_mode: mix.cue_mode, cued: mix.cue.contains(&id), cue_db: mix.cue_db,
+                safe_how: crate::commands::KeySet::saved().solo_safe_gesture().unwrap_or(""),
             },
         }
     }
@@ -731,7 +732,8 @@ impl SessionView {
             }
             Part::Solo => {
                 let col = col.unwrap();
-                if m.platform {
+                // The key set's Solo Safe click (#919): Pro Tools' Cmd-click; Logic's Control-click is a right press.
+                if crate::commands::KeySet::saved().solo_safe_click(m.platform, false) {
                     mixer::write_solo_safe(&self.doc, &id, !col.safe, cx);
                     self.info = format!("Solo safe {} for {}.", if col.safe { "off" } else { "on" }, col.name);
                 } else {
@@ -891,7 +893,20 @@ impl SessionView {
                 if !self.doc.read(cx).selected_tracks().contains(&id) { self.head_down(&song, &cols, c, Modifiers::default(), cx); }
                 Pop::Track(id)
             }
-            Some(Hit::Strip(..)) | Some(Hit::Grip) | Some(Hit::Width(_)) => return,
+            Some(Hit::Strip(c, compact)) => {
+                // Logic's Control-click on S (a right press on a Mac) is its Solo Safe (#919); the strip has no menu.
+                if let Some(c) = c.filter(|_| crate::commands::KeySet::saved().solo_safe_click(false, true) && !self.mix.read(cx).cue_mode) {
+                    let r = self.hit_at(x, y).map(|i| i.r);
+                    let parts = r.map(|r| strip_parts(r, &paint::spec(Some(&cols[c]), song.returns.len(), compact, self.sends_scroll))).unwrap_or_default();
+                    if parts.iter().any(|(b, p)| *p == Part::Solo && b.contains(x, y)) && self.editable(cx) && !cols[c].ret {
+                        mixer::write_solo_safe(&self.doc, &cols[c].id, !cols[c].safe, cx);
+                        self.info = format!("Solo safe {} for {}.", if cols[c].safe { "off" } else { "on" }, cols[c].name);
+                        cx.notify();
+                    }
+                }
+                return;
+            }
+            Some(Hit::Grip) | Some(Hit::Width(_)) => return,
             _ => Pop::Scene(None),
         };
         let o = self.placed.borrow().1;
@@ -1139,6 +1154,9 @@ impl SessionView {
                 d.update(cx, |d, cx| { d.write("Move Out of Group", cx, |e| e.move_into_group(&i, None)); });
             }).disabled(!editable));
         }
+        // Solo Safe in every key set (#919: Live has no click for it, so this row is its way in).
+        let (d, i, safe) = (doc.clone(), id.clone(), t.safe);
+        items.push(MenuItem::new("Solo Safe", move |_: &mut Window, cx: &mut gpui::App| mixer::write_solo_safe(&d, &i, !safe, cx)).checked(safe).disabled(!editable));
         // Mix groups (Pro Tools): volume (relative), mute, solo and selection move together.
         items.push(MenuItem::Divider);
         items.push(MenuItem::Heading("Mix Group".into()));

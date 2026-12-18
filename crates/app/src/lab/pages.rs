@@ -178,7 +178,7 @@ const ICONS: &[Icon] = &[
     Icon::Play, Icon::Stop, Icon::Record, Icon::Loop, Icon::Comment, Icon::History, Icon::Share, Icon::Export, Icon::Import, Icon::Bug,
     Icon::Sidebar, Icon::Gauge, Icon::Midi, Icon::Keyboard, Icon::ViewArrange, Icon::ViewSession, Icon::UpDown, Icon::Chevron, Icon::Headphones,
     Icon::Projects, Icon::Wave, Icon::Mic, Icon::Plug, Icon::Section, Icon::Library, Icon::Folder, Icon::Close, Icon::Dots, Icon::Pin,
-    Icon::Search, Icon::PlaySm, Icon::StopSm, Icon::Sparkle,
+    Icon::Search, Icon::PlaySm, Icon::StopSm, Icon::Sparkle, Icon::Lock,
 ];
 
 fn icons(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
@@ -412,7 +412,7 @@ fn meter(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
 
 fn toggles(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
     let b = |f: fn(&mut Window, &mut gpui::App, gpui::Bounds<gpui::Pixels>)| canvas(|_, _, _| (), move |bb, _, window, cx| f(window, cx, bb)).size(px(theme::H_CTL_XS)).into_any_element();
-    let g = Grid::new(lab, "M and S boxes", &["On", "Off", "Off, dimmed", "Safe"])
+    let g = Grid::new(lab, "M and S boxes", &["On", "Off", "Off, dimmed", "Safe", "Safe, on"])
         .row("Activator", vec![
             b(|w, cx, bb| kit::toggle::activator(w, cx, bb, "1", true, false)),
             b(|w, cx, bb| kit::toggle::activator(w, cx, bb, "1", false, false)),
@@ -424,6 +424,7 @@ fn toggles(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
             b(|w, cx, bb| kit::toggle::solo(w, cx, bb, false, false)),
             div().into_any_element(),
             b(|w, cx, bb| kit::toggle::solo(w, cx, bb, false, true)),
+            b(|w, cx, bb| kit::toggle::solo(w, cx, bb, true, true)),
         ])
         .done();
     section("As on track headers and Session View strips", g)

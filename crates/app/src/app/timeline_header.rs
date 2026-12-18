@@ -94,6 +94,7 @@ impl Timeline {
             else if t.group { Some((false, song.tracks.iter().filter(|x| x.parent.as_deref() == Some(id)).count())) } else { None };
         Head {
             midi: t.midi, takes: t.lanes.len(), take: header::take_word(song, t), members, vca: t.vca, groups, safe: t.safe,
+            safe_how: None, // the info bar's words add the key set's (timeline.rs)
             time: t.timebase == "time",
             off: t.off,
             armed: self.mix.read(cx).armed.as_deref() == Some(id),
@@ -254,7 +255,8 @@ impl Timeline {
         mixer::write_mute(&doc, &ids, mute, cx);
         self.status(format!("{name} is {}.", if mute { "off (muted)" } else { "on" }));
     }
-    /// S: solo for me only (Option-click: every track), Cmd-click Solo Safe for everyone.
+    /// S: solo for me only (Option-click: every track); the key set's Solo Safe click (Pro Tools' Cmd-click; Logic's
+    /// Control-click comes as a right press, `solo_safe_right`) toggles Solo Safe for everyone instead (#919).
     pub(super) fn solo_track(&mut self, id: &str, alt: bool, cmd: bool, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let song = doc.read(cx).song.clone();
@@ -266,15 +268,33 @@ impl Timeline {
             let cued = self.mix.read(cx).cue.contains(id);
             return self.status(if cued { format!("{} is cued: you hear it on Cue Out, before its fader.", t.name) } else { format!("{} is no longer cued.", t.name) });
         }
-        if cmd {
-            mixer::write_solo_safe(&doc, id, !t.safe, cx);
-            return self.status(format!("Solo safe {} for {}.", if t.safe { "off" } else { "on" }, t.name));
-        }
+        if crate::commands::KeySet::saved().solo_safe_click(cmd, false) { return self.toggle_solo_safe(id, cx); }
         let all: Vec<String> = song.tracks.iter().map(|t| t.id.clone()).collect();
         let linked = mixer::targets(&song, id, &doc.read(cx).selected_tracks(), true);
         let set = if alt { Some(all) } else if linked.len() > 1 { Some(linked) } else { None };
         self.mix.update(cx, |m, cx| m.solo_tracks(id, set.as_deref(), alt, cx));
         self.status(format!("Solo {}: for you only.", t.name));
+    }
+
+    /// Solo Safe on `id` or off, for everyone (the header's menu, Track › Solo Safe, the set's Solo Safe click).
+    pub(super) fn toggle_solo_safe(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let Some((safe, name)) = doc.read(cx).song.tracks.iter().find(|t| t.id == id && !t.vca).map(|t| (t.safe, t.name.clone())) else { return };
+        mixer::write_solo_safe(&doc, id, !safe, cx);
+        self.status(if safe { format!("{name} is no longer Solo Safe.") } else { format!("{name} is Solo Safe: it plays through other tracks' solo.") });
+    }
+    /// A right press on a header's S: in Logic's set (whose Control-click is a right press on a Mac) it toggles Solo
+    /// Safe and opens no menu. True when it did.
+    pub(super) fn solo_safe_right(&mut self, x: f32, y: f32, cx: &mut Context<Self>) -> bool {
+        if !crate::commands::KeySet::saved().solo_safe_click(false, true) || y < self.view.top() || x >= header_w() { return false; }
+        if self.mix.read(cx).cue_mode || self.in_main(y) || self.ret_at(y).is_some() || self.in_picture(y) { return false; }
+        let Some(row) = self.track_row(y) else { return false };
+        let id = self.data.project.tracks[row].id.clone();
+        let (top, h) = (self.row_top(row), self.data.rows.track_h_of(row));
+        if self.head_hit(&self.head_of(&id, cx), &id, x, y - top, h) != Some(Hit::Solo) { return false; }
+        self.toggle_solo_safe(&id, cx);
+        cx.notify();
+        true
     }
 
     /// Record Enable: this person's, one track at a time; not while a take records.
@@ -419,6 +439,9 @@ impl Timeline {
             }).collect()));
         }
         if !t.vca {
+            // Solo Safe in every key set (#919: Live has no click for it, so this row is its way in).
+            let i5 = t.id.clone();
+            after.push(MenuItem::new("Solo Safe", act(me, move |tl, cx| tl.toggle_solo_safe(&i5, cx))).checked(t.safe));
             after.push(MenuItem::new(if t.off { "Make Active" } else { "Make Inactive" }, act(me, move |tl, cx| tl.make_inactive(&i4, cx))));
         }
         // Safe mode, one track at a time (REAPER's FX online): this track's plug-ins load, the rest stay off.

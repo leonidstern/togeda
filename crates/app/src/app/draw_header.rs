@@ -41,7 +41,7 @@ pub(super) fn value_box(window: &mut Window, cx: &mut App, r: (f32, f32, f32, f3
     line.paint(point(px(x), px(y)), px(T_XS + 4.0), TextAlign::Left, None, window, cx).ok();
 }
 
-/// Live's activator (the number, yellow while it plays), S (blue while soloed for me; Solo Safe framed) and Record Enable
+/// Live's activator (the number, yellow while it plays), S (blue while soloed for me; Solo Safe a lock beside it) and Record Enable
 /// (a red dot, white on red while armed, breathing while a take records on it): the grid's top row.
 #[allow(clippy::too_many_arguments)]
 fn number_and_solo(window: &mut Window, cx: &mut App, ox: f32, y: f32, label: &str, on: bool, solo: bool, safe: bool, arm: Option<bool>, taking: bool, cue: Option<bool>) {
@@ -55,8 +55,7 @@ fn number_and_solo(window: &mut Window, cx: &mut App, ox: f32, y: f32, label: &s
     } else {
         boxed(window, s, hex(if solo { theme::ACCENT } else { theme::FILL_3 }));
         crate::kit::hot::paint(window, s);
-        if safe { framed(window, s, hex(if solo { theme::FG } else { theme::FG_2 })); }
-        centered(window, cx, "S", s, T_XS, hex(if solo { theme::ON_ACCENT } else { theme::FG }));
+        crate::kit::toggle::solo_face(window, cx, s, T_XS, hex(if solo { theme::ON_ACCENT } else { theme::FG }), safe);
     }
     if let Some(armed) = arm {
         let a = at(ox, y, hd::arm());

@@ -1383,6 +1383,8 @@ impl Timeline {
             let top = self.row_top(row);
             let head = self.head_of(&t.id, cx);
             if let Some(h) = self.head_hit(&head, &t.id, x, y - top, self.data.rows.track_h_of(row)) {
+                // S's words name the key set's Solo Safe click (#919).
+                let head = crate::header::Head { safe_how: Some(crate::commands::KeySet::saved().solo_safe_gesture().unwrap_or("")), ..head };
                 return Over::Said(crate::header::words(h, &head, &t.name));
             }
             return Over::Header { name: t.name.clone(), knob: None };
