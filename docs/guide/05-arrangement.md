@@ -674,8 +674,8 @@ track. A MIDI track's header says **MIDI**.
   duplicate the track (clicking the header lets go of selected clips).
 - **Compact headers.** Each header has the name on one line, with the chat
   button at its end. Under it is **Out**, where the track plays, then the plug-ins on one line. On the
-  right is a small grid: the track number, **S** and the red dot (**Record Enable**), with volume and pan
-  under them. Click **Out** to pick another track or Main. A long name ends in "…", and the info bar
+  right is a small grid: the track number, **S** and the record dot (**Record Enable**, red while armed), with volume and pan
+  under them. The number is grey while the track plays and fades when it is off. Values you haven't changed (**Out Main**, **0.0**, **C**) are drawn fainter, so the ones you changed stand out. Click **Out** to pick another track or Main. A long name ends in "…", and the info bar
   shows it in full.
 - **Make a track taller for more.** From about one and a third times the standard height, a track shows **In**
   (what it records) under **Out**, then every plug-in on a line of its own. Headers never grow by themselves:
@@ -792,9 +792,9 @@ To record:
 
 1. Pick what the track records: its **Input** (see below). A new track's
    Input is **None**, so nothing records by accident.
-2. Click the red dot on the track's header (**Record Enable**). With none
+2. Click the record dot on the track's header (**Record Enable**): it turns red. With none
    picked, Togeda records on the selected track if it's empty. Takes are
-   audio, so they go on audio tracks: MIDI tracks have no red dot.
+   audio, so they go on audio tracks: MIDI tracks have no record dot.
 3. Click **Record** in the toolbar, or press **R** or **F9**. The project
    plays from the playhead and the take records.
 4. Click **Record** again, or press **R**, to stop.
@@ -837,7 +837,7 @@ such as **−2.1.1**.
 
 **See what you're recording.** While a take records, it shows in red on its
 track from where it started to the playhead, and its waveform draws in as it
-comes, so you see the level and the gaps while you play. The red dot of the
+comes, so you see the level and the gaps while you play. The record dot of the
 track that records breathes, so you can tell it from a track that is only armed.
 
 **Replace just the bars you missed.** To punch in:

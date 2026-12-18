@@ -453,8 +453,8 @@ fn value_box(window: &mut Window, cx: &mut App, b: R, ox: f32, oy: f32, text: &s
     label(window, cx, text, vb, ox, oy, theme::T_MICRO, color, TextAlign::Center);
 }
 
-/// In and Out: a menu button as the web kit's Select (the prefix, the pick, a chevron at the right).
-fn menu_box(window: &mut Window, cx: &mut App, b: R, ox: f32, oy: f32, text: &str, prefix: &str) {
+/// In and Out: a menu button as the web kit's Select (the prefix, the pick, a chevron at the right); fainter when quiet.
+fn menu_box(window: &mut Window, cx: &mut App, b: R, ox: f32, oy: f32, text: &str, prefix: &str, quiet: bool) {
     toggle::boxed(window, rb(b, ox, oy), theme::c(theme::FILL_3_SOLID), None);
     toggle::hot(window, rb(b, ox, oy));
     // As the toolbar's small selects (Leo 2026-12-04, pin 59): a 16 pt box, 10 pt words (8 read too small in Togeda Edge: Leo 2026-12-04, "keep fixes but adapt"), the caption in FG_2.
@@ -463,7 +463,7 @@ fn menu_box(window: &mut Window, cx: &mut App, b: R, ox: f32, oy: f32, text: &st
     let slim = b.w < 100.0;
     let lead = toggle::text_w(window, prefix, theme::T_MICRO) + if slim { 2.0 } else { 9.0 };
     let vb = R { x: b.x + lead, w: (b.w - lead - if slim { 10.0 } else { 14.0 }).max(1.0), ..b };
-    label(window, cx, text, vb, ox, oy, theme::T_MICRO, theme::FG, TextAlign::Left);
+    label(window, cx, text, vb, ox, oy, theme::T_MICRO, if quiet { theme::FG_3 } else { theme::FG }, TextAlign::Left);
     // The chevron: two 1 px lines, 5 x 2.5, in the last 9 px.
     let (cx0, cy0) = (b.x + b.w - if slim { 9.0 } else { 10.5 } + ox, b.y + b.h / 2.0 - 1.0 + oy);
     let mut pb = PathBuilder::stroke(px(theme::LINE_W));
@@ -526,13 +526,19 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
     let sp = spec(col, f.returns.len(), compact, f.sends_scroll);
     for (b, part) in strip_parts(r, &sp) {
         match part {
+            // Record Enable: a hollow ring at rest, white on red while armed.
             Part::Arm => {
                 let on = f.armed.as_deref() == Some(id);
                 toggle::boxed(window, rb(b, ox, oy), theme::c(if on { theme::DANGER } else { theme::FILL_3_SOLID }), None);
                 if f.editable { toggle::hot(window, rb(b, ox, oy)); }
                 let d = 6.0;
                 let dot = R::new(b.x + (b.w - d) / 2.0, b.y + (b.h - d) / 2.0, d, d);
-                window.paint_quad(gpui::quad(rb(dot, ox, oy), gpui::Corners::all(theme::round(d)), theme::c(if on { theme::FG } else { theme::DANGER }), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
+                let (bg, widths, border) = if on {
+                    (theme::c(theme::FG), gpui::Edges::default(), gpui::transparent_black())
+                } else {
+                    (gpui::transparent_black(), gpui::Edges::all(px(theme::LINE_W)), theme::c(theme::FG_3))
+                };
+                window.paint_quad(gpui::quad(rb(dot, ox, oy), gpui::Corners::all(theme::round(d)), bg, widths, border, gpui::BorderStyle::Solid));
             }
             Part::Mono | Part::Bypass => {
                 let (on, txt) = if part == Part::Mono { (f.mono, "Mono") } else { (f.bypass, "Bypass") };
@@ -553,8 +559,11 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                     label(window, cx, "+ Instrument", b, ox, oy, theme::T_MICRO, theme::FG_2, TextAlign::Left);
                 }
             },
-            Part::Input => menu_box(window, cx, b, ox, oy, &col.unwrap().input, "In"),
-            Part::Output => menu_box(window, cx, b, ox, oy, &col.unwrap().output, "Out"),
+            Part::Input => menu_box(window, cx, b, ox, oy, &col.unwrap().input, "In", false),
+            Part::Output => {
+                let out = &col.unwrap().output;
+                menu_box(window, cx, b, ox, oy, out, "Out", out == "Main");
+            }
             Part::Send(i) => {
                 let (db, _) = col.unwrap().sends[i];
                 if compact {
@@ -592,25 +601,33 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                 label(window, cx, &t, b, ox, oy, theme::T_MICRO, if red { theme::DANGER } else { theme::FG }, TextAlign::Center);
             }
             Part::Volume => {
-                value_box(window, cx, b, ox, oy, &fmt_vol(vol), None, if auto_vol { theme::ACCENT } else { theme::FG });
+                let t = fmt_vol(vol);
+                let ink = if auto_vol { theme::ACCENT } else if t == DEFAULT_VOL_TEXT { theme::FG_3 } else { theme::FG };
+                value_box(window, cx, b, ox, oy, &t, None, ink);
                 if let Some((by, a)) = f.washes.get(&format!("vol:{id}")) { crate::app::draw::wash(window, rb(b, ox, oy), by, *a, theme::R1); }
             }
             Part::Pan => {
                 let p = col.unwrap().pan;
-                if compact { value_box(window, cx, b, ox, oy, &fmt_pan(p), None, if auto_pan { theme::ACCENT } else { theme::FG }); } else {
+                let t = fmt_pan(p);
+                let quiet = t == DEFAULT_PAN_TEXT;
+                if compact {
+                    let ink = if auto_pan { theme::ACCENT } else if quiet { theme::FG_3 } else { theme::FG };
+                    value_box(window, cx, b, ox, oy, &t, None, ink);
+                } else {
                     knob::paint_in(window, rb(b, ox, oy), ((p + 1.0) / 2.0) as f32, 0.5, knob_state(window, f, b, ox, oy), theme::c(theme::ACCENT));
-                    label(window, cx, &fmt_pan(p), R::new(b.x - 8.0, b.y + b.h, b.w + 16.0, 10.0), ox, oy, theme::T_MICRO, if auto_pan { theme::ACCENT } else { theme::FG_2 }, TextAlign::Center);
+                    let ink = if auto_pan { theme::ACCENT } else if quiet { theme::FG_3 } else { theme::FG_2 };
+                    label(window, cx, &t, R::new(b.x - 8.0, b.y + b.h, b.w + 16.0, 10.0), ox, oy, theme::T_MICRO, ink, TextAlign::Center);
                 }
                 if let Some((by, a)) = f.washes.get(&format!("pan:{id}")) { crate::app::draw::wash(window, rb(b, ox, oy), by, *a, theme::R1); }
             }
             // The kit's activator and S at the strip's size: 10 pt regular words, the number not bold (Live's mixer).
             Part::Activator => {
                 let on = !col.unwrap().mute;
-                let mut bg = theme::c(if on { theme::WARNING } else { theme::FILL_2_TWICE_SOLID });
+                let mut bg = theme::c(if on { theme::FILL_3_SOLID } else { theme::FILL_2_TWICE_SOLID });
                 if !f.editable { bg.a = 0.6; }
                 toggle::boxed(window, rb(b, ox, oy), bg, None);
                 if f.editable { toggle::hot(window, rb(b, ox, oy)); }
-                label(window, cx, &col.unwrap().label, b, ox, oy, theme::T_MICRO, if on { theme::LABEL } else { theme::FG_3 }, TextAlign::Center);
+                label(window, cx, &col.unwrap().label, b, ox, oy, theme::T_MICRO, if on { theme::FG } else { theme::FG_3 }, TextAlign::Center);
             }
             Part::Solo if f.cue_mode => toggle::cue(window, cx, rb(b, ox, oy), f.cue.contains(id)),
             Part::Solo => {
@@ -660,7 +677,7 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                     }
                 }
             }
-            Part::Channel => menu_box(window, cx, b, ox, oy, "1", "Ch"),
+            Part::Channel => menu_box(window, cx, b, ox, oy, "1", "Ch", false),
             // The last note played, name over velocity, in the peak's and volume's boxes ("–" before any).
             Part::LastNote => {
                 let last = c.and_then(|c| f.last_note.get(&c)).copied();

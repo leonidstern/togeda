@@ -400,7 +400,7 @@ follow, add one line here in the same PR.
   holds THEMES to it); Save as Theme writes the seeds into tokens.json `themes` (`--save`). The page shows each track
   color on a head and a clip and the WCAG contrast, low pairs marked. A held value follows the pointer anywhere in the
   window (tests/theme_tuner.rs drags it). Note names in the piano roll are as faint as a clip's name (`clip_name_a()`,
-  the theme's `track-use` clip-name, 0.45). The tuner starts from the theme in use (`--theme`), the live file when that's
+  the theme's `track-use` clip-name, 0.85 since 2026-12-18). The tuner starts from the theme in use (`--theme`), the live file when that's
   in use.
 - Paper · Live contrast (`paper-live`, Leo 2026-12-04, "give me contrast like live track colors and waveforms for our paper
   theme"): Paper's page, saturated mid-light clip colors, waveforms and notes 94 % toward black (`track-use` ink), names
@@ -413,6 +413,7 @@ follow, add one line here in the same PR.
   lays out in fewer points and rasterizes sharp. The window buttons (toolbar room CHROME_W/z) are mapped back to real
   points. Shots: `Shooter::open_zoomed`, scripts `zoom: 150`, checks `w@`/`h@`/`dy@`
   (screen points), `overlaps`, `fits@` (scenarios/ui-zoom*.test). Zoom.rs's pass-through must follow a GPUI version bump.
+- Quiet at rest (Leo 2026-12-18, "build recs" on the design update page, recs 1-4, 5a, 6): what is on, changed or wrong stands out. Record Enable is a hollow ring in the button grey until armed (red then); the track number (activator) is the button grey while the track plays and the panel's grey when off, never amber (amber is for problems); Out Main, 0.0 and C are FG_3 until changed (`mixer::values::DEFAULT_VOL_TEXT`/`DEFAULT_PAN_TEXT`; scenarios/quiet-headers.test); clip names 85 %; a track is always selected; Session View shows at least 8 scene rows.
 - Values never change on the scroll wheel (Leo 2026-12-04, "Values never change on the scroll wheel"): the wheel only
   scrolls, over headers' volume and pan, strips, knobs and fields too (scenarios/wheel-values.test).
 - Values are typed on double-click only (Leo 2026-12-04, "typing into a value starts only on double-click"): a single
@@ -605,9 +606,9 @@ follow, add one line here in the same PR.
 - New projects start with one empty "Audio 1" track and **no default
   returns** (up to 4 returns, added by users).
 - Session View looks (Leo 2026-12-02, S5c on the lab): compact heads (the name over a thin line in the track color),
-  18 pt slots on a 1 px grid, clips as color bars with their names at 10 px 45 %, a compact scenes column.
+  18 pt slots on a 1 px grid, clips as color bars with their names at 10 px 85 % (45 % until 2026-12-18), a compact scenes column.
   The scenes column (Leo 2026-12-02, SC6): a column like a track's, head "Scenes" over a thin grey line, each scene a
-  color bar like a clip (play triangle, name at 10 px 45 %) in the track palette's next slot until sections have colors.
+  color bar like a clip (play triangle, name at 10 px 85 %) in the track palette's next slot until sections have colors.
 - One font weight (Leo 2026-12-04, "no bold", "add weight only with color"): Regular everywhere; emphasis is a color
   step (FG_2 → FG), never Medium or bold. ds-check fails any other FontWeight.
 - Session View's track columns and strips are 80 pt (Leo 2026-12-04, "much slimmer", "30-40%"; was 124); the scenes column

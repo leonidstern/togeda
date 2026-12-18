@@ -63,8 +63,8 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
-      # BRIDGE_TEST_PORT_SHIFT: on the Mac Studio the tests' bridges move clear of
-      # Togeda's own 479xx and of the other runner copies' jobs (.github/runner/slot.sh).
+      # BRIDGE_TEST_PORT_SHIFT: on the Mac Studio the tests' bridges move clear of Togeda's own 479xx and of the
+      # other runner copies' jobs, below macOS's outgoing ports from 49152 (.github/runner/slot.sh).
       - run: bash .github/runner/slot.sh ${{ runner.environment }}
       - run: command -v ninja >/dev/null || sudo apt-get install -y ninja-build
       # PipeWire for its tests below (a silent server of the tests' own); its headers only check Togeda's declarations.
@@ -140,8 +140,8 @@ jobs:
       MACOSX_DEPLOYMENT_TARGET: '12.0'
     steps:
       - uses: actions/checkout@v4
-      # BRIDGE_TEST_PORT_SHIFT: on the Mac Studio the tests' bridges move clear of
-      # Togeda's own 479xx and of the other runner copies' jobs (.github/runner/slot.sh).
+      # BRIDGE_TEST_PORT_SHIFT: on the Mac Studio the tests' bridges move clear of Togeda's own 479xx and of the
+      # other runner copies' jobs, below macOS's outgoing ports from 49152 (.github/runner/slot.sh).
       - run: bash .github/runner/slot.sh ${{ runner.environment }}
       - run: command -v ninja >/dev/null || brew install ninja
       - name: Rust toolchain
