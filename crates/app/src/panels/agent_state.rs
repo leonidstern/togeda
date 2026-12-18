@@ -186,7 +186,7 @@ impl Doc {
         let th = thread.to_string();
         cx.spawn(async move |this, cx| {
             let done = cx.background_executor().spawn(async move { crate::agents::run_ask(&ask, &cancel) }).await;
-            let _ = this.update(cx, |d, cx| d.agent_done(&th, done, cx));
+            let _ = this.update(cx, |d, cx| d.agent_done(&th, runner, done, cx));
         })
         .detach();
         self.held_refresh(cx);
@@ -197,7 +197,7 @@ impl Doc {
         if let Some(c) = self.agent.working.get(thread) { c.store(true, Ordering::SeqCst); }
         self.agent.queue.retain(|q| q.0 != thread);
     }
-    fn agent_done(&mut self, thread: &str, done: Done, cx: &mut Context<Self>) {
+    fn agent_done(&mut self, thread: &str, runner: agent_ask::Runner, done: Done, cx: &mut Context<Self>) {
         self.agent.working.remove(thread);
         if let Some(s) = &done.session { let folder = self.folder(); self.sessions().keep(&folder, thread, s); }
         if done.ok { self.agent.failed.remove(thread); } else {
@@ -206,9 +206,27 @@ impl Doc {
             self.agent.failed.insert(thread.to_string(), why);
         }
         let _ = self.bring_in(cx); // its last edits and its reply, now
+        if done.ok && self.finish_agent_reply(thread, runner, done.text.as_deref()) {
+            self.changed(cx);
+        }
         self.start_queued(cx); // what waited on it
         self.held_refresh(cx);
         cx.notify();
+    }
+    /// After a successful run whose edits were brought in: if the thread has no agent reply newer than the person's
+    /// newest words, posts the agent's final text as its reply (saved like other in-app edits) or records that it
+    /// ended without an answer.
+    fn finish_agent_reply(&mut self, thread: &str, runner: agent_ask::Runner, text: Option<&str>) -> bool {
+        let Some(t) = self.edit.ed.threads().into_iter().find(|t| t.id == thread) else { return false };
+        if has_agent_reply_after_person(&t) { return false; }
+        if let Some(body) = text.map(str::trim).filter(|s| !s.is_empty()) {
+            if self.edit.ed.agent_reply(runner.code(), thread, body, false, &[], None).is_ok() {
+                self.edit.dirty = true;
+                return true;
+            }
+        }
+        self.agent.failed.insert(thread.to_string(), "Ended without an answer.".into());
+        false
     }
 
     // ---------- edits' places and adds ----------
@@ -586,9 +604,63 @@ fn bar_of(song: &Song, tick: f64) -> i64 {
     m.bar_at(tick).floor() as i64 + 1
 }
 
+/// Whether `t` already has an agent-authored reply newer than the person's newest words in it.
+fn has_agent_reply_after_person(t: &project::types::Thread) -> bool {
+    let person_at = std::iter::once((t.author.as_str(), t.at))
+        .chain(t.replies.iter().map(|r| (r.author.as_str(), r.at)))
+        .filter(|(a, _)| !a.starts_with("agent:"))
+        .map(|(_, at)| at)
+        .reduce(f64::max);
+    t.replies.iter().any(|r| r.author.starts_with("agent:") && person_at.is_none_or(|p| r.at > p))
+}
+
 /// A start time that puts a shot's wash at its peak now, past the soft start.
 #[cfg(feature = "shots")]
 fn peak_now() -> std::time::Instant {
     let now = std::time::Instant::now();
     now.checked_sub(crate::kit::theme::M_FAST).unwrap_or(now)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::edit::EditDoc;
+
+    fn thread(at: f64, replies: &[(&str, f64)]) -> project::types::Thread {
+        use project::types::{Reply, Thread};
+        Thread {
+            id: "t1".into(), author: "anna".into(), at, body: "x".into(), anchor: serde_json::json!({ "k": "song" }), mentions: vec![], voice: None, orig: None,
+            reactions: None, resolved: None, edited_at: None, progress: None, suggest: false, heard: None, images: vec![], extra: Default::default(),
+            replies: replies.iter().enumerate().map(|(i, (a, at))| Reply { id: format!("r{i}"), author: a.to_string(), at: *at, body: "y".into(), mentions: vec![], voice: None, orig: None, choices: None, recommend: None, images: vec![] }).collect(),
+        }
+    }
+
+    #[test]
+    fn agent_reply_fallback_posts_text_or_marks_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::fixture::make_project(dir.path(), "Fallback").unwrap().togeda;
+        let mut d = Doc::new(EditDoc::open(&file, "anna").unwrap(), "anna".into());
+        d.edit.ed.add_comment(&serde_json::json!({"k": "song"}), "make it warmer", &[], None);
+        let id = d.edit.ed.threads()[0].id.clone();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        // Run ended ok with text but no `togeda reply`: fallback posts it as the agent's reply.
+        assert!(d.finish_agent_reply(&id, agent_ask::Runner::Claude, Some("Warmed up the bass.")));
+        assert!(d.edit.dirty && !d.agent.failed.contains_key(&id));
+        let t = d.edit.ed.threads().into_iter().find(|t| t.id == id).unwrap();
+        assert_eq!(t.replies.len(), 1);
+        assert_eq!((t.replies[0].author.as_str(), t.replies[0].body.as_str()), ("agent:claude", "Warmed up the bass."));
+        assert!(t.resolved.is_none() && t.replies[0].choices.is_none());
+        // Already has an agent reply newer than the person's words: nothing else posted.
+        assert!(!d.finish_agent_reply(&id, agent_ask::Runner::Claude, Some("duplicate")));
+        assert_eq!(d.edit.ed.threads().into_iter().find(|t| t.id == id).unwrap().replies.len(), 1);
+        // No reply and no text: records "Ended without an answer."
+        d.edit.ed.add_comment(&serde_json::json!({"k": "song"}), "try again", &[], None);
+        let id2 = d.edit.ed.threads().into_iter().find(|t| t.id != id).unwrap().id;
+        assert!(!d.finish_agent_reply(&id2, agent_ask::Runner::Claude, None));
+        assert_eq!(d.agent.failed.get(&id2).map(String::as_str), Some("Ended without an answer."));
+        // Follow-up from the person after an older agent reply still needs a new reply.
+        assert!(has_agent_reply_after_person(&thread(100.0, &[("agent:claude", 200.0)])));
+        assert!(!has_agent_reply_after_person(&thread(100.0, &[("agent:claude", 200.0), ("anna", 300.0)])));
+        assert!(has_agent_reply_after_person(&thread(100.0, &[("agent:claude", 200.0), ("anna", 300.0), ("agent:claude", 400.0)])));
+    }
 }
