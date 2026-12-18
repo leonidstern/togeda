@@ -366,7 +366,10 @@ impl Lanes {
 
     /// The info bar's words for the lane under the pointer (canvas coordinates): a point, the line, or None where the
     /// clips speak for themselves.
-    pub fn words(&self, env: &Env, x: f32, y: f32) -> Option<String> {
+    pub fn words(&self, env: &Env, x: f32, y: f32) -> Option<String> { self.words_of(env, x, y, false) }
+    /// A point under the pointer only: it wins over a clip edge, as a press does (#931).
+    pub fn point_words(&self, env: &Env, x: f32, y: f32) -> Option<String> { self.words_of(env, x, y, true) }
+    fn words_of(&self, env: &Env, x: f32, y: f32, points_only: bool) -> Option<String> {
         if !self.show { return None; }
         let (ax, ay) = Self::rel(env, x, y);
         if ax < 0.0 { return None; }
@@ -380,11 +383,11 @@ impl Lanes {
                 let at = env.song.tempo.as_ref().map(|m| crate::timefmt::pos(m, p.tick)).unwrap_or_default();
                 Some(format!("{name} point {} at {at}: drag to move it · Shift-click adds it to the selection · double-click or Option-click deletes it", super::values::fmt(&target, p.v)))
             }
-            LaneHit::Line { tick } => {
+            LaneHit::Line { tick } if !points_only => {
                 let v = if pts.is_empty() { ops::static_value(env.song, &node, &target) } else { value_at(pts, &target, tick) };
                 Some(format!("{name} line at {}: click to add a point · drag up or down to move this stretch", super::values::fmt(&target, v)))
             }
-            LaneHit::Empty { .. } => None,
+            LaneHit::Line { .. } | LaneHit::Empty { .. } => None,
         }
     }
 

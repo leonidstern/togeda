@@ -188,7 +188,7 @@ pub fn range_line(song: &Song, which: &str, span: Option<(f64, f64)>, loop_ok: b
     if which == "bars" { return clock(seconds); }
     let why = match which { "loop" => "the loop", "selection" => "the selection", _ => "from bar 1 to the end of the last clip" };
     let mut off = vec![];
-    if !loop_ok { off.push("Loop is off: set a loop to use it."); }
+    if !loop_ok { off.push("No loop: set one to use it."); }
     if !sel_ok { off.push("Selection needs selected clips or a range."); }
     let what = if which == "song" || span.is_none() { format!("Bars 1–{}", ((bar_at(song, e) - 1e-9).ceil() as i64).max(1)) } else { bars_label(song, (s, e)) };
     let off = if off.is_empty() { String::new() } else { format!(" {}", off.join(" ")) };
@@ -670,7 +670,7 @@ mod tests {
         assert_eq!(super::clock(8.04), "0:08.0");
         let s = song();
         let whole = super::range_line(&s, "song", None, false, true);
-        assert!(whole.starts_with("Bars 1–") && whole.contains(": from bar 1 to the end of the last clip. Loop is off: set a loop to use it."), "{whole}");
+        assert!(whole.starts_with("Bars 1–") && whole.contains(": from bar 1 to the end of the last clip. No loop: set one to use it."), "{whole}");
         let bars = super::bars_span(&s, 5, 8);
         assert_eq!(super::bars_label(&s, bars), "bars 5–8");
         assert!(super::range_line(&s, "loop", Some(bars), true, true).starts_with("bars 5–8, "));

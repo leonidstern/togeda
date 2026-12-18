@@ -250,6 +250,12 @@ pub struct ExportSheet {
 
 impl EventEmitter<ExportEvent> for ExportSheet {}
 
+/// The range the Export sheet starts on (#934), as in Live: Selection when time is selected, else Loop when there is
+/// a loop brace, else what was recalled.
+pub fn start_range(recalled: Range, looped: bool, has_selection: bool) -> Range {
+    if has_selection { Range::Selection } else if looped { Range::Loop } else { recalled }
+}
+
 impl ExportSheet {
     pub fn new(doc: Entity<Doc>, looped: Option<(f64, f64)>, has_selection: bool, can_video: bool, cx: &mut Context<Self>) -> Self {
         let mut opts = ExportOpts::new(&doc.read(cx).song);
@@ -257,6 +263,7 @@ impl ExportSheet {
             let e = &doc.read(cx).edit;
             if let Some(v) = editor_core::prefs::get_project(LAST, e.project_id(), &e.path) { opts.recall(&v, looped.is_some(), has_selection, can_video); }
         }
+        opts.range = start_range(opts.range, looped.is_some(), has_selection);
         let auto = auto_name(doc.read(cx).name(), &doc.read(cx).song, &opts, None);
         // The file is named after the project to start with, ready to change (#905); the save panel asks where.
         opts.name = doc.read(cx).name().to_string();
@@ -865,5 +872,14 @@ mod tests {
         let mut a = ExportOpts::new(&song);
         a.recall(&all_off, true, true, true);
         assert_eq!(a.tracks, fresh.tracks);
+    }
+
+    #[test]
+    fn start_range_follows_selection_then_loop() {
+        assert_eq!(start_range(Range::Song, true, true), Range::Selection);
+        assert_eq!(start_range(Range::Song, false, true), Range::Selection);
+        assert_eq!(start_range(Range::Song, true, false), Range::Loop);
+        assert_eq!(start_range(Range::Song, false, false), Range::Song);
+        assert_eq!(start_range(Range::Bars, false, false), Range::Bars);
     }
 }

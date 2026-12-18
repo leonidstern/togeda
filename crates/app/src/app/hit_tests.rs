@@ -230,3 +230,47 @@ fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     }
     out
 }
+
+/// #931: an automation point sitting on a clip's edge takes a press, so hovering it shows the point's cursor and
+/// words, not the clip's trim arrow; elsewhere along the same edge with no point, the trim cursor stays.
+#[gpui::test]
+fn a_point_on_a_clip_edge_shows_the_point_not_the_trim(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    let (ti, track_id, s, e) = t.read_with(cx, |t, _| {
+        t.data.project.tracks.iter().enumerate().filter(|(_, tr)| !tr.group && !tr.vca).find_map(|(ti, tr)| {
+            tr.clips.iter().min_by(|a, b| a.start_beats.total_cmp(&b.start_beats)).map(|c| (ti, tr.id.clone(), c.start_beats, c.start_beats + c.len_beats))
+        })
+    }).expect("a track with a clip");
+    t.update(cx, |t, cx| { t.view.ppb = (200.0 / (e - s)).max(20.0); t.view.x_beats = s - 40.0 / t.view.ppb; t.view.y_px = 0.0; cx.notify(); });
+    cx.run_until_parked();
+    let (ox, oy) = origin(&t, cx);
+    let (row_top, row_h) = t.read_with(cx, |t, _| (t.row_top(ti), t.data.rows.track_h_of(ti)));
+    let x_start = beat_x(&t, s, cx);
+    let x_edge = x_start - ox;
+    let edge_ys: Vec<f32> = ((row_top as i32)..((row_top + row_h) as i32)).step_by(2).filter_map(|yi| {
+        over(cx, x_start, oy + yi as f32, false);
+        (t.read_with(cx, |t, _| t.cursor) == gpui::CursorStyle::ResizeLeft).then_some(yi as f32)
+    }).collect();
+    assert!(edge_ys.len() >= 10, "a ResizeLeft span on the clip's left edge: {edge_ys:?}");
+    let y_clear = *edge_ys.last().unwrap();
+    // Show the track's Volume lane and write a point at the clip's start tick.
+    t.update(cx, |t, cx| { t.lanes.update(cx, |l, cx| { l.show = true; l.pick(&track_id, "vol", "vol"); cx.notify(); }); cx.notify(); });
+    doc.update(cx, |d, cx| {
+        let song = d.song.clone();
+        let e = crate::lanes::plan::add_point(&track_id, "vol", crate::lanes::ops::points(&song, &track_id, "vol"), s * project::PPQ, -6.0);
+        assert!(crate::lanes::ops::apply(&mut d.edit, &e), "the point is written");
+        d.changed(cx);
+    });
+    cx.run_until_parked();
+    // Hover the clip's left edge: at the point's y the info bar names the point and the cursor is Arrow, not ResizeLeft.
+    let y_point = edge_ys.iter().copied().find(|&yi| {
+        over(cx, x_start, oy + yi, false);
+        info(cx).contains("Volume point")
+    }).expect("a y on the clip's left edge where the lane words name the point");
+    over(cx, x_start, oy + y_point, false);
+    assert_eq!(t.read_with(cx, |t, _| t.cursor), gpui::CursorStyle::Arrow, "a point on the clip edge shows Arrow, not ResizeLeft (info: {})", info(cx));
+    // Further down the same edge with no point, ResizeLeft still shows.
+    assert!((y_clear - y_point).abs() >= 16.0, "room on the edge away from the point: {y_point} vs {y_clear}");
+    over(cx, x_start, oy + y_clear, false);
+    assert_eq!(t.read_with(cx, |t, _| t.cursor), gpui::CursorStyle::ResizeLeft, "the same edge away from the point still trims (info: {})", info(cx));
+}
