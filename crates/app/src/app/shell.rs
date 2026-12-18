@@ -1959,6 +1959,8 @@ impl Shell {
             let clip = |id: &str| names.get(id).map_or(id.to_string(), |n| n.to_string());
             g.push(("tracks", s.tracks.len().to_string()));
             g.push(("clips", s.clips.len().to_string()));
+            // Clips with a color of their own (Clip Color), not the track's (#920).
+            g.push(("colored_clips", s.clips.iter().filter(|c| c.color.is_some()).count().to_string()));
             g.push(("selected_track", d.selected_track.as_deref().map_or(String::new(), track)));
             g.push(("armed_track", tl.mix.read(cx).armed.as_deref().map_or(String::new(), track)));
             // The picture track picked (its header clicked, D2), the Detail View showing its Track View, the burn-in's words.

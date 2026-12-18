@@ -584,6 +584,33 @@ impl Editor {
         if !out.is_empty() { self.commit(); }
         out
     }
+    /// Colors the parts of clips on `tracks` inside [s, e), splitting at the edges. Locked clips and take lanes stay untouched.
+    pub fn color_range(&mut self, tracks: &[String], s: f64, e: f64, color: Option<i64>) -> Vec<String> {
+        let (s, e) = (js_round(s), js_round(e));
+        if !(e > s) || tracks.is_empty() { return vec![]; }
+        let on: HashSet<&str> = tracks.iter().map(String::as_str).collect();
+        let ok = |c: &Clip| !c.lock && c.lane.as_deref().is_none_or(str::is_empty) && on.contains(c.span.t.as_str());
+        let mut ids = vec![];
+        {
+            let song = self.song();
+            for c in &song.clips {
+                if ok(c) && c.span.s < e && c.span.s + length_ticks(&song, c) > s { ids.push(c.id.clone()); }
+            }
+        }
+        if ids.is_empty() { return vec![]; }
+        let right = self.split(&ids, s);
+        let all: Vec<String> = ids.into_iter().chain(right).collect();
+        self.split(&all, e);
+        let mut inside = vec![];
+        {
+            let song = self.song();
+            for c in &song.clips {
+                if ok(c) && c.span.s >= s && c.span.s < e && c.span.s + length_ticks(&song, c) <= e + 0.5 { inside.push(c.id.clone()); }
+            }
+        }
+        if !inside.is_empty() { self.set_clip_look(&inside, None, Some(color), None); }
+        inside
+    }
     /// Cmd+D: copies right after the selection.
     pub fn duplicate(&mut self, ids: &[String]) -> Vec<String> {
         let ids = ids.to_vec();
