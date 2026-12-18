@@ -1398,9 +1398,11 @@ impl Timeline {
             let (s, e) = sc.map_or((c.start_beats * project::PPQ, (c.start_beats + c.len_beats) * project::PPQ), |x| (x.span.s, x.end_tick));
             Over::Clip { name: c.name.clone(), s, e, zone: h.zone, midi: t.midi }
         };
-        if let Some(h) = clip.as_ref().filter(|h| h.zone != Zone::Body) { return clip_over(h); }
         let (ox, oy, _, _) = self.area.get();
         let env = lanes::Env { tl: &self.data.project, song, geo: self.geo(), header_w: self.view.lanes_x(), ruler_h: self.view.top(), origin: (ox, oy), main: self.main_span(), name_dy: self.name_dys() };
+        // A point wins over a clip edge or name bar, as `Lanes::press_on` does (#931).
+        if let Some(w) = self.lanes.read(cx).point_words(&env, x, y) { return Over::Said(w); }
+        if let Some(h) = clip.as_ref().filter(|h| h.zone != Zone::Body) { return clip_over(h); }
         if let Some(w) = self.lanes.read(cx).words(&env, x, y) { return Over::Said(w); }
         match clip { Some(h) => clip_over(&h), None => Over::Lane }
     }
