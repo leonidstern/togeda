@@ -908,7 +908,7 @@ knobs, record it as a take:
 
 1. Add an audio track and set its **Input** to the synth's track, in its
    right-click menu or its strip in Session View.
-2. Click its red dot (**Record Enable**), then **Record**.
+2. Click its record dot (**Record Enable**), then **Record**.
 
 Each pass lands as a take, in time, ready to comp (see
 [Recording](05-arrangement.md#recording)).

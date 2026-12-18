@@ -1,5 +1,5 @@
 //! The mixer's small boxes, shared by Session View strips and the arrangement's track headers (Leo 2026-10-27,
-//! "match"): the activator (the track's number or return letter, lit orange while it plays, dark grey when muted;
+//! "match"): the activator (the track's number or return letter, the button grey while it plays, the panel's grey with faint words when off;
 //! it switches mute, as in Live) and S (solo, for this person only: blue when on, a lock beside it when Solo Safe). Painted;
 //! the owner hit-tests the same rectangle.
 use super::theme;
@@ -37,7 +37,7 @@ pub(crate) fn hot(window: &mut Window, b: Bounds<Pixels>) {
 
 /// The activator: `label` ("1", "A"), on = not muted.
 pub fn activator(window: &mut Window, cx: &mut App, b: Bounds<Pixels>, label: &str, on: bool, disabled: bool) {
-    let (bg, fg) = if on { (theme::WARNING, theme::LABEL) } else { (theme::FILL_2_TWICE_SOLID, theme::FG_3) };
+    let (bg, fg) = if on { (theme::FILL_3_SOLID, theme::FG) } else { (theme::FILL_2_TWICE_SOLID, theme::FG_3) };
     let mut bg = theme::c(bg);
     if disabled { bg.a = 0.6; }
     boxed(window, b, bg, None);

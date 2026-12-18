@@ -3,6 +3,7 @@
 open: Demo Song
 size: 1440x900
 plugins:16
+click:@track:Guitar
 do:NewMidiTrack
 drag:@Plug-in 2 Studio>@track:MIDI  # an effect
 drag:@Plug-in 7 Pro>@track:MIDI  # a synth: first in the chain

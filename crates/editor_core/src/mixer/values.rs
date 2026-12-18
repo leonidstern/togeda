@@ -4,6 +4,9 @@
 pub const VOL_MIN: f64 = -60.0;
 pub const VOL_MAX: f64 = 6.0;
 pub const SEND_OFF_DB: f64 = -200.0;
+/// Default volume and pan text (0.0 dB and center), drawn fainter than changed values.
+pub const DEFAULT_VOL_TEXT: &str = "0.0";
+pub const DEFAULT_PAN_TEXT: &str = "C";
 
 pub use project::fader::{db_to_pos, pos_to_db};
 /// "−∞", "0.0", "+1.5", "−6.0" (true minus signs).
@@ -11,11 +14,11 @@ pub fn fmt_vol(db: f64) -> String {
     if db <= -60.0 { return "−∞".into(); }
     let s = if db > 0.0 { "+" } else if db < 0.0 { "−" } else { "" };
     let a = (db.abs() * 10.0).round() / 10.0;
-    if a == 0.0 { "0.0".into() } else { format!("{s}{a:.1}") }
+    if a == 0.0 { DEFAULT_VOL_TEXT.into() } else { format!("{s}{a:.1}") }
 }
 /// "C", "L25", "R50".
 pub fn fmt_pan(p: f64) -> String {
-    if p.abs() < 0.005 { "C".into() } else { format!("{}{}", if p < 0.0 { "L" } else { "R" }, (p.abs() * 50.0).round()) }
+    if p.abs() < 0.005 { DEFAULT_PAN_TEXT.into() } else { format!("{}{}", if p < 0.0 { "L" } else { "R" }, (p.abs() * 50.0).round()) }
 }
 /// A typed volume: "-6", "−6.0", "-6 dB", "-inf" (off). None when it isn't a number (Session.tsx parseVol).
 pub fn parse_vol(s: &str) -> Option<f64> {
@@ -70,9 +73,11 @@ mod tests {
         assert_eq!(fmt_vol(-60.0), "−∞");
         assert_eq!(fmt_vol(1.25), "+1.3");
         assert_eq!(fmt_vol(-6.0), "−6.0");
-        assert_eq!(fmt_vol(0.0), "0.0");
+        assert_eq!(fmt_vol(0.0), DEFAULT_VOL_TEXT);
+        assert_eq!(DEFAULT_VOL_TEXT, "0.0");
         assert_eq!(fmt_pan(-0.5), "L25");
-        assert_eq!(fmt_pan(0.0), "C");
+        assert_eq!(fmt_pan(0.0), DEFAULT_PAN_TEXT);
+        assert_eq!(DEFAULT_PAN_TEXT, "C");
         assert_eq!(knob_to_send(0.0), SEND_OFF_DB);
         assert!((knob_to_send(send_to_knob(-10.0)) + 10.0).abs() < 1e-9);
         assert_eq!(return_letter(1), "B");
