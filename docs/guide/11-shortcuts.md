@@ -171,6 +171,7 @@ and Duplicate Time: use the menus (Edit, or right-click selected time or the loo
 | Redo | Cmd+Shift+Z or Shift+Z |
 | Cut, Copy, Paste at Insert Line (onto the track under the mouse; also pastes audio files copied in Finder or Explorer) | Cmd+X, Cmd+C, Cmd+V, or X, C, V |
 | Paste to Fill Selection | Cmd+Option+V |
+| Copy, Paste plug-ins with their settings (Track View, picked cards; on the timeline Cmd+V pastes them when they were copied last) | Cmd+C, Cmd+V |
 | Repeat… (repeat the clips or selection N times) | Option+R |
 | Duplicate | Cmd+D |
 | Split at Insert Line or Selection Edges (Separate) | Cmd+E or B |

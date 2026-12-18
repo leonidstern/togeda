@@ -230,7 +230,12 @@ pub fn within_index(t: &Track, unit: &str, chain_at: usize) -> usize {
 pub fn refused(from: &Track, unit: &str, to: &Track) -> Option<String> {
     let moving = |s: &project::types::FxSlot| match unit.strip_prefix("rack:") { Some(r) => s.rack.as_deref() == Some(r), None => s.key == unit };
     let inst = from.fx.iter().find(|s| s.inst && moving(s))?;
-    if !to.midi { return Some(format!("{} is an instrument: put it on a MIDI track.", inst.name)); }
+    refused_instrument(&inst.name, to)
+}
+
+/// Why the instrument named `name` can't go onto `to`: only on a MIDI track, and one at most.
+pub fn refused_instrument(name: &str, to: &Track) -> Option<String> {
+    if !to.midi { return Some(format!("{name} is an instrument: put it on a MIDI track.")); }
     if to.fx.iter().any(|s| s.inst) { return Some(format!("{} has an instrument already: swap it, or add another MIDI track.", to.name)); }
     None
 }

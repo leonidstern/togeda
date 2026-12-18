@@ -571,6 +571,13 @@ impl Timeline {
                 let sel = doc.read(cx).selected_tracks();
                 let ids: Vec<String> = if sel.len() > 1 && sel.contains(&t.id) { sel } else { vec![t.id.clone()] };
                 let label = if ids.len() > 1 { format!("Commit {} Tracks", ids.len()) } else { "Commit Track".into() };
+                // Paste Plug-in at the end of this track's chain (#930), greyed while no plug-in is copied.
+                {
+                    let (d2, id) = (doc.downgrade(), t.id.clone());
+                    items.push(MenuItem::new("Paste Plug-in", act(&me, move |tl, cx| {
+                        if let Some(Err(why)) = d2.update(cx, |d, cx| d.paste_fx(&id, None, cx)).ok() { tl.status(why); }
+                    })).disabled(doc.read(cx).fx_copy.is_none()));
+                }
                 items.push(MenuItem::Divider);
                 // Enabled even when it can't run: the click says why (no hover-only reasons).
                 items.push(MenuItem::new(label, act(&me, move |tl, cx| tl.commit_tracks(ids.clone(), cx))));

@@ -35,6 +35,8 @@ mod tabs;
 #[cfg(test)]
 mod click_tests;
 #[cfg(test)]
+mod fx_copy_tests;
+#[cfg(test)]
 mod hit_tests;
 #[cfg(test)]
 #[cfg(test)]

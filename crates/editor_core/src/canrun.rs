@@ -39,6 +39,9 @@ pub struct Now {
     pub last_track: bool,
     /// Clips copied here, or files copied in the Finder.
     pub clipboard: bool,
+    /// Plug-in cards picked in Track View, and plug-ins copied (Copy and Paste of plug-ins, #930).
+    pub fx_picked: usize,
+    pub fx_copied: bool,
     /// The selected track (the Track menu's).
     pub track: Option<TrackNow>,
     /// Selected tracks, and how many of them could go into a group (not VCAs).
@@ -136,6 +139,8 @@ pub fn names() -> impl Iterator<Item = &'static str> { RULED.iter().chain(ARRANG
 /// Whether the command named `name` (its menu item's words in the table) can run now. A name with no rule runs.
 pub fn can_run(name: &str, n: &Now) -> bool {
     if n.dragging { return false; } // no undo or edits in the middle of a drag (N4)
+    // Plug-in cards picked in Track View copy, and copied plug-ins paste, in either view (#930).
+    if (name == "Copy" && n.fx_picked > 0) || (name == "Paste" && n.fx_copied) { return true; }
     if n.session_view && ARRANGE_ONLY.contains(&name) { return false; }
     let sel = n.clips > 0 || n.range; // web hasSel
     let track = n.track.as_ref();
@@ -288,6 +293,15 @@ mod tests {
         let s = Now { session_view: true, ..busy() };
         for name in ["Cut", "Paste", "Nudge Left", "Zoom In", "Select All"] { assert!(!can_run(name, &s), "{name}"); }
         for name in ["Undo", "Play or Stop", "Rename Track…", "Session View"] { assert!(can_run(name, &s), "{name}"); }
+    }
+
+    #[test]
+    fn picked_plug_in_cards_copy_and_copied_plug_ins_paste() {
+        let empty = Now::default();
+        assert!(!can_run("Copy", &empty) && !can_run("Paste", &empty));
+        assert!(can_run("Copy", &Now { fx_picked: 2, ..Default::default() }), "cards picked in Track View");
+        assert!(can_run("Paste", &Now { fx_copied: true, session_view: true, ..Default::default() }), "in Session View too");
+        assert!(!can_run("Paste", &Now { fx_copied: true, dragging: true, ..Default::default() }), "not in a drag");
     }
 
     #[test]

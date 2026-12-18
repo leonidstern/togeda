@@ -71,6 +71,8 @@ impl Timeline {
             take_sel: self.lane_sel.is_some(),
             other_sel: (self.tempo_sel.is_some() && self.tempo_area(cx).is_some()) || self.lanes.read(cx).any_sel(),
             clipboard: !self.clipboard.is_empty() || finder(),
+            fx_picked: d.fx_picked,
+            fx_copied: d.fx_copy_newest(cx),
             track_picked: self.head_picked && track.is_some(),
             last_track: !selected.is_empty() && !song.leaves_a_track(&selected.iter().map(String::as_str).collect::<Vec<_>>()),
             track,

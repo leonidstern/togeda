@@ -41,6 +41,11 @@ mod blank;
 mod synth;
 #[path = "devices_inside.rs"]
 pub(crate) mod inside;
+#[path = "devices_copy.rs"]
+pub(crate) mod copy;
+#[cfg(test)]
+#[path = "devices_copy_tests.rs"]
+mod copy_tests;
 pub(crate) use card::{ab_switch, arrow, tiny, tiny_said, LEAD_XS};
 
 pub const HEIGHT: f32 = 304.0; // Detail View: a fixed 304 px (Leo 2026-10-28)
@@ -328,6 +333,8 @@ pub struct DevicePanel {
     pub(super) used: std::collections::BTreeMap<String, std::collections::BTreeMap<String, u32>>,
     /// What a frame of Track View counted (scripts).
     pub(super) chain: chain::ChainUi,
+    /// The keyboard's coming and going is watched (Edit › Copy counts the picked cards only while it is here).
+    focus_watched: bool,
     pub(super) _subs: Vec<Subscription>,
 }
 
@@ -370,7 +377,7 @@ impl DevicePanel {
         let sel_track = doc.read(cx).selected_track.clone();
         DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), bands: Default::default(), looks: Default::default(), dev_info: Default::default(), inside_windows: Default::default(), inside_opening: Default::default(), mod_map: None, blank: None,
             shown: None, room: Default::default(), thin: Default::default(), thin_search: Default::default(), ab_menu: Default::default(), held_shown: None, seq_lane: Default::default(), step_shown: None, claude: Default::default(), view: crate::prefs::get("cardView").and_then(|v| v.as_str().map(editor_core::look::View::from_code)).unwrap_or_default(), ab: Default::default(), ranks: Default::default(), rank_track: None, fit_track: None, fit: Default::default(), fit_pending: false, fit_drawn: false, widths: vec![], row_w: 0.0, auto_cards: Default::default(),
-            used: crate::prefs::get("cardUse").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default(), building: None, chain: chain::ChainUi::new(), _subs: subs }
+            used: crate::prefs::get("cardUse").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default(), building: None, chain: chain::ChainUi::new(), focus_watched: false, _subs: subs }
     }
     /// The app's plug-ins (Plug-ins in the browser, a My Devices file's check).
     pub fn with_library(mut self, lib: Entity<Library>, cx: &mut Context<Self>) -> Self {
@@ -1026,6 +1033,9 @@ impl DevicePanel {
             "backspace" | "delete" if !self.sel.is_empty() => { let u = self.sel.clone(); self.delete(u, cx) }
             "g" if cmd && k.modifiers.shift => { let u = self.sel.clone(); self.ungroup(u, cx) }
             "g" if cmd => { let u = self.sel.clone(); self.group(u, cx) }
+            // Copy and Paste of plug-ins with their settings (#930); with no card picked or nothing copied the key goes on.
+            "c" if cmd && !k.modifiers.shift && !k.modifiers.alt => { if !self.copy_picked(cx) { return; } }
+            "v" if cmd && !k.modifiers.shift && !k.modifiers.alt => { if !self.paste_picked(cx) { return; } }
             "escape" if self.looks.search.is_some() || self.looks.ask.is_some() => { self.looks.search = None; self.looks.ask = None; }
             // Esc closes a device chat first (its × too), whether its field or a device has the keyboard.
             "escape" if self.blank.is_some() => { self.blank = None; }
@@ -1142,6 +1152,13 @@ impl DevicePanel {
             if let Some(s) = t.fx.iter().find(|s| &s.key == key).filter(|s| !s.kit && !editor_core::hardware::is_hardware(&s.plugin)) { v.extend(self.look_items(s, cx)); }
         }
         v.push(MenuItem::Divider);
+        // Copy Plug-in (the picked cards when this is one of them) and Paste Plug-in after this card (#930).
+        {
+            let this = this.clone();
+            v.extend(copy::menu_rows(&self.doc.clone(), &t.id, unit, units.clone(), move |cx, made| {
+                let _ = this.update(cx, |p, cx| { p.menu = None; if let Some(m) = made { p.sel = m; } cx.notify() });
+            }, cx));
+        }
         let label = match &card { Card::Rack { name, .. } => format!("Delete {name} and Its Plug-ins"), _ if several => format!("Delete {} Plug-ins", units.len()), c => format!("Delete {}", c.name()) };
         let (this2, u) = (this.clone(), units);
         v.push(MenuItem::new(label, move |_, cx| { let _ = this2.update(cx, |p, cx| { p.menu = None; p.delete(u.clone(), cx) }); }).command_key("Delete"));
@@ -1402,12 +1419,22 @@ impl Render for DevicePanel {
         let review = self.view == editor_core::look::View::Review;
         self.claude = self.doc.update(cx, |d, cx| { if review { d.agents_on(cx); } d.claude_params_soon(cx) });
         let track = self.track(cx);
+        if !self.focus_watched {
+            self.focus_watched = true;
+            let h = self.focus.clone();
+            self._subs.push(cx.on_focus_in(&h, window, |p, w, cx| p.sync_picked(w, cx)));
+            self._subs.push(cx.on_focus_out(&h, window, |p, _, w, cx| p.sync_picked(w, cx)));
+        }
+        self.sync_picked(window, cx);
         // The chain (TrackView.tsx Chain): 8 px round it and between the devices' group and Add Plug-in.
         let base = div()
             .id("devices")
             .key_context("Devices")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
+            // Edit › Copy and Paste while Track View has the keyboard: the picked plug-ins (#930), else the timeline's.
+            .on_action(cx.listener(|p, _: &crate::commands::Copy, _, cx| if !p.copy_picked(cx) { cx.propagate() }))
+            .on_action(cx.listener(|p, _: &crate::commands::Paste, _, cx| if !p.paste_picked(cx) { cx.propagate() }))
             .on_mouse_move(cx.listener(|p, ev: &gpui::MouseMoveEvent, _, cx| { p.knob_move(ev, cx); p.kit_move(ev, cx); p.macro_drag_move(ev, cx); p.look_move(ev, cx) }))
             .on_mouse_up(MouseButton::Left, cx.listener(|p, _: &gpui::MouseUpEvent, _, cx| { p.knob_end(cx); p.kit_end(cx); p.macro_drag_end(cx); p.look_up(cx) }))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|p, _: &gpui::MouseUpEvent, _, cx| { p.knob_end(cx); p.kit_end(cx); p.macro_drag_end(cx); p.look_up(cx) }))
