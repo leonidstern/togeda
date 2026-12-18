@@ -414,6 +414,9 @@ follow, add one line here in the same PR.
   points. Shots: `Shooter::open_zoomed`, scripts `zoom: 150`, checks `w@`/`h@`/`dy@`
   (screen points), `overlaps`, `fits@` (scenarios/ui-zoom*.test). Zoom.rs's pass-through must follow a GPUI version bump.
 - Quiet at rest (Leo 2026-12-18, "build recs" on the design update page, recs 1-4, 5a, 6): what is on, changed or wrong stands out. Record Enable is a hollow ring in the button grey until armed (red then); the track number (activator) is the button grey while the track plays and the panel's grey when off, never amber (amber is for problems); Out Main, 0.0 and C are FG_3 until changed (`mixer::values::DEFAULT_VOL_TEXT`/`DEFAULT_PAN_TEXT`; scenarios/quiet-headers.test); clip names 85 %; a track is always selected; Session View shows at least 8 scene rows.
+- A value drag cut short keeps its value (Leo 2026-12-18, #936 option 1): when the window goes behind mid-drag (a plug-in's
+  window taking focus) or the release never comes, Session View's faders, boxes and Cue stop where the pointer left them
+  (`drags::let_go`, `watch_end`); only Esc puts a drag back; other drags still go back.
 - Values never change on the scroll wheel (Leo 2026-12-04, "Values never change on the scroll wheel"): the wheel only
   scrolls, over headers' volume and pan, strips, knobs and fields too (scenarios/wheel-values.test).
 - Values are typed on double-click only (Leo 2026-12-04, "typing into a value starts only on double-click"): a single

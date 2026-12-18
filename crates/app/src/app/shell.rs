@@ -1433,8 +1433,9 @@ impl Render for Shell {
         let active = window.is_window_active();
         if self.was_active && !active {
             // The window went behind mid-drag (CodeRabbit on #737): its mouse-up goes to another app, so every drag
-            // ends now, as on Esc: its Undo step closed, the pointer back, its press cleared.
-            cx.defer_in(window, |_, window, cx| { crate::drags::cancel(window, cx); });
+            // ends now: values keep where the pointer left them (#936; Esc still puts them back), the rest go back,
+            // Undo steps close, the pointer comes back, presses clear.
+            cx.defer_in(window, |_, window, cx| { crate::drags::let_go(window, cx); });
         }
         self.was_active = active;
         if !active {
