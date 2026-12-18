@@ -147,6 +147,8 @@ fn quit_ends_a_run_and_everything_it_started() {
     let t = Instant::now();
     while std::fs::read_to_string(&pids).map_or(0, |s| s.lines().count()) < 2 { assert!(t.elapsed() < Duration::from_secs(10), "the run never started"); std::thread::sleep(Duration::from_millis(20)); }
     assert_eq!(std::fs::read_to_string(tmp.path().join("pids.owner")).unwrap().trim(), std::process::id().to_string(), "a serve it starts knows Togeda as its owner");
+    // The shell can write its pids before the thread that spawned it lists the run: wait for the listing too.
+    while agents::running() < 1 { assert!(t.elapsed() < Duration::from_secs(10), "the run was never listed"); std::thread::sleep(Duration::from_millis(5)); }
     assert_eq!(agents::running(), 1);
     agents::stop_all();
     let ended = run.join().unwrap();
