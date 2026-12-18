@@ -394,6 +394,13 @@ impl Timeline {
                     keyed(MenuItem::new("Delete", act(&me, |t, cx| { t.clear_range(cx); })), "Delete"),
                     MenuItem::Divider,
                 ]);
+                // Clip Color: the track's (hollow), then the palette, as squares in the menu itself.
+                let mut colors = vec![Swatch::new(None, false, act(&me, |t, cx| t.clip_color(None, cx)))];
+                for (i, rgb) in project::KEPT.iter().map(|&i| (i as i64, &project::PALETTE[i as usize])) {
+                    colors.push(Swatch::new(Some(*rgb), false, act(&me, move |t, cx| t.clip_color(Some(i), cx))));
+                }
+                items.push(MenuItem::colors("Clip Color", colors));
+                items.push(MenuItem::Divider);
                 items.extend(time_items(&me, has_clip));
                 items.extend([
                     MenuItem::Divider,

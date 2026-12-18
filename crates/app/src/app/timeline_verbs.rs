@@ -204,8 +204,12 @@ impl Timeline {
         self.tell(if on { format!("Locked {}: {} stay where {} {} until unlocked", plural(ids.len(), "clip"), if ids.len() == 1 { "it" } else { "they" }, if ids.len() == 1 { "it" } else { "they" }, if ids.len() == 1 { "is" } else { "are" }) }
             else { format!("Unlocked {}", plural(ids.len(), "clip")) });
     }
-    /// Clip Color from the menu bar: palette index `i`, None for the track's own.
+    /// Clip Color: palette index `i`, None for the track's own. With a time selection, splits at its edges and colors the parts inside.
     pub(super) fn clip_color(&mut self, i: Option<i64>, cx: &mut Context<Self>) {
+        if let Some(r) = self.range(cx) {
+            self.write("Clip Color", cx, |e| e.color_range(&r.tracks, r.s, r.e, i));
+            return;
+        }
         let ids: Vec<String> = self.verb_clips(cx).into_iter().map(|c| c.id).collect();
         if ids.is_empty() { return self.tell("Select clips first: Clip Color paints them"); }
         self.write("Clip Color", cx, |e| e.set_clip_look(&ids, None, Some(i), None));

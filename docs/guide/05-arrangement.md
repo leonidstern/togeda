@@ -262,7 +262,9 @@ signature changes along.
   use **Mute** in Clip View or the right-click menu. A muted clip is grey,
   says **Muted** before its name, and is silent. The track stays on.
 - **Color**: right-click a clip and choose a color under **Clip Color**.
-  **Track Color** goes back to the track's.
+  **Track Color** goes back to the track's. Select time across clips and pick
+  a **Clip Color** to color only that part: the clips split at the selection's
+  edges, one Undo step.
 - **Reverse**: **Option+Shift+R**, or **Reverse** in Clip View, plays the
   selected clips backwards. The clip stays where it was, just as long. Togeda
   writes the reversed audio as a new file in the project's Audio Files, with two seconds

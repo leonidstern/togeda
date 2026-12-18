@@ -1,0 +1,18 @@
+# A Clip Color picked with time selected colors only that part (issue #920): the clips split at the selection's
+# edges and the part inside takes the palette color, one Undo step.
+open: Demo Song
+size: 1440x900
+frame
+expect:clips=7
+expect:colored_clips=0
+drag:@lane:Bass|8>@lane:Bass|10
+frame
+do:ClipColor3
+frame
+expect:clips=9
+expect:colored_clips=1
+shot:part-colored
+key:cmd-z
+frame
+expect:clips=7
+expect:colored_clips=0
