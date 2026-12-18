@@ -64,8 +64,10 @@ the project has a picture.
 
 **Range** (stems and mix): **Whole Project** from bar 1 to the end of the last
 clip, the **Loop**, the **Selection** (a range, or from the first selected
-clip to the end of the last), or **Bars** you type in. The line under it says
-which bars and how long. The file names and `Session info.txt` say which bars.
+clip to the end of the last), or **Bars** you type in. Export starts on the
+**Selection** when time is selected, else on the **Loop** when there is one (on
+or off), else on what you used last. The line under it says which bars and how
+long. The file names and `Session info.txt` say which bars.
 
 **Tail** (when plug-ins are printed): reverbs and delays ring out past the
 end. **Until Silent** (the default) keeps going until every printed plug-in
@@ -219,8 +221,8 @@ it. **For** picks who it's for:
   stops it.
 - **The sound is the Main mix** as AAC at 256 kbps. The video's own sound is
   left out.
-- **Range**: the **Whole Picture**, the **Loop** (when Loop Playback has a
-  loop) or the **Selection**, in whole frames of the picture. The window shows the first and last timecode.
+- **Range**: the **Whole Picture**, the **Loop** (when there is a loop) or the
+  **Selection**, in whole frames of the picture. The window shows the first and last timecode.
 - **Burn in timecode**, on by default, draws each frame's timecode in white
   on a dark box, so reviewers can name the exact frame. It looks the way you
   set your picture window's [timecode

@@ -780,8 +780,8 @@ impl Shell {
         // A cut list's video needs the app to draw it from its own text.
         let can_video = can_video && (editor_core::to_share::cut_of(&doc.read(cx).song).is_none()
             || self.timeline.read(cx).live().is_some_and(|l| l.can("exportCutList")));
-        // The loop, while Loop Playback is on (the sheet's Loop range).
-        let looped = { let l = self.timeline.read(cx).looped; l.heard().then_some((l.s * project::PPQ, l.e * project::PPQ)) };
+        // The loop brace, on or off (the sheet's Loop range; #934).
+        let looped = { let l = self.timeline.read(cx).looped; l.has().then_some((l.s * project::PPQ, l.e * project::PPQ)) };
         let v = cx.new(|cx| crate::panels::export::ExportSheet::new(doc, looped, has_sel, can_video, cx));
         cx.subscribe_in(&v, window, |this, _, ev: &crate::panels::export::ExportEvent, window, cx| match ev {
             crate::panels::export::ExportEvent::Cancel => this.close_sheet(window, cx),
@@ -868,7 +868,7 @@ impl Shell {
         if o.kind == crate::panels::export::Kind::Aaf && !measure { return self.run_aaf(o, status, live, cx); }
         let d = doc.read(cx);
         let song = d.song.clone();
-        let looped = { let l = self.timeline.read(cx).looped; l.heard().then_some((l.s * project::PPQ, l.e * project::PPQ)) };
+        let looped = { let l = self.timeline.read(cx).looped; l.has().then_some((l.s * project::PPQ, l.e * project::PPQ)) };
         let range = match o.range {
             Range::Selection => d.range.as_ref().map(|r| (r.s, r.e)),
             Range::Loop => looped,
