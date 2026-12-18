@@ -375,7 +375,7 @@ impl Timeline {
 
     /// An insert's right-click menu (web main.tsx fxMenu, as the header's): Show Plug-in Window, Turn On/Off, Swap…,
     /// Show in Track View, Fold, Move Left/Right, Group/Ungroup, Delete. Each is one named step.
-    pub(super) fn insert_menu(&self, track: &str, unit: &str, cx: &mut Context<Self>) -> Vec<crate::kit::menu::MenuItem> {
+    pub(in crate::app) fn insert_menu(&self, track: &str, unit: &str, cx: &mut Context<Self>) -> Vec<crate::kit::menu::MenuItem> {
         use crate::kit::menu::MenuItem;
         let Some(doc) = self.doc.clone() else { return vec![] };
         let song = doc.read(cx).song.clone();
@@ -457,6 +457,8 @@ impl Timeline {
             v.push(MenuItem::new("Ungroup Plug-ins", act(Box::new(move |t, cx| { let (tid, r) = (tid.clone(), r.clone()); t.write("Ungroup Plug-ins", cx, move |e| e.ungroup_fx(&tid, &r)); }))).command_key("Ungroup Tracks"));
         }
         v.push(MenuItem::Divider);
+        // Copy Plug-in, and Paste Plug-in after this insert (#930).
+        { let me = me.clone(); v.extend(crate::panels::devices::copy::menu_rows(&doc, track, unit, vec![unit.to_string()], move |cx, _| { me.update(cx, |t, cx| { t.ctx_menu = None; cx.notify(); }).ok(); }, cx)); }
         let label = if rack_id.is_some() { format!("Delete {} and Its Plug-ins", u.name) } else { format!("Delete {}", u.name) };
         v.push(MenuItem::new(label.clone(), act(Box::new(move |t, cx| {
             let (tid, k) = (tid.clone(), k.clone());

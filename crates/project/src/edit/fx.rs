@@ -53,6 +53,20 @@ pub fn mod_maps(s: &FxSlot) -> Vec<ModMap> {
     }).collect()
 }
 
+/// A slot or a whole rack as it was when copied (`Editor::unit_copy`): each slot's key and values (not its place or
+/// rack), and the rack's values when it is a rack. Pasted with `Editor::paste_unit`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct UnitCopy { pub slots: Vec<(String, Vec<(String, LoroValue)>)>, pub rack: Option<Vec<(String, LoroValue)>> }
+
+impl UnitCopy {
+    fn slot_value<'a>(vals: &'a [(String, LoroValue)], k: &str) -> Option<&'a LoroValue> { vals.iter().find(|(x, _)| x == k).map(|(_, v)| v) }
+    /// The instrument among its slots, by name (an instrument goes only where adding one could).
+    pub fn instrument(&self) -> Option<String> {
+        self.slots.iter().find(|(_, v)| matches!(Self::slot_value(v, "inst"), Some(LoroValue::Bool(true))))
+            .map(|(_, v)| match Self::slot_value(v, "name") { Some(LoroValue::String(n)) => n.to_string(), _ => "The plug-in".into() })
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct NewFx { pub key: String, pub plugin: String, pub name: String, pub vendor: String, pub format: String, pub inst: bool }
 
@@ -300,29 +314,50 @@ impl Editor {
     /// keys (the app loads them fresh) and a rack its own id; a copied slot plays on its own, not in a rack. Returns the
     /// new unit's name (a key, or `rack:<id>`); None when nothing was there.
     pub fn copy_unit_to(&mut self, from: &str, unit: &str, to: &str, index: usize, take_off: bool) -> Option<String> {
+        let copy = self.unit_copy(from, unit)?;
+        self.fx_node(to)?;
+        if take_off {
+            let src = self.fx_node(from)?;
+            let g = self.gone();
+            for (k, _) in &copy.slots { if let Some(m) = Self::fx_map(&src, k) { m.insert("deleted", g.clone()).unwrap(); } }
+            if let Some(r) = unit.strip_prefix("rack:").and_then(|r| Self::rack_map(&src, r)) { r.insert("deleted", g).unwrap(); }
+        }
+        self.paste_unit(to, &copy, index)
+    }
+    /// A slot, or a whole rack (`rack:<id>`), as it is now: its slots' values and the rack's (Copy Plug-in keeps this,
+    /// so later turns of the source don't change what pastes, #930). None when nothing is there.
+    pub fn unit_copy(&self, from: &str, unit: &str) -> Option<UnitCopy> {
         let src = self.fx_node(from)?;
-        let dst = self.fx_node(to)?;
         let rack_id = unit.strip_prefix("rack:");
-        let members: Vec<FxSlot> = Self::chain(&src).into_iter().filter(|s| match rack_id { Some(r) => s.rack.as_deref() == Some(r), None => s.key == unit }).collect();
-        if members.is_empty() { return None; }
-        let new_rack = rack_id.map(|_| self.new_id());
+        let values = |m: &LoroMap, skip: &[&str]| -> Vec<(String, LoroValue)> {
+            m.keys().map(|k| k.to_string()).filter(|k| !skip.contains(&k.as_str()))
+                .filter_map(|k| match m.get(&k) { Some(ValueOrContainer::Value(v)) => Some((k, v)), _ => None }).collect()
+        };
+        let slots: Vec<(String, Vec<(String, LoroValue)>)> = Self::chain(&src).into_iter()
+            .filter(|s| match rack_id { Some(r) => s.rack.as_deref() == Some(r), None => s.key == unit })
+            .filter_map(|s| Self::fx_map(&src, &s.key).map(|m| (s.key.clone(), values(&m, &["pos", "rack", "deleted"]))))
+            .collect();
+        if slots.is_empty() { return None; }
+        let rack = rack_id.and_then(|r| Self::rack_map(&src, r)).map(|m| values(&m, &["deleted"]));
+        Some(UnitCopy { slots, rack: rack_id.map(|_| rack.unwrap_or_default()) })
+    }
+    /// Pastes a `unit_copy` at `index` of `to`'s chain with fresh keys (and a rack's own id); a device's modulation maps
+    /// follow the slots copied with it, a map to a slot left behind goes. Returns the new unit's name (a key, or
+    /// `rack:<id>`).
+    pub fn paste_unit(&mut self, to: &str, copy: &UnitCopy, index: usize) -> Option<String> {
+        let dst = self.fx_node(to)?;
+        let new_rack = copy.rack.as_ref().map(|_| self.new_id());
         let mut fresh: Vec<(String, String)> = vec![];
         let end = Self::chain(&dst).iter().map(|s| s.pos).fold(-1.0, f64::max);
-        for (n, s) in members.iter().enumerate() {
-            let Some(from_map) = Self::fx_map(&src, &s.key) else { continue };
+        for (n, (key, vals)) in copy.slots.iter().enumerate() {
             let nk = self.new_id();
             let m = dst.insert_container(&format!("fx:{nk}"), LoroMap::new()).unwrap();
-            for k in from_map.keys() {
-                let k = k.to_string();
-                if matches!(k.as_str(), "pos" | "rack" | "deleted") { continue; }
-                if let Some(ValueOrContainer::Value(v)) = from_map.get(&k) { m.insert(&k, v).unwrap(); }
-            }
+            for (k, v) in vals { m.insert(k, v.clone()).unwrap(); }
             m.insert("by", self.user.as_str()).unwrap();
             m.insert("pos", lnum(end + 1.0 + n as f64)).unwrap();
             if let Some(r) = &new_rack { m.insert("rack", r.as_str()).unwrap(); }
-            fresh.push((s.key.clone(), nk));
+            fresh.push((key.clone(), nk));
         }
-        // A device's modulation maps follow the slots copied with it; a map to a slot left behind goes.
         for (_, nk) in &fresh {
             let Some(m) = Self::fx_map(&dst, nk) else { continue };
             for k in m.keys().map(|k| k.to_string()).filter(|k| k.starts_with("mod:")).collect::<Vec<_>>() {
@@ -331,27 +366,17 @@ impl Editor {
                 if let Some(nk) = mod_key_with(&k, |sl| fresh.iter().find(|(old, _)| old == sl).map(|(_, n)| n.clone())) { m.insert(&nk, v).unwrap(); }
             }
         }
-        if let (Some(r), Some(nr)) = (rack_id, &new_rack) {
-            if let Some(old) = Self::rack_map(&src, r) {
-                let m = dst.insert_container(&format!("rack:{nr}"), LoroMap::new()).unwrap();
-                for k in old.keys() {
-                    let k = k.to_string();
-                    let Some(ValueOrContainer::Value(v)) = old.get(&k) else { continue };
-                    if k == "deleted" { continue; }
-                    // A macro's map `map:<macro>:<slot>:<param>` follows its slot's new key.
-                    let key = match k.strip_prefix("map:").and_then(|r| r.split_once(':')).and_then(|(mac, rest)| rest.split_once(':').map(|(slot, param)| (mac, slot, param))) {
-                        Some((mac, slot, param)) => match fresh.iter().find(|(o, _)| o == slot) { Some((_, n)) => format!("map:{mac}:{n}:{param}"), None => continue },
-                        None => k,
-                    };
-                    m.insert(&key, v).unwrap();
-                }
-                m.insert("by", self.user.as_str()).unwrap();
+        if let (Some(vals), Some(nr)) = (&copy.rack, &new_rack) {
+            let m = dst.insert_container(&format!("rack:{nr}"), LoroMap::new()).unwrap();
+            for (k, v) in vals {
+                // A macro's map `map:<macro>:<slot>:<param>` follows its slot's new key.
+                let key = match k.strip_prefix("map:").and_then(|r| r.split_once(':')).and_then(|(mac, rest)| rest.split_once(':').map(|(slot, param)| (mac, slot, param))) {
+                    Some((mac, slot, param)) => match fresh.iter().find(|(o, _)| o == slot) { Some((_, n)) => format!("map:{mac}:{n}:{param}"), None => continue },
+                    None => k.clone(),
+                };
+                m.insert(&key, v.clone()).unwrap();
             }
-        }
-        if take_off {
-            let g = self.gone();
-            for s in &members { if let Some(m) = Self::fx_map(&src, &s.key) { m.insert("deleted", g.clone()).unwrap(); } }
-            if let Some(r) = rack_id.and_then(|r| Self::rack_map(&src, r)) { r.insert("deleted", g).unwrap(); }
+            m.insert("by", self.user.as_str()).unwrap();
         }
         let name = match &new_rack { Some(r) => format!("rack:{r}"), None => fresh.first()?.1.clone() };
         self.place_unit(to, &name, index);

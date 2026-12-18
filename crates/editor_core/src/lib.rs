@@ -81,6 +81,7 @@ pub mod fixture;
 pub mod demo;
 pub mod import;
 pub mod inserts;
+pub mod fx_copy;
 pub mod inside_taps;
 pub mod missing;
 pub mod kitpads;

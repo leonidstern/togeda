@@ -198,6 +198,12 @@ impl Timeline {
         Some((self.position() * PPQ, row))
     }
     pub(crate) fn paste(&mut self, cx: &mut Context<Self>) {
+        // Plug-ins copied last (#930) go at the end of the selected track's chain; clips or Finder files copied since win.
+        if let Some(doc) = self.doc.clone().filter(|d| d.read(cx).fx_copy_newest(cx)) {
+            let Some(to) = doc.read(cx).selected_track.clone() else { return self.status("Paste Plug-in: select a track first") };
+            let r = doc.update(cx, |d, cx| d.paste_fx(&to, None, cx));
+            return self.status(match r { Ok(m) => format!("Pasted {}", if m.len() == 1 { "1 plug-in".into() } else { format!("{} plug-ins", m.len()) }), Err(why) => why });
+        }
         // Files copied in the Finder win while they are the last copy (a copy here puts its own marker on the clipboard).
         if let Some(files) = cx.read_from_clipboard().and_then(|c| c.entries().iter().find_map(|e| match e { gpui::ClipboardEntry::ExternalPaths(p) => Some(p.paths().to_vec()), _ => None })) {
             return self.paste_files(files, cx);

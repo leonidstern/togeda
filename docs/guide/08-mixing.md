@@ -444,6 +444,25 @@ the title with **Keep** and **Back**.
 - Drag a rack or plug-in from one track's inserts or Track View to another's
   to move it. Hold **Option** to copy it.
 
+#### Copy a plug-in with its settings
+
+**Dial it in once, use it everywhere.** Copy a plug-in or a rack exactly as it
+sounds now and paste it on any track, as often as you like. Later turns of the
+original don't change what you paste.
+
+To copy a plug-in with its settings:
+
+1. In Track View, click its card (Shift-click adds more), then press **Cmd+C**.
+   Or choose **Copy Plug-in** in the card's or the insert's right-click menu.
+2. Show another track in Track View and press **Cmd+V**. The copy goes after
+   the card you picked, else at the end of the chain. Or choose **Paste
+   Plug-in** in a card's or an insert's right-click menu (it goes after that
+   one) or in the track header's menu (at the end of the chain).
+
+On the timeline, **Cmd+V** pastes the plug-ins at the end of the selected
+track's chain while they are the last thing you copied. An instrument goes
+only on a MIDI track that has none. One **Undo** takes a paste back.
+
 ![Rack presets in the browser](images/presets-browser.png)
 
 Select the **Main** track, the last header, for its Track View. Plug-ins
