@@ -254,6 +254,51 @@ pub fn chat_time(hour: u32, minute: u32, today: bool, month: u32, day: u32) -> S
     if today { time } else { format!("{} {day}, {time}", MONTHS[(month % 12) as usize]) }
 }
 
+/// One match of Find in the Chat (#912, Leo 2026-12-18 option 1): the message (its place in the list given) and the
+/// byte range of its words that matched.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Found { pub msg: usize, pub range: std::ops::Range<usize> }
+
+/// Where `query` is in `body`, ignoring case: byte ranges of `body`, in order, never overlapping. Nothing for an
+/// empty query.
+pub fn ranges_in(body: &str, query: &str) -> Vec<std::ops::Range<usize>> {
+    let q: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
+    if q.is_empty() { return vec![]; }
+    // Each lowered char with the original char's bytes (one char may lower to several: they share its bytes).
+    let folded: Vec<(char, usize, usize)> = body.char_indices().flat_map(|(i, c)| c.to_lowercase().map(move |l| (l, i, i + c.len_utf8()))).collect();
+    let (mut out, mut j, mut end) = (vec![], 0, 0);
+    while j + q.len() <= folded.len() {
+        if folded[j..j + q.len()].iter().zip(&q).all(|((a, _, _), b)| a == b) && folded[j].1 >= end {
+            let r = folded[j].1..folded[j + q.len() - 1].2;
+            end = r.end;
+            out.push(r);
+            j += q.len();
+        } else {
+            j += 1;
+        }
+    }
+    out
+}
+
+/// Every match of `query` in the Chat's messages' words (`bodies`, oldest first), oldest first. "N of M" counts these,
+/// every occurrence, as a Mac's Find does.
+pub fn find_in<'a>(bodies: impl IntoIterator<Item = &'a str>, query: &str) -> Vec<Found> {
+    bodies.into_iter().enumerate().flat_map(|(msg, b)| ranges_in(b, query).into_iter().map(move |range| Found { msg, range })).collect()
+}
+
+/// While typing, the match Find starts on: the newest one whose message is at or above the view's foot (`shown_above`
+/// says so for a message), else the oldest.
+pub fn find_start(found: &[Found], shown_above: impl Fn(usize) -> bool) -> Option<usize> {
+    if found.is_empty() { return None; }
+    Some(found.iter().rposition(|f| shown_above(f.msg)).unwrap_or(0))
+}
+
+/// The next (or, `back`, the previous) of `len` matches after `cur`, going round at either end.
+pub fn find_step(cur: usize, len: usize, back: bool) -> usize {
+    if len == 0 { return 0; }
+    if back { (cur + len - 1) % len } else { (cur + 1) % len }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -261,6 +306,29 @@ mod tests {
         assert_eq!(chat_time(9, 25, true, 0, 1), "9:25 AM");
         assert_eq!(chat_time(0, 5, true, 0, 1), "12:05 AM");
         assert_eq!(chat_time(13, 0, false, 11, 1), "Dec 1, 1:00 PM");
+    }
+
+    /// #912: Find in the Chat matches words in any case, every place in every message, never overlapping.
+    #[test]
+    fn find_in_the_chat_matches_words_in_any_case() {
+        let bodies = ["Make the KICK louder", "no match here", "kick, kick and the Kickdrum"];
+        let f = find_in(bodies, "kick");
+        assert_eq!(f.iter().map(|x| (x.msg, &bodies[x.msg][x.range.clone()])).collect::<Vec<_>>(),
+            vec![(0, "KICK"), (2, "kick"), (2, "kick"), (2, "Kick")]);
+        assert!(find_in(bodies, "").is_empty(), "nothing for an empty find");
+        assert_eq!(ranges_in("aaaa", "aa"), vec![0..2, 2..4], "no overlaps");
+        assert_eq!(ranges_in("Größe GRÖSSE", "größe"), vec![0..7], "ranges are the body's own bytes");
+    }
+
+    /// #912: typing starts on the newest match at or above the view's foot; ↑/↓ go round.
+    #[test]
+    fn find_starts_at_the_newest_match_in_view_and_steps_round() {
+        let f = find_in(["kick", "kick", "kick"], "kick");
+        assert_eq!(find_start(&f, |_| true), Some(2), "at the bottom: the newest");
+        assert_eq!(find_start(&f, |m| m <= 1), Some(1), "scrolled up: the newest at or above the view");
+        assert_eq!(find_start(&f, |_| false), Some(0));
+        assert_eq!(find_start(&[], |_| true), None);
+        assert_eq!((find_step(2, 3, false), find_step(0, 3, true), find_step(1, 3, false)), (0, 2, 2));
     }
 
     use super::*;

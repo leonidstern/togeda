@@ -48,6 +48,10 @@ pub struct Msg {
     pub color: Option<u32>,
     /// Its pictures: names in the project's Chat Images.
     pub images: Vec<String>,
+    /// Find in the Chat's matches in its words, and the current match when it is in this message (#912). Empty, never
+    /// filled, while the find is closed.
+    pub found: Vec<std::ops::Range<usize>>,
+    pub current: Option<std::ops::Range<usize>>,
 }
 
 /// A picture waiting in the Chat's box: its kind, bytes and the image the thumbnail draws.
@@ -184,7 +188,7 @@ pub fn chat(song: &Song, threads: &[Thread], me: &str, reads: &editor_core::chat
         v.push(Msg {
             thread: t.id.clone(), author: t.author.clone(), at: t.at, body: t.body.clone(), place: place.clone(), tick, mine: project::comments::is_me(&t.author, me), resolved, quote: None,
             id: t.id.clone(), mentions: t.mentions.clone(), answered: project::comments::is_me(&t.author, me) && answered(t, t.at, me), new: !project::comments::is_me(&t.author, me) && t.at > seen, color,
-            images: t.images.clone(),
+            images: t.images.clone(), found: vec![], current: None,
         });
         for r in &t.replies {
             let (who, said) = editor_core::chat::answers(t, r.at, &r.author, &r.id);
@@ -194,7 +198,7 @@ pub fn chat(song: &Song, threads: &[Thread], me: &str, reads: &editor_core::chat
                 // Your own words quoted say "You", never your account's id (Leo 2026-12-07: a long id ran out of the card).
                 mine: project::comments::is_me(&r.author, me), resolved, quote: Some((if project::comments::is_me(who, me) { "You".into() } else { author_name(who) }, said)),
                 id: r.id.clone(), mentions: r.mentions.clone(), answered: project::comments::is_me(&r.author, me) && answered(t, r.at, me), new: !project::comments::is_me(&r.author, me) && r.at > seen, color,
-                images: r.images.clone(),
+                images: r.images.clone(), found: vec![], current: None,
             });
         }
     }
@@ -243,6 +247,8 @@ pub fn message_sel(id: impl Into<gpui::ElementId>, m: &Msg, me: &str, sel: Optio
         .when(m.mine, |d| d.self_end())
         .when(!m.mine, |d| d.self_start())
         .when(m.resolved, |d| d.opacity(theme::O_QUIET))
+        // Find's current match (#912): a 1 px accent ring on the message's edge, inset so nothing moves.
+        .when(m.current.is_some(), |d| d.shadow(crate::kit::focus::ring()))
         // On a track: its color down the message's left edge (Leo 2026-12-08, "accents on bar or instrument").
         .when_some(m.color, |d, col| d.relative().child(div().absolute().left_0().top_0().bottom_0().w(theme::sp(1.)).bg(theme::c(col))))
         // A pin's messages say where it is; a click opens its card on the track. The pin takes the track's color.
@@ -269,7 +275,7 @@ pub fn message_sel(id: impl Into<gpui::ElementId>, m: &Msg, me: &str, sel: Optio
                     .child(div().flex_shrink_0().max_w(gpui::relative(0.5)).truncate().font_weight(FontWeight::NORMAL).text_color(theme::c(theme::FG)).child(who))
                     .child(div().flex_1().min_w_0().truncate().child(q))))
         })
-        .child(div().text_size(px(theme::T_BASE)).child(super::chat_text::body(&m.id, &m.body, &m.mentions, sel)))
+        .child(div().text_size(px(theme::T_BASE)).child(super::chat_text::body_lit(&m.id, &m.body, &m.mentions, sel, super::chat_text::Lit { found: &m.found, current: m.current.as_ref() })))
 }
 
 /// Add Comment… and Ask Agent… for a right-click menu on one piece (a plug-in, a slot, a scene): the Chat's box opens
@@ -291,6 +297,23 @@ pub const BOX_LINES: usize = 6;
 const ARROW_COL: f32 = theme::H_CTL + 4.0;
 /// How long one frame may spend reading where Claude's edits landed (the Chat's places): the rest waits a frame.
 const PLACES_BUDGET: std::time::Duration = std::time::Duration::from_millis(6);
+
+/// Find in the Chat (#912, Leo 2026-12-18 option 1): Cmd+F while the Chat has the keyboard opens a line under its tabs;
+/// every match is lit, the current one's message ringed and brought into view. Nothing is hidden or filtered.
+#[derive(Default)]
+struct Find {
+    open: bool,
+    field: Option<Entity<TextField>>,
+    /// Every match (its message's place in the Chat's list, oldest first, and its words' range), and the current one.
+    hits: Vec<editor_core::chat::Found>,
+    cur: usize,
+    /// What the matches were found in: the list's length and its newest message's id. Another list finds again.
+    of: (usize, String),
+    /// The words changed (or the find opened): match again and start on the newest match at or above the view.
+    typed: bool,
+    /// Bring the current match into view on the next frame.
+    show: bool,
+}
 
 pub struct SidePanel {
     pub(super) doc: Entity<Doc>,
@@ -331,6 +354,8 @@ pub struct SidePanel {
     /// Pictures waiting in the box to go with the next message, and why the last ones couldn't.
     pub(super) pics: Vec<Pending>,
     pic_note: Option<String>,
+    /// Find in the Chat (#912). Matching runs when its words or the Chat's list change, never on a frame alone.
+    find: std::cell::RefCell<Find>,
     _subs: Vec<Subscription>,
 }
 
@@ -376,7 +401,7 @@ impl SidePanel {
         let notes = cx.new(|cx| super::notes::NotesEditor::new(doc.clone(), cx));
         let tab = if kind == Kind::Comments { Tab::Chat } else { Tab::Undo };
         SidePanel { chat_scroll: gpui::ScrollHandle::new(), chat_seen: Default::default(), chat_limit: std::cell::Cell::new(CHAT_LIMIT), chat_scope: None, chat_behind: Default::default(), versions, notes, doc, kind, tab, field, want_focus: false, line: None, picker: false, more: None, comments_tab: Tab::Chat, history_tab: Tab::Undo,
-            opened_at: super::now_ms(), back: Default::default(), chat_sel: Default::default(), chat_text_focus: cx.focus_handle(), pics: vec![], pic_note: None, _subs: subs }
+            opened_at: super::now_ms(), back: Default::default(), chat_sel: Default::default(), chat_text_focus: cx.focus_handle(), pics: vec![], pic_note: None, find: Default::default(), _subs: subs }
     }
     pub fn kind(&self) -> Kind { self.kind }
     /// The Chat box's words (shots' `chat_box`).
@@ -415,6 +440,51 @@ impl SidePanel {
     /// The Chat's box has the keyboard.
     pub fn box_focused(&self, window: &Window, cx: &App) -> bool { self.field.read(cx).focus_handle(cx).is_focused(window) }
     pub fn chat_open(&self) -> bool { self.kind == Kind::Comments && self.tab == Tab::Chat }
+    /// Find in Chat (Cmd+F while the Chat has the keyboard, #912): the find line opens under the tabs and its field
+    /// takes the keyboard, its words selected whole when it opens again.
+    pub fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.chat_open() { self.show("chat", cx); }
+        let kept = self.find.borrow().field.clone();
+        let field = match kept {
+            Some(f) => f,
+            None => {
+                let f = cx.new(|cx| TextField::new("Find in Chat", cx));
+                self._subs.push(cx.subscribe(&f, |this: &mut Self, _, ev: &FieldEvent, cx| match ev {
+                    FieldEvent::Changed(_) => { this.find.borrow_mut().typed = true; cx.notify(); }
+                    // Return: the next match (Shift+Return and the arrows: the line's own keys).
+                    FieldEvent::Submit(_) => this.find_next(false, cx),
+                    FieldEvent::Cancel => this.close_find(cx),
+                }));
+                self.find.borrow_mut().field = Some(f.clone());
+                f
+            }
+        };
+        { let mut f = self.find.borrow_mut(); f.open = true; f.typed = true; }
+        field.update(cx, |f, cx| f.select_whole(cx));
+        let h = field.read(cx).focus_handle(cx);
+        window.focus(&h, cx);
+        cx.notify();
+    }
+    /// Esc or ×: the find line closes, the matches go dark and the Chat's box takes the keyboard again.
+    pub fn close_find(&mut self, cx: &mut Context<Self>) {
+        { let mut f = self.find.borrow_mut(); f.open = false; f.hits.clear(); f.cur = 0; f.show = false; f.typed = false; }
+        self.want_focus = true;
+        cx.notify();
+    }
+    /// The next match (`back`: the previous), going round at either end; its message comes into view.
+    fn find_next(&mut self, back: bool, cx: &mut Context<Self>) {
+        let mut f = self.find.borrow_mut();
+        if f.hits.is_empty() { return; }
+        f.cur = editor_core::chat::find_step(f.cur, f.hits.len(), back);
+        f.show = true;
+        drop(f);
+        cx.notify();
+    }
+    /// The find for shots' glance `chat_find`: "2/3" (the current match of all), "0/0", or "" while closed.
+    pub fn find_glance(&self) -> String {
+        let f = self.find.borrow();
+        if !f.open { String::new() } else if f.hits.is_empty() { "0/0".into() } else { format!("{}/{}", f.cur + 1, f.hits.len()) }
+    }
     /// Send: a comment on the project (or the place the menu named). `ask`: it also goes to the agent, as a reply in
     /// the thread whose answer is the newest message (Answer Claude), else as a new message (Ask Agent).
     /// Return in the box: the main button's action (`enter_does`).
@@ -528,7 +598,10 @@ impl SidePanel {
         let (unread, open) = { let d = self.doc.read(cx); (d.unread(), editor_core::comment_export::count(&d.own_threads(), false)) };
         let doc = self.doc.clone();
         let act = |a: fn() -> Box<dyn gpui::Action>| move |w: &mut Window, cx: &mut App| w.dispatch_action(a(), cx);
+        let this = cx.entity().downgrade();
         vec![
+            MenuItem::new("Find in Chat", move |w, cx| { let _ = this.update(cx, |p, cx| p.open_find(w, cx)); }).command_key("Find in Chat"),
+            MenuItem::Divider,
             MenuItem::new("Go to Previous Comment", act(|| Box::new(crate::commands::PreviousComment))).command_key("Go to Previous Comment"),
             MenuItem::new("Go to Next Comment", act(|| Box::new(crate::commands::NextComment))).command_key("Go to Next Comment"),
             MenuItem::new(if unread > 0 { format!("Mark All Read ({unread} New)") } else { "Mark All Read".into() }, move |_, cx| doc.update(cx, |d, cx| d.mark_all_read(cx))).disabled(unread == 0),
@@ -591,7 +664,7 @@ impl SidePanel {
     fn chat_list(&self, cx: &Context<Self>) -> gpui::AnyElement {
         let d = self.doc.read(cx);
         let threads = d.threads_kept();
-        let msgs = narrowed(&d.song, chat(&d.song, &threads, &d.user, &d.reads), &threads, d.narrow.as_ref().map(|n| n.0.as_str()));
+        let mut msgs = narrowed(&d.song, chat(&d.song, &threads, &d.user, &d.reads), &threads, d.narrow.as_ref().map(|n| n.0.as_str()));
         let me = d.user.clone();
         let folder = d.folder();
         let line = self.line.clone();
@@ -616,8 +689,11 @@ impl SidePanel {
         } else if at_bottom { self.chat_behind.set(false); }
         // Messages counted on their own: an agent edit kept or reverted while a message comes leaves `count` the same.
         self.chat_limit.set(limit_after(self.chat_limit.get(), seen_msgs, msgs.len(), following));
+        let scroll_to = self.find_in_list(&mut msgs, cx);
         // Only the newest messages are drawn; the rest wait behind Show Earlier Messages.
         let earlier = msgs.len().saturating_sub(self.chat_limit.get());
+        // Find's current match drawn (`find_in_list` reached back to it): the list scrolls it into view.
+        if let Some(t) = scroll_to.filter(|t| *t >= earlier) { self.chat_scroll.scroll_to_item(usize::from(earlier > 0) + t - earlier); }
         let more_btn = (earlier > 0).then(|| {
             let this = cx.entity().downgrade();
             div().flex().justify_center().child(crate::kit::Push::new("chat-earlier", format!("Show Earlier Messages ({earlier})")).small()
@@ -703,6 +779,63 @@ impl SidePanel {
             .children(tail))
             .children(jump)
             .into_any_element()
+    }
+
+    /// Find in the Chat over the Chat's messages (#912), while its line is open: matches again when the words or the list
+    /// changed (not on every frame), marks every match and the current one on its message, draws back far enough to
+    /// show the current one and says which message to scroll to. All of the Chat is searched, not only what's drawn.
+    fn find_in_list(&self, msgs: &mut [Msg], cx: &Context<Self>) -> Option<usize> {
+        let mut f = self.find.borrow_mut();
+        if !f.open { return None; }
+        let earlier = msgs.len().saturating_sub(self.chat_limit.get());
+        let same_list = f.of.0 == msgs.len() && msgs.last().map_or("", |m| m.id.as_str()) == f.of.1;
+        if f.typed || !same_list {
+            let text = f.field.as_ref().map(|x| x.read(cx).text().to_string()).unwrap_or_default();
+            f.hits = editor_core::chat::find_in(msgs.iter().map(|m| m.body.as_str()), &text);
+            f.of = (msgs.len(), msgs.last().map(|m| m.id.clone()).unwrap_or_default());
+            if f.typed {
+                // While typing: the newest match at or above the view's foot (behind Show Earlier Messages is above).
+                let (h, foot) = (&self.chat_scroll, self.chat_scroll.bounds().bottom());
+                let above = |i: usize| i < earlier || h.bounds_for_item(usize::from(earlier > 0) + i - earlier).is_none_or(|b| b.top() < foot);
+                f.cur = editor_core::chat::find_start(&f.hits, above).unwrap_or(0);
+                f.typed = false;
+                f.show = true;
+            } else {
+                f.cur = f.cur.min(f.hits.len().saturating_sub(1));
+            }
+        }
+        for h in &f.hits { if let Some(m) = msgs.get_mut(h.msg) { m.found.push(h.range.clone()); } }
+        let cur = f.hits.get(f.cur).cloned();
+        if let Some(c) = &cur { if let Some(m) = msgs.get_mut(c.msg) { m.current = Some(c.range.clone()); } }
+        if !std::mem::take(&mut f.show) { return None; }
+        let t = cur?.msg;
+        // Older than what's drawn: draw back to it.
+        if t < earlier { self.chat_limit.set(msgs.len() - t); }
+        Some(t)
+    }
+
+    /// The find line under the Chat's tabs (#912): the field, "2 of 3", ↑ and ↓, ×. ↑ or Shift+Return the previous
+    /// match, ↓ or Return the next, Esc closes.
+    fn find_line(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        use crate::kit::icon::{button_said, Icon};
+        let (field, n, cur) = { let f = self.find.borrow(); if !f.open { return None; } (f.field.clone()?, f.hits.len(), f.cur) };
+        let count = if field.read(cx).text().is_empty() { String::new() } else if n == 0 { "No matches".into() } else { format!("{} of {n}", cur + 1) };
+        Some(div().id("chat-find").flex().items_center().gap(theme::sp(1.)).flex_none().px(px(theme::INSET_PANEL)).mb(theme::sp(1.5))
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+                let k = &ev.keystroke;
+                let back = match k.key.as_str() { "up" => true, "down" => false, "enter" if k.modifiers.shift => true, _ => return };
+                cx.stop_propagation();
+                this.find_next(back, cx);
+            }))
+            .child(crate::targets::mark(div().id("chat-find-field"), "Find in Chat", "control").flex_1().min_w_0().child(field))
+            .child(div().flex_none().whitespace_nowrap().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(count))
+            .child(crate::kit::Tool::new("chat-find-prev", "↑").info("Previous match (↑ or Shift+Return)").disabled(n == 0)
+                .on_click(cx.listener(|this, _, _, cx| this.find_next(true, cx))))
+            .child(crate::kit::Tool::new("chat-find-next", "↓").info("Next match (↓ or Return)").disabled(n == 0)
+                .on_click(cx.listener(|this, _, _, cx| this.find_next(false, cx))))
+            .child(button_said("chat-find-close", Icon::Close, "Close Find", false, false, "Close Find (Esc): every message stays as it is")
+                .on_click(cx.listener(|this, _, _, cx| this.close_find(cx))))
+            .into_any_element())
     }
 
     /// The Undo History (web Collab.tsx UndoList, as Pro Tools' window and Logic's list): newest on top, the steps Redo
@@ -949,6 +1082,7 @@ impl Render for SidePanel {
         } else {
             self.line = None;
             self.more = None;
+            if self.find.borrow().open { let mut f = self.find.borrow_mut(); f.open = false; f.hits.clear(); }
         }
         // A share of this frame for where each edit landed; what's left comes in the next frames, newest first.
         let limit = self.chat_limit.get();
@@ -983,6 +1117,7 @@ impl Render for SidePanel {
         });
         let chat = self.tab == Tab::Chat;
         let composer = chat.then(|| self.composer(ask_label, review_ask, review_note, window, cx));
+        let find = if chat { self.find_line(cx) } else { None };
         div()
             .id("side")
             // Esc anywhere in the panel closes the ··· and Pin… lists (the old app's menus closed on Esc).
@@ -995,8 +1130,11 @@ impl Render for SidePanel {
             .bg(theme::c(theme::FILL_2))
             .text_color(theme::c(theme::FG))
             .text_size(px(theme::T_BASE))
+            // Cmd+F in the Chat (its box, its words, the find line) is Find in Chat (#912); elsewhere it keeps its meaning.
+            .when(chat, |d| d.key_context("Chat").on_action(cx.listener(|this, _: &crate::commands::FindInChat, window, cx| this.open_find(window, cx))))
             .child(head)
             .child(tabs)
+            .children(find)
             .when_some(self.narrow_line(cx).filter(|_| self.tab == Tab::Chat), |d, l| d.child(l))
             .child(div().flex().flex_col().flex_1().min_h_0().child(body))
             .when(chat, |d| {

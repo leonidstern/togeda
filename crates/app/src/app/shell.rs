@@ -1988,6 +1988,8 @@ impl Shell {
             // The comment being written from a menu: its place, and "(ask)" when it goes to the agent; the Chat box's words.
             g.push(("draft", d.draft.as_ref().map_or(String::new(), |x| format!("{}{}", x.place, if x.ask { " (ask)" } else { "" }))));
             g.push(("chat_box", self.panels.as_ref().map_or(String::new(), |p| p.2.read(cx).box_text(cx))));
+            // Find in the Chat (#912): "2/3" (the current match of all), "0/0", "" while closed.
+            g.push(("chat_find", self.panels.as_ref().map_or(String::new(), |p| p.2.read(cx).find_glance())));
             // The song as words, for scripts that check what an edit did (web scenarios moved over, T2).
             let names = |f: &dyn Fn(&project::types::Track) -> bool| s.tracks.iter().filter(|t| f(t)).map(|t| t.name.clone()).collect::<Vec<_>>().join(", ");
             let by_id: std::collections::HashMap<&str, &std::sync::Arc<project::types::Clip>> = s.clips.iter().map(|c| (c.id.as_str(), c)).collect();

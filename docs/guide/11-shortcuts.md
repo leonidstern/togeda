@@ -159,6 +159,7 @@ and Duplicate Time: use the menus (Edit, or right-click selected time or the loo
 | Go to Previous / Next Cut Mark (with a picture track) | Option+Shift+, / Option+Shift+. |
 | Ask Agent (the Chat, on the selected track) | Cmd+Shift+K |
 | New line in the Chat's box (Return sends) | Shift+Return |
+| Find in Chat (while the Chat has the keyboard: ↓ or Return to the next match, ↑ or Shift+Return to the previous, Esc closes) | Cmd+F |
 | Go to Previous / Next Comment (selects its bars and opens it) | the comment's buttons (Live and Logic keys: Control+Option+, / Control+Option+.) |
 
 ## Edit
