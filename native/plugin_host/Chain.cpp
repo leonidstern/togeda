@@ -591,7 +591,7 @@ void Chain::stopTail() DAW_NONBLOCKING {
     tailStart_.store(true, std::memory_order_release);
 }
 
-bool Chain::playLive(float* left, float* right, int frames, int64_t deadlineNs) DAW_NONBLOCKING {
+bool Chain::playLive(float* left, float* right, int frames, int64_t deadlineNs, const float* inL, const float* inR) DAW_NONBLOCKING {
     // Run in the interface's own cycle, live notes never come here: a let-go asked for has nothing to send, and would
     // keep the engine feeding this chain for it (CodeRabbit on #730).
     // Under the slot lock, as the cycle's own blocks take a let-go too; busy: the next cycle tries again.
@@ -613,7 +613,9 @@ bool Chain::playLive(float* left, float* right, int frames, int64_t deadlineNs) 
     // note offs took every held note (CodeRabbit on #730).
     const bool letGoing = letGoPending_ || letGoLive_.load(std::memory_order_acquire);
     const bool tailing = tailStart_.load(std::memory_order_acquire);
-    const bool unplayed = now - liveMidiAt_.load(std::memory_order_relaxed) > kLiveIdleMs && !liveHeld_ && !letGoing && !tailing;
+    // Fed (#921): what plays into this track rings on after a Stop (a track's tail into its group, a return or Main).
+    const bool fed = inL && inR && peak(inL, inR, frames) >= kSilence;
+    const bool unplayed = now - liveMidiAt_.load(std::memory_order_relaxed) > kLiveIdleMs && !liveHeld_ && !letGoing && !tailing && !fed;
     // A Stop's tail past kTailMs: cut, as if quiet (a key played wakes it again).
     if (now - liveMidiAt_.load(std::memory_order_relaxed) <= kLiveIdleMs) tailUntil_ = 0;  // played live: no cap
     if (unplayed && (liveQuiet_ >= kLiveQuietFrames || (tailUntil_ > 0 && now > tailUntil_))) {
@@ -647,7 +649,13 @@ bool Chain::playLive(float* left, float* right, int frames, int64_t deadlineNs) 
         std::fill(&held_[0][0], &held_[0][0] + sizeof held_, uint8_t(0));
         liveHeld_ = false;
     }
-    if (!lock.owns_lock() || slots_.empty() || outTail_.load(std::memory_order_acquire)) return false;
+    if (!lock.owns_lock() || outTail_.load(std::memory_order_acquire)) return false;
+    if (slots_.empty()) {  // no plug-ins: what comes in goes out
+        if (!fed) return false;
+        std::copy(inL, inL + frames, left);
+        std::copy(inR, inR + frames, right);
+        return true;
+    }
     if (tailStart_.exchange(false, std::memory_order_acq_rel)) {  // the first block after a Stop (#850)
         liveGap_ = true;
         liveQuiet_ = 0;
@@ -660,17 +668,24 @@ bool Chain::playLive(float* left, float* right, int frames, int64_t deadlineNs) 
     h.epoch = kLiveEpoch;
     h.pos = livePos_;
     h.frames = frames;
-    std::fill(left, left + frames, 0.0f);
-    std::fill(right, right + frames, 0.0f);
+    if (inL && inR) {
+        std::copy(inL, inL + frames, left);
+        std::copy(inR, inR + frames, right);
+    } else {
+        std::fill(left, left + frames, 0.0f);
+        std::fill(right, right + frames, 0.0f);
+    }
     liveDeadline_ = deadlineNs;
     DAW_RT_TRUSTED_BEGIN  // the plug-ins' own code, which no compiler sees: held to liveDeadline_ (half the cycle)
     processBlock(h, left, right, true, nullptr, 0, nullptr, true);
     DAW_RT_TRUSTED_END
     liveDeadline_ = 0;
     // A Stop's tail fades in (#899): the plug-ins ran ahead of what was heard, so their state doesn't join the last
-    // sample played; the engine fades that audio out over the same frames (Player::hold).
+    // sample played; the engine fades that audio out over the same frames, straight (Player::hold). The two may be
+    // alike (a held synth's own release) or not (a reverb further on), so the tail comes in on a quarter sine: with the
+    // straight fade-out the sum stays within about 1.7 dB either way (#921; straight in dipped 3 dB on unlike sounds).
     for (int i = 0; i < frames && tailFade_ > 0; ++i, --tailFade_) {
-        const float x = float(kTailFade - tailFade_ + 1) / float(kTailFade);
+        const float x = std::sin(float(kTailFade - tailFade_ + 1) / float(kTailFade) * 1.5707963f);
         left[i] *= x;
         right[i] *= x;
     }

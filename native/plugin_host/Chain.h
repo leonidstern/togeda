@@ -267,8 +267,12 @@ public:
      *  what the controllers played, into left/right, from the audio thread. False (and nothing written) when the
      *  chain is busy, empty or runs in the interface's cycle, or idle: no controller event for kLiveIdleMs, no
      *  note held and its output silent. Never sent on: the caller mixes it in.
-     *  deadlineNs (steady_clock): plug-ins in a helper process that haven't answered by then play silence. */
-    bool playLive(float* left, float* right, int frames, int64_t deadlineNs = 0) DAW_NONBLOCKING;
+     *  deadlineNs (steady_clock): plug-ins in a helper process that haven't answered by then play silence.
+     *  inL/inR (optional, `frames` each): the block's input instead of silence, what plays into the track (#921: a
+     *  Stop's tails and the live instrument go through the groups, returns and Main they play into); input that
+     *  isn't silent keeps the chain running, and a chain with no plug-ins passes it through. */
+    bool playLive(float* left, float* right, int frames, int64_t deadlineNs = 0, const float* inL = nullptr,
+                  const float* inR = nullptr) DAW_NONBLOCKING;
     /** Whether a let-go is asked for or still being sent (the audio thread, which runs playLive, only). A chain no
      *  longer played live gets live blocks until it isn't (NativeEngine's going_). */
     bool lettingGo() const { return letGoPending_ || letGoLive_.load(std::memory_order_acquire); }
@@ -280,6 +284,8 @@ public:
     void stopTail() DAW_NONBLOCKING;
     /** Audio thread: the last playLive found nothing to do (idle), not merely busy. */
     bool liveIdle() const { return liveIdle_; }
+    /** Runs inside the audio interface's own cycle (outboard gear): playLive never runs it. */
+    bool inCycle() const { return cycled_.load(std::memory_order_relaxed); }
     static constexpr double kTailMs = 10000;
 
 private:
