@@ -344,7 +344,7 @@ pub const THEMES: &[Theme] = &[
         Col::white(0.7),
         Col::solid(0x019b37),
         Col::solid(0xd81617),
-    ], tracks: &[(0xd9a066, 0xb96f00), (0xc97b63, 0xd4552b), (0xc8b04a, 0x9a8206), (0x9fbe7a, 0x669402), (0x7ab8aa, 0x0b9884), (0x7fafd0, 0x078ccb), (0xaa9cd4, 0x8e69dc), (0xd49bc0, 0xc353a2), (0xe4c493, 0xcf910a), (0xb3b3b3, 0x868686)], tracks_p3: &[], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
+    ], tracks: &[(0xd9a066, 0xb96f00), (0xc97b63, 0xd4552b), (0xc8b04a, 0x9a8206), (0x9fbe7a, 0x669402), (0x7ab8aa, 0x0b9884), (0x7fafd0, 0x078ccb), (0xaa9cd4, 0x8e69dc), (0xd49bc0, 0xc353a2), (0xe4c493, 0xcf910a), (0xb3b3b3, 0x868686)], tracks_p3: &[], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.85 },
 ];
 /// Each color token written in OKLCH, by its name in tokens.json: (name, oklch, wide oklch or "").
 pub const OKLCH: &[(&str, &str, &str)] = &[
@@ -684,6 +684,22 @@ mod theme_tests {
             set_theme(gone);
             assert_eq!(theme_key(), "paper", "{gone:?}");
             assert!(theme().light);
+        }
+    }
+
+    /// Clip names read on every track color (Leo 2026-12-18, "build recs": at 0.45 "Synth" on its light color and
+    /// "Kick" on its dark one nearly vanished): the label color at the theme's clip-name strength holds 4:1 on each.
+    #[test]
+    fn clip_names_read_on_every_track_color() {
+        for t in THEMES {
+            let label = t.cols[LABEL.id as usize - 1].rgb;
+            for &(a, b) in t.tracks {
+                for c in [a, b] {
+                    let mix = |s: u32| { let (w, l) = ((c >> s & 255) as f32, (label >> s & 255) as f32); ((w + (l - w) * t.clip_name).round() as u32).min(255) };
+                    let name = (mix(16) << 16) | (mix(8) << 8) | mix(0);
+                    assert!(ratio(name, c) >= 4.0, "{}: a name on {c:06x} at {:.1}:1", t.key, ratio(name, c));
+                }
+            }
         }
     }
 
