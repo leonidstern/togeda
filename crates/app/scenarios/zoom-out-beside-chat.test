@@ -1,0 +1,33 @@
+# Zoomed all the way out with the Chat open, the whole project fits left of the Chat (issue #914): zoom limits and
+# Fit Project in Window measure the lanes the Chat doesn't cover.
+open: Demo Song
+size: 1440x900
+do:ShowComments
+frame
+frame
+expect:side=chat
+# The Chat's box takes the keyboard when it opens: a press on the lanes gives it back to the timeline.
+click:@lane:Bass
+frame
+do:FitProject
+frame
+expect:end_clear=true
+# Zoomed in, then out as far as it goes: still clear.
+key:=
+key:=
+key:=
+key:=
+frame
+key:-
+key:-
+key:-
+key:-
+key:-
+key:-
+key:-
+key:-
+key:-
+key:-
+frame
+expect:end_clear=true
+shot:zoomed-out

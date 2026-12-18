@@ -695,6 +695,14 @@ impl Shooter {
     pub fn state_with(&mut self, looks: bool) -> anyhow::Result<Vec<(&'static str, String)>> {
         let shell = self.shell;
         let mut g = self.cx.update(|cx| shell.read(cx).map(|s| s.glance(cx)))?;
+        // Whether the project's end sits clear of the Chat/History panel on the lanes' right side.
+        let t = self.cx.update(|cx| shell.read(cx).map(|s| s.timeline()))?;
+        let end_clear = self.cx.update(|cx| {
+            let t = t.read(cx);
+            let clear = (t.area.get().2 - t.view.lanes_x() - t.cover_r.get()).max(1.0) as f64; // measured apart from lanes_width
+            t.end_beats() <= t.view.x_beats + clear / t.view.ppb + 1e-6
+        });
+        g.push(("end_clear", end_clear.to_string()));
         // " | " between rows: a row's own words may hold ", " ("Input › Synth Lead MIDI (Velocity Layers, Mod Wheel …)").
         let rows = self.menu_rows()?.map(|items| kit::menu::labels(&items).join(" | ")).unwrap_or_default();
         g.push(("menu_items", rows));

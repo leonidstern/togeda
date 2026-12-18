@@ -618,7 +618,13 @@ impl EditDoc {
         let folded = read_only.is_none() && ed.fold_plan();
         let roots = roots_of(&ed.doc);
         let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: crate::versions::drop_autos(parts.versions), peer_dir: None, peers_done: Default::default(), agent_kept: Default::default(), dirty: folded, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default(), roots, held: None, was: vec![], version_plugins: Default::default(), recovered: None, read_only, saved_vv, saves_done: 0, parts_changed: false, copy_lock: Arc::default() })
+        // Folder and file renamed together in Finder: the new name wins (not when only "/" or ":" became "-").
+        let name = match parts.name {
+            Some(stored) if crate::share_copy::own_folder(path) && !stem.is_empty() && stem != crate::projects::folder_name(&stored) => stem,
+            Some(stored) => stored,
+            None => stem,
+        };
+        Ok(EditDoc { ed, path: path.to_path_buf(), name, project: parts.project, plugins: Arc::new(parts.plugins), versions: crate::versions::drop_autos(parts.versions), peer_dir: None, peers_done: Default::default(), agent_kept: Default::default(), dirty: folded, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default(), roots, held: None, was: vec![], version_plugins: Default::default(), recovered: None, read_only, saved_vv, saves_done: 0, parts_changed: false, copy_lock: Arc::default() })
     }
     pub fn song(&self) -> Rc<Song> { self.ed.song() }
     /// Records this session's peers (the song's and the comments') as this computer's in `data_dir`'s doc store, now
@@ -1830,5 +1836,35 @@ mod tests {
         let c = tl.tracks[2].clips[0].id.clone();
         assert_eq!(plan_move(&tl, &[c.clone()], 0.0, 0.0, -2, None).1, -1);
         if let Ok(keep) = std::env::var("TOGEDA_KEEP_GROUPS") { doc.save().unwrap(); std::fs::copy(&file, keep).unwrap(); }
+    }
+
+    #[test]
+    fn a_project_renamed_in_finder_takes_its_new_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::projects::create(dir.path(), None).unwrap();
+        assert_eq!(file, dir.path().join("Untitled/Untitled.togeda"));
+        let renamed_dir = dir.path().join("Night Drive");
+        std::fs::rename(dir.path().join("Untitled"), &renamed_dir).unwrap();
+        let renamed_file = renamed_dir.join("Night Drive.togeda");
+        std::fs::rename(renamed_dir.join("Untitled.togeda"), &renamed_file).unwrap();
+        let mut doc = EditDoc::open(&renamed_file, "u").unwrap();
+        assert_eq!(doc.name, "Night Drive");
+        // The next Save writes the new name into the file.
+        doc.save().unwrap();
+        assert_eq!(project::read_parts(&renamed_file).unwrap().name.as_deref(), Some("Night Drive"));
+        // A stored name with "/" or ":" keeps those characters when the folder only replaced them.
+        let slash = crate::projects::create(dir.path(), Some("Part 1/2: Intro")).unwrap();
+        assert_eq!(EditDoc::open(&slash, "u").unwrap().name, "Part 1/2: Intro");
+    }
+
+    #[test]
+    fn a_project_outside_its_own_folder_keeps_its_stored_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::projects::create(dir.path(), Some("Morning")).unwrap();
+        let desk = dir.path().join("Desktop");
+        std::fs::create_dir_all(&desk).unwrap();
+        let copy = desk.join("Song.togeda");
+        std::fs::copy(&file, &copy).unwrap();
+        assert_eq!(EditDoc::open(&copy, "u").unwrap().name, "Morning");
     }
 }

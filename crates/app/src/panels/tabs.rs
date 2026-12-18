@@ -69,11 +69,11 @@ impl Render for TabRow {
             .h(px(HEIGHT))
             .w_full()
             .pl(px(left))
-            .bg(theme::c(theme::SUNK))
+            .bg(theme::c(theme::FILL_2_TWICE_SOLID)) // a step below the front tab (#913: on SUNK the two greys were nearly one)
             .border_b_1()
             .border_color(crate::kit::line::edge_color())
             .text_size(px(theme::T_XS))
-            .text_color(theme::c(theme::FG_2))
+            .text_color(theme::c(theme::FG_3))
             // More tabs than fit scroll sideways; + and the empty title bar stay in view.
             .child(div().id("tab-list").flex().items_stretch().min_w_0().flex_shrink(1.).overflow_x_scroll().child(crate::targets::scroll_area()).children(self.tabs.iter().enumerate().map(|(i, t)| {
                 let on = i == front;

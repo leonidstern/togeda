@@ -62,6 +62,8 @@ pub static PAGES: &[Page] = &[
         about: "Clips as the arrangement paints them (app/draw.rs), from made-up sounds at 120 BPM: the track colors, a clip's states and track heights.", draw: super::waves::waveforms },
     Page { name: "Waveform options", group: Group::Timeline, covers: &[], keys: "",
         about: "Proposals to pick from: zoom scales and ink colors for the waveforms, drawn from the same made-up sounds. Z1 and C1 are today's.", draw: super::waves::waveform_options },
+    Page { name: "Project tabs", group: Group::Timeline, covers: &[], keys: "",
+        about: "The window's tab row (panels/tabs.rs): the front tab raised to the toolbar's grey, the others a step down with fainter names (#913), one playing, one asleep, one changed.", draw: project_tabs },
     Page { name: "Roll parts", group: Group::Timeline, covers: &[], keys: "",
         about: "The two drawings the piano roll and Clip View add to the card system's parts (pick 17): Keys (44 pt; pads 76 on a drum track) and the Brace (the loop as a 4 pt filled strip).", draw: roll_parts },
 ];
@@ -496,4 +498,20 @@ fn focus(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
         .child(Seg::new("f-seg", "4").item("2", "2").item("4", "4").item("8", "8").on_change(|_, _, _| {}))
         .child(Select::new("f-sel", "Bar").option("Bar", "Bar").option("Beat", "Beat").width(theme::H_TRACK * 1.25).on_change(|_, _, _| {}));
     section("Press Tab: the ring goes from one control to the next", row)
+}
+
+fn project_tabs(lab: &mut Lab, _: &mut Window, cx: &mut Context<Lab>) -> AnyElement {
+    use crate::panels::tabs::{TabInfo, TabRow};
+    let t = |name: &str, playing: bool, asleep: bool, changed: bool| TabInfo { name: name.into(), asleep, playing, changed };
+    let tabs = vec![t("Demo Song", false, false, false), t("Night Drive", true, false, false), t("Untitled", false, true, false), t("Score for Episode 4", false, false, true)];
+    say(lab, "Project tabs · front: Night Drive");
+    let row = |front: usize, cx: &mut Context<Lab>| {
+        let tabs = tabs.clone();
+        let r = cx.new(move |_| { let mut r = TabRow::new(tabs); r.front = front; r });
+        // The toolbar's grey under the row, so the front tab reads as part of it.
+        div().flex().flex_col().w_full().child(r).child(div().h(px(theme::H_TOOLBAR)).w_full().bg(theme::c(theme::FILL_2_SOLID))).into_any_element()
+    };
+    let a = row(1, cx);
+    let b = row(0, cx);
+    div().flex().flex_col().gap(theme::sp(4.)).w_full().child(section("Second tab in front", a)).child(section("First tab in front", b)).into_any_element()
 }

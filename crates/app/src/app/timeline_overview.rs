@@ -26,7 +26,7 @@ use crate::kit::bounds as rect;
 
 impl Timeline {
     /// The lanes' width in px.
-    fn lanes_w(&self) -> f64 { (self.area.get().2 - self.view.lanes_x()).max(1.0) as f64 }
+    fn lanes_w(&self) -> f64 { (self.area.get().2 - self.view.lanes_x() - self.cover_r.get()).max(1.0) as f64 }
     /// What the timeline shows, start and end in beats.
     pub(super) fn view_range(&self) -> (f64, f64) { (self.view.x_beats, self.view.x_beats + self.lanes_w() / self.view.ppb) }
     /// Shows beats s to e.
