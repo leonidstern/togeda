@@ -1021,7 +1021,7 @@ To record from your interface:
    pick it under **Output Device** on the **Output** tab too (or leave that on
    **System Output** and set your Mac's sound output to it).
 2. Set a track's **Input** to the pair your mic or gear is plugged into.
-3. Click its red dot (**Record Enable**), then **Record**.
+3. Click its record dot (**Record Enable**), then **Record**.
 
 **Calibrate once.** Under **Recording Latency** on the Audio menu's **Input** tab, in Native, **Calibrate** measures your
 interface's round trip, from a sound going out to it coming back in:

@@ -1,0 +1,19 @@
+# What is on or changed stands out, the rest is quiet (Leo 2026-12-18, "build recs" on the design update, 1-3): Record
+# Enable is a hollow ring in the button grey until armed, the track number is the button grey (not amber) while the
+# track plays and the panel's grey when off.
+open: Demo Song
+size: 1440x900
+# At rest: the ring's middle and the number box are the button grey.
+expect:pixel@512,123=bbbbbb
+expect:pixel@439,123=bbbbbb
+# Armed: the box is red.
+click:512,123
+move:900,700
+expect:armed_track=Drums
+expect:pixel@504,123=d81617
+# Bass off: its number box goes to the panel's grey.
+click:451,187
+move:900,700
+expect:muted_tracks=Bass
+expect:pixel@440,187=c7c7c7
+expect:pixel@439,123=bbbbbb

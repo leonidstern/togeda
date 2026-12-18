@@ -106,13 +106,13 @@ detected while mapping.
 ## Play and record MIDI
 
 **Play it in, keep the take.** Keys, pads, the mod wheel, pitch bend and
-sustain play the instrument of the MIDI track you've armed (its red dot), or
+sustain play the instrument of the MIDI track you've armed (its record dot), or
 the selected MIDI track when nothing is armed. Anything mapped to a control
 in Togeda stays a control.
 
 To record:
 
-1. Select a MIDI track, or click its red dot (**Record Enable**).
+1. Select a MIDI track, or click its record dot (**Record Enable**).
 2. Press **Record** (R or F9), play, then **Stop**.
 
 The take lands where you heard it, on whole bars: notes, plus pitch bend and
