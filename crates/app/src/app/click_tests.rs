@@ -1126,12 +1126,13 @@ fn a_headers_right_click_menu_takes_the_keys(cx: &mut TestAppContext) {
     open(cx);
     cx.simulate_keystrokes("down down enter");
     cx.run_until_parked();
-    assert_eq!(d.read_with(cx, |d, _| d.last_step.clone()).as_deref(), Some("Make Inactive"), "the second row ran");
-    // A typed letter goes to its row (S is a tool in the timeline: not while the menu is open).
+    // The second row after Track Color is Solo Safe (#919: the header's menu has it in every key set).
+    assert_eq!(d.read_with(cx, |d, _| d.last_step.clone()).as_deref(), Some("Solo Safe"), "the second row ran");
+    // A typed letter goes to its row (S is a tool in the timeline: not while the menu is open): the first S row.
     open(cx);
     cx.simulate_keystrokes("s enter");
     cx.run_until_parked();
-    assert!(t.read_with(cx, |t, _| !t.sel.ids().is_empty()), "Select Clips on Track ran");
+    assert_eq!(d.read_with(cx, |d, _| d.last_step.clone()).as_deref(), Some("Solo Safe Off"), "S's row ran");
 }
 
 /// Inputs audit 10a, 17a (Leo 2026-12-05): the tempo box opens over the whole number, and a tempo it can't read keeps

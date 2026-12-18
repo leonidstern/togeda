@@ -292,7 +292,8 @@ follow, add one line here in the same PR.
   Tab for focus, text fields keep it.
 - Ardour edit picks (Leo 2026-10-29): Lock Clips is Pro Tools' Time Lock
   (no move, nudge or trim; shared; an Option-copy still works), Solo Safe is
-  shared (Cmd-click S), section edits (duplicate, move, delete with time, the
+  shared; Pro Tools' Cmd-click S, Logic's Control-click S, Live only from the track menu; a safe S shows a lock
+  (Leo 2026-12-18, #919 option 1), section edits (duplicate, move, delete with time, the
   Sections list) move every track's clips and automation.
 - QoL picks (Leo 2026-10-29, "recs"): Make Inactive (Pro Tools) is shared and
   stops playback, plug-ins and solo; comments on a time move with Delete

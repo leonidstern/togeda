@@ -154,7 +154,7 @@ impl Timeline {
     /// Solo Safe on the selected track (for everyone).
     pub(super) fn solo_safe_menu_track(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.menu_track_id(cx) else { return self.tell("Select a track first: click its header") };
-        self.solo_track(&id, false, true, cx);
+        self.toggle_solo_safe(&id, cx);
     }
 
     /// Find Track… asks for a name (Return finds the next match, Esc leaves).
@@ -277,7 +277,9 @@ impl Timeline {
     pub(in crate::app) fn set_safe(&mut self, on: bool, cx: &mut Context<Self>) {
         let (Some(l), Some(doc)) = (self.live(), self.doc.clone()) else { return };
         let (song, tl) = doc.read(cx).heard();
-        if let Err(e) = l.set_safe(on, &song, &tl) { *self.shared.status.lock().unwrap() = format!("Safe mode not sent: {e}"); }
+        // With this person's solo, launches and cue, as every send (the Mix's patch).
+        let patch = self.patch.clone();
+        if let Err(e) = l.set_safe(on, &song, &tl, |i| patch.apply(i)) { *self.shared.status.lock().unwrap() = format!("Safe mode not sent: {e}"); }
         cx.notify();
     }
 
@@ -286,9 +288,10 @@ impl Timeline {
     pub(in crate::app) fn safe_load(&mut self, track: Option<String>, cx: &mut Context<Self>) {
         let (Some(l), Some(doc)) = (self.live(), self.doc.clone()) else { return };
         let (song, tl) = doc.read(cx).heard();
+        let patch = self.patch.clone();
         let r = match track {
-            Some(id) => l.safe_load_track(&id, &song, &tl),
-            None => l.safe_load_next(&song, &tl).map(|_| ()),
+            Some(id) => l.safe_load_track(&id, &song, &tl, |i| patch.apply(i)),
+            None => l.safe_load_next(&song, &tl, |i| patch.apply(i)).map(|_| ()),
         };
         if let Err(e) = r { *self.shared.status.lock().unwrap() = format!("Plug-ins not sent: {e}"); }
         cx.notify();

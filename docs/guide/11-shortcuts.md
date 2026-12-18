@@ -38,6 +38,7 @@ these change and everything else stays the same:
 | Search in Browser | none | Cmd+F | Cmd+F |
 | Go to Next or Previous Hit | Tab / Option+Tab | none | Control+. / Control+, |
 | Select to Next or Previous Hit | Shift+Tab / Shift+Option+Tab | Shift+Option+→ / Shift+Option+← | Shift+→ / Shift+← |
+| Solo Safe (soloing others never mutes it) | Cmd-click **S** | the header's menu or **Track** › **Solo Safe** (Cmd-click **S** adds to the solo) | Control-click **S** |
 | Insert Line to Next or Previous Clip Edge | ' / L | Option+→ / Option+← | none |
 | Nudge Left or Right (by the Nudge amount) | Keypad − / Keypad + | ← → or Keypad − + | Option+← / Option+→ |
 | Nudge Left / Right | , / . | none | none |
@@ -231,7 +232,7 @@ and Duplicate Time: use the menus (Edit, or right-click selected time or the loo
 | Delete Selected Tracks (a project always keeps one track) | Cmd+Delete |
 | Find Track… (scroll to it by name) | Cmd+Option+F |
 | Move Selected Tracks Up / Down | drag the headers |
-| Solo Safe (soloing others never mutes it) | Cmd-click **S** |
+| Solo Safe (soloing others never mutes it) | Cmd-click **S** (Live keys: the header's menu; Logic keys: Control-click **S**) |
 | Select Track Above or Below | P / ; |
 | Record Enable on the selected track | Shift+R |
 | Solo Selected Tracks | Shift+S |
@@ -325,7 +326,7 @@ to the sound from before.
 | Reorder tracks | Drag a track header |
 | Resize the selected tracks | Option+Shift+drag a track header's bottom edge |
 | Mute or solo every track | Option+click M or S |
-| Solo Safe (other solos never mute it) | Cmd+click S |
+| Solo Safe (other solos never mute it) | Cmd+click S (Live keys: the header's menu; Logic keys: Control-click S) |
 | Select several tracks | Cmd+click track headers, or Shift+click for every track in between |
 | Add or rename a section | Double-click the section strip |
 | Move or delete a section | Drag it, or Option+click it |

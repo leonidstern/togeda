@@ -22,7 +22,7 @@ pub const GESTURES: &[(&str, &str)] = &[
     ("Reorder tracks", "Drag a track header"),
     ("Resize the selected tracks", "Option+Shift+drag a track's bottom edge"),
     ("Mute or solo every track", "Option+click M or S"),
-    ("Solo Safe (other solos never mute it)", "Cmd+click S"),
+    ("Solo Safe (other solos never mute it)", "Cmd+click S (Live keys: the header's menu; Logic keys: Control-click S)"),
     ("Add or rename a section", "Double-click the section strip"),
     ("Move or delete a section", "Drag it, or Option+click it"),
     ("Move a section with its music", "Drag it in the browser's Sections list"),

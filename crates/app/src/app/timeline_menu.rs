@@ -191,6 +191,8 @@ impl Timeline {
     }
     pub(crate) fn context_down(&mut self, x: f32, y: f32, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> bool {
         // Song Tempo drawn over Main's row has its menu; the rest of the returns' and Main's lanes have none yet.
+        // Logic's Control-click on S (a right press on a Mac) is its Solo Safe, not a menu (#919).
+        if self.solo_safe_right(x, y, cx) { return true; }
         let on_tempo = self.in_tempo(x, y, cx);
         if !on_tempo && self.in_pin(y) && x >= header_w() { return false; }
         let lanes_x = self.view.lanes_x();

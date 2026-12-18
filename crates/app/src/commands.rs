@@ -444,6 +444,16 @@ impl KeySet {
     pub fn saved() -> KeySet { crate::prefs::get("keys").and_then(|v| v.as_str().map(KeySet::from_code)).unwrap_or_default() }
     /// Remembers this person's key set on this computer.
     pub fn save(self) { crate::prefs::set("keys", serde_json::Value::from(self.code())); }
+    /// A press on S that toggles Solo Safe instead of soloing, as each DAW publishes it (Leo 2026-12-18, #919 option
+    /// 1): Pro Tools' Cmd-click, Logic's Control-click (a right-click on a Mac, where Control-click is one); Live has
+    /// none (its Cmd-click adds to the solo), so Solo Safe is only in the track's menu there. `right`: a right press.
+    pub fn solo_safe_click(self, cmd: bool, right: bool) -> bool {
+        match self { KeySet::ProTools => cmd && !right, KeySet::Logic => right, KeySet::Live => false }
+    }
+    /// How Solo Safe is reached from S in this set, in the guide's words (None: the track's menu only).
+    pub fn solo_safe_gesture(self) -> Option<&'static str> {
+        match self { KeySet::ProTools => Some("Cmd-click S"), KeySet::Logic => Some("Control-click S"), KeySet::Live => None }
+    }
 }
 
 /// Where a command's keys work. `Editor` is the whole window (the shell and a timeline alone both carry it),
@@ -1204,6 +1214,18 @@ pub(crate) static PREFS_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 mod tests {
     use super::*;
 
+    /// #919: Solo Safe is reached from S as each DAW publishes it. Live's Cmd-click adds to the solo, so no click
+    /// makes a track Solo Safe there (only the track's menu); Logic's Control-click is a right press on a Mac.
+    #[test]
+    fn each_key_set_reaches_solo_safe_from_s_as_its_daw_does() {
+        assert!(KeySet::ProTools.solo_safe_click(true, false) && !KeySet::ProTools.solo_safe_click(false, true));
+        assert!(KeySet::Logic.solo_safe_click(false, true) && !KeySet::Logic.solo_safe_click(true, false), "Logic's Cmd-click is a plain solo");
+        for (cmd, right) in [(true, false), (false, true), (false, false)] { assert!(!KeySet::Live.solo_safe_click(cmd, right), "Live: the track's menu only"); }
+        assert!(!KeySet::ProTools.solo_safe_click(false, false) && !KeySet::Logic.solo_safe_click(false, false), "a plain click solos");
+        assert_eq!(KeySet::ALL.map(KeySet::solo_safe_gesture), [None, Some("Cmd-click S"), Some("Control-click S")]);
+        assert!(COMMANDS.iter().any(|c| c.name == "Solo Safe" && c.menu == "Track"), "Track › Solo Safe in every set");
+    }
+
     /// The app's tests never read or write this Mac's prefs or app state (`cardView`, `theme`, `uiZoom`, the
     /// launcher, panel sizes…): every test binary has a data folder of its own (Leo 2026-12-04).
     #[test]
@@ -1642,7 +1664,7 @@ mod tests {
             "in the Chat's box", // the box's own key (kit TextField's "TextField && multi" bindings)
             "in the piano roll", // the roll's own keys (roll/mod.rs)
             "Go to Section", // 1 to 9, read by the timeline
-            "Solo Safe", // Cmd-click S
+            "Solo Safe", // the set's click on S (KeySet::solo_safe_click) or the track's menu
             "New Project", // the Mac menu bar's own (native_menus.rs)
             "Go to Tab", // Cmd+1 to Cmd+8, bound beside the table
         ];

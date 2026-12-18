@@ -688,9 +688,12 @@ track. A MIDI track's header says **MIDI**.
   **Track Height** (Taller, Shorter, Standard, Fit Track in Window), change
   the selected tracks.
 - **Option**-click a track's number or **S** to mute or solo every track.
-  **Cmd**-click **S** makes a track **Solo Safe** (also in the header's
-  menu). Soloing other tracks never mutes it, handy for a reverb return or a
-  click. Its **S** gets an outline. Solo Safe is saved in the project.
+  To make a track **Solo Safe**, choose **Solo Safe** in its header's menu
+  or **Track** › **Solo Safe**, in every key set. With Pro Tools keys
+  **Cmd**-click **S**, with Logic keys **Control**-click **S**; with Live
+  keys **Cmd**-click **S** adds the track to the solo, as in Live. Soloing
+  other tracks never mutes a Solo Safe track, handy for a reverb return or a
+  click. A lock shows beside its **S**. Solo Safe is saved in the project.
   Soloing stays yours.
 - **Cmd+Option+Up** and **Cmd+Option+Down** move the selected tracks up or
   down one place, each press one undo step. It's also in the header's menu.

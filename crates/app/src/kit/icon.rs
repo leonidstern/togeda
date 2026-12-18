@@ -26,6 +26,8 @@ pub enum Icon {
     Wrench, Send,
     // Linux's window buttons beside Close (app/linux_bar.rs).
     Minimize, Maximize,
+    // Solo Safe (#919; S's own lock is the 10 px drawing, kit::toggle::solo_face).
+    Lock,
 }
 
 impl Icon {
@@ -39,7 +41,7 @@ impl Icon {
             Icon::ViewSession => "viewSession", Icon::UpDown => "updown", Icon::Chevron => "chevron", Icon::Headphones => "headphones",
             Icon::Projects => "projects", Icon::Wave => "wave", Icon::Mic => "mic", Icon::Plug => "plug", Icon::Section => "section",
             Icon::Library => "library", Icon::Folder => "folder", Icon::Close => "close", Icon::Dots => "dots", Icon::Pin => "pin",
-            Icon::Search => "search", Icon::PlaySm => "playSm", Icon::StopSm => "stopSm", Icon::Sparkle => "sparkle", Icon::Swap => "swap", Icon::Info => "info", Icon::Save => "save", Icon::Plus => "plus", Icon::Power => "power", Icon::Look => "look", Icon::Wrench => "wrench", Icon::Send => "send", Icon::Minimize => "minimize", Icon::Maximize => "maximize",
+            Icon::Search => "search", Icon::PlaySm => "playSm", Icon::StopSm => "stopSm", Icon::Sparkle => "sparkle", Icon::Swap => "swap", Icon::Info => "info", Icon::Save => "save", Icon::Plus => "plus", Icon::Power => "power", Icon::Look => "look", Icon::Wrench => "wrench", Icon::Send => "send", Icon::Minimize => "minimize", Icon::Maximize => "maximize", Icon::Lock => "lock",
         }
     }
 }

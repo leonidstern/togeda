@@ -145,8 +145,10 @@ fn quit_ends_a_run_and_everything_it_started() {
     cmd.args(["-c", &format!("sleep 60 & echo $! >> '{p}'; echo $$ >> '{p}'; echo \"$TOGEDA_SERVE_OWNER\" > '{p}.owner'; wait", p = pids.display())]);
     let run = std::thread::spawn(move || agents::run_command(cmd, &AtomicBool::new(false), Duration::from_secs(60)));
     let t = Instant::now();
-    while std::fs::read_to_string(&pids).map_or(0, |s| s.lines().count()) < 2 { assert!(t.elapsed() < Duration::from_secs(10), "the run never started"); std::thread::sleep(Duration::from_millis(20)); }
-    assert_eq!(std::fs::read_to_string(tmp.path().join("pids.owner")).unwrap().trim(), std::process::id().to_string(), "a serve it starts knows Togeda as its owner");
+    // The pids come before the owner line: wait for all three.
+    let owner = tmp.path().join("pids.owner");
+    while std::fs::read_to_string(&pids).map_or(0, |s| s.lines().count()) < 2 || std::fs::read_to_string(&owner).map_or(true, |s| !s.ends_with('\n')) { assert!(t.elapsed() < Duration::from_secs(10), "the run never started"); std::thread::sleep(Duration::from_millis(20)); }
+    assert_eq!(std::fs::read_to_string(&owner).unwrap().trim(), std::process::id().to_string(), "a serve it starts knows Togeda as its owner");
     // The shell can write its pids before the thread that spawned it lists the run: wait for the listing too.
     while agents::running() < 1 { assert!(t.elapsed() < Duration::from_secs(10), "the run was never listed"); std::thread::sleep(Duration::from_millis(5)); }
     assert_eq!(agents::running(), 1);

@@ -1,0 +1,47 @@
+# #919: Solo Safe per key set, as each DAW publishes it (Leo 2026-12-18, option 1). A track made Solo Safe by a
+# Live user's Cmd-click (Live's add-to-solo) kept playing through every other solo.
+open: Demo Song
+size: 1440x1200
+keys:live
+do:NewMidiTrack
+do:NewMidiTrack
+engine:fake
+key:space
+expect:playing=yes
+# Live: Cmd-click S adds the track to the solo and never makes it Solo Safe.
+cmd:@Solo MIDI 1
+expect:soloed_tracks=MIDI 1
+expect:solo_safe_tracks=
+cmd:@Solo MIDI 2
+expect:soloed_tracks=MIDI 1, MIDI 2
+expect:solo_safe_tracks=
+click:@Solo MIDI 1
+click:@Solo MIDI 2
+expect:soloed_tracks=
+# Live: Solo Safe from the header's menu, a checked row; again takes it off.
+right:@track:MIDI 1
+expect:menu_items~Solo Safe
+pick:Solo Safe
+expect:solo_safe_tracks=MIDI 1
+expect:soloed_tracks=
+right:@track:MIDI 1
+pick:Solo Safe
+expect:solo_safe_tracks=
+# Pro Tools: Cmd-click S is Solo Safe (and solos nothing).
+keys:pt
+cmd:@Solo MIDI 1
+expect:solo_safe_tracks=MIDI 1
+expect:soloed_tracks=
+cmd:@Solo MIDI 1
+expect:solo_safe_tracks=
+# Logic: Control-click S (a right press on a Mac) is Solo Safe and opens no menu; Cmd-click S solos.
+keys:logic
+right:@Solo MIDI 2
+expect:solo_safe_tracks=MIDI 2
+expect:menu_items=
+cmd:@Solo MIDI 1
+expect:soloed_tracks=MIDI 1
+expect:solo_safe_tracks=MIDI 2
+right:@Solo MIDI 2
+expect:solo_safe_tracks=
+keys:live

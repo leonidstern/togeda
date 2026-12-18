@@ -1,6 +1,6 @@
 //! The mixer's small boxes, shared by Session View strips and the arrangement's track headers (Leo 2026-10-27,
 //! "match"): the activator (the track's number or return letter, lit orange while it plays, dark grey when muted;
-//! it switches mute, as in Live) and S (solo, for this person only: blue when on, a ring when solo safe). Painted;
+//! it switches mute, as in Live) and S (solo, for this person only: blue when on, a lock beside it when Solo Safe). Painted;
 //! the owner hit-tests the same rectangle.
 use super::theme;
 use gpui::{App, BorderStyle, Bounds, Corners, Edges, Hsla, Pixels, TextAlign, TextRun, Window, fill, point, px, quad, transparent_black};
@@ -46,14 +46,30 @@ pub fn activator(window: &mut Window, cx: &mut App, b: Bounds<Pixels>, label: &s
     text(window, cx, label, x + w / 2.0, y + (h - theme::T_XS - 4.0) / 2.0, theme::T_XS, theme::c(fg), TextAlign::Center);
 }
 
-/// S: soloed (for me) or not; `safe` draws Solo Safe's ring.
+/// S: soloed (for me) or not; `safe` draws Solo Safe's lock beside the S.
 pub fn solo(window: &mut Window, cx: &mut App, b: Bounds<Pixels>, on: bool, safe: bool) {
     let (bg, fg) = if on { (theme::ACCENT, theme::ON_ACCENT) } else { (theme::FILL_3_SOLID, theme::FG) };
-    let ring = safe.then(|| theme::c(if on { theme::FG } else { theme::FG_2 }));
-    boxed(window, b, theme::c(bg), ring);
+    boxed(window, b, theme::c(bg), None);
     hot(window, b);
-    let (x, y, w, h) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
-    text(window, cx, "S", x + w / 2.0, y + (h - theme::T_XS - 4.0) / 2.0, theme::T_XS, theme::c(fg), TextAlign::Center);
+    let r = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
+    solo_face(window, cx, r, theme::T_XS, theme::c(fg), safe);
+}
+
+/// Solo Safe's lock (`icons/lock-10.svg`, a 1 px line drawing at its own size, so its strokes stay 1 px).
+const LOCK: f32 = 10.0;
+/// The room between the S and the lock.
+const LOCK_GAP: f32 = 2.0;
+/// S's word in its box `r` (x, y, w, h) at `size`, and on a Solo Safe track the lock beside it, the pair centered
+/// (Leo 2026-12-18, #919: the hairline frame went unnoticed, a safe track looked like solo didn't work).
+pub fn solo_face(window: &mut Window, cx: &mut App, r: (f32, f32, f32, f32), size: f32, color: Hsla, safe: bool) {
+    let (x, y, w, h) = r;
+    let ty = y + (h - size - 4.0) / 2.0;
+    if !safe { return text(window, cx, "S", x + w / 2.0, ty, size, color, TextAlign::Center); }
+    let sw = text_w(window, "S", size);
+    let x0 = (x + (w - (sw + LOCK_GAP + LOCK)) / 2.0).round();
+    text(window, cx, "S", x0, ty, size, color, TextAlign::Left);
+    let at = point(px(x0 + sw + LOCK_GAP), px((y + (h - LOCK) / 2.0).round()));
+    let _ = window.paint_svg(Bounds::new(at, gpui::size(px(LOCK), px(LOCK))), "icons/lock-10.svg".into(), None, gpui::TransformationMatrix::unit(), color, cx);
 }
 
 /// S in Cue mode (Leo 2026-12-04, G1 of the cue options; Live's Cue): a headphone, blue while the track is cued.
