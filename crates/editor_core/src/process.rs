@@ -526,10 +526,18 @@ mod tests {
         assert_eq!((versions(&n).unwrap().0.len(), unused(&n), n.blob.as_deref()), (2, 0, Some("11".repeat(32).as_str())));
     }
 
+    /// Seconds of CPU this thread has used: waiting for a core doesn't count.
+    fn cpu_now() -> f64 {
+        let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t) };
+        t.tv_sec as f64 + t.tv_nsec as f64 * 1e-9
+    }
+
     #[test]
     fn many_copies_picked_plan_in_one_pass() {
         // The Clip View asks for the plan on every redraw: thousands of copies picked froze the editor (monkey 2026-12-04).
-        // Ten times the copies may take about ten times as long, not a hundred.
+        // Four times the copies may take about four times as long, not sixteen. Timed in this thread's CPU time: on a
+        // runner with five copies busy, wall time put 20,000 copies at 100-250 times 2,000 though the plan is linear.
         let (_d, doc) = doc();
         let time = |n: usize| {
             let mut song = (*doc.song()).clone();
@@ -538,21 +546,21 @@ mod tests {
             let ids: Vec<String> = song.clips.iter().filter(|x| x.blob == c.blob).map(|x| x.id.clone()).collect();
             // Best of three: a busy CI Mac (five runner copies) can stall any single run.
             (0..3).map(|_| {
-                let t = std::time::Instant::now();
+                let t = cpu_now();
                 let j = plan_for(&song, &ids, None, &|_| Some(1.0e7), true).unwrap();
                 assert!(j.clips.len() > n);
-                t.elapsed().as_secs_f64()
+                cpu_now() - t
             }).fold(f64::INFINITY, f64::min)
         };
         // A stall on a loaded runner can hit every run of one size; a quadratic plan is slow on every try, so measure
-        // the pair again before failing (CI saw 185 times once with all three runs of 20,000 stalled).
+        // the pair again before failing.
         let mut seen = vec![];
         for _ in 0..5 {
-            let (small, big) = (time(2_000), time(20_000));
-            if big < small * 30.0 + 0.02 { return; }
+            let (small, big) = (time(10_000), time(40_000));
+            if big < small * 8.0 + 0.02 { return; }
             seen.push(format!("{small:.4} s / {big:.4} s"));
         }
-        panic!("2,000 copies / 20,000 copies took {}", seen.join(", "));
+        panic!("10,000 copies / 40,000 copies took {}", seen.join(", "));
     }
 
     #[test]
