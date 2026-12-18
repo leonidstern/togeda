@@ -514,8 +514,8 @@ impl Timeline {
         let ids = self.picked(id, cx);
         // One track always stays (Leo 2026-12-07, as Live): the last one asked for is kept, and says so.
         let kept = self.write("Delete Track", cx, |e| ids.iter().filter(|t| !e.delete_track(t)).count()).unwrap_or(0);
+        self.head_picked = false;
         if kept > 0 { self.tell("A project always keeps one track, so the last one stays"); }
-        if kept < ids.len() { if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| d.select_track(None, cx)); } }
     }
     /// The track the Track menu acts on: the selected one (a header click or a clip's).
     fn menu_track(&self, cx: &gpui::App) -> Option<String> {

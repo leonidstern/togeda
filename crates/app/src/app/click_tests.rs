@@ -1404,3 +1404,115 @@ fn a_right_click_under_the_track_headers_adds_a_track(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(midi(cx), before + 1, "a MIDI track");
 }
+
+/// A project opens with its top track selected and no unsaved edits.
+#[gpui::test]
+fn a_project_opens_with_its_first_track_selected(cx: &mut TestAppContext) {
+    let (_t, doc, cx, _dir) = open(cx);
+    let (sel, first, unsaved) = doc.read_with(cx, |d, _| {
+        (
+            d.selected_track.clone(),
+            d.song.tracks[0].id.clone(),
+            d.unsaved(),
+        )
+    });
+    assert_eq!(sel, Some(first), "the top track is selected on open");
+    assert!(
+        !unsaved,
+        "opening selects the track without marking the project unsaved"
+    );
+}
+
+/// Pressing Delete right after opening a project leaves every track and the selection alone.
+#[gpui::test]
+fn delete_right_after_open_deletes_no_track(cx: &mut TestAppContext) {
+    let (_t, doc, cx, _dir) = open(cx);
+    let before = doc.read_with(cx, |d, _| (d.song.tracks.len(), d.selected_track.clone()));
+    cx.simulate_keystrokes("backspace");
+    cx.run_until_parked();
+    let after = doc.read_with(cx, |d, _| (d.song.tracks.len(), d.selected_track.clone()));
+    assert_eq!(after, before, "Delete right after open takes no track");
+}
+
+/// Deleting a picked track selects the track above it, or the one below when the top track goes.
+#[gpui::test]
+fn deleting_the_selected_track_selects_the_one_above(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    let tracks = |cx: &mut VisualTestContext| {
+        doc.read_with(cx, |d, _| {
+            d.song
+                .tracks
+                .iter()
+                .map(|t| t.id.clone())
+                .collect::<Vec<_>>()
+        })
+    };
+    let sel = |cx: &mut VisualTestContext| doc.read_with(cx, |d, _| d.selected_track.clone());
+    let pick = |row: usize, cx: &mut VisualTestContext| {
+        t.update(cx, |t, cx| {
+            let y = t.row_top(row) + 20.0;
+            assert!(t.header_body_down(y, false, false, cx));
+            t.reorder = None;
+        });
+        cx.run_until_parked();
+    };
+    let old = tracks(cx);
+    assert!(
+        old.len() >= 3,
+        "the fixture has at least three tracks: {old:?}"
+    );
+    pick(1, cx);
+    cx.simulate_keystrokes("backspace");
+    cx.run_until_parked();
+    assert!(!tracks(cx).contains(&old[1]), "track 1 went");
+    assert_eq!(
+        sel(cx).as_deref(),
+        Some(old[0].as_str()),
+        "deleting track 1 selects track 0 above it"
+    );
+    cx.simulate_keystrokes("backspace");
+    cx.run_until_parked();
+    assert_eq!(
+        tracks(cx).len(),
+        old.len() - 1,
+        "a second Delete without picking a header takes no track"
+    );
+    pick(0, cx);
+    cx.simulate_keystrokes("backspace");
+    cx.run_until_parked();
+    let now = tracks(cx);
+    assert!(!now.contains(&old[0]), "track 0 went");
+    assert_eq!(
+        sel(cx).as_deref(),
+        Some(now[0].as_str()),
+        "deleting the top track selects the new top track"
+    );
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    let after_undo = tracks(cx);
+    assert!(
+        sel(cx).is_some_and(|id| after_undo.contains(&id)),
+        "Undo leaves an existing track selected"
+    );
+}
+
+/// Pressing Escape clears clip and range selections while keeping the selected track.
+#[gpui::test]
+fn deselect_keeps_the_selected_track(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    t.update(cx, |t, cx| {
+        let y = t.row_top(1) + 20.0;
+        assert!(t.header_body_down(y, false, false, cx));
+        t.reorder = None;
+    });
+    cx.run_until_parked();
+    let picked = doc.read_with(cx, |d, _| d.selected_track.clone());
+    assert!(picked.is_some(), "picking a header selects its track");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(
+        doc.read_with(cx, |d, _| d.selected_track.clone()),
+        picked,
+        "Escape keeps the selected track"
+    );
+}

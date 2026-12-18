@@ -1,5 +1,5 @@
 open: Demo Song
-do:SelectTrackBelow
+# The top track is selected on open (Leo picked 5a, as Live).
 expect:selected_track=Drums
 do:SelectTrackBelow
 expect:selected_track=Bass
@@ -13,9 +13,10 @@ do:Undo
 expect:track_names=Drums, Bass, Keys, Vocals, Guitar
 do:DuplicateTrack
 expect:tracks=6
-do:DeleteTrack  # the copy; nothing is selected after
-expect:selected_track=
+do:DeleteTrack  # the copy; the track above is selected after
+expect:selected_track=Bass
 expect:tracks=5
 do:NewAudioTrack
 expect:tracks=6
-expect:track_names=Drums, Bass, Keys, Vocals, Guitar, Audio 6
+# A new track goes under the selected one (Bass), as in Live.
+expect:track_names=Drums, Bass, Audio 6, Keys, Vocals, Guitar

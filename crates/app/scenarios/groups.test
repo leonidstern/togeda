@@ -1,6 +1,5 @@
 # LP-06 and MX-08: tracks into a summing group (Cmd+G) and back out.
 open: Demo Song
-do:SelectTrackBelow
 do:ExtendSelectionDown
 do:GroupTracks
 expect:tracks=6
