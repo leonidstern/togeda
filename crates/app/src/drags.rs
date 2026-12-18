@@ -6,10 +6,10 @@
 use gpui::{App, Context, Global, Window};
 use std::rc::Rc;
 
-/// Whether the view's drag runs (None: the view is gone), and its cancel.
+/// Whether the view's drag runs (None: the view is gone), its cancel (Esc), and optional end (the window went behind).
 type On = Rc<dyn Fn(&App) -> Option<bool>>;
 type Cancel = Rc<dyn Fn(&mut App)>;
-struct Probe { on: On, cancel: Cancel }
+struct Probe { on: On, cancel: Cancel, end: Option<Cancel> }
 
 #[derive(Default)]
 struct Drags(Vec<Probe>);
@@ -17,11 +17,24 @@ impl Global for Drags {}
 
 /// A view that drags: `on` tells whether a drag of it runs now, `cancel` puts things back and ends it.
 pub fn watch<T: 'static>(cx: &mut Context<T>, on: fn(&T, &App) -> bool, cancel: fn(&mut T, &mut Context<T>)) {
+    register(cx, on, cancel, None);
+}
+
+/// A view whose drag can end where it is when the window goes behind: `cancel` puts it back (Esc), `end` keeps it.
+pub fn watch_end<T: 'static>(cx: &mut Context<T>, on: fn(&T, &App) -> bool, cancel: fn(&mut T, &mut Context<T>), end: fn(&mut T, &mut Context<T>)) {
+    register(cx, on, cancel, Some(end));
+}
+
+fn register<T: 'static>(cx: &mut Context<T>, on: fn(&T, &App) -> bool, cancel: fn(&mut T, &mut Context<T>), end: Option<fn(&mut T, &mut Context<T>)>) {
     let me = cx.entity().downgrade();
-    let (m1, m2) = (me.clone(), me);
+    let (m1, m2) = (me.clone(), me.clone());
     let probe = Probe {
         on: Rc::new(move |cx: &App| m1.upgrade().map(|e| on(e.read(cx), cx))),
         cancel: Rc::new(move |cx: &mut App| { m2.update(cx, |v, cx| { cancel(v, cx); cx.notify(); }).ok(); }),
+        end: end.map(|end| {
+            let f: Cancel = Rc::new(move |cx: &mut App| { me.update(cx, |v, cx| { end(v, cx); cx.notify(); }).ok(); });
+            f
+        }),
     };
     cx.default_global::<Drags>().0.push(probe);
 }
@@ -44,6 +57,16 @@ pub fn cancel(window: &mut Window, cx: &mut App) -> bool {
     let gpui_drag = cx.stop_active_drag(window);
     let running: Vec<Cancel> = cx.try_global::<Drags>()
         .map(|g| g.0.iter().filter(|p| (p.on)(cx) == Some(true)).map(|p| p.cancel.clone()).collect()).unwrap_or_default();
+    for c in &running { c(cx); }
+    prune(cx);
+    gpui_drag || !running.is_empty()
+}
+
+/// The window went behind mid-drag: drags that can end where they are do, the rest go back. True when there was one.
+pub fn let_go(window: &mut Window, cx: &mut App) -> bool {
+    let gpui_drag = cx.stop_active_drag(window);
+    let running: Vec<Cancel> = cx.try_global::<Drags>()
+        .map(|g| g.0.iter().filter(|p| (p.on)(cx) == Some(true)).map(|p| p.end.as_ref().unwrap_or(&p.cancel).clone()).collect()).unwrap_or_default();
     for c in &running { c(cx); }
     prune(cx);
     gpui_drag || !running.is_empty()

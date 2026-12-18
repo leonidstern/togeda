@@ -13,6 +13,8 @@ pub use editor_core::session_view::words;
 pub mod paint;
 #[cfg(test)]
 mod rows_tests;
+#[cfg(test)]
+mod drag_tests;
 
 use crate::kit::menu::{Menu, MenuItem};
 use crate::kit::{field, knob, theme, FieldEvent, TextField};
@@ -203,7 +205,7 @@ impl SessionView {
     pub fn new(doc: Entity<Doc>, mix: Entity<Mix>, cx: &mut Context<Self>) -> SessionView {
         cx.subscribe(&doc, |_, _, _: &DocEvent, cx| cx.notify()).detach();
         cx.observe(&mix, |_, _, cx| cx.notify()).detach();
-        crate::drags::watch(cx, |s: &SessionView, _| s.drag.is_some(), SessionView::cancel_drag);
+        crate::drags::watch_end(cx, |s: &SessionView, _| s.drag.is_some(), SessionView::cancel_drag, SessionView::end_drag);
         SessionView {
             doc, mix, focus: cx.focus_handle(), scroll: (0.0, 0.0), mixer_h: crate::prefs::get_f64("sessionMixer").map_or(MIXER_DEFAULT, |h| (h as f32).max(MIXER_DEFAULT)), sel: vec![], slot: None,
             widths: crate::prefs::get("sessionWidths").and_then(|v| serde_json::from_value::<HashMap<String, f32>>(v).ok()).unwrap_or_default(), live: None, sends_scroll: 0, sends_acc: 0.0,
@@ -556,8 +558,8 @@ impl SessionView {
 
     fn mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
-        // A drag whose release never came here (the window lost the mouse) goes back, never written by a later release.
-        if self.drag.is_some() { self.cancel_drag(cx); }
+        // A drag whose release never came here (the window lost the mouse) finishes now: values keep where the pointer left them (#936), the rest go back.
+        if self.drag.is_some() { self.end_drag(cx); }
         // A click beside an open menu only closes it (the menu itself blocks clicks from reaching the view).
         if self.menu.take().is_some() { cx.notify(); return; }
         if let Some((_, _, f)) = &self.naming {
@@ -1343,6 +1345,56 @@ impl SessionView {
         }
     }
 
+    /// Writes a finished volume, pan or send drag to the song and clears its live override (release or window behind, #936).
+    fn finish_value(&mut self, key: String, kind: Kind, with: Vec<(String, f64)>, cx: &mut Context<Self>) {
+        let v = self.mix.read(cx).live.get(&key).copied();
+        let others: Vec<(String, f64)> = with.iter().filter_map(|(x, _)| self.mix.read(cx).live.get(x).map(|v| (x.clone(), *v))).collect();
+        let song = self.song(cx);
+        let rec = self.mix.update(cx, |m, _| m.auto_drop(&song, &key));
+        let hold = rec == Some(crate::lanes::record::AutoMode::Latch); // Latch holds the value until Stop
+        // The value is written before the live one goes (as the timeline's knob_up does): cleared first, the
+        // fader would show and play the old value for a moment and snap back.
+        if let Some(v) = v.filter(|_| rec.is_none()) {
+            match kind {
+                Kind::Volume => mixer::write_volumes(&self.doc, &std::iter::once((key.clone(), v)).chain(others).collect::<Vec<_>>(), cx),
+                Kind::Pan => mixer::write_pan(&self.doc, key.trim_start_matches("pan:"), v, cx),
+                Kind::Send => {
+                    let rest = key.trim_start_matches("send:");
+                    if let Some((t, r)) = rest.split_once(':') {
+                        let pre = self.song(cx).tracks.iter().find(|x| x.id == t).and_then(|x| x.sends.get(r)).is_some_and(|s| s.1);
+                        mixer::write_send(&self.doc, t, r, v, pre, cx);
+                    }
+                }
+            }
+        }
+        self.mix.update(cx, |m, cx| { if !hold { m.set_live(&key, None, cx); } for (x, _) in &with { m.set_live(x, None, cx); } });
+    }
+
+    /// The window went behind or a release never came mid-drag (#936): a fader, pan, send or Cue keeps where the
+    /// pointer left it; clips, grip and widths go back as on Esc.
+    fn end_drag(&mut self, cx: &mut Context<Self>) {
+        match self.drag.take() {
+            Some(Drag::Value { key, kind, with, .. }) => {
+                self.drop = None;
+                crate::info::drag(cx, "");
+                self.finish_value(key, kind, with, cx);
+                mixer::flush_auto(&self.mix, &self.doc, cx);
+                cx.notify();
+            }
+            Some(Drag::Cue { .. }) => {
+                self.drop = None;
+                crate::info::drag(cx, "");
+                let db = self.mix.read(cx).cue_db;
+                self.mix.update(cx, |m, cx| m.set_cue_db(db, true, cx));
+                cx.notify();
+            }
+            other => {
+                self.drag = other;
+                self.cancel_drag(cx);
+            }
+        }
+    }
+
     /// Tab while dragging a clip from a slot (Live): the drag ends here and the clip goes along to the Arrangement.
     pub fn take_clip_drag(&mut self, cx: &mut Context<Self>) -> Option<String> {
         if !matches!(self.drag, Some(Drag::Clip { moved: true, .. })) { return None; }
@@ -1412,29 +1464,7 @@ impl SessionView {
                     if !fits { self.info = "A slot takes clips of its track's kind: MIDI on MIDI tracks, audio on audio tracks.".into(); }
                 }
             }
-            Drag::Value { key, kind, with, .. } => {
-                let v = self.mix.read(cx).live.get(&key).copied();
-                let others: Vec<(String, f64)> = with.iter().filter_map(|(x, _)| self.mix.read(cx).live.get(x).map(|v| (x.clone(), *v))).collect();
-                let song = self.song(cx);
-                let rec = self.mix.update(cx, |m, _| m.auto_drop(&song, &key));
-                let hold = rec == Some(crate::lanes::record::AutoMode::Latch); // Latch holds the value until Stop
-                // The value is written before the live one goes (as the timeline's knob_up does): cleared first, the
-                // fader would show and play the old value for a moment and snap back.
-                if let Some(v) = v.filter(|_| rec.is_none()) {
-                    match kind {
-                        Kind::Volume => mixer::write_volumes(&self.doc, &std::iter::once((key.clone(), v)).chain(others).collect::<Vec<_>>(), cx),
-                        Kind::Pan => mixer::write_pan(&self.doc, key.trim_start_matches("pan:"), v, cx),
-                        Kind::Send => {
-                            let rest = key.trim_start_matches("send:");
-                            if let Some((t, r)) = rest.split_once(':') {
-                                let pre = self.song(cx).tracks.iter().find(|x| x.id == t).and_then(|x| x.sends.get(r)).is_some_and(|s| s.1);
-                                mixer::write_send(&self.doc, t, r, v, pre, cx);
-                            }
-                        }
-                    }
-                }
-                self.mix.update(cx, |m, cx| { if !hold { m.set_live(&key, None, cx); } for (x, _) in &with { m.set_live(x, None, cx); } });
-            }
+            Drag::Value { key, kind, with, .. } => self.finish_value(key, kind, with, cx),
             Drag::Cue { .. } => { let db = self.mix.read(cx).cue_db; self.mix.update(cx, |m, cx| m.set_cue_db(db, true, cx)); }
             _ => {}
         }
