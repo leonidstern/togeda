@@ -159,7 +159,7 @@ for each other and for the long manual runs. Each copy has its own folder
 `TOGEDA_CI_SLOT` (0-4). A job that needs Postgres or ports starts with
 `bash .github/runner/slot.sh ${{ runner.environment }}`, which gives it its
 copy's own empty database and ports (smoke: 18080 and up plus 1000 a slot;
-native/tests: 479xx plus 10000 plus 100 a slot, `BRIDGE_TEST_PORT_SHIFT`), so a
+native/tests: 479xx minus 10000 plus 100 a slot, `BRIDGE_TEST_PORT_SHIFT`, below macOS's outgoing ports from 49152), so a
 new job or test that opens a port takes them from there. Each copy also has its own Rust toolchains
 (`RUSTUP_HOME=~/.rustup-<slot>`): with one shared `~/.rustup`, a job installing
 a toolchain or component took `rustc` away from another copy's build. And its own
