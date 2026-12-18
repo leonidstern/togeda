@@ -1511,7 +1511,7 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
             return std::isnan(o) ? v : o;
         };
         // Stopped, the track the controllers play runs its instrument live, block by block (Logic's live track,
-        // Live's armed track): heard at the output's buffer, at the track's fader and pan, past Main's plug-ins.
+        // Live's armed track): heard at the output's buffer, mixed as playback mixes (mixStopped, #921).
         // The chains left with a let-go to send: setThru sends each through the ring, and only this thread writes the
         // slots (CodeRabbit on #730). Taken at every block, playing too, so the ring doesn't fill while playing.
         {
@@ -1541,95 +1541,20 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
                 }
         }
         // Stop (#850): every chain rings on from where playback left it, live, until quiet (Chain::stopTail); a Play
-        // starts them fresh.
+        // starts them fresh. The tails are mixed at the levels playback had at the Stop (#921).
         if (transport_.playing != tailPlayed_) {
             for (int k = 0; k < daw::kBridgeLinks; ++k) {
                 Chain* ch = transport_.playing ? nullptr : tailOf_[k].load(std::memory_order_acquire);
                 if (ch) ch->stopTail();
                 tailing_[k] = ch;
             }
+            if (!transport_.playing) {
+                tailPos_ = transport_.position;
+                stoppedBlocks_ += 2;  // the gains start again at what the mix has at the Stop (mixStopped)
+            }
             tailPlayed_ = transport_.playing;
         }
-        if (!transport_.playing) {
-            Chain* c = thru_.load(std::memory_order_acquire);
-            const int k = thruLink_.load(std::memory_order_relaxed);
-            const daw::TrackPlay* tp = nullptr;
-            for (const auto& x : s.tracks)
-                if (x.link == k && k >= 0) tp = &x;
-            float il[B], ir[B];
-            // A chain's live block into the output at its track's fader and pan, past Main.
-            auto mixLive = [&](const daw::TrackPlay* trk) {
-                // A fader or pan dragged now counts, as while playing (live drags over this snapshot).
-                const int ti0 = int(trk - s.tracks.data());
-                auto live = [&](const std::atomic<float>& x, int t, float v) {
-                    if (t < 0 || liveControls_.seq[t].load(std::memory_order_acquire) != s.seq) return v;
-                    const float o = x.load(std::memory_order_relaxed);
-                    return std::isnan(o) ? v : o;
-                };
-                const bool own = ti0 < daw::kMaxTracks;
-                const float gain = own ? live(liveControls_.gain[ti0], ti0, trk->gain) : trk->gain;
-                const float pan = own ? live(liveControls_.pan[ti0], ti0, trk->pan) : trk->pan;
-                const float main = live(liveControls_.gain[daw::LiveControls::kMaster], daw::LiveControls::kMaster, s.master);
-                const float g = trk->mute ? 0.0f : gain * trk->vca * main;
-                const float gl = g * (pan > 0 ? 1.0f - pan : 1.0f), gr = g * (pan < 0 ? 1.0f + pan : 1.0f);
-                float pk = 0.0f;
-                for (int i = 0; i < B; ++i) {
-                    outL[i] += il[i] * gl;
-                    outR[i] += ir[i] * gr;
-                    pk = std::max(pk, std::max(std::fabs(il[i] * gl), std::fabs(ir[i] * gr)));
-                    master = std::max(master, std::max(std::fabs(outL[i]), std::fabs(outR[i])));
-                }
-                const std::size_t ti = std::size_t(trk - s.tracks.data());
-                if (ti < std::size_t(daw::kMaxTracks)) peaks[ti] = std::max(peaks[ti], pk);
-            };
-            if (c && tp && c->playLive(il, ir, B, liveDeadline)) mixLive(tp);
-            // The chains played live before: their let-go (note offs, Sustain off, All Notes Off) and its release tail.
-            for (int g = 0; g < kGoing; ++g) {
-                Chain* o = going_[g].load(std::memory_order_relaxed);
-                if (!o) continue;
-                // Picked: thru ran its live block above, and the slot stays (it goes once it isn't picked and is done).
-                if (o == c) continue;
-                const int ol = goingLink_[g].load(std::memory_order_relaxed);
-                const daw::TrackPlay* otp = nullptr;
-                for (const auto& x : s.tracks)
-                    if (x.link == ol && ol >= 0) otp = &x;
-                const bool ran = o->playLive(il, ir, B, liveDeadline);
-                if (ran && otp) mixLive(otp);
-                if (!ran && !o->lettingGo()) going_[g].store(nullptr, std::memory_order_release);
-            }
-            // Stop's tails (#850): each chain left sounding, at its track's (or return's) fader, Main's at Main's.
-            // Approximate where routing goes further: a tail goes straight to the output, past groups and Main's
-            // plug-ins, and feeds no return.
-            for (int tk = 0; tk < daw::kBridgeLinks; ++tk) {
-                Chain* t = tailing_[tk];
-                if (!t) continue;
-                if (tailOf_[tk].load(std::memory_order_acquire) != t) {  // unwired: no longer ours to play
-                    tailing_[tk] = nullptr;
-                    continue;
-                }
-                bool other = t == c;  // the controllers' track and chains letting go run their own live blocks
-                for (int g = 0; g < kGoing && !other; ++g) other = going_[g].load(std::memory_order_relaxed) == t;
-                if (other) continue;
-                if (!t->playLive(il, ir, B, liveDeadline)) {
-                    if (t->liveIdle()) tailing_[tk] = nullptr;
-                    continue;
-                }
-                if (tk == s.masterLink) {
-                    const float main = live(liveControls_.gain[daw::LiveControls::kMaster], daw::LiveControls::kMaster, s.master);
-                    for (int i = 0; i < B; ++i) {
-                        outL[i] += il[i] * main;
-                        outR[i] += ir[i] * main;
-                        master = std::max(master, std::max(std::fabs(outL[i]), std::fabs(outR[i])));
-                    }
-                    continue;
-                }
-                for (const auto& x : s.tracks)
-                    if (x.link == tk) {
-                        mixLive(&x);
-                        break;
-                    }
-            }
-        }
+        if (!transport_.playing) mixStopped(s, outL, outR, peaks, master, liveDeadline);
         thruBlocks_.fetch_add(1, std::memory_order_release);  // done with thru_ for this block (setThru lets go after)
         // Input monitoring: the newest frames from the interface, at the track's fader and pan.
         if (mon && mon->hub) {
@@ -1808,6 +1733,196 @@ void NativeEngine::setCue(bool live, bool preview, bool click) {
     previewCue_.store(preview ? 1 : 0, std::memory_order_relaxed);
     clickCue_.store(click ? 1 : 0, std::memory_order_relaxed);
     cueLive_.store(live ? 1 : 0, std::memory_order_release);
+}
+
+void NativeEngine::mixStopped(const daw::Snapshot& s, float* outL, float* outR, float* peaks, float& master,
+                              int64_t deadline) DAW_NONBLOCKING {
+    constexpr int B = daw::Player::kMaxBlock;
+    Chain* c = thru_.load(std::memory_order_acquire);
+    const int thruK = c ? thruLink_.load(std::memory_order_relaxed) : -1;
+    const int n = std::min({int(s.tracks.size()), int(s.receives.size()), daw::kMaxTracks});
+    ++stoppedBlocks_;
+    // Tails ring: they are mixed as playback mixed them at the Stop; else (only the live instrument) at the playhead.
+    bool tails = false;
+    for (int k = 0; k < daw::kBridgeLinks && !tails; ++k) tails = tailing_[k] != nullptr;
+    const int64_t pos = tails ? tailPos_ : transport_.position;
+    const float alpha = 1.0f - std::exp(-float(B) / 240.0f);  // a fader's 5 ms smoothing, as the player's
+    const float gateStep = float(B) / 256.0f;                 // mute and solo fade over 256 frames, as the player's
+    const auto approach = [&](float cur, float want) { return std::fabs(want - cur) < 1e-5f ? want : cur + (want - cur) * alpha; };
+    const auto gateTo = [&](float cur, float want) { return want > cur ? std::min(want, cur + gateStep) : std::max(want, cur - gateStep); };
+    uint8_t fed[daw::kMaxTracks];
+    std::fill(fed, fed + n, uint8_t(0));
+    bool seen[daw::kBridgeLinks] = {};
+    bool goingSeen[kGoing] = {};
+    float busL[B] = {}, busR[B] = {};  // what reaches Main
+    bool busFed = false;
+    // A track's (or a return's) bus: cleared when it first gets something this block.
+    const auto busOf = [&](int t, float*& l, float*& r) {
+        if (t < 0) {
+            l = busL, r = busR;
+            busFed = true;
+            return;
+        }
+        l = tailRb_.left(t), r = tailRb_.right(t);
+        if (!fed[t]) {
+            std::fill(l, l + B, 0.0f);
+            std::fill(r, r + B, 0.0f);
+            fed[t] = 1;
+        }
+    };
+    float tl[B], tr[B], cl[B], cr[B];
+    for (const int t : s.order) {
+        if (t >= n) continue;
+        const daw::TrackPlay& tp = s.tracks[std::size_t(t)];
+        const int k = tp.link >= 0 && tp.link < daw::kBridgeLinks ? tp.link : -1;
+        const float* inL = fed[t] ? tailRb_.left(t) : nullptr;
+        const float* inR = fed[t] ? tailRb_.right(t) : nullptr;
+        bool have = false, inUsed = false;
+        std::fill(tl, tl + B, 0.0f);
+        std::fill(tr, tr + B, 0.0f);
+        // One live block of a chain into the track's audio; the first that runs takes what plays into the track. One
+        // too busy for this block (its plug-ins being changed) takes it too, and plays silence: never its dry input
+        // at a level its plug-ins don't give. Outboard gear runs in the interface's cycle, never live: the input
+        // goes past it (below).
+        const auto run = [&](Chain* ch) {
+            const bool withIn = inL && !inUsed;
+            if (!ch->playLive(cl, cr, B, deadline, withIn ? inL : nullptr, withIn ? inR : nullptr)) {
+                if (withIn && !ch->inCycle()) inUsed = true;
+                return false;
+            }
+            for (int i = 0; i < B; ++i) tl[i] += cl[i], tr[i] += cr[i];
+            have = true;
+            inUsed = inUsed || withIn;
+            return true;
+        };
+        if (k >= 0) {
+            seen[k] = true;
+            Chain* done[2 + kGoing] = {};
+            int nd = 0;
+            const auto once = [&](Chain* ch) {
+                for (int i = 0; i < nd; ++i)
+                    if (done[i] == ch) return false;
+                done[nd++] = ch;
+                return true;
+            };
+            // The track the controllers play, played live.
+            if (c && k == thruK && once(c)) run(c);
+            // Chains no longer played live: their let-go (note offs, Sustain off, All Notes Off) and its release.
+            for (int g = 0; g < kGoing; ++g) {
+                Chain* o = going_[g].load(std::memory_order_relaxed);
+                if (!o || goingLink_[g].load(std::memory_order_relaxed) != k) continue;
+                goingSeen[g] = true;
+                if (o == c) continue;  // picked: thru ran it, and the slot stays (it goes once it isn't picked and is done)
+                if (!once(o)) continue;
+                if (!run(o) && !o->lettingGo()) going_[g].store(nullptr, std::memory_order_release);
+            }
+            // Stop's tail (#850), or a chain fed by tracks that ring on into it (#921).
+            Chain* wired = tailOf_[k].load(std::memory_order_acquire);
+            if (tailing_[k] && tailing_[k] != wired) tailing_[k] = nullptr;  // unwired: no longer ours to play
+            if (!tailing_[k] && inL) tailing_[k] = wired;  // fed: its plug-ins run on what comes in, and ring on
+            if (Chain* tc = tailing_[k]; tc && once(tc))   // not run above (as the controllers' track or letting go)
+                if (!run(tc) && tc->liveIdle()) tailing_[k] = nullptr;
+        }
+        if (inL && !inUsed) {  // no plug-ins ran on it: what plays into the track goes on through
+            for (int i = 0; i < B; ++i) tl[i] += inL[i], tr[i] += inR[i];
+            have = true;
+        }
+        TailSmooth& m = tailSm_[t];
+        if (!have) {
+            m.at = 0;
+            continue;
+        }
+        // Gains: as the mix had them at pos, smoothed from the last block's (a drag while it rings).
+        const daw::Player::MixGains want = daw::Player::gainsAt(s, t, pos, &liveControls_);
+        if (m.at + 1 != stoppedBlocks_) {  // not heard in the last block: at what the mix has here
+            m.l = want.l, m.r = want.r, m.direct = want.direct, m.sends = want.sends;
+            std::copy(want.send, want.send + daw::kMaxReturns, m.send);
+        }
+        m.at = stoppedBlocks_;
+        const float l0 = m.l, r0 = m.r, d0 = m.direct, s0 = m.sends;
+        float sd0[daw::kMaxReturns];
+        std::copy(m.send, m.send + daw::kMaxReturns, sd0);
+        m.l = approach(m.l, want.l), m.r = approach(m.r, want.r);
+        m.direct = gateTo(m.direct, want.direct), m.sends = gateTo(m.sends, want.sends);
+        for (int r = 0; r < daw::kMaxReturns; ++r) m.send[r] = approach(m.send[r], want.send[r]);
+        float fl[B], fr[B];  // after fader and pan
+        for (int i = 0; i < B; ++i) {
+            const float x = float(i + 1) / float(B);
+            fl[i] = tl[i] * (l0 + (m.l - l0) * x);
+            fr[i] = tr[i] * (r0 + (m.r - r0) * x);
+        }
+        const bool ret = tp.ret >= 0;
+        if (d0 > 0.0f || m.direct > 0.0f) {
+            float *dl, *dr;
+            busOf(ret ? -1 : tp.out, dl, dr);
+            float pk = 0.0f;
+            for (int i = 0; i < B; ++i) {
+                const float g = d0 + (m.direct - d0) * float(i + 1) / float(B);
+                const float a = fl[i] * g, b = fr[i] * g;
+                dl[i] += a, dr[i] += b;
+                pk = std::max(pk, std::max(std::fabs(a), std::fabs(b)));
+            }
+            peaks[t] = std::max(peaks[t], pk);
+        }
+        if (!ret && (s0 > 0.0f || m.sends > 0.0f))
+            for (int r = 0; r < daw::kMaxReturns; ++r) {
+                const int rt = s.retTrack[r];
+                const float a = sd0[r] * s0, b = m.send[r] * m.sends;
+                if (rt < 0 || rt >= n || rt == tp.out || (!(a > 0.0f) && !(b > 0.0f))) continue;
+                float *dl, *dr;
+                busOf(rt, dl, dr);
+                const float* srcL = tp.sendPre[r] ? tl : fl;
+                const float* srcR = tp.sendPre[r] ? tr : fr;
+                for (int i = 0; i < B; ++i) {
+                    const float v = a + (b - a) * float(i + 1) / float(B);
+                    dl[i] += srcL[i] * v, dr[i] += srcR[i] * v;
+                }
+            }
+    }
+    // Chains letting go on a link no track has now: their let-go still runs, unheard.
+    for (int g = 0; g < kGoing; ++g) {
+        Chain* o = going_[g].load(std::memory_order_relaxed);
+        if (!o || goingSeen[g] || o == c) continue;
+        if (!o->playLive(cl, cr, B, deadline) && !o->lettingGo()) going_[g].store(nullptr, std::memory_order_release);
+    }
+    // Main: its plug-ins' tail, fed with what reaches it, then its volume.
+    bool mainHave = false;
+    float ml[B], mr[B];
+    const int mk = s.masterLink >= 0 && s.masterLink < daw::kBridgeLinks ? s.masterLink : -1;
+    if (mk >= 0) {
+        seen[mk] = true;
+        Chain* wired = tailOf_[mk].load(std::memory_order_acquire);
+        if (tailing_[mk] && tailing_[mk] != wired) tailing_[mk] = nullptr;
+        if (!tailing_[mk] && busFed) tailing_[mk] = wired;
+        if (Chain* mc = tailing_[mk]) {
+            if (mc->playLive(ml, mr, B, deadline, busFed ? busL : nullptr, busFed ? busR : nullptr)) mainHave = true;
+            else if (mc->liveIdle()) tailing_[mk] = nullptr;
+            else if (busFed && !mc->inCycle()) busFed = false;  // busy this block: silence, as a track's (above)
+        }
+    }
+    if (!mainHave && busFed) {  // no plug-ins on Main (or outboard gear there, which runs only in the interface's cycle)
+        std::copy(busL, busL + B, ml);
+        std::copy(busR, busR + B, mr);
+        mainHave = true;
+    }
+    // A chain whose track is gone: nothing to hear it through.
+    for (int k = 0; k < daw::kBridgeLinks; ++k)
+        if (!seen[k]) tailing_[k] = nullptr;
+    if (!mainHave) {
+        mainAt_ = 0;
+        return;
+    }
+    const float wantMain = daw::Player::mainAt(s, pos, &liveControls_);
+    if (mainAt_ + 1 != stoppedBlocks_) tailMain_ = wantMain;
+    mainAt_ = stoppedBlocks_;
+    const float m0 = tailMain_;
+    tailMain_ = approach(tailMain_, wantMain);
+    for (int i = 0; i < B; ++i) {
+        const float g = m0 + (tailMain_ - m0) * float(i + 1) / float(B);
+        outL[i] += ml[i] * g;
+        outR[i] += mr[i] * g;
+        master = std::max(master, std::max(std::fabs(outL[i]), std::fabs(outR[i])));
+    }
 }
 
 void NativeEngine::takeCue(float* l, float* r, int frames) DAW_NONBLOCKING {

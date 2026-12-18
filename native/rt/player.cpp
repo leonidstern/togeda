@@ -950,6 +950,28 @@ void LiveControls::set(int t, int what, float v, uint64_t snapshotSeq) {
     seq[t].store(snapshotSeq, std::memory_order_release);
 }
 
+Player::MixGains Player::gainsAt(const Snapshot& s, int t, int64_t pos, const LiveControls* lv) DAW_NONBLOCKING {
+    MixGains m;
+    const int n = std::min(int(s.tracks.size()), int(s.receives.size()));  // 0 before prepare()
+    if (t < 0 || t >= n || t >= kMaxTracks) return m;
+    const TrackPlay& tp = s.tracks[std::size_t(t)];
+    const Gains g = trackGains(s, tp, pos, 0, t, lv);
+    m.l = g.l, m.r = g.r;
+    if (isReturn(tp)) {
+        m.direct = returnOn(s, t) ? 1.0f : 0.0f;
+        return m;
+    }
+    m.direct = directOn(s, t) ? 1.0f : 0.0f;
+    m.sends = sendsOn(s, t) ? 1.0f : 0.0f;
+    for (int r = 0; r < kMaxReturns; ++r) m.send[r] = lv ? liveOr(s, lv, lv->send[t][r], t, tp.send[r]) : tp.send[r];
+    return m;
+}
+
+float Player::mainAt(const Snapshot& s, int64_t pos, const LiveControls* lv) DAW_NONBLOCKING {
+    if (const AutoLane* m = laneOf(s, s.masterLane)) return faderGain(m->valueAt(pos));
+    return lv ? liveOr(s, lv, lv->gain[LiveControls::kMaster], LiveControls::kMaster, s.master) : s.master;
+}
+
 // The master volume for a block from pos: m0 rising by dm a frame.
 float Player::masterGain(const Snapshot& s, int64_t pos, int frames, float& dm) {
     if (const AutoLane* m = laneOf(s, s.masterLane)) {

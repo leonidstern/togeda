@@ -370,6 +370,19 @@ public:
 
     static constexpr int kDeclick = 128;  // frames of a transport fade (2.7 ms at 48 kHz)
 
+    // What the mix gives track t at frame pos, unsmoothed (#921: Stop's tails and the live instrument while stopped
+    // are mixed at the level playback had there): fader and pan per side (volume, pan and VCA automation, else the
+    // fader, live drags included), its own output's gate (mute and solo, 0 or 1; a return's to Main), its sends' gate
+    // and each send's level.
+    struct MixGains {
+        float l = 1.0f, r = 1.0f;
+        float direct = 0.0f, sends = 0.0f;
+        float send[kMaxReturns] = {};
+    };
+    static MixGains gainsAt(const Snapshot& s, int t, int64_t pos, const LiveControls* lv) DAW_NONBLOCKING;
+    // Main's volume at pos: its automation, else its fader (a live drag included).
+    static float mainAt(const Snapshot& s, int64_t pos, const LiveControls* lv) DAW_NONBLOCKING;
+
 private:
     // One routing pass. target -1: the mix into outL/outR (added), with
     // peaks and the tap. target >= 0: only the tracks that reach it, and its

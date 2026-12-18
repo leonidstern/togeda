@@ -325,6 +325,22 @@ private:
     std::atomic<Chain*> tailOf_[daw::kBridgeLinks] = {};
     Chain* tailing_[daw::kBridgeLinks] = {};
     bool tailPlayed_ = false;  // audio thread: the last block played
+    // Stopped (#921), audio thread: every chain played live (the controllers' track, chains letting go, Stop's tails)
+    // through the song's routing, as playback mixes: each track's fader, pan and VCA (automation at the Stop's place,
+    // tailPos_), mute and solo, sends, into the groups and returns it plays into (their chains take it in), into
+    // Main's chain, then Main's volume. Gains move as the player's (5 ms), from what the mix had at the Stop.
+    void mixStopped(const daw::Snapshot& s, float* outL, float* outR, float* peaks, float& master, int64_t deadline) DAW_NONBLOCKING;
+    struct TailSmooth {
+        float l = 1.0f, r = 1.0f, direct = 0.0f, sends = 0.0f;
+        float send[daw::kMaxReturns] = {};
+        uint64_t at = 0;  // stoppedBlocks_ when last heard (0: not)
+    };
+    int64_t tailPos_ = 0;           // where the transport stopped
+    uint64_t stoppedBlocks_ = 2;    // mixStopped's blocks (past 1: an `at` of 0 is never the last block)
+    TailSmooth tailSm_[daw::kMaxTracks];
+    float tailMain_ = 1.0f;
+    uint64_t mainAt_ = 0;
+    daw::RouteBuffers tailRb_;      // each group's or return's input this block (allocated with the engine)
     std::vector<std::pair<std::shared_ptr<Chain>, uint64_t>> tailKept_;
     void keepForTail(const std::shared_ptr<Chain>& c);  // wiresMutex_ held
     std::thread linkThread_;
