@@ -327,6 +327,9 @@ pub struct SidePanel {
     /// What the Chat lists (its track, or the whole project) when the limit was set: a new scope starts again.
     chat_scope: Option<String>,
     chat_behind: std::rc::Rc<std::cell::Cell<bool>>,
+    /// The newest message, shown from its start (#949): its id and row in the list. While its top stays at the Chat's
+    /// top the Chat still follows, so the next message comes in the same way.
+    chat_top: std::rc::Rc<std::cell::RefCell<Option<(String, usize)>>>,
     kind: Kind,
     tab: Tab,
     pub(super) field: Entity<TextField>,
@@ -400,7 +403,7 @@ impl SidePanel {
         let versions = cx.new(|cx| super::versions::VersionsPanel::new(doc.clone(), cx));
         let notes = cx.new(|cx| super::notes::NotesEditor::new(doc.clone(), cx));
         let tab = if kind == Kind::Comments { Tab::Chat } else { Tab::Undo };
-        SidePanel { chat_scroll: gpui::ScrollHandle::new(), chat_seen: Default::default(), chat_limit: std::cell::Cell::new(CHAT_LIMIT), chat_scope: None, chat_behind: Default::default(), versions, notes, doc, kind, tab, field, want_focus: false, line: None, picker: false, more: None, comments_tab: Tab::Chat, history_tab: Tab::Undo,
+        SidePanel { chat_scroll: gpui::ScrollHandle::new(), chat_seen: Default::default(), chat_limit: std::cell::Cell::new(CHAT_LIMIT), chat_scope: None, chat_behind: Default::default(), chat_top: Default::default(), versions, notes, doc, kind, tab, field, want_focus: false, line: None, picker: false, more: None, comments_tab: Tab::Chat, history_tab: Tab::Undo,
             opened_at: super::now_ms(), back: Default::default(), chat_sel: Default::default(), chat_text_focus: cx.focus_handle(), pics: vec![], pic_note: None, find: Default::default(), _subs: subs }
     }
     pub fn kind(&self) -> Kind { self.kind }
@@ -681,17 +684,33 @@ impl SidePanel {
         let count = msgs.len() + groups.len();
         let (off, max) = (self.chat_scroll.offset().y, self.chat_scroll.max_offset().y);
         let at_bottom = f32::from(max + off) < 24.0;
+        // Showing the newest message from its start, as the last frame left it (#949): following too.
+        let top = self.chat_scroll.bounds().top();
+        let at_start = self.chat_top.borrow().as_ref().is_some_and(|(_, ix)| self.chat_scroll.bounds_for_item(*ix).is_some_and(|b| f32::from(b.top() + off - top).abs() < 1.0));
         let (seen, seen_msgs) = self.chat_seen.replace((count, msgs.len()));
         let mine = msgs.len() > seen_msgs && msgs.last().is_some_and(|m| m.mine);
-        let following = at_bottom || mine || seen == 0;
+        let following = at_bottom || at_start || mine || seen == 0;
+        // Where a following Chat goes: a new message not yours (Claude's reply, someone's) shows from its start, so a
+        // reply taller than the room under the ones before it isn't seen from its end (#949); a short one ends at the
+        // bottom as before (its top's offset clamps there). Yours, and the first draw, go to the bottom.
+        let from_start = seen > 0 && !mine && (msgs.len() > seen_msgs || at_start) && msgs.last().is_some_and(|m| !m.mine);
+        let mut go = None;
         if count > seen || msgs.len() > seen_msgs || (seen == 0 && !status.is_empty()) {
-            if following { self.chat_scroll.scroll_to_bottom(); self.chat_behind.set(false); } else { self.chat_behind.set(true); }
-        } else if at_bottom { self.chat_behind.set(false); }
+            if following { go = Some(from_start); self.chat_behind.set(false); } else { self.chat_behind.set(true); *self.chat_top.borrow_mut() = None; }
+        } else if at_bottom || at_start { self.chat_behind.set(false); }
         // Messages counted on their own: an agent edit kept or reverted while a message comes leaves `count` the same.
         self.chat_limit.set(limit_after(self.chat_limit.get(), seen_msgs, msgs.len(), following));
         let scroll_to = self.find_in_list(&mut msgs, cx);
         // Only the newest messages are drawn; the rest wait behind Show Earlier Messages.
         let earlier = msgs.len().saturating_sub(self.chat_limit.get());
+        // The newest message's row (Show Earlier Messages is the first when there).
+        let newest = usize::from(earlier > 0) + msgs.len().saturating_sub(1).saturating_sub(earlier);
+        let newest_id = |m: Option<&Msg>| m.filter(|m| !m.mine).map(|m| (m.id.clone(), newest));
+        match go {
+            Some(true) => { self.chat_scroll.scroll_to_top_of_item(newest); *self.chat_top.borrow_mut() = newest_id(msgs.last()); }
+            Some(false) => { self.chat_scroll.scroll_to_bottom(); *self.chat_top.borrow_mut() = None; }
+            None => {}
+        }
         // Find's current match drawn (`find_in_list` reached back to it): the list scrolls it into view.
         if let Some(t) = scroll_to.filter(|t| *t >= earlier) { self.chat_scroll.scroll_to_item(usize::from(earlier > 0) + t - earlier); }
         let more_btn = (earlier > 0).then(|| {
@@ -699,10 +718,18 @@ impl SidePanel {
             div().flex().justify_center().child(crate::kit::Push::new("chat-earlier", format!("Show Earlier Messages ({earlier})")).small()
                 .on_click(move |_, _, cx| { let _ = this.update(cx, |p, cx| { p.chat_limit.set(p.chat_limit.get() + CHAT_LIMIT); cx.notify(); }); }))
         });
+        // Jump to Latest goes where following would have: the newest message's start when it isn't yours (the bottom
+        // when it is short), else the bottom.
         let jump = self.chat_behind.get().then(|| {
-            let (h, behind) = (self.chat_scroll.clone(), self.chat_behind.clone());
+            let (h, behind, at) = (self.chat_scroll.clone(), self.chat_behind.clone(), self.chat_top.clone());
+            let start = newest_id(msgs.last());
             div().absolute().bottom(theme::sp(2.)).left_0().right_0().flex().justify_center()
-                .child(crate::kit::Push::new("chat-latest", "Jump to Latest").small().floating().on_click(move |_, _, cx| { h.scroll_to_bottom(); behind.set(false); cx.refresh_windows(); }))
+                .child(crate::kit::Push::new("chat-latest", "Jump to Latest").small().floating().on_click(move |_, _, cx| {
+                    match &start { Some((_, ix)) => h.scroll_to_top_of_item(*ix), None => h.scroll_to_bottom() }
+                    *at.borrow_mut() = start.clone();
+                    behind.set(false);
+                    cx.refresh_windows();
+                }))
         });
         // The agent's messages and its working line go in time order among the others: a message after the last one
         // written before it, a working or failed line under its ask's newest message; slot i is drawn before message i.
@@ -765,8 +792,10 @@ impl SidePanel {
                     Some(tick) if editor_core::reviewback::is_review(&thread) => cx.emit(super::DocEvent::Show { tick }),
                     _ => cx.emit(super::DocEvent::OpenPin(thread.clone())),
                 })));
-                // Over the first message you hadn't read: a line with "New".
+                // Over the first message you hadn't read: a line with "New". A row after the first reaches up into the gap
+                // by the list's inset (padded back), so a message shown from its start keeps the inset above it (#949).
                 div().flex().flex_col().gap(theme::sp(2.))
+                    .when(i > earlier || earlier > 0, |d| d.mt(-px(theme::INSET_PANEL)).pt(px(theme::INSET_PANEL)))
                     .children(slots[i].take().unwrap_or_default())
                     .when(new_line, |d| d.child(
                         div().flex().items_center().gap(theme::sp(1.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
@@ -1478,6 +1507,85 @@ mod tests {
             cx.update(|window, cx| { window.simulate_next_frame(cx); });
             cx.run_until_parked();
         }
+    }
+    /// #949: a Chat with a few short messages, scrolled to its bottom; gives the ask's thread to reply in.
+    fn chat_with_an_ask(cx: &mut gpui::TestAppContext) -> (Entity<SidePanel>, Entity<crate::panels::Doc>, &mut gpui::VisualTestContext, tempfile::TempDir, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+        let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+        let id = doc.update(cx, |d, _| {
+            let id = d.edit.ed.add_comment(&serde_json::json!({"k": "song"}), "make it louder", &[], None).unwrap();
+            d.edit.ed.user = "agent:claude".into();
+            d.edit.ed.reply(&id, "Done, +2 dB.", &[]);
+            d.edit.ed.user = "anna".into();
+            d.edit.ed.reply(&id, "and the bass?", &[]);
+            id
+        });
+        cx.update(crate::kit::init);
+        let (view, cx) = cx.add_window_view(|_, cx| SidePanel::new(doc.clone(), Kind::Comments, cx));
+        view.update(cx, |v, cx| v.show("chat", cx));
+        cx.run_until_parked();
+        (view, doc, cx, dir, id)
+    }
+    /// A reply by `who` in the thread, then the frames that draw it.
+    fn say(doc: &Entity<crate::panels::Doc>, cx: &mut gpui::VisualTestContext, who: &str, id: &str, body: &str) {
+        doc.update(cx, |d, cx| { let me = d.edit.ed.user.clone(); d.edit.ed.user = who.into(); d.edit.ed.reply(id, body, &[]); d.edit.ed.user = me; cx.notify(); });
+        cx.run_until_parked();
+        frames(cx, 3);
+    }
+    fn long_reply(n: usize) -> String { (1..=n).map(|i| format!("line {i} of a long answer")).collect::<Vec<_>>().join("\n") }
+    /// How far the newest message's row sits below the Chat's top, px (0: its start at the top, the inset above it).
+    fn newest_below_top(view: &Entity<SidePanel>, cx: &mut gpui::VisualTestContext) -> f32 {
+        view.read_with(cx, |v, _| {
+            let h = &v.chat_scroll;
+            let row = h.bounds_for_item(h.children_count() - 1).unwrap();
+            f32::from(row.top() + h.offset().y - h.bounds().top())
+        })
+    }
+    fn to_bottom(view: &Entity<SidePanel>, cx: &mut gpui::VisualTestContext) -> f32 { view.read_with(cx, |v, _| f32::from(v.chat_scroll.max_offset().y + v.chat_scroll.offset().y)) }
+
+    /// #949: Claude's reply taller than the Chat shows from its start, not its end, and stays there; the next one
+    /// comes in the same way.
+    #[gpui::test]
+    fn a_long_reply_shows_from_its_start(cx: &mut gpui::TestAppContext) {
+        let (view, doc, cx, _dir, id) = chat_with_an_ask(cx);
+        say(&doc, cx, "agent:claude", &id, &long_reply(200));
+        assert!(newest_below_top(&view, cx).abs() < 1.0, "the reply's start is at the Chat's top ({} px below)", newest_below_top(&view, cx));
+        assert!(to_bottom(&view, cx) > 200.0, "its end is out of sight below");
+        frames(cx, 10);
+        assert!(newest_below_top(&view, cx).abs() < 1.0, "it doesn't snap back to the bottom");
+        assert!(!view.read_with(cx, |v, _| v.chat_behind.get()), "no Jump to Latest: the Chat follows");
+        say(&doc, cx, "agent:claude", &id, &long_reply(150));
+        assert!(newest_below_top(&view, cx).abs() < 1.0, "the next long reply shows from its start too");
+    }
+
+    /// #949: a short reply still ends the Chat at its bottom; your own long message too.
+    #[gpui::test]
+    fn a_short_reply_and_your_own_message_end_at_the_bottom(cx: &mut gpui::TestAppContext) {
+        let (view, doc, cx, _dir, id) = chat_with_an_ask(cx);
+        say(&doc, cx, "agent:claude", &id, &long_reply(200));
+        say(&doc, cx, "agent:claude", &id, "Done.");
+        assert!(to_bottom(&view, cx) < 1.0, "a short reply: the bottom ({} px above it)", to_bottom(&view, cx));
+        say(&doc, cx, "anna", &id, &long_reply(200));
+        assert!(to_bottom(&view, cx) < 1.0, "your own message: the bottom ({} px above it)", to_bottom(&view, cx));
+        assert!(newest_below_top(&view, cx) < -200.0, "its start is out of sight above");
+    }
+
+    /// #949: a reader who scrolled up stays put; Jump to Latest goes to the new reply's start.
+    #[gpui::test]
+    fn a_reader_scrolled_up_stays_and_jump_goes_to_the_reply_s_start(cx: &mut gpui::TestAppContext) {
+        let (view, doc, cx, _dir, id) = chat_with_an_ask(cx);
+        say(&doc, cx, "agent:claude", &id, &long_reply(200));
+        view.update(cx, |v, cx| { v.chat_scroll.set_offset(gpui::Point::default()); cx.notify(); });
+        cx.run_until_parked();
+        say(&doc, cx, "agent:claude", &id, &long_reply(150));
+        assert_eq!(scrolled(&view, cx), 0.0, "not moved");
+        assert!(view.read_with(cx, |v, _| v.chat_behind.get()), "Jump to Latest shows");
+        let b = view.read_with(cx, |v, _| v.chat_scroll.bounds());
+        cx.simulate_click(at(f32::from(b.center().x), f32::from(b.bottom()) - 14.0), Default::default());
+        frames(cx, 2);
+        assert!(newest_below_top(&view, cx).abs() < 1.0, "Jump to Latest: the reply's start at the top ({} px below)", newest_below_top(&view, cx));
+        assert!(!view.read_with(cx, |v, _| v.chat_behind.get()));
     }
     fn head(view: &Entity<SidePanel>, cx: &mut gpui::VisualTestContext) -> usize { view.read_with(cx, |v, _| v.chat_sel.borrow().as_ref().map_or(0, |s| s.head)) }
     fn scrolled(view: &Entity<SidePanel>, cx: &mut gpui::VisualTestContext) -> f32 { view.read_with(cx, |v, _| -f32::from(v.chat_scroll.offset().y)) }
