@@ -1286,8 +1286,9 @@ impl Shell {
     fn split_edge(&self, which: Split, x: f32, cx: &Context<Self>) -> impl IntoElement + use<> {
         let (id, name, words, w, left) = match which {
             Split::Browser => ("browser-edge", "Browser edge", "Browser's edge: drag left or right to size it · double-click: back to its first width", self.browser_w, x - theme::P_HIT / 2.0),
-            // Over the header's right margin (only the meter there), so a clip's edge at the lanes' left stays a trim.
-            Split::Header => ("header-edge", "Track headers edge", "Track headers' edge: drag left or right to size them · double-click: back to their first width", crate::header::w(), x - theme::P_HIT * 0.75),
+            // Wholly over the header's right margin (only the meter there), so a clip starting at the lanes' left keeps
+            // its trim edge (#951: the handle reached 4 pt into the lanes and took a bar-1 clip's start).
+            Split::Header => ("header-edge", "Track headers edge", "Track headers' edge: drag left or right to size them · double-click: back to their first width", crate::header::w(), x - theme::P_HIT),
             // Mostly over the timeline, so the panel's own words and buttons keep their presses.
             Split::Side => ("side-edge", "Side panel edge", "Side panel's edge: drag left to widen it, up to half the window · double-click: back to its first width", self.side_w, x - theme::P_HIT * 0.75),
         };
