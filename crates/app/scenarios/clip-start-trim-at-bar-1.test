@@ -1,0 +1,15 @@
+# A clip starting at bar 1 keeps its start's trim edge (#951): the track headers' width handle reached 4 pt into the
+# lanes and took it. The handle still sizes the headers from their side.
+open: Demo Song
+size: 1440x900
+move:@clip:Drums|left
+frame
+expect:cursor=ResizeLeft
+move:@clip:Keys|left
+frame
+expect:cursor=ResizeLeft
+move:@Track headers edge
+frame
+expect:cursor=ResizeLeftRight
+drag:@clip:Drums|left>+60,+0
+expect:last_step=Trim
