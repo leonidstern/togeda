@@ -165,8 +165,9 @@ pub fn check_run(g: &Guard, argv: &[String], read_roots: &[PathBuf], linked: &[(
         }
         // 3: writes only inside the project (and projects the ask links to); reads from the places sounds live.
         // A file written to is checked even as a bare name (it lands in the current folder).
+        let named = cmd == "bounce" || cmd == "export"; // a bare name there goes into the project's Bounced Files (#950)
         let file_out = match flag {
-            Some(f) => OUT_FLAGS.contains(&f),
+            Some(f) => OUT_FLAGS.contains(&f) || named && crate::render::NAME_AFTER.contains(&f),
             None => match cmd.as_str() {
                 "export" | "bounce" | "midi-export" => k > 0, // <project> <out>
                 "device" => k == 4 && pos[2] == "export",  // device <p> <track> export <n> <file>
@@ -182,9 +183,12 @@ pub fn check_run(g: &Guard, argv: &[String], read_roots: &[PathBuf], linked: &[(
                 };
         if !pathish(v) && !out { continue; } // a name, a number, a bar
         if !out && (v.starts_with('[') || v.starts_with('{')) { continue; } // JSON (notes, a batch's args)
-        let p = real(&crate::util::resolve(&cwd.join(expand(v)).to_string_lossy()));
+        let into_bounced = named && file_out && !pathish(v);
+        let at = if into_bounced { expand(pos.first().filter(|_| k > 0 || flag.is_some()).copied().unwrap_or(".")).join("Bounced Files").join(v) } else { expand(v) };
+        let p = real(&crate::util::resolve(&cwd.join(at).to_string_lossy()));
         let ok = if out { writable.iter().any(|d| inside(&p, d)) } else { readable.iter().any(|d| inside(&p, d)) };
         if !ok {
+            if named && file_out { bail!("{GUARD_HELP}: it writes only inside the project's folder ({v}). A bounce or export goes into the project's Bounced Files: give just its name, as `togeda bounce . \"Final Mix\"`."); }
             bail!("{GUARD_HELP}: {} ({v}).", if out { "it writes only inside the project's folder" } else { "it reads files only from the project, the projects folder, ~/Music, ~/Splice, the sound Places and ~/.togeda" });
         }
     }
@@ -247,8 +251,16 @@ mod tests {
         assert!(run(&["find-audio", "/proj/Song", "/music"]).is_ok());
         assert!(run(&["device", "/proj/Song", "Bass", "export", "1", "/music/x.togeda-device"]).is_err());
         assert!(run(&["device", "/proj/Song", "Bass", "export", "1", "/proj/Song/x.togeda-device"]).is_ok());
-        // A bare file name lands in the current folder, which isn't the project here.
-        assert!(run(&["bounce", "/proj/Song", "mix.wav"]).is_err());
+        // A bare file name lands in the current folder, which isn't the project here; a bounce's or export's goes
+        // into the project's Bounced Files (#950), so it is inside, unless the project is another one.
+        assert!(run(&["bounce", "/proj/Song", "mix.wav"]).is_ok());
+        assert!(run(&["bounce", "/proj/Song", "--out", "Final Mix"]).is_ok());
+        assert!(run(&["export", "/proj/Song", "--m4a", "Final Mix"]).is_ok());
+        assert!(run(&["export", "/proj/Song", "--dawproject", "--out", "Final Mix"]).is_ok());
+        assert!(run(&["bounce", "/music/Other", "Final Mix"]).is_err());
+        let far = run(&["bounce", "/proj/Song", "--out", "~/Desktop/Final Mix.wav"]).unwrap_err().to_string();
+        assert!(far.contains("Bounced Files") && far.contains("togeda bounce . \"Final Mix\""), "{far}");
+        assert!(run(&["export", "/proj/Song", "--m4a", "/music/Final Mix.m4a"]).is_err());
         assert!(run(&["comments", "/proj/Song", "--csv", "notes.csv"]).is_err());
         assert!(run(&["device", "/proj/Song", "Bass", "export", "1", "x.togeda-device"]).is_err());
         assert!(run(&["bounce", "/proj/Song", "--bars", "1-8", "/proj/Song/mix.wav"]).is_ok());

@@ -242,7 +242,8 @@ ramp), bridge-e2e (live ramp), the hidden app's Export (same values).
 `togeda help` lists every command: info, json, history, import, track,
 return, rename, delete, mix, move, copy, split, gain, fade, tempo, section,
 bounce (the mix, `--from`/`--to` bars, `--track <t>` for one stem or
-`--stems` for all, `--heard` for As Heard), midi-track, midi, notes, and `batch` (many commands in one open and save: 21 edits in 0.07 s
+`--stems` for all, `--heard` for As Heard; a name, `bounce <p> "Final Mix"`,
+goes into Bounced Files, a taken one only with `--replace`), midi-track, midi, notes, and `batch` (many commands in one open and save: 21 edits in 0.07 s
 against 1.3 s one by one). `--agent <name>` (or `TOGEDA_AGENT`) names the
 run.
 

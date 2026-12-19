@@ -356,6 +356,20 @@ Like: Bitwig and Studio One's DAWproject export (Pro Tools users go through AAF 
 - DAWP-6: Neither `--m4a` nor `--dawproject` is a usage error; an unwritable path fails with its errno words.
 - DAWP-7: With `--json`, `result` is the object, not a string of it.
 
+## bounce and export under a name
+
+Like: a bounce's file name in Pro Tools' and Logic's Bounce dialogs (issue #950).
+
+- NAME-1: `bounce <p> [<name>]`, `export <p> --m4a [<name>]` and `export <p> --dawproject [<name>]` take the name as
+  the word after the project, `--out <name>`, or the word after one of their flags that take none (`--m4a "Final
+  Mix"`); a bare name goes into `Bounced Files/` with `.wav`, `.m4a` or `.dawproject` added when missing; a name
+  with a folder is a path, kept as given. Two names are a usage error. The result's `file` is the file written.
+- NAME-2: With `--stems`, the name is the stems folder's, in `Bounced Files/`.
+- NAME-3: A name already taken is a usage error (exit 2) naming it as `Bounced Files/<name>` and `--replace`;
+  with `--replace` the file is written over. Default names are written over as before.
+- NAME-4: A run asked from a comment (TOGEDA_GUARD) bounces under a bare name; a path outside the project is
+  refused, the message saying exports go to Bounced Files under just a name.
+
 ## phase
 
 - PH-1: `phase <p> [<track>…] [--from --to] [--within <ms>] [--align]` reads the tracks given (else every unmuted audio track)
