@@ -9,7 +9,7 @@ drag:@lane:MIDI 1|4>@lane:MIDI 1|6
 do:InsertMidiClip
 expect:clips=9
 click:@clip:MIDI#2
-shift:650,441  # the first MIDI clip's name bar (a held key's click takes points only)
+shift:@clip:MIDI#1
 expect:selected_clips=2
 key:cmd-j
 expect:clips=8
