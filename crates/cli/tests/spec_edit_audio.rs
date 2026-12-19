@@ -551,6 +551,99 @@ fn export_dawproject_json_result_is_the_object() {
     assert_eq!(j["result"]["audioFiles"], 1);
 }
 
+// ---------- bounce and export under a name (#950) ----------
+
+fn bounced(e: &Env, name: &str) -> std::path::PathBuf { std::path::Path::new(&e.proj).join("Bounced Files").join(name) }
+// NAME-1
+#[test]
+fn a_bounce_named_with_a_bare_name_goes_into_bounced_files_as_a_wav() {
+    let e = Env::fake("name1");
+    dawp_project(&e);
+    let v = e.go("bounce", &["Final Mix"]).json();
+    let want = bounced(&e, "Final Mix.wav");
+    assert_eq!(v["file"], want.to_string_lossy().as_ref());
+    assert!(want.exists());
+    assert!(!std::path::Path::new(&e.proj).join("Final Mix").exists());
+}
+// NAME-1
+#[test]
+fn a_bounce_named_with_out_is_the_same_as_the_name_given_first() {
+    let e = Env::fake("name1b");
+    dawp_project(&e);
+    let v = e.go("bounce", &["--out", "Final Mix.wav"]).json();
+    assert_eq!(v["file"], bounced(&e, "Final Mix.wav").to_string_lossy().as_ref());
+    assert!(!bounced(&e, "Spec - mix.wav").exists());
+}
+// NAME-1
+#[test]
+fn a_bounce_named_after_a_flag_that_takes_no_value_still_takes_the_name() {
+    let e = Env::fake("name1c");
+    dawp_project(&e);
+    e.go("bounce", &["--dry", "Final Mix"]);
+    assert!(bounced(&e, "Final Mix.wav").exists());
+}
+// NAME-2
+#[test]
+fn stems_under_a_name_go_into_a_folder_of_that_name_in_bounced_files() {
+    let e = Env::fake("name2");
+    dawp_project(&e);
+    e.go("bounce", &["--stems", "Stems for Ann"]);
+    let dir = bounced(&e, "Stems for Ann");
+    assert!(dir.is_dir(), "{}", dir.display());
+    assert!(std::fs::read_dir(&dir).unwrap().count() >= 1);
+}
+// NAME-3
+#[test]
+fn a_taken_name_is_refused_and_replace_writes_over_it() {
+    let e = Env::fake("name3");
+    dawp_project(&e);
+    e.go("bounce", &["Final Mix"]);
+    let file = bounced(&e, "Final Mix.wav");
+    std::fs::write(&file, b"old").unwrap();
+    let r = e.t("bounce", &["Final Mix"]);
+    assert_eq!(r.code, 2, "{}", r.all());
+    assert!(r.all().contains("Bounced Files/Final Mix.wav is taken") && r.all().contains("--replace"), "{}", r.all());
+    assert_eq!(std::fs::read(&file).unwrap(), b"old");
+    e.go("bounce", &["Final Mix", "--replace"]);
+    assert_ne!(std::fs::read(&file).unwrap(), b"old");
+}
+// NAME-1
+#[test]
+fn a_dawproject_export_under_a_bare_name_goes_into_bounced_files() {
+    let e = Env::fake("name4");
+    dawp_project(&e);
+    let v = e.go("export", &["--dawproject", "For Bitwig"]).json();
+    assert_eq!(v["file"], bounced(&e, "For Bitwig.dawproject").to_string_lossy().as_ref());
+    let r = e.t("export", &["--dawproject", "--out", "For Bitwig"]);
+    assert_eq!(r.code, 2, "{}", r.all());
+}
+// NAME-1
+#[cfg(target_os = "macos")]
+#[test]
+fn an_m4a_export_under_a_name_after_the_flag_goes_into_bounced_files() {
+    let e = Env::fake("name5");
+    dawp_project(&e);
+    let r = e.t("export", &["--m4a", "Final Mix"]);
+    // The stand-in render's WAV may not encode; the name is what matters: no default-named file.
+    assert!(!bounced(&e, "Spec - mix.m4a").exists(), "{}", r.all());
+    if r.ok() { assert!(bounced(&e, "Final Mix.m4a").exists(), "{}", r.all()); }
+}
+// NAME-4
+#[test]
+fn a_guarded_run_bounces_under_a_bare_name_but_not_outside_the_project() {
+    let mut e = Env::fake("name6");
+    dawp_project(&e);
+    e.extra.push(("TOGEDA_GUARD".into(), e.proj.clone()));
+    e.extra.push(("TOGEDA_ASK".into(), "bounce it as Final Mix".into()));
+    e.go("bounce", &["Final Mix"]);
+    assert!(bounced(&e, "Final Mix.wav").exists());
+    let far = e.root.join("Desktop/Final Mix.wav");
+    let r = e.t("bounce", &["--out", far.to_str().unwrap()]);
+    assert!(!r.ok());
+    assert!(r.all().contains("Bounced Files") && r.all().contains("togeda bounce . \"Final Mix\""), "{}", r.all());
+    assert!(!far.exists());
+}
+
 // ---------- import: time stamps and names (the app's path) ----------
 
 /// A 4 s mono WAV at 48 kHz, sounding throughout, with a BWF time stamp `secs` after midnight.

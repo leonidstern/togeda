@@ -9,7 +9,7 @@ use crate::json::*;
 use crate::ops_core::{add_audio, Op, Out};
 use crate::ops_edit::audio_clips_of;
 use crate::project::Open;
-use crate::render::{bounce, bounce_song, BounceOpts};
+use crate::render::{bounce, bounce_song, named_out, out_name, BounceOpts};
 use crate::util::*;
 use crate::view::*;
 use anyhow::{anyhow, bail, Result};
@@ -26,10 +26,12 @@ fn bounce_op(o: &mut Open, a: &Args) -> Result<Out> {
     o.read_only = true;
     let (from, to) = range_of(a);
     let truthy = |k: &str| a.flags.get(k).is_some_and(|v| v.as_deref() != Some(""));
+    let stems = truthy("stems");
+    let out = match crate::render::out_name(a)? { Some(nm) => Some(crate::render::named_out(o, &nm, if stems { "" } else { ".wav" }, a.has("replace"))?.to_string_lossy().into()), None => None };
     let b = BounceOpts {
-        out: a.pos.first().cloned(), tail: if truthy("tail") { flag_num(a, "tail")? } else { 0.0 }, tail_given: a.has("tail") || truthy("to"),
+        out, tail: if truthy("tail") { flag_num(a, "tail")? } else { 0.0 }, tail_given: a.has("tail") || truthy("to"),
         from: from.filter(|x| !x.is_empty()), to: to.filter(|x| !x.is_empty()),
-        track: a.flags.get("track").and_then(|v| v.clone()), stems: truthy("stems"), heard: truthy("heard"), dry: truthy("dry"),
+        track: a.flags.get("track").and_then(|v| v.clone()), stems, heard: truthy("heard"), dry: truthy("dry"),
         ..Default::default()
     };
     Ok(Out::Json(bounce(o, &b)?))
@@ -254,10 +256,12 @@ fn export(o: &mut Open, a: &Args) -> Result<Out> {
     o.read_only = true;
     if a.has("m4a") {
         if !cfg!(target_os = "macos") { bail!("export --m4a uses the Mac's own AAC encoder (afconvert); on this computer bounce a WAV instead"); }
+        let named = match out_name(a)? { Some(nm) => Some(named_out(o, &nm, ".m4a", a.has("replace"))?), None => None };
         let wav = togeda_project::cache::project(&o.dir).join("for-m4a.wav");
         let (from, to) = range_of(a);
         let r = bounce(o, &BounceOpts { out: Some(wav.to_string_lossy().into()), tail: 0.0, tail_given: false, from: from.filter(|x| !x.is_empty()), to: to.filter(|x| !x.is_empty()), ..Default::default() })?;
-        let out = match a.pos.first() { Some(p) => resolve(p), None => o.dir.join("Bounced Files").join(format!("{} - mix.m4a", o.out_name())) };
+        let out = named.unwrap_or_else(|| o.dir.join("Bounced Files").join(format!("{} - mix.m4a", o.out_name())));
+        if let Some(d) = out.parent() { std::fs::create_dir_all(d)?; }
         let st = std::process::Command::new("/usr/bin/afconvert").args(["-f", "m4af", "-d", "aac", "-b", "256000"]).arg(&wav).arg(&out).status()?;
         if !st.success() { bail!("Command failed: /usr/bin/afconvert"); }
         let _ = std::fs::remove_file(&wav);
@@ -268,9 +272,8 @@ fn export(o: &mut Open, a: &Args) -> Result<Out> {
     }
     if a.has("dawproject") {
         if a.has("from") || a.has("to") { return Err(crate::util::usage("export --dawproject: a DAWproject is the whole project (--from and --to are for --m4a)")); }
-        // The path may follow the flag (`--dawproject out.dawproject`) or come before it (DAWP-2).
-        let after = a.flags.get("dawproject").cloned().flatten();
-        let out = a.pos.first().cloned().or(after);
+        // The name may follow the flag (`--dawproject out.dawproject`), come before it (DAWP-2) or be `--out`; a bare name goes into Bounced Files (#950).
+        let out = match out_name(a)? { Some(nm) => Some(named_out(o, &nm, ".dawproject", a.has("replace"))?.to_string_lossy().to_string()), None => None };
         return Ok(Out::Json(crate::dawproject::export_dawproject(o, out.as_deref())?));
     }
     return Err(crate::util::usage("export: --m4a or --dawproject"))
@@ -290,10 +293,10 @@ pub const OPS_RENDER: &[Op] = &[
         help: "Consolidate: what plays on each track between the bars (its clips' gain, fades, crossfades and warping; not the fader or plug-ins) becomes one new clip there, gaps as silence; whole clips' span when no bars are given; tracks with takes are left out", run: consolidate },
     Op { name: "commit", usage: "commit <project> <track>", write: true,
         help: "Commit Track (Pro Tools): prints the track through its plug-ins to a new audio track right under it, which takes over its volume, pan, sends, Output and automation; the original stays, muted with its plug-ins off", run: commit },
-    Op { name: "export", usage: "export <project> --m4a [<out>] [--from <bar>] [--to <bar>] | --dawproject [<out>]",
-        help: "the mix as M4A (AAC 256 kbps, for listening; the Mac's own encoder) or the project as a .dawproject (its audio inside, 24-bit), as the app's Export", write: false, run: export },
-    Op { name: "bounce", usage: "bounce <project> [<out>] [--from <bar>] [--to <bar>] [--track <track> | --stems] [--heard] [--tail s] [--dry]",
-        help: "the mix (or a track's stem, or every track's) as 24-bit WAV in Bounced Files/, with LUFS and true peak; a range with --from/--to. Stems are For Mixing (pre-fader, centered) unless --heard (faders, pan, Main's fader), as Export", write: false, run: bounce_op },
+    Op { name: "export", usage: "export <project> --m4a [<name>] [--from <bar>] [--to <bar>] | --dawproject [<name>] [--out <name>] [--replace]",
+        help: "the mix as M4A (AAC 256 kbps, for listening; the Mac's own encoder) or the project as a .dawproject (its audio inside, 24-bit), as the app's Export; a name (\"Final Mix\") goes into Bounced Files/ with its extension, a taken one only with --replace", write: false, run: export },
+    Op { name: "bounce", usage: "bounce <project> [<name>] [--out <name>] [--replace] [--from <bar>] [--to <bar>] [--track <track> | --stems] [--heard] [--tail s] [--dry]",
+        help: "the mix (or a track's stem, or every track's) as 24-bit WAV in Bounced Files/, with LUFS and true peak; a name (\"Final Mix\") is the file's (with --stems the folder's) in Bounced Files/, a taken one only with --replace; a range with --from/--to. Stems are For Mixing (pre-fader, centered) unless --heard (faders, pan, Main's fader), as Export", write: false, run: bounce_op },
 ];
 
 /// togeda.ts `warmUp`: the chains printed into the print cache over a plain bounce's range, so the next bounce is quick.

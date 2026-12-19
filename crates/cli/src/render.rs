@@ -102,6 +102,31 @@ fn safe_name(n: &str) -> String {
 /// togeda.ts `bounce`: the mix (or a track's stem, or every track's) as WAVs through togeda-render; the answer as the
 /// Node CLI gives it.
 pub fn bounce(o: &Open, b: &BounceOpts) -> Result<J> { bounce_song(o, &o.ed.song(), b) }
+/// Where a bounce or export the person named goes (#950): a bare name ("Final Mix") lands in the project's Bounced Files,
+/// a path (a folder in it) where it says; `ext` (".wav", ".m4a", ".dawproject"; "" for a stems folder) is added when
+/// missing. A name already taken is refused unless `replace`, naming it as the project sees it.
+pub fn named_out(o: &Open, name: &str, ext: &str, replace: bool) -> Result<PathBuf> {
+    let name = name.trim();
+    if name.is_empty() || name == "." || name == ".." { return Err(usage(format!("\"{name}\" isn't a file name: give one, like \"Final Mix\""))); }
+    let bare = !name.contains('/') && !name.contains('\\');
+    let mut p = if bare { o.dir.join("Bounced Files").join(name) } else { resolve(name) };
+    if !ext.is_empty() && !name.to_lowercase().ends_with(ext) { p = PathBuf::from(format!("{}{ext}", p.display())); }
+    if p.exists() && !replace {
+        let shown = p.strip_prefix(&o.dir).map_or(p.display().to_string(), |r| r.display().to_string());
+        return Err(usage(format!("{shown} is taken: give another name, or add --replace to write over it")));
+    }
+    Ok(p)
+}
+/// Flags of bounce and export that take no value: a word after one is the name (`--replace "Final Mix"`).
+pub const NAME_AFTER: [&str; 7] = ["out", "replace", "stems", "heard", "dry", "m4a", "dawproject"];
+/// The name a bounce or export was given: its first word, or `--out <name>` (the same), or the word after one of
+/// its flags that take none (`--m4a "Final Mix"`, `--replace "Final Mix"`).
+pub fn out_name(a: &crate::args::Args) -> Result<Option<String>> {
+    let given: Vec<String> = a.pos.first().cloned().into_iter().chain(NAME_AFTER.iter().filter_map(|f| a.flags.get(*f).cloned().flatten())).collect();
+    if a.flags.get("out").is_some_and(Option::is_none) { return Err(usage("--out needs a name: --out \"Final Mix\"")); }
+    if given.len() > 1 { return Err(usage(format!("one name for the file, not {}", given.iter().map(|g| format!("\"{g}\"")).collect::<Vec<_>>().join(" and ")))); }
+    Ok(given.into_iter().next())
+}
 /// `bounce` of a project's song as given (Consolidate bounces a copy with the track at unity).
 pub fn bounce_song(o: &Open, s: &Song, b: &BounceOpts) -> Result<J> {
     // Plug-ins that play are printed by the headless plug-in host (rec 7, fast). --dry leaves them out.
@@ -120,10 +145,10 @@ pub fn bounce_song(o: &Open, s: &Song, b: &BounceOpts) -> Result<J> {
         let range = if b.from.as_deref().is_some_and(|x| !x.is_empty()) || b.to.as_deref().is_some_and(|x| !x.is_empty()) { format!(" {}-{}", bar(s, map.tick_at(from)), bar(s, map.tick_at(to))) } else { String::new() };
         let all: Vec<&Track> = s.tracks.iter().chain(s.returns.iter()).collect();
         let picked: Vec<&Track> = if b.stems { all.iter().copied().filter(|t| !togeda_project::silence::no_stem(s, t)).collect() } else if let Some(ts) = &b.tracks { ts.iter().map(|x| find_track(s, x)).collect::<Result<_>>()? } else if let Some(t) = &b.track { vec![find_track(s, t)?] } else { vec![] };
-        let stem_dir = match &b.out { Some(out) if picked.len() > 1 => resolve(out), _ => o.dir.join("Bounced Files").join(format!("{}{range} stems", o.out_name())) };
+        let stem_dir = match &b.out { Some(out) if picked.len() > 1 || b.stems => resolve(out), _ => o.dir.join("Bounced Files").join(format!("{}{range} stems", o.out_name())) };
         let mut stem_args: Vec<String> = vec![];
         for t in &picked {
-            let file = match &b.out { Some(out) if picked.len() == 1 => resolve(out), _ => stem_dir.join(format!("{} - {}.wav", o.out_name(), safe_name(&t.name))) };
+            let file = match &b.out { Some(out) if picked.len() == 1 && !b.stems => resolve(out), _ => stem_dir.join(format!("{} - {}.wav", o.out_name(), safe_name(&t.name))) };
             if let Some(d) = file.parent() { std::fs::create_dir_all(d)?; }
             stem_args.push("--stem".into());
             stem_args.push(format!("{}={}", all.iter().position(|x| x.id == t.id).unwrap(), file.display()));
