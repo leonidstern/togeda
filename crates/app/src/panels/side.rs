@@ -778,6 +778,7 @@ impl SidePanel {
             }))
             .children(tail))
             .children(jump)
+            .children(super::chat_text::drag_watch(&self.chat_sel, &self.chat_scroll))
             .into_any_element()
     }
 
@@ -1435,6 +1436,91 @@ mod tests {
         assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()), Some("make this cooking video".to_string()), "Cmd+A takes the whole message");
         cx.simulate_keystrokes("escape");
         assert!(view.read_with(cx, |v, _| v.chat_sel.borrow().is_none()), "Esc lets go");
+    }
+
+    /// #947: a Chat with one message far longer than the Chat (Ben's, so it starts at the left), scrolled to its top, and
+    /// a press on its words; gives the message, the Chat's bounds and where the press was.
+    fn long_message_pressed(cx: &mut gpui::TestAppContext) -> (Entity<SidePanel>, &mut gpui::VisualTestContext, tempfile::TempDir, String, gpui::Bounds<gpui::Pixels>, gpui::Point<gpui::Pixels>) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+        let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+        let body = (1..=300).map(|i| format!("line {i} of a long answer")).collect::<Vec<_>>().join("\n");
+        let id = doc.update(cx, |d, _| {
+            d.edit.ed.user = "ben".into();
+            let id = d.edit.ed.add_comment(&serde_json::json!({"k": "song"}), &body, &[], None).unwrap();
+            d.edit.ed.user = "anna".into();
+            id
+        });
+        cx.update(crate::kit::init);
+        let (view, cx) = cx.add_window_view(|_, cx| SidePanel::new(doc.clone(), Kind::Comments, cx));
+        view.update(cx, |v, cx| v.show("chat", cx));
+        cx.run_until_parked();
+        view.update(cx, |v, cx| { v.chat_scroll.set_offset(gpui::Point::default()); cx.notify(); });
+        cx.run_until_parked();
+        let b = view.read_with(cx, |v, _| v.chat_scroll.bounds());
+        assert!(view.read_with(cx, |v, _| f32::from(v.chat_scroll.max_offset().y)) > 200.0, "the message runs well past the Chat's foot");
+        let press = at(f32::from(b.left()) + 30.0, f32::from(b.top()) + 100.0);
+        cx.simulate_event(gpui::MouseDownEvent { button: gpui::MouseButton::Left, position: press, modifiers: Default::default(), click_count: 1, first_mouse: false });
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |v, _| v.chat_sel.borrow().as_ref().is_some_and(|s| s.msg == id && s.dragging)), "the press is on the message's words");
+        (view, cx, dir, id, b, press)
+    }
+    /// A point in the window, px.
+    fn at(x: f32, y: f32) -> gpui::Point<gpui::Pixels> { gpui::point(px(x), px(y)) } // ds-ok: a test's pointer positions
+    fn drag_to(cx: &mut gpui::VisualTestContext, to: gpui::Point<gpui::Pixels>) {
+        cx.simulate_event(gpui::MouseMoveEvent { position: to, pressed_button: Some(gpui::MouseButton::Left), modifiers: Default::default() });
+        cx.run_until_parked();
+    }
+    /// `n` frames 16 ms apart.
+    fn frames(cx: &mut gpui::VisualTestContext, n: usize) {
+        for _ in 0..n {
+            cx.executor().advance_clock(std::time::Duration::from_millis(16));
+            cx.update(|window, cx| { window.simulate_next_frame(cx); });
+            cx.run_until_parked();
+        }
+    }
+    fn head(view: &Entity<SidePanel>, cx: &mut gpui::VisualTestContext) -> usize { view.read_with(cx, |v, _| v.chat_sel.borrow().as_ref().map_or(0, |s| s.head)) }
+    fn scrolled(view: &Entity<SidePanel>, cx: &mut gpui::VisualTestContext) -> f32 { view.read_with(cx, |v, _| -f32::from(v.chat_scroll.offset().y)) }
+
+    /// #947: words drag-selected past the Chat's bottom edge scroll it, and the selection runs on into the words that
+    /// scroll up under the pointer.
+    #[gpui::test]
+    fn a_selection_dragged_past_the_chat_s_foot_scrolls_it_and_follows(cx: &mut gpui::TestAppContext) {
+        let (view, cx, _dir, _id, b, press) = long_message_pressed(cx);
+        drag_to(cx, at(f32::from(press.x) + 20.0, f32::from(press.y) + 40.0)); // a real move first, as a hand makes
+        let below = at(f32::from(press.x), f32::from(b.bottom()) + 30.0);
+        drag_to(cx, below); // past the Chat's foot: only the window's watcher hears it
+        let (h0, s0) = (head(&view, cx), scrolled(&view, cx));
+        assert!(h0 > 0, "the selection follows the pointer out of the message");
+        assert_eq!(s0, 0.0, "nothing scrolls until a frame comes");
+        frames(cx, 60);
+        let (h1, s1) = (head(&view, cx), scrolled(&view, cx));
+        assert!(s1 > 100.0, "a second past the foot scrolled the Chat ({s1} px)");
+        assert!(h1 > h0, "the selection ran on into the words that scrolled up: head {h0} then {h1}");
+        // Back above the foot, away from the edge: the scroll stops and the selection stays under the pointer.
+        drag_to(cx, gpui::point(press.x, b.top() + b.size.height / 2.));
+        frames(cx, 2);
+        let s2 = scrolled(&view, cx);
+        frames(cx, 20);
+        assert_eq!(scrolled(&view, cx), s2, "away from the edges the Chat stays");
+    }
+
+    /// #947: letting go past the foot stops the scroll; the selected words stay selected.
+    #[gpui::test]
+    fn letting_go_stops_the_chat_s_scroll(cx: &mut gpui::TestAppContext) {
+        let (view, cx, _dir, id, b, press) = long_message_pressed(cx);
+        let below = at(f32::from(press.x), f32::from(b.bottom()) + 30.0);
+        drag_to(cx, at(f32::from(press.x) + 20.0, f32::from(press.y) + 40.0));
+        drag_to(cx, below);
+        frames(cx, 20);
+        cx.simulate_event(gpui::MouseUpEvent { button: gpui::MouseButton::Left, position: below, modifiers: Default::default(), click_count: 1 });
+        cx.run_until_parked();
+        frames(cx, 2);
+        let (s, h) = (scrolled(&view, cx), head(&view, cx));
+        assert!(s > 0.0, "it had scrolled");
+        frames(cx, 30);
+        assert_eq!((scrolled(&view, cx), head(&view, cx)), (s, h), "let go: the Chat and the selection stay");
+        assert!(view.read_with(cx, |v, _| v.chat_sel.borrow().as_ref().is_some_and(|x| x.msg == id && !x.dragging && x.head > x.anchor)), "the words stay selected");
     }
 
     /// A project with a folder (the agent can be asked) and the Chat open on it.

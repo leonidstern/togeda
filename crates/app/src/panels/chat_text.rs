@@ -2,10 +2,11 @@
 //! copyable"): drag over them, double-click a word or triple-click the whole message, then Cmd+C (the Chat keeps the
 //! keys while a selection is there; Esc or a press elsewhere lets go). No right-click menu on messages: keys only (Leo
 //! 2026-12-10, "just make text selectable and copy with shortcuts"). One selection in the whole Chat at a time, kept by
-//! the side panel.
+//! the side panel. A drag held at or past the Chat's top or bottom edge scrolls it, faster the further out, and the
+//! selection follows the pointer over the words scrolling under it (#947), as a Mac's text does.
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
-use gpui::{div, prelude::*, ClipboardItem, FocusHandle, HighlightStyle, MouseButton, StyledText};
+use gpui::{div, prelude::*, ClipboardItem, FocusHandle, HighlightStyle, MouseButton, Pixels, Point, ScrollHandle, SharedString, StyledText, TextLayout};
 
 use crate::kit::theme;
 
@@ -17,8 +18,22 @@ impl Sel {
     pub fn range(&self) -> Range<usize> { self.anchor.min(self.head)..self.anchor.max(self.head) }
 }
 
-/// The Chat's one selection, shared by every message's words and the side panel's Copy.
-pub type Shared = Rc<RefCell<Option<Sel>>>;
+/// The Chat's one selection, shared by every message's words, the side panel's Copy and the scroll at the edge.
+pub type Shared = Rc<SelCell>;
+
+/// The selection (what `borrow()` and `borrow_mut()` reach) and the drag holding it.
+#[derive(Default)]
+pub struct SelCell { sel: RefCell<Option<Sel>>, drag: RefCell<Drag> }
+
+impl std::ops::Deref for SelCell {
+    type Target = RefCell<Option<Sel>>;
+    fn deref(&self) -> &Self::Target { &self.sel }
+}
+
+/// A held drag over a message's words: those words and their layout as last drawn, where the pointer is (window px),
+/// and the edge scroll's frame steps (one chain at a time; the last frame's time).
+#[derive(Default)]
+struct Drag { layout: Option<(TextLayout, SharedString)>, ptr: Option<Point<Pixels>>, ticking: bool, at: Option<std::time::Instant> }
 
 /// Find in the Chat's matches in one message's words (#912): all of them lit in the selected-time color, the current
 /// one also underlined in the accent. Empty while the find is closed.
@@ -49,12 +64,17 @@ pub fn body_lit(msg: &str, body: &str, mentions: &[String], sel: Option<(&Shared
         return StyledText::new(body.to_string()).with_highlights(runs_found(mention_spans, None, &found, current, [accent, picked, found_style, current_style])).into_any_element();
     };
     let range = shared.borrow().as_ref().filter(|s| s.msg == msg).map(Sel::range).filter(|r| !r.is_empty());
-    let text = StyledText::new(body.to_string()).with_highlights(runs_found(mention_spans, range, &found, current, [accent, picked, found_style, current_style]));
+    let words = SharedString::from(body.to_string());
+    let text = StyledText::new(words.clone()).with_highlights(runs_found(mention_spans, range, &found, current, [accent, picked, found_style, current_style]));
     let layout = text.layout().clone();
-    let (s_down, s_move, s_up, f_down) = (shared.clone(), shared.clone(), shared.clone(), focus.clone());
-    let (m_down, m_move, words) = (msg.to_string(), msg.to_string(), body.to_string());
-    let l_move = layout.clone();
+    let (s_down, s_move, s_up, s_drawn, f_down) = (shared.clone(), shared.clone(), shared.clone(), shared.clone(), focus.clone());
+    let (m_down, m_move, m_drawn) = (msg.to_string(), msg.to_string(), msg.to_string());
+    let (l_move, l_drawn, w_drawn) = (layout.clone(), layout.clone(), words.clone());
     div()
+        // The dragged message's words as just laid out: the edge scroll reads the selection's head from them.
+        .on_children_prepainted(move |_, _, _| {
+            if s_drawn.sel.borrow().as_ref().is_some_and(|s| s.dragging && s.msg == m_drawn) { s_drawn.drag.borrow_mut().layout = Some((l_drawn.clone(), w_drawn.clone())); }
+        })
         .id(gpui::SharedString::from(format!("chat-text-{msg}")))
         .cursor_text()
         .on_mouse_down(MouseButton::Left, move |ev, window, cx| {
@@ -65,6 +85,7 @@ pub fn body_lit(msg: &str, body: &str, mentions: &[String], sel: Option<(&Shared
                 _ => (0, words.len()),
             };
             *s_down.borrow_mut() = Some(Sel { msg: m_down.clone(), anchor, head, dragging: ev.click_count == 1 });
+            { let mut d = s_down.drag.borrow_mut(); d.layout = Some((layout.clone(), words.clone())); d.ptr = Some(ev.position); }
             window.focus(&f_down, cx);
             cx.stop_propagation();
             window.refresh();
@@ -80,6 +101,79 @@ pub fn body_lit(msg: &str, body: &str, mentions: &[String], sel: Option<(&Shared
         .on_mouse_up(MouseButton::Left, move |_, _, _| { if let Some(s) = s_up.borrow_mut().as_mut() { s.dragging = false; } })
         .child(text)
         .into_any_element()
+}
+
+/// While words are being drag-selected, a watcher over the whole window: the drag follows the pointer anywhere (a
+/// message's own listener hears only moves over it), a press let go anywhere ends it, and the pointer at or past the
+/// Chat's top or bottom edge (`scroll`'s bounds) scrolls it, the selection following.
+pub fn drag_watch(shared: &Shared, scroll: &ScrollHandle) -> Option<gpui::AnyElement> {
+    if !shared.sel.borrow().as_ref().is_some_and(|s| s.dragging) { return None; }
+    let (s_move, s_up, h) = (shared.clone(), shared.clone(), scroll.clone());
+    Some(gpui::canvas(|_, _, _| (), move |_, _, window, _| {
+        let (s, h) = (s_move.clone(), h.clone());
+        window.on_mouse_event(move |ev: &gpui::MouseMoveEvent, phase, window, _| {
+            if phase != gpui::DispatchPhase::Capture { return; }
+            if ev.pressed_button != Some(MouseButton::Left) { let_go(&s); return; }
+            s.drag.borrow_mut().ptr = Some(ev.position);
+            if follow(&s) { window.refresh(); }
+            edge_frames(&s, &h, window);
+        });
+        let s = s_up.clone();
+        window.on_mouse_event(move |ev: &gpui::MouseUpEvent, phase, _, _| if phase == gpui::DispatchPhase::Capture && ev.button == MouseButton::Left { let_go(&s); });
+    }).absolute().size_0().into_any_element())
+}
+
+/// The drag ends: the selection stays, the edge scroll stops at its next frame.
+fn let_go(shared: &SelCell) {
+    if let Some(s) = shared.sel.borrow_mut().as_mut() { s.dragging = false; }
+    let mut d = shared.drag.borrow_mut();
+    (d.layout, d.ptr) = (None, None);
+}
+
+/// The selection's head to the words under the pointer, as last drawn (the start or end of the message past its top or
+/// bottom). True when it moved.
+fn follow(shared: &SelCell) -> bool {
+    let d = shared.drag.borrow();
+    let (Some((layout, words)), Some(p)) = (d.layout.as_ref(), d.ptr) else { return false };
+    let mut s = shared.sel.borrow_mut();
+    let Some(sel) = s.as_mut().filter(|s| s.dragging) else { return false };
+    let at = clamp_index(words, layout.index_for_position(p).unwrap_or_else(|i| i));
+    if at == sel.head { return false; }
+    sel.head = at;
+    true
+}
+
+/// How fast the Chat scrolls for the drag now, px a second (positive: down, toward the newest; 0: not at an edge, or
+/// already at that end).
+fn edge_speed(shared: &SelCell, scroll: &ScrollHandle) -> f32 {
+    let Some(p) = shared.drag.borrow().ptr.filter(|_| shared.sel.borrow().as_ref().is_some_and(|s| s.dragging)) else { return 0.0 };
+    let b = scroll.bounds();
+    let (down, max) = (-f32::from(scroll.offset().y), f32::from(scroll.max_offset().y));
+    let v = editor_core::edit::edge_scroll_speed(f32::from(p.y), f32::from(b.top()), f32::from(b.bottom()), down > 0.0);
+    if v > 0.0 && down >= max { 0.0 } else { v }
+}
+
+/// Starts the frame steps when the pointer reached an edge (one chain at a time; it ends itself).
+fn edge_frames(shared: &Shared, scroll: &ScrollHandle, window: &mut gpui::Window) {
+    if shared.drag.borrow().ticking || edge_speed(shared, scroll) == 0.0 { return; }
+    { let mut d = shared.drag.borrow_mut(); (d.ticking, d.at) = (true, None); }
+    let (s, h) = (shared.clone(), scroll.clone());
+    window.on_next_frame(move |window, cx| edge_frame(s, h, window, cx));
+}
+
+/// One frame: the Chat moves on by the speed times the time since the last frame and the selection follows the pointer
+/// over the words as drawn last frame; then the next frame, until the drag ends or leaves the edge.
+fn edge_frame(shared: Shared, scroll: ScrollHandle, window: &mut gpui::Window, cx: &mut gpui::App) {
+    let v = edge_speed(&shared, &scroll);
+    if follow(&shared) { window.refresh(); }
+    if v == 0.0 { let mut d = shared.drag.borrow_mut(); (d.ticking, d.at) = (false, None); return; }
+    let now = cx.background_executor().now();
+    let dt = { let mut d = shared.drag.borrow_mut(); let dt = d.at.map(|t| now.saturating_duration_since(t).as_secs_f64()); d.at = Some(now); dt };
+    let (off, max) = (scroll.offset(), scroll.max_offset().y);
+    let y = (off.y - gpui::px(editor_core::edit::edge_scroll_step(v, dt) as f32)).clamp(-max, gpui::px(0.0));
+    scroll.set_offset(gpui::point(off.x, y));
+    window.refresh();
+    window.on_next_frame(move |window, cx| edge_frame(shared, scroll, window, cx));
 }
 
 /// The words a selection covers in `body` (empty when it is a caret or on another message).
