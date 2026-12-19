@@ -146,6 +146,20 @@ fn markers_add_a_section_at_the_start_and_at_each_cut() {
     assert!(s.contains("Shot 1") && s.contains("Shot 2") && s.contains("Shot 3"), "{s}");
 }
 
+#[test]
+fn section_rename_and_remove_change_only_the_marker() {
+    let e = Env::new("sect-rm");
+    let p = e.project("P");
+    e.must(&["section", &p, "1", "Intro"]);
+    e.must(&["section", &p, "5", "Drums"]);
+    e.must(&["section", &p, "Drums", "rename", "Body"]);
+    let s = e.must(&["section", &p, "list"]).out;
+    assert!(s.contains("Body") && !s.contains("Drums"), "{s}");
+    e.must(&["section", &p, "Intro", "remove"]);
+    let s = e.must(&["section", &p, "list"]).out;
+    assert!(!s.contains("Intro") && s.contains("Body"), "{s}");
+}
+
 // PIC-8
 #[test]
 fn attach_dry_run_saves_nothing_copies_nothing_and_json_says_dry_run() {
@@ -528,6 +542,50 @@ fn export_dry_run_says_what_it_would_render_anywhere() {
 // ---------- music, similar, patterns, sounds ----------
 
 fn fr(e: &Env, args: &[&str]) -> h::Out { e.run_env(args, &[("TOGEDA_RENDER", &h::fake_render())]) }
+
+// HEAR-1: a file with no drums says so, and never gets a drum part built or copied from it.
+#[test]
+fn music_on_a_file_with_no_drums_says_none_heard_and_builds_no_drums() {
+    let e = Env::new("hear-nodrums");
+    let w = e.wav("pad.wav", 0.5, 1.0);
+    let nd = |args: &[&str]| e.run_env(args, &[("TOGEDA_RENDER", &h::fake_render()), ("FAKE_MUSIC", "nodrums")]);
+    let o = nd(&["music", &w]);
+    assert!(o.ok(), "{}", o.all());
+    assert!(o.out.contains("drums: none heard") && !o.out.contains("groove A") && !o.out.contains("drum changes"), "{}", o.out);
+    assert_eq!(nd(&["--json", "music", &w]).result()["drumsHeard"], false);
+    let p = e.project("built");
+    let b = nd(&["music", &w, "--build", &p]);
+    assert!(b.ok(), "{}", b.all());
+    assert!(b.out.contains("built:") && !b.out.contains("Drums ("), "{}", b.out);
+    assert_eq!(nd(&["music", &w, "--drums-to", &p]).code, 3, "no drums to copy (a \"no …\" error is not_found)");
+    assert_eq!(nd(&["music", &w, "--groove-to", &p]).code, 3, "no groove to keep");
+}
+
+#[test]
+fn music_on_a_file_too_short_for_beats_leaves_drums_unknown() {
+    let e = Env::new("hear-short");
+    let w = e.wav("blip.wav", 0.25, 1.0);
+    let sh = |args: &[&str]| e.run_env(args, &[("TOGEDA_RENDER", &h::fake_render()), ("FAKE_MUSIC", "short")]);
+    let o = sh(&["music", &w]);
+    assert!(o.ok(), "{}", o.all());
+    assert!(o.out.contains("drums: not read") && !o.out.contains("drums: none heard"), "{}", o.out);
+    assert!(sh(&["--json", "music", &w]).result()["drumsHeard"].is_null());
+}
+
+#[test]
+fn music_reads_the_timbre_words_layers_tone_and_space() {
+    let e = Env::new("hear-timbre");
+    let w = e.wav("dark-wet.wav", 0.5, 1.0);
+    let ear = |args: &[&str]| e.run_env(args, &[("TOGEDA_RENDER", &h::fake_render()), ("FAKE_EAR", "1")]);
+    let o = ear(&["music", &w]);
+    assert!(o.ok(), "{}", o.all());
+    assert!(o.out.contains("timbre: ") && o.out.contains("  tone: centre ") && o.out.contains("  space: wet "), "{}", o.out);
+    let j = ear(&["--json", "music", &w]).result();
+    let c = j["timbre"]["tone"]["centroidHz"].as_f64().expect("a centre");
+    assert!(c < 900.0, "a dark file centres low: {c}");
+    assert!(j["timbre"]["space"]["wet"].as_f64().is_some() && j["timbre"]["layers"].is_array() && j["timbre"]["words"]["mood"].is_array(), "{j}");
+    assert!(!ear(&["music", &w, "--bars"]).out.contains("timbre:"), "--bars reads no timbre");
+}
 
 // HEAR-1
 #[test]

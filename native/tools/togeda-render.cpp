@@ -1117,7 +1117,7 @@ std::string musicOf(const Decoded& d, bool barsOnly = false) {
     }
     // Groove (rec 1): kick (30-150 Hz), snare (150 Hz-2.5 kHz with its noise to 5 kHz) and hats (over 6 kHz)
     // hits from a fine spectral flux (1024, hop 256), on each bar's 16th grid, and the swing of the hats' 8th offbeats.
-    std::string groove, swingOut = "null", bassNotes, topNotes, grooveTemplate = "null", feelOut;
+    std::string groove, drumsOut = "null", swingOut = "null", bassNotes, topNotes, grooveTemplate = "null", feelOut;
     if (beat && !barsOnly) {
         constexpr size_t M = 1024, HM = 256;
         std::vector<double> w2(M);
@@ -1296,12 +1296,28 @@ std::string musicOf(const Decoded& d, bool barsOnly = false) {
             return v[std::min(v.size() - 1, size_t(double(v.size()) * q))];
         };
         const double lowTop = pct(0, 0.9), bodyTop = pct(1, 0.9), crackTop = pct(2, 0.9);
+        // Drums at all (Leo 2026-12-12, "in ref there was no drums", "fix music so it wont happen again"): every
+        // threshold above is against the song's own hits, so a pad's swells, a pulsing texture or a bass note's start
+        // read as kicks, snares and hats in a song with no drums. A drum hit is sharp and loud: its crack (1.5-5 kHz)
+        // or air (over 6 kHz) rises 15 dB or more at once, or its low end 18 dB (a kick without a click), in a band
+        // within 10 dB of the hit's loudest (a pad's gate or a pluck clicks far under its body). Under 2.5 such hits a
+        // bar over the read stretch, there are no drums: no groove, swing, template or feel ("drums": false).
+        // Measured on 29 drum files (loops and songs, all unchanged) and 31 drumless pads, keys, textures and songs.
+        const auto sharp = [](const Hit& h) {
+            const double near = *std::max_element(h.peak, h.peak + 4) - 10;
+            return (h.rise[2] >= 15 && h.peak[2] >= near) || (h.rise[3] >= 15 && h.peak[3] >= near) || (h.rise[0] >= 18 && h.peak[0] >= near);
+        };
+        size_t barsRead = 0;
+        for (const auto& b : bars) if (b.start < gFrames) ++barsRead;
+        const size_t nSharp = size_t(std::count_if(onsets.begin(), onsets.end(), sharp));
+        const bool drumsHeard = barsRead > 0 && double(nSharp) >= 2.5 * double(barsRead);
+        if (!drumsHeard) onsets.clear();
+        drumsOut = drumsHeard ? "true" : "false";
         if (std::getenv("TOGEDA_GROOVE_DEBUG"))
             for (auto& h : onsets)
                 std::fprintf(stderr, "%.3f s  rise %.0f %.0f %.0f %.0f  peak %.0f %.0f %.0f %.0f  keep %.0f %.0f %.0f %.0f\n", h.t / kRate, h.rise[0], h.rise[1], h.rise[2], h.rise[3],
                              h.peak[0], h.peak[1], h.peak[2], h.peak[3], h.keep[0], h.keep[1], h.keep[2], h.keep[3]);
         for (auto& h : onsets) {
-
             // A dark snare has little crack: its body (150 Hz-1 kHz) rising and lasting instead, while the low end doesn't lead.
             // A snare has a body; a hat (even an open one, which rings on) has its energy far above it.
             const bool bodied = h.peak[1] >= h.peak[3] - 10;
@@ -1313,7 +1329,7 @@ std::string musicOf(const Decoded& d, bool barsOnly = false) {
             if (h.rise[0] >= 6 && h.peak[0] >= lowTop - (noisy ? 6 : 12) && h.peak[0] >= h.peak[3] - 15)
                 hits[0].push_back({h.t, std::pow(10.0, (h.peak[0] - lowTop) / 20)});
         }
-        {
+        if (drumsHeard) {
             // Hats: their band's own hits, as before.
             const auto& fl = flux[2];
             const double th = thr[2];
@@ -1410,7 +1426,7 @@ std::string musicOf(const Decoded& d, bool barsOnly = false) {
                 std::snprintf(b, sizeof b, "%s%.3f", k ? "," : "", lev);
                 levs += b;
             }
-            grooveTemplate = std::string("{\"offsets\":[") + offs + "],\"accents\":[" + levs + "]}";
+            if (drumsHeard) grooveTemplate = std::string("{\"offsets\":[") + offs + "],\"accents\":[" + levs + "]}";
             // Against a grid steadier than the one hits are placed on (a line through 16 beats each side), so a snare that
             // is always late isn't pulled onto its own beat: each drum's hits near a beat (within an 8th's half).
             std::vector<double> lb(grid.beats.size());
@@ -1704,7 +1720,7 @@ std::string musicOf(const Decoded& d, bool barsOnly = false) {
     for (const auto& b : bars) barStarts += (barStarts.empty() ? "" : ",") + std::to_string(b.start);
     // Every beat, and which one starts bar 1: other meters, and beat 1 chosen again by where the changes land.
     if (beat) for (const auto f : grid.beats) beatStarts += (beatStarts.empty() ? "" : ",") + std::to_string(f);
-    return std::string(head) + "\"barStarts\":[" + barStarts + "],\"beatStarts\":[" + beatStarts + "],\"downbeat\":" + std::to_string(grid.downbeat) + ",\"stretches\":" + (beat ? stretchesJson(grid, kRate) : std::string("[]")) + ",\"chords\":[" + chords + "],\"sections\":[" + sections + "],\"tempo\":[" + tempos + "],\"key\":[" + keys + "],\"groove\":[" + groove +
+    return std::string(head) + "\"barStarts\":[" + barStarts + "],\"beatStarts\":[" + beatStarts + "],\"downbeat\":" + std::to_string(grid.downbeat) + ",\"stretches\":" + (beat ? stretchesJson(grid, kRate) : std::string("[]")) + ",\"chords\":[" + chords + "],\"sections\":[" + sections + "],\"tempo\":[" + tempos + "],\"key\":[" + keys + "],\"drums\":" + drumsOut + ",\"groove\":[" + groove +
            "],\"grooveTemplate\":" + grooveTemplate + ",\"swingPercent\":" + swingOut + ",\"bass\":[" + bassNotes + "],\"top\":[" + topNotes + "],\"energy\":[" + energyOut + "],\"feel\":{" + feelOut + "},\"ear\":" + ear + "}";
 }
 

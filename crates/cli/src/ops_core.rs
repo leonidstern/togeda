@@ -48,7 +48,7 @@ pub const OPS: &[Op] = &[
     Op { name: "history", usage: "history <project> [--all]", write: false, help: "the named edits, newest first (agents' runs: \"<agent>: <what>\"); --all adds the window's own", run: history },
     Op { name: "tempo", usage: "tempo <project> <bpm 20-999> | tempo <project> [<bar>=<bpm> | <bar>=~<bpm>…] [--sig <bar>=<n>/<d>…] [--clear]", write: true,
         help: "the project's tempo, or its tempo map: a step at a bar (17=128) or a ramp that glides there from the point before (33=~90); --sig changes the time signature on whole bars (25=7/8, comma-separated for several); --clear takes every change out; no values lists the map", run: tempo },
-    Op { name: "section", usage: "section <project> <bar> <name> [@note] | list | <name|n> note [text] | <name|n> lock | <name|n> duplicate | <name|n> delete | <name|n> move|copy --to <name|n|bar|end>", write: true,
+    Op { name: "section", usage: "section <project> <bar> <name> [@note] | list | <name|n> note [text] | <name|n> lock | <name|n> rename <name> | <name|n> remove | <name|n> duplicate | <name|n> delete | <name|n> move|copy --to <name|n|bar|end>", write: true,
         help: "sections: add one at a bar (\"Verse @dark, sparse\": after @ is its note for agents); list them with their notes and locks (read the notes before editing a section); write a section's note only when the person asks (no text clears it); lock one from Claude (only the person unlocks it, in the window); duplicate one (its copy follows it, the rest moves later), delete one with its time, or move or copy it before another, to a bar or to the end: every track's clips and automation go with it", run: section },
     // Rust only (the Node CLI has no command for it): a track's color, 0-11.
     Op { name: "color", usage: "color <project> <track> <0-11>", write: true, help: "a track's color by index (Rust CLI only: the Node CLI has no color command)", run: color },
@@ -565,7 +565,7 @@ fn section(o: &mut Open, a: &Args) -> Result<Out> {
     }
     let first = first.unwrap();
     let op = a.pos.get(1).cloned();
-    if !matches!(op.as_deref(), Some("duplicate" | "delete" | "move" | "copy" | "note" | "lock" | "unlock")) {
+    if !matches!(op.as_deref(), Some("duplicate" | "delete" | "move" | "copy" | "note" | "lock" | "unlock" | "remove" | "rename")) {
         let words: Vec<String> = a.pos[1..].iter().filter(|x| !x.is_empty()).cloned().collect();
         let tk = tick_of(o, &first)?;
         let typed = words.join(" ");
@@ -583,6 +583,15 @@ fn section(o: &mut Open, a: &Args) -> Result<Out> {
     };
     let sg = song(o);
     let sec = find(&sg, &first)?;
+    if op == "remove" || op == "rename" {
+        let mk = sg.markers.iter().find(|m| m.id == sec.key).cloned().unwrap();
+        if mk.no_agent { return Err(crate::ops_project::CliError("locked", format!("{} is locked from Claude", mk.name)).into()); }
+        if op == "remove" { o.ed.delete_marker(&mk.id); return t(format!("section {} removed (its music stays)", mk.name)); }
+        let typed = a.pos[2..].join(" ");
+        if typed.trim().is_empty() { return Err(crate::util::usage("rename: give the new name")); }
+        o.ed.rename_marker_typed(&mk.id, &typed);
+        return t(format!("{} renamed {}", mk.name, typed));
+    }
     let Some((ts, te)) = section_span(&sg, &sec.key) else { bail!("{} has no length", sec.name) };
     let mk = sg.markers.iter().find(|m| m.id == sec.key).cloned().unwrap();
     if op == "note" {

@@ -168,12 +168,18 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
         kv: g.get("kickVel").map(|x| st(Some(x))), sv: g.get("snareVel").map(|x| st(Some(x))), hv: g.get("hatsVel").map(|x| st(Some(x))) }).collect();
     let sec_range: Vec<(String, f64, f64)> = secs.iter().map(|x| (st(x.get("label")), f(x.get("fromBar")), f(x.get("toBar")))).collect();
     struct Row { section: String, bars: String, g: GrooveOf }
-    let groove: Vec<Row> = sec_range.iter().map(|(l, a0, b0)| Row { section: l.clone(), bars: format!("{}-{}", num(*a0), num(*b0)), g: groove_of(&grooves, *a0, *b0) }).collect();
+    // No drums heard (togeda-render's "drums": false): no groove rows, no drum changes, no Drums part.
+    // An older togeda-render has no "drums": rows with no hit at all say the same.
+    // A read too short for beats has no rows and no "drums": that's unknown, not "none heard".
+    let unknown = r.get("drums") != Some(&J::Bool(false)) && grooves.is_empty();
+    let no_drums = !unknown && (r.get("drums") == Some(&J::Bool(false)) || grooves.iter().all(|g| hits_in(&format!("{}{}{}", g.kick, g.snare, g.hats)) == 0));
+    let groove: Vec<Row> = if no_drums { vec![] } else { sec_range.iter().map(|(l, a0, b0)| Row { section: l.clone(), bars: format!("{}-{}", num(*a0), num(*b0)), g: groove_of(&grooves, *a0, *b0) }).collect() };
+    put(&mut out, "drumsHeard", Some(if unknown { J::Null } else { J::Bool(!no_drums) }));
     put(&mut out, "groove", Some(arr(groove.iter().map(|g| obj(vec![("section", s(g.section.clone())), ("bars", s(g.bars.clone())), ("kick", s(g.g.kick.clone())), ("snare", s(g.g.snare.clone())), ("hats", s(g.g.hats.clone())),
         ("kickAccents", s(g.g.ka.clone())), ("snareAccents", s(g.g.sa.clone())), ("hatsAccents", s(g.g.ha.clone()))])).collect())));
     // Fills and changes: bars whose drums differ from their section's groove.
     let mut drum_changes: Vec<(f64, &str)> = vec![];
-    for (_, a0, b0) in &sec_range {
+    for (_, a0, b0) in sec_range.iter().filter(|_| !no_drums) {
         let g = groove_of(&grooves, *a0, *b0);
         let usual: Vec<char> = format!("{}{}{}", g.kick, g.snare, g.hats).chars().collect();
         let usual_s: String = usual.iter().collect();
@@ -255,9 +261,9 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
         motifs.truncate(4);
     }
     put(&mut out, "motifs", Some(arr(motifs.iter().map(|m| obj(vec![("bars", s(m.bars.clone())), ("length", n(m.length)), ("comesBackAt", arr(m.back.iter().map(|b| n(*b)).collect())), ("transposed", arr(m.shift.iter().map(|d| n(*d as f64)).collect()))])).collect())));
-    put(&mut out, "swingPercent", r.get("swingPercent").cloned());
+    put(&mut out, "swingPercent", if no_drums { Some(J::Null) } else { r.get("swingPercent").cloned() });
     // The groove as a template: --groove-to keeps it in a project, so Quantize can follow it.
-    let tj = r.get("grooveTemplate");
+    let tj = r.get("grooveTemplate").filter(|_| !no_drums);
     let tname = match tj.and_then(|t| t.get("name")) { Some(J::Str(t)) => t.clone(), _ => a.str("groove-name").unwrap_or_else(|| { let b = fname.clone(); match b.rfind('.') { Some(i) if i + 1 < b.len() => b[..i].to_string(), _ => b } }) };
     let tpl: Option<(String, Vec<f64>, Vec<f64>)> = (|| {
         let ok = |k: &str| -> Option<Vec<f64>> { let v = list(tj?.get(k)); (v.len() == 16 && v.iter().all(|x| matches!(x, J::Num(y) if y.is_finite()))).then(|| v.iter().map(|x| f(Some(x))).collect()) };
@@ -279,6 +285,9 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
     }
     put(&mut out, "bass", r.get("bass").cloned());
     put(&mut out, "top", r.get("top").cloned());
+    // The timbre, from the same read's ear (the vibe `taste add` keeps): which sounds and room to reach for.
+    let timbre = if bars_only { None } else { timbre_of(&r) };
+    if let Some((tj, _)) = &timbre { put(&mut out, "timbre", Some(tj.clone())); }
     // --build <project>: a skeleton to start from.
     let mut built: Option<Vec<String>> = None;
     if let Some(p) = a.str("build") {
@@ -322,7 +331,7 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
         let mut drums: Vec<Value> = vec![];
         let vel = |d: Option<char>, top: f64| js_round(top * 1.25f64.min(d.and_then(|c| c.to_digit(10)).filter(|x| *x != 0).map_or(7.0, |x| x as f64) / 7.0));
         let odd: Vec<f64> = drum_changes.iter().map(|d| d.0).collect();
-        for (_, a0, b0) in &sec_range {
+        for (_, a0, b0) in sec_range.iter().filter(|_| !no_drums) {
             let g = groove_of(&grooves, *a0, *b0);
             let mut b = *a0;
             while b <= *b0 {
@@ -350,7 +359,7 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
     // --drums-to <project>: drums like the reference.
     if let Some(project) = a.str("drums-to") {
         let main = groove.iter().fold(None::<&Row>, |best, g| { let len = |g: &Row| { let (x, y) = g.bars.split_once('-').map_or((0.0, 0.0), |(p, q)| (crate::util::js_number(p), crate::util::js_number(q))); y - x }; match best { Some(b) if len(b) >= len(g) => Some(b), _ => Some(g) } });
-        let Some(main) = main else { bail!("no drum groove heard in it") };
+        let Some(main) = main.filter(|_| !no_drums) else { bail!("no drums heard in it") };
         let bars_n = match a.str("bars") { Some(b) => crate::util::num_of(&b, "bars")?, None => 4.0 };
         let near = crate::patterns::nearest_loop([&main.g.kick, &main.g.snare, &main.g.hats]);
         let mut args: Vec<String>;
@@ -404,6 +413,8 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
     if as_json { return Ok(text(J::Obj(out))); }
     let mut lines: Vec<String> = vec![head, format!("sections: {}", sections_out.join(" · ")), "chords (4 bars a row):".into()];
     lines.extend(rows);
+    if no_drums { lines.push("drums: none heard".into()); }
+    if unknown { lines.push("drums: not read (too short for beats)".into()); }
     for g in &groove {
         lines.push(format!("groove {} (bars {}), accents 1-9 under each:", g.section, g.bars));
         lines.push(format!("  kick  {}", g.g.kick)); lines.push(format!("        {}", g.g.ka));
@@ -415,7 +426,8 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
     for m in &motifs {
         lines.push(format!("motif bars {} comes back at {}", m.bars, m.back.iter().enumerate().map(|(i, b)| format!("{}{}", num(*b), if m.shift[i] != 0 { format!(" ({}{})", if m.shift[i] > 0 { "+" } else { "" }, m.shift[i]) } else { String::new() })).collect::<Vec<_>>().join(", ")));
     }
-    if truthy_num(match r.get("swingPercent") { Some(J::Num(x)) => Some(*x), _ => None }) { lines.push(format!("swing {}% (50 straight, 67 triplet)", st(r.get("swingPercent")))); }
+    if let Some((_, tl)) = &timbre { lines.extend(tl.iter().cloned()); }
+    if !no_drums && truthy_num(match r.get("swingPercent") { Some(J::Num(x)) => Some(*x), _ => None }) { lines.push(format!("swing {}% (50 straight, 67 triplet)", st(r.get("swingPercent")))); }
     lines.push(format!("bass: {} notes, top line: {} notes{}", list(r.get("bass")).len(), top.len(), built.map_or(String::new(), |b| format!("\nbuilt: {}", b.join(", ")))));
     Ok(lines.join("\n"))
 }
@@ -424,6 +436,32 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
 fn jn(j: Option<&J>) -> String { match j { Some(J::Num(x)) => num(*x), Some(J::Null) | None => "null".into(), Some(J::Str(t)) => t.clone(), _ => String::new() } }
 
 fn _unused(_: Out) {}
+
+/// The timbre part of `music`: the vibe read on the file's ear (vibe.rs, as `taste add` keeps it), in four groups:
+/// words, layers, tone and space. Only measures sure enough are given (null otherwise); None when the read has no ear.
+fn timbre_of(r: &J) -> Option<(J, Vec<String>)> {
+    let v: serde_json::Value = serde_json::from_str(&r.compact()).ok()?;
+    let vb = crate::vibe::vibe_of(&crate::taste::Music::from_value(&v))?;
+    let m: std::collections::HashMap<String, Option<f64>> = crate::vibe::vibe_measures(&vb).into_iter().collect();
+    let g = |k: &str| m.get(k).copied().flatten();
+    let group = |ks: &[&str]| obj(ks.iter().map(|k| (*k, g(k).map_or(J::Null, n))).collect());
+    const TONE: [&str; 10] = ["centroidHz", "tilt", "attackMs", "sustainMs", "noisy", "saturation", "harshDb", "mudDb", "subDb", "grit"];
+    const SPACE: [&str; 7] = ["wet", "decayMs", "predelayMs", "earlyDb", "widthLow", "widthMid", "widthHigh"];
+    let layers: Vec<&str> = vb.layers.iter().map(|l| l.0.as_str()).collect();
+    let j = obj(vec![("words", crate::vibe::words_j(&vb.words)), ("line", s(crate::vibe::vibe_line(&vb.words))),
+        ("layers", arr(layers.iter().map(|l| s(l.to_string())).collect())), ("tone", group(&TONE)), ("space", group(&SPACE))]);
+    let say = |parts: Vec<(&str, Option<String>)>| parts.into_iter().filter_map(|(w, x)| x.map(|x| format!("{w} {x}"))).collect::<Vec<_>>().join(", ");
+    let pct = |k: &str| g(k).map(|x| format!("{}%", num(js_round(x * 100.0))));
+    let unit = |k: &str, u: &str| g(k).map(|x| format!("{}{u}", num(js_round(x * 10.0) / 10.0)));
+    let mut lines = vec![format!("timbre: {}{}", crate::vibe::vibe_line(&vb.words), if layers.is_empty() { String::new() } else { format!(" (layers: {})", layers.join(", ")) })];
+    let tone = say(vec![("centre", unit("centroidHz", " Hz")), ("tilt", unit("tilt", " dB/oct")), ("attack", unit("attackMs", " ms")), ("sustain", unit("sustainMs", " ms")),
+        ("noisy", pct("noisy")), ("saturation", pct("saturation")), ("mud", unit("mudDb", " dB")), ("harsh", unit("harshDb", " dB")), ("sub", unit("subDb", " dB"))]);
+    if !tone.is_empty() { lines.push(format!("  tone: {tone}")); }
+    let width = match (g("widthLow"), g("widthMid"), g("widthHigh")) { (Some(a), Some(b), Some(c)) => Some(format!("{} · {} · {} (low · mid · high)", num(js_round(a)), num(js_round(b)), num(js_round(c)))), _ => None };
+    let space = say(vec![("wet", pct("wet")), ("decay", unit("decayMs", " ms")), ("predelay", unit("predelayMs", " ms")), ("early", unit("earlyDb", " dB")), ("width", width)]);
+    if !space.is_empty() { lines.push(format!("  space: {space}")); }
+    Some((j, lines))
+}
 
 // ---------- patterns ----------
 

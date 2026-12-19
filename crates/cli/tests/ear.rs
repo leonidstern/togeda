@@ -49,7 +49,10 @@ fn match_groove_reads_music_and_keeps_a_profile_groove() {
     assert!(!ok && out.contains("no taste profile \"Nope\""), "{out}");
 
     // --like <profile> --keep: the profile's first song with a groove, its template saved as a groove of the project.
-    std::fs::write(taste.join("Mine.json"), format!(r#"{{"name":"Mine","made":"x","songs":[{{"file":"{}","title":"ref","measures":{{}},"added":"x","via":"file"}}]}}"#, wav.display())).unwrap();
+    // A drumless song listed first is skipped: its rows are empty and it has no template.
+    let pad = d.join("pad-nodrums.wav");
+    std::fs::write(&pad, b"x").unwrap();
+    std::fs::write(taste.join("Mine.json"), format!(r#"{{"name":"Mine","made":"x","songs":[{{"file":"{}","title":"pad","measures":{{}},"added":"x","via":"file"}},{{"file":"{}","title":"ref","measures":{{}},"added":"x","via":"file"}}]}}"#, pad.display(), wav.display())).unwrap();
     let (ok, out) = togeda(&["match-groove", &p, "--like", "Mine", "--keep"], &env);
     assert!(ok, "{out}");
     assert!(out.starts_with("step chances against Mine: ") && out.contains("groove \"Mine\" kept in the project"), "{out}");

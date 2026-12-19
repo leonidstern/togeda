@@ -94,6 +94,17 @@ base=$(cat <<'JSON'
  "grooveTemplate":{"offsets":[0,0.1,0.05,-0.05,0,0.12,0,-0.1,0,0.1,0,-0.05,0,0.2,0,0],"accents":[1,0.2,0.5,0.2,0.9,0.2,0.5,0.3,1,0.2,0.5,0.2,0.9,0.2,0.5,0.7]}}
 JSON
 )
+case "$(basename "${2:-}")" in *nodrums*) FAKE_MUSIC=nodrums;; esac
+if [ "$FAKE_MUSIC" = short ]; then
+  # too short for beats: no groove rows and no "drums" verdict, as togeda-render gives it
+  printf '%s\n' "$base" | perl -0pe 's/"groove":\[.*?\]\s*,\s*"energy"/"groove":[],\n "energy"/s'
+  exit 0
+fi
+if [ "$FAKE_MUSIC" = nodrums ]; then
+  # a pad with no drums: every groove row empty, as togeda-render gives it
+  printf '%s\n' "$base" | sed -E 's/"(kick|snare|hats)":"[^"]*"/"\1":"................"/g; s/"grooveTemplate":\{.*\}\}$/"grooveTemplate":null,"drums":false}/'
+  exit 0
+fi
 if [ "$FAKE_MUSIC" = deep ]; then
   # with an ear in it too (compare --deep reads the reference's `music` as a heard file)
   ear=$(node "$(dirname "$0")/fake-render-ear.mjs" music "$2")

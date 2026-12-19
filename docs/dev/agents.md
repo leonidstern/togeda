@@ -108,6 +108,10 @@ avatar per agent in the toolbar for 2 minutes after its last run).
 minor triads with a bass chroma for the root, sections where the bars'
 harmony and loudness change, lettered by likeness, tempo and key every 8
 bars); `--sections-to <project>` sets the project's tempo and those sections.
+Its `timbre` (Leo 2026-12-12, "add timbre analyzer to music") is the vibe read `taste add` keeps (vibe.rs
+`vibe_of` on the same read's ear, ops_hear.rs `timbre_of`): words, layers, tone (centre, tilt, attack, sustain, noise,
+saturation, mud, harshness, sub) and space (wet, decay, predelay, early reflections, width per band), sure measures only;
+`--bars` skips it.
 `togeda brief` writes the plan into the project's Notes. `music` also gives each
 section's drum groove (spectral flux in kick, snare and hat bands on the bars'
 16th grid, a 16th kept where most of the section's bars hit; rough), the swing,
@@ -658,7 +662,11 @@ pattern), and `--build` plays those bars as heard; the energy map gives
 loudness, brightness (over 4 kHz), width and low end (under 150 Hz) per bar
 and section, with builds and drops. Kicks and snares come from each hit's
 shape (a snare's noise still there 30 ms on; groove-bench: snare F1 0.83,
-kick 0.76). `togeda auto … --shape duck|ramp|sine|triangle|saw|square`
+kick 0.76). Drums only where there are drums (Leo 2026-12-12, a dark pad read as hats, kick and snare): a drum hit
+jumps 15 dB at once over 1.5 kHz or 18 dB under 150 Hz, in a band within 10 dB of the hit's loudest; with fewer than
+2.5 of those a bar, togeda-render says `"drums": false` (no groove, swing or template), `music` says "drums: none heard"
+(`drumsHeard` false), `--build` makes no Drums track and `--drums-to` / `--groove-to` refuse
+(native/tests/music-drums.py). `togeda auto … --shape duck|ramp|sine|triangle|saw|square`
 draws a sidechain pump, a riser or an LFO over bars in one edit. Benches:
 groove-bench (with an electronic arrangement: build, drop,
 break) and melody-bench.
